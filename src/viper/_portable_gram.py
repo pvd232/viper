@@ -1,5 +1,6 @@
 """Prepare exact CPU Gram evaluations for authenticated direct dot requests."""
 
+from array import array
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -542,7 +543,7 @@ def _fixed(
     return k, bound, _Kernel(stream, linear or total)
 
 
-def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
+def _match(request: cs.Request) -> cs.Graph | None:
     """Authenticate first. Leave other expressions to the ordinary evaluator."""
     graph = cs.discover(request)
     if any(
@@ -556,6 +557,17 @@ def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
         return None
     if any(graph.nodes[i].op.tag != "dot" for _, i in graph.roots):
         return None
+    return graph
+
+
+def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
+    """Retain the full ordered output interface."""
+    graph = _match(request)
+    return None if graph is None else _full(graph, prices)
+
+
+def _full(graph: cs.Graph, prices: Prices) -> Gram:
+    """Lower the admitted graph once, including the exact fallback."""
     sources, denominator = source_rows(graph)
     index = {node: i for i, node in enumerate(sources)}
     pairs = []
@@ -564,3 +576,42 @@ def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
         pairs.append((index[a], index[b]))
     k, bound, run = _compile(tuple(sources.values()), tuple(pairs), prices)
     return Gram(tuple(addr for addr, _ in graph.roots), denominator**2, k, bound, run)
+
+
+def _words(rows: tuple[tuple[int, ...], ...]) -> NDArray[np.uint32]:
+    """Pack authenticated native words once per row, with no float round trip."""
+    if array("I").itemsize != 4:
+        return np.asarray(rows, dtype=np.uint32)
+    return np.stack([np.frombuffer(array("I", row), dtype=np.uint32) for row in rows])
+
+
+def prepare_mean(request: cs.Request, *, uses: int = 1) -> energy.PairMean | None:
+    """Prepare only the scalar mean when the caller consumes a complete panel."""
+    graph = _match(request)
+    if graph is None:
+        return None
+    if type(uses) is not int or uses < 1:
+        raise ValueError("expected uses must be a positive integer")
+    sources = {
+        i: node.op.source for i, node in enumerate(graph.nodes) if node.op.source
+    }
+    n = len(sources)
+    if (
+        n >= 2
+        and len(graph.roots) == n * (n - 1) // 2
+        and all(len(source.members) == 1 for source in sources.values())
+    ):
+        # Distinct non-loop edges at this cardinality cover every unordered pair.
+        seen = set()
+        for _, root in graph.roots:
+            a, b = graph.nodes[root].children
+            if a == b or a not in sources or b not in sources:
+                break
+            seen.add((min(a, b), max(a, b)))
+        if len(seen) == len(graph.roots):
+            words = _words(tuple(s.members[0].words for s in sources.values()))
+            selected = energy.prepare32(words, uses)
+            if selected is not None:
+                return selected
+    # No second authentication. Preserve the same graph, roots and full evaluator.
+    return energy.PairMean("panel", (), _full(graph, Prices()).mean)

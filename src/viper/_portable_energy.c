@@ -71,3 +71,78 @@ void energies(const Job *a, const Job *b, U64 *out) {
     evaluate(a, out);
     if (b) evaluate(b, out + 2);
 }
+
+/* For a finite binary32 word, value = signed significand * 2^(level - 150).
+   Zeros need no precision. Subnormals and the first normal share level 1. */
+typedef long long S64;
+typedef __int128 S128;
+
+static U32 level(U32 word) {
+    U32 e = (word >> 23) & 255;
+    return e ? e : 1;
+}
+
+static U32 coefficient(U32 word) {
+    return (word & 0x7fffff) | ((U32)((word & 0x7f800000) != 0) << 23);
+}
+
+static S64 scaled(U32 word, U32 base) {
+    /* Zero can have a lower level than base. Its coefficient is still zero. */
+    S64 v = (S64)coefficient(word) << ((level(word) - base) & 63);
+    S64 sign = -(S64)(word >> 31);
+    return (v ^ sign) - sign;
+}
+
+/* Scan unsigned magnitudes so neither NaNs nor subnormals need FP arithmetic. */
+U32 span32(const U32 *x, U64 n) {
+    U32 lo = 0x7fffffff, hi = 0;
+    for (U64 i = 0; i < n; ++i) {
+        U32 a = x[i] & 0x7fffffff;
+        U32 nz = a ? a : 0x7fffffff;
+        if (nz < lo) lo = nz;
+        if (a > hi) hi = a;
+    }
+    return (level(hi ? lo : 0) << 8) | level(hi);
+}
+
+/* Before row r, sums[j] contains rows 0 .. r-1 of coordinate j.
+   Multiplying once by that prefix includes each earlier row exactly once. */
+void prefix32(const U32 *restrict x, U64 rows, U64 width, U32 base,
+              S64 *restrict sums, U64 *restrict out) {
+    S128 total = 0;
+    for (U64 j = 0; j < width; ++j) sums[j] = scaled(x[j], base);
+    for (U64 i = 1; i < rows; ++i) {
+        for (U64 j = 0; j < width; ++j) {
+            S64 v = scaled(x[i*width+j], base);
+            total += (S128)sums[j] * v;
+            sums[j] += v;
+        }
+    }
+    emit((U128)total, out);
+}
+
+/* Counting sort by exponent while computing the independent column sums.
+   The caller has established the nonzero span and every accumulation bound. */
+void pack32(const U32 *restrict x, U64 rows, U64 width, U32 base,
+            U32 *restrict digits, U64 *restrict ends, S64 *restrict sums) {
+    U64 n = rows * width;
+    for (U64 i = 0; i < n; ++i) {
+        U32 a = x[i] & 0x7fffffff;
+        U32 g = a ? level(a)-base : 0;
+        ++ends[g];
+    }
+    U64 pos[64], offset = 0;
+    for (U32 g = 0; g < 64; ++g) {
+        pos[g] = offset;
+        offset += ends[g];
+        ends[g] = offset;
+    }
+    for (U64 i = 0; i < rows; ++i) {
+        for (U64 j = 0; j < width; ++j) {
+            U32 word = x[i*width+j];
+            U32 g = (word & 0x7fffffff) ? level(word)-base : 0;
+            digits[pos[g]++] = coefficient(word);
+            sums[j] += scaled(word, base);
+        }
+    }
+}

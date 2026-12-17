@@ -124,6 +124,10 @@ def same(a: object, b: object) -> bool:
     """Compare records without accepting Python's True == 1 or 1.0 == 1."""
     if type(a) is not type(b):
         return False
+    # Axis labels and encoded words dominate repeated structural comparisons.
+    # After the type check these builtins need no dataclass or model dispatch.
+    if type(a) is str or type(a) is int:
+        return a == b
     if isinstance(a, tuple) and isinstance(b, tuple):
         return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
     if is_dataclass(a) and not isinstance(a, type):
@@ -387,6 +391,7 @@ def _intern(
         raise VerificationError("VR-KEY unknown sharing mode")
     nodes: list[Node] = []
     buckets: dict[int, list[int]] = {}
+    op_fields = tuple(f.name for f in fields(Op))
     links = [-1] * len(uses)
     cursor = 0
 
@@ -403,7 +408,14 @@ def _intern(
             return links[pos]
         bucket = buckets.setdefault(digest(key), [])
         for idx in bucket:
-            if same(nodes[idx], key):
+            prior = nodes[idx]
+            # These operations have already passed authentication. Identical
+            # immutable fields need no traversal of the same axis and words.
+            # Children are local integer IDs. Preserve their order.
+            identical = prior.children == key.children and all(
+                getattr(prior.op, name) is getattr(op, name) for name in op_fields
+            )
+            if identical or same(prior, key):
                 links[pos] = idx
                 return idx
         idx = len(nodes)

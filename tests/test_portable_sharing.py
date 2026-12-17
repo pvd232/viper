@@ -14,6 +14,7 @@ from tests._sharing_cases import (
     reject,
     repeated,
 )
+from viper import _portable_sharing as cs
 from viper import portable as p
 from viper._portable_projection import project
 from viper._portable_sharing import Request, discover, evaluate, expand
@@ -166,3 +167,27 @@ def test_source_pin_and_coefficient_classes():
     assert len(g.nodes) == 8
     assert len({i for _, i in g.roots}) == 4
     assert [v for _, v in evaluate(r, g)] == [Fraction(20, 3), Fraction(40, 3)] * 2
+
+
+def test_intern_identity(monkeypatch):
+    """Reuse immutable operands while preserving collision and strict type checks."""
+    assert not cs.same((1,), (True,))
+    assert not cs.same((1,), (1.0,))
+    assert not cs.same(("7",), (7,))
+    a, b = p.input("a", AX), p.input("b", AX)
+    c = call(8, [("ab", p.dot(a, b)), ("ba", p.dot(b, a))], [("a", (4,)), ("b", (9,))])
+    request = Request(SCOPE, (c,), ("X",))
+    uses = cs.authenticate(request)
+    original = cs.same
+
+    def compare(left, right):
+        if type(left) is cs.Source and left is right:
+            raise AssertionError("traversed a repeated authenticated source")
+        return original(left, right)
+
+    with monkeypatch.context() as m:
+        m.setattr(cs, "same", compare)
+        shared = cs._intern(uses, True, lambda _: 0)
+    assert shared.links == (2, 0, 1, 3, 1, 0)
+    assert cs.expand(request, shared) == (c.fields,)
+    assert len(cs._intern(uses, False, hash).nodes) == 6

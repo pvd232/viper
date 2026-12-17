@@ -432,3 +432,110 @@ def test_energy_difference():
     a.fill(0)
     b.fill(0)
     assert delta() == expected == left.run() - right.run()
+
+
+def _mean_reference(data):
+    """Independently sum every dyadic pair with Python integer ratios."""
+    scale = max(float(x).as_integer_ratio()[1] for x in data.flat)
+    rows = [[int(float(x) * scale) for x in row] for row in data]
+    n = len(rows)
+    result = sum(
+        sum(a * b for a, b in zip(rows[i], rows[j], strict=True))
+        for i in range(n)
+        for j in range(i)
+    )
+    return Fraction(result, scale**2 * (n * (n - 1) // 2))
+
+
+def test_direct_words():
+    """Exercise zeros, subnormals, positive shifts, cancellation and striding."""
+    if energy._LIB is None:
+        pytest.skip("optional energy kernel is absent")
+    rng = np.random.default_rng(91728)
+    for x in (
+        np.array([[0.0, -0.0], [-0.0, 0.0], [0.0, 0.0]], dtype="f4"),
+        np.array([[1, 0x807FFFFF], [0x00800000, 0x80000001], [7, 0]], dtype="u4").view(
+            "f4"
+        ),
+        np.array([[0x7F7FFFFF], [0xFF7FFFFF]], dtype="u4").view("f4"),
+        rng.standard_normal((7, 79)).astype("f4")[::-2, ::3],
+        rng.standard_normal((19, 211)).astype("f4"),
+    ):
+        target = _mean_reference(x)
+        for uses, mode in ((1, "prefix"), (1000, "packed")):
+            plan = energy.prepare32(x.view("u4"), uses)
+            assert plan and plan.mode == mode
+            assert min(plan.costs, key=lambda item: item[1])[0] == mode
+            assert plan.run() == target
+
+
+def test_direct_admission(monkeypatch):
+    """Reordering rows is legal only after validating the full pair cover."""
+    data = np.random.default_rng(1847).standard_normal((5, 11)).astype("f4")
+    pairs = [(j, i) for i in range(5) for j in range(i + 1, 5)][::-1]
+    request = _bank(data, pairs)
+    target = _mean_reference(data)
+    broken = replace(request.calls[0], projection=b"{}")
+    with pytest.raises(VerificationError):
+        gram.prepare_mean(replace(request, calls=(broken,)))
+    assert gram.prepare_mean(repeated()) is None
+    if energy._LIB is not None:
+
+        def fail(*args):
+            raise AssertionError("a scalar-only reduction built a panel")
+
+        with monkeypatch.context() as m:
+            m.setattr(gram, "_full", fail)
+            for uses in (1, 1000):
+                plan = gram.prepare_mean(request, uses=uses)
+                assert plan and plan.run() == target
+    with monkeypatch.context() as m:
+        m.setattr(energy, "_LIB", None)
+        fallback = gram.prepare_mean(request)
+        assert fallback and fallback.mode == "panel" and fallback.run() == target
+
+
+def test_direct_fallback():
+    """Preserve repeated and missing pairs, self-dots and the full exponent range."""
+    data = np.array([[1, 2], [3, 4], [-2, 0]], dtype="f4")
+    full = [(0, 1), (2, 0), (1, 2)]
+    for req in (
+        _bank(data, [(0, 1), (1, 0), (2, 0)]),
+        _bank(data, [(0, 1), (2, 0), (1, 1)]),
+        _bank(data, full[:-1]),
+        _bank(np.array([[2**-149, 0], [1, -1], [0, -(2**127)]], dtype="f4"), full),
+        pair(),
+    ):
+        expected = gram.prepare(req)
+        plan = gram.prepare_mean(req)
+        assert expected and plan and plan.mode == "panel"
+        assert plan.run() == expected.mean()
+
+
+def test_direct_reuse():
+    """Cache work estimates without retaining data or trusting a previous span."""
+    if energy._LIB is None:
+        pytest.skip("optional energy kernel is absent")
+    a = np.arange(1, 121, dtype="f4").reshape(10, 12)
+    for uses in (1, 1000):
+        x = a.copy()
+        first = energy.prepare32(x.view("u4"), uses)
+        assert first
+        x *= -2
+        second = energy.prepare32(x.view("u4"), uses)
+        assert second and second.costs is first.costs
+        assert second.run() == 4 * first.run() == _mean_reference(x)
+        x[0, 1] = np.inf
+        with pytest.raises(VerificationError, match="binary32"):
+            energy.prepare32(x.view("u4"), uses)
+        x[0, 2] = np.nan
+        with pytest.raises(VerificationError, match="binary32"):
+            energy.prepare32(x.view("u4"), uses)
+        with ThreadPoolExecutor(4) as pool:
+            assert (
+                list(pool.map(lambda _: first.run(), range(12)))
+                == [_mean_reference(a)] * 12
+            )
+    for invalid in (0, -1, True):
+        with pytest.raises(ValueError, match="positive"):
+            energy.prepare32(a.view("u4"), invalid)

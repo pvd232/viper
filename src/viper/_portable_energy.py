@@ -7,11 +7,15 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
 from numpy.typing import NDArray
+
+from .evidence import VerificationError
 
 _SOURCE = Path(__file__).with_suffix(".c")
 _U64 = (1 << 64) - 1
@@ -76,6 +80,13 @@ def _load() -> ct.CDLL | None:
         ct.POINTER(ct.c_uint64),
     ]
     lib.energies.restype = None
+    ptr, size, word = ct.c_void_p, ct.c_uint64, ct.c_uint32
+    lib.span32.argtypes = [ptr, size]
+    lib.span32.restype = word
+    lib.prefix32.argtypes = [ptr, size, size, word, ptr, ptr]
+    lib.prefix32.restype = None
+    lib.pack32.argtypes = [ptr, size, size, word, ptr, ptr, ptr]
+    lib.pack32.restype = None
     return lib
 
 
@@ -185,16 +196,109 @@ def difference(
     lhs, rhs = _plan(left, native, fold), _plan(right, native, fold)
     if lhs is None or rhs is None:
         return None
+    return lhs[0], rhs[0], _difference(lhs[1], rhs[1])
+
+
+def _difference(a: _Job, b: _Job) -> Callable[[], int]:
+    """Retain two prepared jobs and subtract after unsigned reconstruction."""
+    assert _LIB is not None
     evaluate = _LIB.energies
     result = ct.c_uint64 * 4
-    a, b = lhs[1], rhs[1]
 
     def run() -> int:
         out = result()
         evaluate(a, b, out)
         return ((out[1] - out[3]) << 64) + out[0] - out[2]
 
-    return lhs[0], rhs[0], run
+    return run
+
+
+@dataclass(frozen=True, slots=True)
+class PairMean:
+    """A scalar reduction with its predicted work over the expected uses."""
+
+    mode: str
+    costs: tuple[tuple[str, int], ...]
+    run: Callable[[], Fraction]
+
+
+@lru_cache(maxsize=128)
+def _work(rows: int, width: int, uses: int) -> tuple[tuple[str, int], ...]:
+    """Cache dimension-only work estimates. Each input is checked afresh."""
+    size = rows * width
+    # Relative work units. A prefix product includes a wide multiply and decode.
+    # Packing counts exponents, scatters digits, and plans the combined row.
+    prefix = 12 * size * uses
+    packed = 40 * size + 512 * width + (size + 5 * width) * uses
+    return (("prefix", prefix), ("packed", packed))
+
+
+def prepare32(values: NDArray[np.uint32], uses: int = 1) -> PairMean | None:
+    """Mean of all distinct unordered row dots from finite binary32 encodings."""
+    if type(uses) is not int or uses < 1:
+        raise ValueError("expected uses must be a positive integer")
+    lib = _LIB
+    if lib is None or type(values) is not np.ndarray or values.dtype != np.uint32:
+        return None
+    if values.ndim != 2 or values.shape[0] < 2 or not values.shape[1]:
+        return None
+
+    # Capture bytes once. The range scan and both execution paths see the same bits.
+    rows, width = values.shape
+    x = _ptr(values)
+    span = lib.span32(x, values.size)
+    base, high = divmod(span, 256)
+    if high == 255:
+        raise VerificationError("VR-MAP invalid binary32")
+
+    # Every scaled magnitude is strictly below 2**bits, including subnormals.
+    bits = 24 + high - base
+    peak = (1 << bits) - 1
+    if rows * peak >= 1 << 62 or width * (rows * peak) ** 2 >= 1 << 127:
+        return None
+
+    # Each product has the scale twice. Positive scales go into the numerator.
+    exponent = 2 * (base - 150)
+    divisor = (rows * (rows - 1) // 2) << max(0, -exponent)
+    shift = max(0, exponent)
+    costs = _work(rows, width, uses)
+    mode = min(costs, key=lambda item: item[1])[0]
+
+    if mode == "prefix":
+        execute = lib.prefix32
+        scratch = ct.c_int64 * width
+
+        def direct() -> Fraction:
+            # Call-local scratch makes simultaneous evaluations independent.
+            out = _Result()
+            execute(x, rows, width, base, scratch(), out)
+            value = (ct.c_int64(out[1]).value << 64) + out[0]
+            return Fraction(value << shift, divisor)
+
+        return PairMean(mode, costs, direct)
+
+    # Bounded counting sort. Coefficients are at most 24 bits by construction.
+    digits = np.empty(values.size, dtype=np.uint32)
+    ends = np.zeros(64, dtype=np.uint64)
+    sums = np.zeros(width, dtype=np.int64)
+    lib.pack32(
+        x, rows, width, base, digits.ctypes.data, ends.ctypes.data, sums.ctypes.data
+    )
+    combined = _plan(sums, 1, 4)
+    if combined is None:
+        return None
+    groups = high - base + 1
+    args = (_ptr(digits), _ptr(ends[:groups]), _ptr(np.arange(groups, dtype=np.uint8)))
+    batch = min(values.size, _U64 // ((1 << 24) - 1) ** 2)
+    bank = _Job(*args, groups, batch, 0)
+    bank.owners = args
+    delta = _difference(combined[1], bank)
+
+    def packed() -> Fraction:
+        # Each unordered pair occurs twice after diagonal subtraction.
+        return Fraction((delta() // 2) << shift, divisor)
+
+    return PairMean(mode, costs, packed)
 
 
 if __name__ == "__main__":
