@@ -87,12 +87,8 @@ def evaluate_scalar(checker: Path, expected: FileIdentity, request: object) -> b
     return _run("VR-SCALAR", checker, expected, request, None)
 
 
-def evaluate_exact(checker: Path, expected: FileIdentity, request: object) -> bytes:
-    """Ask the original evaluator for the exact value as well as its encoding."""
-    return _run("VR-V2", checker, expected, request, None)
-
-
-def check_source(checker: Path, expected: FileIdentity, request: object) -> None:
-    """Require an affirmative reconstruction of the complete ordered request."""
-    if _run("VR-SOURCE", checker, expected, request, None) != b"true\n":
-        raise VerificationError("VR-SOURCE invalid checker response")
+def evaluate_exact(
+    checker: Path, expected: FileIdentity, request: object, *, source: bool = False
+) -> bytes:
+    """Evaluate one V2 root or check all roots against the original source."""
+    return _run("VR-SOURCE" if source else "VR-V2", checker, expected, request, None)

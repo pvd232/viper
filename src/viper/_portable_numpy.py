@@ -53,6 +53,25 @@ class Call(NamedTuple):
     options: tuple[tuple[str, _Literal], ...]
 
 
+class Event(NamedTuple):
+    """Record an actual dispatch site or a single physical JAX equation."""
+
+    kind: str
+    call: Call
+    shape: tuple[int, ...] = ()
+
+
+class Observed(NamedTuple):
+    """Retain library observations separately from source calls and V2 nodes."""
+
+    inputs: tuple[tuple[str, tuple[int, ...]], ...]
+    named: bool
+    events: tuple[Event, ...]
+    outputs: tuple[tuple[str, Ref], ...]
+    specialization: str = ""
+    eager: int = 0
+
+
 @dataclass(frozen=True)
 class Capture:
     """Hold the checked source interpretation for one specialization in memory."""
@@ -68,6 +87,7 @@ class Capture:
     operations: tuple[Call, ...]
     outputs: tuple[tuple[str, Ref], ...]
     fields: tuple[tuple[str, tree.Node], ...]
+    observed: Observed
 
 
 _REDUCTIONS = ("mean", "sum", "var")
@@ -300,10 +320,13 @@ def _source(
 class _Array(NDArrayOperatorsMixin):
     """Report real NumPy dispatch without materializing an array."""
 
-    def __init__(self, ref: Ref, calls: list[Call], offset: int) -> None:
+    def __init__(
+        self, ref: Ref, calls: list[Call], offset: int, events: list[Event]
+    ) -> None:
         """Share the ordered event log across all proxy arguments."""
         self.ref = ref
         self.calls = calls
+        self.events = events
         self.offset = offset
 
     def _emit(
@@ -312,7 +335,16 @@ class _Array(NDArrayOperatorsMixin):
         """Keep ordered uses separate even when their arguments coincide."""
         values = tuple(x.ref if isinstance(x, _Array) else x for x in args)
         self.calls.append(Call(name, values, tuple(options.items())))
-        return _Array(Ref(self.offset + len(self.calls) - 1), self.calls, self.offset)
+        return _Array(
+            Ref(self.offset + len(self.calls) - 1), self.calls, self.offset, self.events
+        )
+
+    def _dispatch(
+        self, kind: str, name: str, args: tuple[Any, ...], options: dict[str, Any]
+    ) -> _Array:
+        result = self._emit(name, args, options)
+        self.events.append(Event(kind, self.calls[-1]))
+        return result
 
     def __array_ufunc__(
         self, ufunc: Any, method: str, *args: Any, **options: Any
@@ -320,7 +352,7 @@ class _Array(NDArrayOperatorsMixin):
         """Observe elementwise operators and vector matmul by resolved identity."""
         if method != "__call__" or _FUNCTIONS.get(ufunc.__name__) is not ufunc:
             raise VerificationError("VR-NUMPY unexpected ufunc")
-        return self._emit(ufunc.__name__, args, options)
+        return self._dispatch("ufunc", ufunc.__name__, args, options)
 
     def __array_function__(
         self, func: Any, types: Any, args: Any, kwargs: Any
@@ -328,7 +360,7 @@ class _Array(NDArrayOperatorsMixin):
         """Observe high-level reductions and dot dispatch."""
         if types != (_Array,) or _FUNCTIONS.get(func.__name__) is not func:
             raise VerificationError("VR-NUMPY conflicting array dispatch")
-        return self._emit(func.__name__, args, kwargs)
+        return self._dispatch("function", func.__name__, args, kwargs)
 
     def __array__(self, *args: Any, **kwargs: Any) -> Any:
         """Reject any coercion missed by source inspection."""
@@ -336,19 +368,19 @@ class _Array(NDArrayOperatorsMixin):
 
     def __getitem__(self, index: int) -> _Array:
         """Retain the exact requested coordinate index."""
-        return self._emit("index", (self, index), {})
+        return self._dispatch("index", "index", (self, index), {})
 
     def mean(self, *args: Any, **options: Any) -> _Array:
         """Retain ndarray.mean arguments without filling in defaults."""
-        return self._emit(".mean", (self, *args), options)
+        return self._dispatch("method", ".mean", (self, *args), options)
 
     def sum(self, *args: Any, **options: Any) -> _Array:
         """Retain ndarray.sum arguments without filling in defaults."""
-        return self._emit(".sum", (self, *args), options)
+        return self._dispatch("method", ".sum", (self, *args), options)
 
     def var(self, *args: Any, **options: Any) -> _Array:
         """Retain ndarray.var arguments without filling in defaults."""
-        return self._emit(".var", (self, *args), options)
+        return self._dispatch("method", ".var", (self, *args), options)
 
 
 def _constant(value: _Literal) -> tree.Constant:
@@ -529,11 +561,11 @@ def capture(
         fields.append((label, node))
 
     if framework != "NumPy":
-        tensors.check(
+        observed = tensors.check(
             framework, body, tuple(shapes), expected, outputs, named, functions
         )
     else:
-        _check_numpy(body, names, expected, outputs)
+        observed = _check_numpy(body, tuple(shapes), expected, outputs, named)
     return Capture(
         hashlib.sha256(source.encode()).hexdigest(),
         named,
@@ -546,26 +578,37 @@ def capture(
         tuple(expected),
         outputs,
         tuple(fields),
+        observed,
     )
 
 
 def _check_numpy(
     body: FunctionType,
-    names: tuple[str, ...],
+    shapes: tuple[tuple[str, tuple[int, ...]], ...],
     expected: list[Call],
     outputs: tuple[tuple[str, Ref], ...],
-) -> None:
+    named: bool,
+) -> Observed:
+    events: list[Event] = []
+    names = tuple(k for k, _ in shapes)
     actual: list[Call] = []
-    proxies = [_Array(Ref(i), actual, len(names)) for i in range(len(names))]
+    proxies = [_Array(Ref(i), actual, len(names), events) for i in range(len(names))]
     result = body(*proxies)
     observed = result if type(result) is dict else {"value": result}
     # Compare typed literals too. Python equality alone equates False, 0 and 0.0.
     if (
-        not same(actual, expected)
+        (type(result) is dict) != named
+        or not same(actual, expected)
         or not all(isinstance(x, _Array) for x in observed.values())
         or tuple((k, x.ref) for k, x in observed.items()) != outputs
     ):
         raise VerificationError("VR-NUMPY dispatch differs from source")
+    return Observed(
+        shapes,
+        type(result) is dict,
+        tuple(events),
+        tuple((k, x.ref) for k, x in observed.items()),
+    )
 
 
 def _vector(node: tree.Node, axis: Axis) -> expr.VectorExpr:

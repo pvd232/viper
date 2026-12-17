@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import struct
 import sys
@@ -35,7 +36,8 @@ from ._schema import SHA256, ProtocolModel
 from .evidence import VerificationError
 from .references import FileIdentity
 
-_answer = TypeAdapter(tuple[tuple[Binary64, StrictBool], StrictInt, StrictInt])
+_Answer = tuple[str, tuple[Binary64, StrictBool], StrictInt, StrictInt]
+_answers = TypeAdapter(tuple[_Answer, ...])
 
 
 class _Request(ProtocolModel):
@@ -112,6 +114,7 @@ def admit(
                 trace.specialization,
                 trace.inputs,
                 trace.operations,
+                trace.observed,
                 trace.outputs,
                 trace.named,
             )
@@ -179,26 +182,16 @@ def _uses(node: tree.Node) -> Iterator[str]:
         yield from _uses(child)
 
 
-def _verify(request: _Request, node: tree.Node, value: Fraction) -> int:
-    # Lean consumes only the external groups used by this field, in first-use order.
-    names = tuple(dict.fromkeys(_uses(node)))
-    at = tuple(request.names.index(name) for name in names)
-    source = request.inputs
-    selected = Projection(
-        identity=source.identity,
-        axis=source.axis,
-        selection=tuple(source.selection[i] for i in at),
-        groups=tuple(source.groups[i] for i in at),
-    )
-    wire = [
-        dict(version=2, expression=node.model_dump(mode="json")),
-        [(k, source.axis[0]) if k in request.scalars else (k,) for k in names],
-        selected.model_dump(mode="json"),
-    ]
-    raw = checker.evaluate_exact(installed_checker(), request.checker, wire)
-    (bits, negative), n, d = _answer.validate_json(raw, strict=True)
+def _verify(name: str, value: Fraction, answer: _Answer) -> int:
+    """Reconcile the label and exact ratio before releasing its signed encoding."""
+    key, (bits, negative), n, d = answer
     rounded = int.from_bytes(struct.pack(">d", float(value)), "big")
-    if (n, d) != value.as_integer_ratio() or bits != rounded or negative != (value < 0):
+    if (
+        key != name
+        or (n, d) != value.as_integer_ratio()
+        or bits != rounded
+        or negative != (value < 0)
+    ):
         raise VerificationError("VR-STOP expression differs from Lean")
     return bits
 
@@ -213,33 +206,51 @@ def _operand(x: numpy.Ref | bool | int | float) -> dict[str, dict[str, int | boo
         return {"integer": {"value": x}}
     if type(x) is float:
         n, d = x.as_integer_ratio()
-        return {"fraction": {"num": n, "den": d}}
+        return {
+            "fraction": {
+                "num": n,
+                "den": d,
+                "negativeZero": n == 0 and math.copysign(1, x) < 0,
+            }
+        }
     raise VerificationError("VR-SOURCE invalid source operand")
 
 
 def _program(trace: numpy.Capture) -> str:
     """Send original calls and edges, without consulting the lowered trees."""
-    return json.dumps(
-        dict(
-            framework=trace.framework,
-            axis=trace.axis,
-            inputs=trace.inputs,
-            calls=[
-                dict(
-                    op=c.op,
-                    args=[_operand(x) for x in c.args],
-                    options=[(k, _operand(v)) for k, v in c.options],
-                )
-                for c in trace.operations
-            ],
-            outputs=[(k, ref.slot) for k, ref in trace.outputs],
-        ),
-        separators=(",", ":"),
-        ensure_ascii=False,
+
+    def call(c: numpy.Call) -> dict[str, Any]:
+        return dict(
+            op=c.op,
+            args=[_operand(x) for x in c.args],
+            options=[(k, _operand(v)) for k, v in c.options],
+        )
+
+    source = dict(
+        framework=trace.framework,
+        axis=trace.axis,
+        inputs=trace.inputs,
+        named=trace.named,
+        specialization=trace.specialization,
+        calls=[call(c) for c in trace.operations],
+        outputs=[(k, ref.slot) for k, ref in trace.outputs],
     )
+    t = trace.observed
+    observed = dict(
+        framework=trace.framework,
+        inputs=t.inputs,
+        named=t.named,
+        specialization=t.specialization,
+        eager=t.eager,
+        events=[dict(kind=e.kind, call=call(e.call), shape=e.shape) for e in t.events],
+        outputs=[(k, ref.slot) for k, ref in t.outputs],
+    )
+    return json.dumps([source, observed], separators=(",", ":"), ensure_ascii=False)
 
 
-def _validate_source(program: str, framework: str, request: _Request) -> None:
+def _validate_source(
+    program: str, framework: str, request: _Request
+) -> tuple[_Answer, ...]:
     """Bind the independently captured calls to the actual request before dispatch."""
     groups = request.inputs.groups
     rows = tuple(tuple(m.column for m in g) for g in groups)
@@ -253,9 +264,23 @@ def _validate_source(program: str, framework: str, request: _Request) -> None:
         rows=rows,
     )
     roots = [(k, v.model_dump(mode="json")) for k, v in request.fields]
-    checker.check_source(
-        installed_checker(), request.checker, [program, bindings, roots]
+    # Send the selected words once for all roots. Lean resolves source operands
+    # by slot and checks each V2 root's first-use order independently.
+    members = request.inputs.model_dump(mode="json")["groups"]
+    uses = [tuple(dict.fromkeys(_uses(v))) for _, v in request.fields]
+    raw = checker.evaluate_exact(
+        installed_checker(),
+        request.checker,
+        [program, bindings, roots, members, uses],
+        source=True,
     )
+    try:
+        answers = _answers.validate_json(raw, strict=True)
+    except ValueError as exc:
+        raise VerificationError("VR-SOURCE malformed checker output") from exc
+    if tuple(a[0] for a in answers) != tuple(k for k, _ in request.fields):
+        raise VerificationError("VR-SOURCE wrong output order")
+    return answers
 
 
 class _Call(ProtocolModel):
@@ -368,7 +393,7 @@ def execute(
 def _calculate(call: _Call) -> PortableObservation:
     """Check both CPU runs against Lean before exposing any field."""
     request = call.request
-    _validate_source(call.program, call.framework, request)
+    checked = _validate_source(call.program, call.framework, request)
     plan, owner, sources = call.plan, call.owner, call.sources
     ids = (uuid.uuid4().hex, uuid.uuid4().hex)
 
@@ -384,8 +409,8 @@ def _calculate(call: _Call) -> PortableObservation:
     if exact != run("reference", ids[1]) or tuple(k for k, _ in exact) != fields:
         raise VerificationError("VR-STOP worker outputs disagree")
     words = tuple(
-        (name, _verify(request, node, q))
-        for (name, node), (_, q) in zip(request.fields, exact, strict=True)
+        (name, _verify(name, q, answer))
+        for (name, q), answer in zip(exact, checked, strict=True)
     )
     evidence = Arithmetic(
         route="portable",

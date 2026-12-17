@@ -1,4 +1,4 @@
-import Portable.Certification.Translation
+import Portable.Certification.Source
 import Portable.Certification.Scientific
 import Portable.Certification.ScalarInputs
 import Portable.Certification.Batch
@@ -85,9 +85,9 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["--check-source"] =>
     let text ← (← IO.getStdin).readToEnd
-    match Lean.Json.parse text >>= Portable.Certification.Translation.check with
-    | .ok true => IO.println "true"; return 0
-    | .ok false => IO.println "false"; return 1
+    match Lean.Json.parse text >>= Portable.Certification.Translation.checkSource with
+    | .ok (some result) => IO.println result.compress; return 0
+    | .ok none => IO.println "false"; return 1
     | .error reason => IO.eprintln reason; return 2
   | ["--evaluate-scalar"] | ["--evaluate-exact"] =>
     let text ← (← IO.getStdin).readToEnd

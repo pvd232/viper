@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from ._portable_numpy import Call, Ref, Unsupported, same
+from ._portable_numpy import Call, Event, Observed, Ref, Unsupported, same
 from .evidence import VerificationError
 
 Shapes = tuple[tuple[str, tuple[int, ...]], ...]
@@ -112,12 +112,12 @@ def check(
     outputs: Outputs,
     named: bool,
     functions: dict[str, Any],
-) -> None:
+) -> Observed:
     """Trace only after static admission. A contradiction must stop the invocation."""
     if framework == "PyTorch":
-        _fx(body, shapes, expected, outputs, named, functions)
+        return _fx(body, shapes, expected, outputs, named, functions)
     else:
-        _jax(body, shapes, expected, outputs, named)
+        return _jax(body, shapes, expected, outputs, named)
 
 
 def _fx(
@@ -127,25 +127,32 @@ def _fx(
     outputs: Outputs,
     named: bool,
     functions: dict[str, Any],
-) -> None:
+) -> Observed:
     import torch  # noqa: PLC0415
     from torch.utils._python_dispatch import TorchDispatchMode  # noqa: PLC0415
 
     class SymbolicOnly(TorchDispatchMode):
         """An FX graph must never consume eager tensors during capture."""
 
+        count = 0
+
         def __torch_dispatch__(
             self, func: Any, types: Any, args: Any = (), kwargs: Any = None
         ) -> Any:
             """Stop even if the result of a numerical probe would be discarded."""
+            self.count += 1
             raise VerificationError("VR-TORCH eager tensor operation during capture")
 
-    with SymbolicOnly():
+    with SymbolicOnly() as observer:
         traced = torch.fx.symbolic_trace(body)
+    if observer.count:
+        raise VerificationError("VR-TORCH intercepted numerical probe")
+    events: list[Event] = []
     refs: dict[Any, Ref] = {}
     calls: list[Call] = []
     inputs = []
     roots = None
+    was_named = False
     targets: dict[Any, str] = {**_OPS, **{v: "@" + k for k, v in functions.items()}}
     for node in traced.graph.nodes:
         if roots is not None:
@@ -159,22 +166,35 @@ def _fx(
                 op = targets.get(node.target, "")
             args = tuple(refs.get(x, x) for x in node.args)
             calls.append(Call(op, args, tuple(node.kwargs.items())))
+            events.append(Event(node.op, calls[-1]))
         elif node.op == "output" and len(node.args) == 1 and not node.kwargs:
             result = node.args[0]
-            if isinstance(result, dict) != named:
+            was_named = isinstance(result, dict)
+            if was_named != named:
                 raise VerificationError("VR-TORCH changed output structure")
             fields = result if named else {"value": result}
-            roots = tuple((k, refs.get(v)) for k, v in fields.items())
+            if any(v not in refs for v in fields.values()):
+                raise VerificationError("VR-TORCH unbound output")
+            roots = tuple((k, refs[v]) for k, v in fields.items())
             continue
         else:
             raise VerificationError("VR-TORCH unsupported graph node")
         refs[node] = Ref(len(refs))
     if (
-        tuple(inputs) != tuple(k for k, _ in shapes)
+        roots is None
+        or tuple(inputs) != tuple(k for k, _ in shapes)
         or not same(calls, expected)
         or not same(roots, outputs)
     ):
         raise VerificationError("VR-TORCH graph differs from source")
+    return Observed(
+        tuple((k, s) for k, (_, s) in zip(inputs, shapes, strict=True)),
+        was_named,
+        tuple(events),
+        roots,
+        profile("PyTorch")[3],
+        observer.count,
+    )
 
 
 def _jax(
@@ -183,7 +203,7 @@ def _jax(
     expected: list[Call],
     outputs: Outputs,
     named: bool,
-) -> None:
+) -> Observed:
     import jax  # noqa: PLC0415
 
     if jax.config.jax_disable_jit or jax.config.jax_default_matmul_precision not in (
@@ -196,7 +216,7 @@ def _jax(
         jax.ShapeDtypeStruct(shape, np.float32, weak_type=False) for _, shape in shapes
     )
     closed, result = jax.make_jaxpr(body, return_shape=True)(*args)
-    _check_jaxpr(closed, result, shapes, expected, outputs, named)
+    return _check_jaxpr(closed, result, shapes, expected, outputs, named)
 
 
 def _precision() -> Any:
@@ -219,7 +239,7 @@ def _check_jaxpr(
     expected: list[Call],
     outputs: Outputs,
     named: bool,
-) -> None:
+) -> Observed:
     """Consume every primitive and operand, with exact group sizes and literal bits."""
     g = closed.jaxpr
     _require(
@@ -334,6 +354,62 @@ def _check_jaxpr(
             and leaf.dtype == np.float32
             and not leaf.weak_type
         )
+    return _physical(g, shapes, tuple(leaves), isinstance(result, dict))
+
+
+def _physical(
+    graph: Any, shapes: Shapes, keys: tuple[str, ...], named: bool
+) -> Observed:
+    """Number physical variables directly, including intermediate means and slices."""
+    slots = {x: Ref(i) for i, x in enumerate(graph.invars)}
+    _require(len(slots) == len(graph.invars))
+    events: list[Event] = []
+
+    def argument(x: Any) -> Ref | int:
+        if hasattr(x, "val"):
+            _require(
+                x.aval.shape == ()
+                and x.aval.dtype == np.float32
+                and not x.aval.weak_type
+            )
+            return int(np.float32(x.val).view(np.uint32))
+        _require(x in slots)
+        return slots[x]
+
+    for eq in graph.eqns:
+        name = eq.primitive.name
+        params = eq.params
+        opts: dict[str, int] = {}
+        args = eq.invars
+        if name == "reduce_sum":
+            opts = {"axis": params["axes"][0]}
+        elif name == "dot_general":
+            (left, right), (a, b) = params["dimension_numbers"]
+            opts = {"left": left[0], "right": right[0], "batch": len(a) + len(b)}
+        elif name == "slice":
+            opts = {
+                "start": params["start_indices"][0],
+                "limit": params["limit_indices"][0],
+            }
+        elif name == "squeeze":
+            opts = {"axis": params["dimensions"][0]}
+        elif name == "integer_pow":
+            opts = {"y": params["y"]}
+        elif name == "jit":
+            # _variance has already checked every nested edge and literal.
+            name = params["name"]
+            opts = {"correction": int(args[1].val)}
+            args = args[:1]
+        (out,) = eq.outvars
+        _require(out not in slots)
+        call = Call(name, tuple(argument(a) for a in args), tuple(opts.items()))
+        events.append(Event("primitive", call, out.aval.shape))
+        slots[out] = Ref(len(slots))
+    inputs = tuple(
+        (k, x.aval.shape) for (k, _), x in zip(shapes, graph.invars, strict=True)
+    )
+    outputs = tuple((k, slots[x]) for k, x in zip(keys, graph.outvars, strict=True))
+    return Observed(inputs, named, tuple(events), outputs, profile("JAX")[3])
 
 
 def _abstract(v: Any) -> tuple[Any, ...]:

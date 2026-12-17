@@ -17,7 +17,7 @@ open Portable.Certification.Rational (expanded report readExactWith collection_e
 inductive Operand where
   | ref (slot : Nat)
   | integer (value : Int)
-  | fraction (num : Int) (den : Nat)
+  | fraction (num : Int) (den : Nat) (negativeZero : Bool)
   | flag (value : Bool)
   deriving FromJson, ToJson, DecidableEq
 
@@ -25,15 +25,17 @@ structure Call where
   op : String
   args : List Operand
   options : List (String × Operand)
-  deriving FromJson, ToJson
+  deriving FromJson, ToJson, DecidableEq
 
 structure Program where
+  named : Bool
+  specialization : String
   framework : String
   axis : List String
   inputs : List (String × List Nat)
   calls : List Call
   outputs : List (String × Nat)
-  deriving FromJson, ToJson
+  deriving FromJson, ToJson, DecidableEq
 
 /-- The actual request supplies bindings and rows, independently of the calls. -/
 structure Bindings where
@@ -42,7 +44,7 @@ structure Bindings where
   scalars : List String
   axis : List String
   rows : List (List Nat)
-  deriving FromJson, ToJson
+  deriving FromJson, ToJson, DecidableEq
 
 private def node (op : String) (fields : List (String × Json)) : Json :=
   Json.mkObj (("op", toJson op) :: fields)
@@ -86,11 +88,21 @@ private def literal (n : Int) (d : Nat) : Option Value := do
 private def resolve (slots : Array Value) : Operand → Option Value
   | .ref i => slots[i]?
   | .integer n => literal n 1
-  | .fraction n d => literal n d
+  | .fraction n d z => if z && n != 0 then none else literal n d
   | .flag _ => none
 
-private def reduction (framework op : String) (x : Value) (args : List Operand)
-    (options : List (String × Operand)) : Option Value := do
+/-- A mathematical program uses one vocabulary for all three libraries.
+Keep parameter shapes, row positions, operand occurrences and root order. -/
+structure Normal where
+  axis : List String
+  inputs : List (String × List Nat)
+  rows : List (List Nat)
+  calls : List Call
+  outputs : List (String × Nat)
+  deriving DecidableEq
+
+private def reductionOptions (framework op : String) (args : List Operand)
+    (options : List (String × Operand)) : Option Bool := do
   let torch := framework == "PyTorch"
   let axis := if torch then "dim" else "axis"
   let keep := if torch then "keepdim" else "keepdims"
@@ -109,9 +121,31 @@ private def reduction (framework op : String) (x : Value) (args : List Operand)
       guard (key == "correction" && framework != "NumPy" || key == "ddof" && !torch)
       corrected := true
   guard (op != "var" || !torch || corrected)
+  return hasAxis
+
+/-- Check defaults before erasing spelling differences. Only a parameter
+can be a matrix. Every other admitted reduction is one dimensional. -/
+def canonical (p : Program) (c : Call) : Option Call := do
+  guard (!(c.op.startsWith "@") || p.framework != "NumPy")
+  let op := if c.op.startsWith "." || c.op.startsWith "@" then
+      (c.op.drop 1).toString else c.op
+  if c.op.startsWith "." then guard (op ∈ ["mean", "sum", "var"])
+  let first :: rest := c.args | none
+  if op ∈ ["mean", "sum", "var"] then
+    let .ref i := first | none
+    let explicit ← reductionOptions p.framework op rest c.options
+    if let some (_, [_, _]) := p.inputs[i]? then guard (explicit && op == "mean")
+    return ⟨op, [first], []⟩
+  guard c.options.isEmpty
+  if op == "square" then
+    guard rest.isEmpty
+    return ⟨"power", [first, .integer 2], []⟩
+  return ⟨if op == "matmul" then "dot" else op, c.args, []⟩
+
+private def reduction (op : String) (x : Value) : Option Value := do
   match x with
   | .matrix rows =>
-    guard (op == "mean" && hasAxis)
+    guard (op == "mean")
     return .vector (reduce "mean" rows)
   | .vector row =>
     let values := node "coordinates" [("vector", row)]
@@ -129,28 +163,22 @@ private def power (x : Value) (k : Int) : Option Value := do
     return .squares a b
   | _ => none
 
-private def step (p : Program) (slots : Array Value) (c : Call) : Option Value := do
-  guard (!(c.op.startsWith "@") || p.framework != "NumPy")
-  let op := if c.op.startsWith "." || c.op.startsWith "@" then
-      (c.op.drop 1).toString else c.op
-  if c.op.startsWith "." then guard (op ∈ ["mean", "sum", "var"])
+private def step (p : Normal) (slots : Array Value) (c : Call) : Option Value := do
+  let op := c.op
   let first :: rest := c.args | none
   let a ← resolve slots first
-  if op == "mean" || op == "sum" || op == "var" then
-    return ← reduction p.framework op a rest c.options
-  guard c.options.isEmpty
+  if op ∈ ["mean", "sum", "var"] then return ← reduction op a
   match op, rest with
   | "index", [.integer (.ofNat i)] =>
     let .vector v := a | none
     let name ← p.axis[i]?
     return .scalar (node "coordinate" [("vector", v), ("name", toJson name)])
-  | "square", [] => power a 2
   | "power", [.integer k] => power a k
   | _, [y] =>
     match a, ← resolve slots y with
     | .vector l, .vector r =>
       if op == "subtract" then return .difference l r
-      guard (op == "matmul" || op == "dot")
+      guard (op == "dot")
       return .scalar (binary "dot" l r)
     | .scalar l, .scalar r =>
       let tag ← [("add","add"), ("subtract","sub"), ("multiply","mul"),
@@ -166,15 +194,19 @@ private def refs (c : Call) : List Nat :=
 abbrev Fields := List (String × String)
 
 /-- Reconstruct the ordered V2 roots without reading the proposed trees. -/
-def reconstruct (p : Program) (b : Bindings) : Option Fields := do
+def normalize (p : Program) (b : Bindings) : Option Normal := do
   guard (p.framework = b.framework ∧ p.framework ∈ ["NumPy","PyTorch","JAX"])
   guard (p.axis = b.axis ∧ p.axis.Nodup)
   guard (p.inputs.map Prod.fst = b.names ∧ b.names.Nodup ∧ b.rows.length = p.inputs.length)
   guard ((p.inputs.filter fun i => i.2.isEmpty).map Prod.fst = b.scalars)
   guard (!p.outputs.isEmpty)
   guard (p.outputs.map Prod.fst).Nodup
+  if !p.named then guard (p.outputs.map Prod.fst = ["value"])
+  return ⟨p.axis, p.inputs, b.rows, ← p.calls.mapM (canonical p), p.outputs⟩
+
+def lower (p : Normal) : Option Fields := do
   let mut slots := #[]
-  for (name, shape) in p.inputs, rows in b.rows do
+  for (name, shape) in p.inputs, rows in p.rows do
     slots := slots.push (← input p.axis rows name shape)
   for c in p.calls do
     guard (!(refs c).isEmpty)
@@ -183,6 +215,9 @@ def reconstruct (p : Program) (b : Bindings) : Option Fields := do
     guard (!label.isEmpty)
     let .scalar term ← slots[i]? | none
     return (label, term.compress)
+
+def reconstruct (p : Program) (b : Bindings) : Option Fields :=
+  (normalize p b).bind lower
 
 /-- Each slot either supplies a field or feeds a strictly later operation.
 The strict inequality rules out cycles masquerading as mutual use. -/
@@ -249,16 +284,9 @@ theorem checked_lowering (p : Program) (b : Bindings) (fields : Fields)
   rfl
 
 /-- Read closed, typed instructions. Reject extra fields or lossy coercions. -/
-private def decode {α : Type} [FromJson α] [ToJson α] (raw : Json) : Except String α := do
+def decode {α : Type} [FromJson α] [ToJson α] (raw : Json) : Except String α := do
   let parsed : α ← fromJson? raw
   if (toJson parsed).compress != raw.compress then throw "invalid source encoding"
   return parsed
-
-def check (raw : Json) : Except String Bool := do
-  let [program, bindings, fields] := (← raw.getArr?).toList | throw "expected source packet"
-  let p : Program ← decode (← Json.parse (← program.getStr?))
-  let b : Bindings ← decode bindings
-  let roots : List (String × Json) ← fromJson? fields
-  return accepts p b (roots.map fun (k, v) => (k, v.compress))
 
 end Portable.Certification.Translation
