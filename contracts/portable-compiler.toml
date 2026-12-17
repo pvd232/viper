@@ -224,6 +224,30 @@ claim = "Require independent wins against all mandatory NumPy, PyTorch and JAX c
 depends_on = ["OPT-04"]
 verifier_ids = ["VR-LIBRARIES"]
 
+[[requirements]]
+id = "MR-01"
+claim = "Preserve ordered names, exact operands, rounded bits and distinct authorized field addresses. Require a name for multi-field scalar use."
+depends_on = ["CSE-05"]
+verifier_ids = ["VR-MEASUREMENT"]
+
+[[requirements]]
+id = "DIAG-01"
+claim = "Save independent questions, selection policies, group membership, exclusions, decisions and verified summary IDs over reusable measurements."
+depends_on = ["MR-01"]
+verifier_ids = ["VR-FINDING"]
+
+[[requirements]]
+id = "DIAG-02"
+claim = "Persist the exact mean and reversal fraction as a verified metric result. Keep the denominator, ties, contributing addresses and exclusion reasons. Return undefined for empty eligible groups."
+depends_on = ["DIAG-01"]
+verifier_ids = ["VR-AGGREGATE"]
+
+[[requirements]]
+id = "RPT-01"
+claim = "Compose tables and figures from saved diagnostic results. Preserve the diagnostic, group, verified field, summary and contributing addresses of each ordered cell or mark."
+depends_on = ["DIAG-02"]
+verifier_ids = ["VR-VIEW"]
+
 [[verifiers]]
 id = "VR-BATCH"
 requirement_ids = ["GPU-01"]
@@ -911,6 +935,62 @@ rejection_cases = [
   {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_changed_holdout_libraries"},
   {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_aggregate_regression_libraries"},
 ]
+
+[[verifiers]]
+id = "VR-MEASUREMENT"
+requirement_ids = ["MR-01"]
+acceptance_conditions = [
+  "Compare the seven requested outputs with original rows and reject ambiguous or unknown selection. Preserve two equal results at different addresses. Reject a substituted exact value even when both workers agree on identical rounded bits.",
+  "Lean 4.37.0 · MR-01 · Portable.Certification.Scientific.certified_iff · VR-MEASUREMENT. Prove the complete claim under section 6. Production check — Compare the seven requested outputs with original rows and reject ambiguous or unknown selection. Preserve two equal results at different addresses. Reject a substituted exact value even when both workers agree on identical rounded bits. Retain the production mapping, kernel replay, axiom audit and both case outcomes.",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_scientific.py", symbol = "test_order_and_decisions"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_scientific.py", symbol = "test_wrong_exact_same_bits"},
+]
+
+[[verifiers]]
+id = "VR-FINDING"
+requirement_ids = ["DIAG-01"]
+acceptance_conditions = [
+  "Bind every subject to its original address in group order. Reopen two policies independently. Reject duplicate subjects, duplicate measurements in one group and equal-valued substitutions.",
+  "Lean 4.37.0 · DIAG-01 · Portable.Certification.Scientific.group_spec · VR-FINDING. Prove the complete claim under section 6. Production check — Bind every subject to its original address in group order. Reopen two policies independently. Reject duplicate subjects, duplicate measurements in one group and equal-valued substitutions. Retain the production mapping, kernel replay, axiom audit and both case outcomes.",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_scientific.py", symbol = "test_recursive_report"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_scientific.py", symbol = "test_reject_substitution"},
+]
+
+[[verifiers]]
+id = "VR-AGGREGATE"
+requirement_ids = ["DIAG-02"]
+acceptance_conditions = [
+  "Compare the exact mean and strictly negative count against Lean before rounding once. Exercise negative underflow, a true tie, double rounding, wholly excluded groups, mismatched decisions and changed denominators.",
+  "Lean 4.37.0 · DIAG-02 · Portable.Certification.Scientific.exact_summary · VR-AGGREGATE. Prove the complete claim under section 6. Production check — Compare the exact mean and strictly negative count against Lean before rounding once. Exercise negative underflow, a true tie, double rounding, wholly excluded groups, mismatched decisions and changed denominators. Retain the production mapping, kernel replay, axiom audit and both case outcomes.",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_scientific.py", symbol = "test_summary_evidence"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_scientific.py", symbol = "test_bad_denominator"},
+]
+
+[[verifiers]]
+id = "VR-VIEW"
+requirement_ids = ["RPT-01"]
+acceptance_conditions = [
+  "Load a saved finding into two views with execution disabled in a fresh process. Replay the complete tree through ArtifactStore with a trusted checker. Reject a substituted source, changed value, unverified statistic or unavailable dependency.",
+  "Lean 4.37.0 · RPT-01 · Portable.Certification.Scientific.projection_iff · VR-VIEW. Prove the complete claim under section 6. Production check — Load a saved finding into two views with execution disabled in a fresh process. Replay the complete tree through ArtifactStore with a trusted checker. Reject a substituted source, changed value, unverified statistic or unavailable dependency. Retain the production mapping, kernel replay, axiom audit and both case outcomes.",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_scientific.py", symbol = "test_saved_workflow_in_guide"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_scientific.py", symbol = "test_reject_substitution"},
+]
+
+[[pair_blocks]]
+id = "W1-PB-21"
+requirement_ids = ["MR-01", "DIAG-01", "DIAG-02", "RPT-01"]
+depends_on = ["W1-PB-04"]
+repository_id = "viper"
+requirement_contribution = "Amendment A adds exact decision evidence, saved diagnostics, checked summaries and report projections to PB-04. Revalidate against the integrated compiler after PB-06."
+completion_evidence = ["implementation_review"]
 
 [[pair_blocks]]
 id = "W1-PB-01"

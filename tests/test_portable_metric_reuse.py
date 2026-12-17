@@ -85,6 +85,7 @@ def test_one_result_two_questions(
     separation = portable.load(result_id)
     similarity = portable.load(result_id)
     assert isinstance(separation, portable.MetricResult)
+    assert isinstance(similarity, portable.MetricResult)
     assert opened == [result_id, result_id]
     assert separation == similarity
     expected = [

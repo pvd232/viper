@@ -16,6 +16,7 @@ from ._cloud import canonical_json_bytes
 from ._entity_resolution import EntitySource, selected_rows
 from ._file_identity import file_observation, identify_path, open_file
 from ._occurrence import Natural
+from ._portable_types import ExactFields
 from ._schema import NonEmptyStr, ProtocolModel
 from .evidence import VerificationError
 from .references import FileIdentity
@@ -226,7 +227,12 @@ def verify(
 
 
 def _run_checker(
-    original: Plan, checker: Path, request: bytes, result: bytes | None = None
+    original: Plan,
+    checker: Path,
+    request: bytes,
+    result: bytes | None = None,
+    *,
+    exact: ExactFields | None = None,
 ) -> bytes:
     """Evaluate a request or check supplied answers with the same pinned binary."""
     binary = checker.absolute()
@@ -238,13 +244,24 @@ def _run_checker(
         if result is not None:
             answers = Path(folder) / "result.json"
             answers.write_bytes(result)
-            command = [binary, "--verify", source, answers]
+            command = [
+                binary,
+                "--verify-exact" if exact is not None else "--verify",
+                source,
+                answers,
+            ]
         verdict = subprocess.run(command, capture_output=True, timeout=30)
     if file_observation(binary.lstat()) != before:
         raise VerificationError("portable checker changed while running")
     if result is None:
         if verdict.returncode:
             raise VerificationError("portable evaluation failed")
+    elif exact is not None:
+        expected = [[k, [str(q.numerator), str(q.denominator)]] for k, q in exact]
+        if verdict.returncode or json.loads(verdict.stdout) != expected:
+            raise VerificationError(
+                "portable result verification failed for exact fields"
+            )
     elif verdict.returncode or verdict.stdout != b"true\n":
         raise VerificationError("portable result verification failed")
     return verdict.stdout

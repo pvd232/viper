@@ -74,6 +74,8 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
 | [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
 | [Portable/Certification/Scheduling.lean](../../lean/Portable/Certification/Scheduling.lean) | Prove global discovery, exact schedule coverage and atomic failure. |
+| [Portable/Certification/Replay.lean](../../lean/Portable/Certification/Replay.lean) | Check worker graph reconstruction and the original ordered computations. |
+| [Portable/Certification/Scientific.lean](../../lean/Portable/Certification/Scientific.lean) | Prove exact selection, exclusions, summary semantics and report provenance. |
 | [Portable/Certification/Sharing.lean](../../lean/Portable/Certification/Sharing.lean) | Prove ordered use preservation, scoped interning and expansion of shared computations. |
 | [Portable/Certification/Projection.lean](../../lean/Portable/Certification/Projection.lean) | Prove that selected groups retain each original source position and word. |
 | [Portable/Decoder.lean](../../lean/Portable/Decoder.lean) | Prove that Lean preserves the operations and argument order in each formula. Check the report against the exact results. |
@@ -249,6 +251,10 @@ using operations that Lean can evaluate.
 | [_portable_scheduling.py](../../src/viper/_portable_scheduling.py) | Schedule original calls and suppress every field of each failed batch. |
 | [_portable_checker.py](../../src/viper/_portable_checker.py) | Bind a Lean executable to its expected file identity and check its response. |
 | [_portable_projection.py](../../src/viper/_portable_projection.py) | Read keyed matrices and assigned tensors and verify the selected rows in Lean. |
+| [_portable_run.py](../../src/viper/_portable_run.py) | Publish verified measurements and resolve authorized artifact addresses. |
+| [_portable_trace.py](../../src/viper/_portable_trace.py) | Bind each worker's executed graph and visits to its ordered outputs. |
+| [_portable_results.py](../../src/viper/_portable_results.py) | Save diagnostic and report projections and replay their dependencies. |
+| [_portable_summary.py](../../src/viper/_portable_summary.py) | Check included operands, exact reversal rates and group means against Lean. |
 | [_portable_plan.py](../../src/viper/_portable_plan.py) | Tie formulas to a producer and vector IDs. Rebuild the Lean request from that file and record each use of each row. |
 | [_portable_expression.py](../../src/viper/_portable_expression.py) | Build vector and scalar expressions. Require the same column names in the same order for subtraction and dot products. |
 | [_portable_types.py](../../src/viper/_portable_types.py) | Require fractions in lowest terms and distinct row numbers. Reject using an unevaluated formula as a Python condition. |
@@ -421,6 +427,12 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_scheduling.py](../../tests/test_portable_scheduling.py) | Check physical node counts, tiling, caller order and late failures. |
 | [_sharing_cases.py](../../tests/_sharing_cases.py) | Provide small authenticated inputs for the sharing tests. |
 | [test_portable_projection.py](../../tests/test_portable_projection.py) | Check source membership, equal-valued substitutions and projected batch inputs. |
+| [test_portable_graph_trace.py](../../tests/test_portable_graph_trace.py) | Reject substituted graphs, visits and worker accounts. |
+| [test_portable_metric_reuse.py](../../tests/test_portable_metric_reuse.py) | Read two different fields from one saved observation. |
+| [test_portable_result_artifact.py](../../tests/test_portable_result_artifact.py) | Bind metric evidence to successful artifact producers. |
+| [test_portable_retention.py](../../tests/test_portable_retention.py) | Check automatic retention, inventory authority and independent replay. |
+| [test_portable_sharing_replay.py](../../tests/test_portable_sharing_replay.py) | Check replay of shared graphs against the authorized computation. |
+| [test_portable_scientific.py](../../tests/test_portable_scientific.py) | Exercise exact classifications, saved findings and recursive report audits. |
 | [test_portable_plan.py](../../tests/test_portable_plan.py) | Reload the plan and both executions in a fresh process. Reject swapped IDs, changed inputs and two matching wrong answers. |
 | [test_portable_verification.py](../../tests/test_portable_verification.py) | Send restart separation and squared distance to Lean. Change one output bit at a time and check that Lean rejects each altered report. |
 | [test_probe_session.py](../../tests/test_probe_session.py) | Test how Python starts the Lean checker, sends requests and handles bad replies. |

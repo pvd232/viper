@@ -17,8 +17,8 @@ requirement_ids = ["CSE-01", "CSE-02", "CSE-03", "CSE-04", "GPU-02"]
 
 [[phases]]
 number = 3
-title = "Independent workers, authenticated loads and explicit audits"
-requirement_ids = ["CSE-05"]
+title = "Independent workers, verified scientific results and explicit audits"
+requirement_ids = ["CSE-05", "MR-01", "DIAG-01", "DIAG-02", "RPT-01"]
 
 [[phases]]
 number = 4
@@ -67,23 +67,23 @@ requirement_ids = ["PERF-02", "PERF-03"]
 
 [[repository_bindings]]
 repository_id = "viper"
-checkout = "/Users/machina/Documents/ChatGPT/Bami 2/portable-compiler-review"
+checkout = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper"
 
 [[repository_bindings.executables]]
 command = "python"
-path = "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper/.venv/bin/python"
 
 [[repository_bindings.executables]]
 command = "python3"
-path = "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python3"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper/.venv/bin/python3"
 
 [[repository_bindings.executables]]
 command = "pyrefly"
-path = "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/pyrefly"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper/.venv/bin/pyrefly"
 
 [[repository_bindings.executables]]
 command = "ruff"
-path = "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/ruff"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper/.venv/bin/ruff"
 
 [[repository_bindings.executables]]
 command = "pytest"

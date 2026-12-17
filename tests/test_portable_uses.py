@@ -20,7 +20,7 @@ from tests._sharing_cases import (
 )
 from viper import portable as p
 from viper._portable_batch import evaluate_batch
-from viper._portable_sharing import Request, discover, evaluate, expand
+from viper._portable_sharing import Request, Source, discover, evaluate, expand
 
 _setup = _sharing_cases.sharing_environment
 
@@ -291,6 +291,7 @@ def test_preserve_original_bindings():
     for u in g.uses:
         if u.op.source is not None:
             assert u.role is not None
+            assert isinstance(u.op.source, Source)
             assert u.op.source.pin is c.pin.pin
             assert u.op.source.selection is dict(c.bindings)[u.role]
     for update in ({"restart": False}, {"keys": [4, 9]}, {"keys": (4.0, 9)}):

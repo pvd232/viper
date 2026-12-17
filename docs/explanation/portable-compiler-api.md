@@ -1,7 +1,7 @@
 # Writing a metric once in PyTorch, NumPy or JAX
 
 **Overnight contract · user interface and compiler boundaries**  
-[Requirements](../../contracts/portable-compiler.md) · [Checklist](../../checklists/portable-compiler.md) · [Mathematical language](portable-rational-language.md)
+[Requirements](../../contracts/portable-compiler.md) · [Checklist](../../checklists/portable-compiler.md) · [Mathematical language](../../contracts/portable-compiler.md#the-request)
 
 **Default workflow**
 
@@ -13,7 +13,7 @@ This document specifies the target interface. The decorator, `measure`, `record`
 
 Each input is a matrix of selected rows. The columns represent the same features in the same order. The four groups can have different row counts.
 
-```python
+```text
 import torch
 from viper.metrics import measure, metric
 
@@ -39,7 +39,7 @@ Calling `restart_separation(a_r, b_r, a_s, b_s)` directly on tensors always uses
 
 Attach the measured metric to the existing stage with `metrics=(separation,)`. Inside that stage, the following call records a scalar. Here `groups` maps the four parameter names to the corresponding groups supplied by the dataset adapter.
 
-```python
+```text
 measurement = context.metrics["restart_separation"].record(**groups)
 print(measurement.value)
 print(measurement.status)   # proposed field, e.g. "certified"
@@ -47,7 +47,7 @@ print(measurement.status)   # proposed field, e.g. "certified"
 
 Launch the configured study as usual.
 
-```python
+```text
 from viper import execution
 from viper.authoring import plan
 
@@ -89,7 +89,7 @@ Calling a metric directly and then asking VIPER to record it requests two separa
 | Evaluate one calculation | `portable.evaluate(fn, **groups)` or `portable.evaluate(compiled)` | Optional. Use the same planner, execution and verification path. Return the result and its evidence reference. |
 | Call the original function | `fn(**tensors)` | Ordinary framework behavior. No VIPER measurement. |
 
-```python
+```text
 # Proposed standalone interface. The two evaluation forms are alternatives.
 from viper import portable
 
@@ -109,9 +109,13 @@ Both helpers share the managed planner and verification path. The [private execu
 
 ### Retrieve a saved metric
 
+The design excerpts above describe the managed and callable interfaces. These executable examples use an existing plan and a trusted result ID.
+
 Use the result ID retained by the producing run. Several diagnostics can reuse that reference. Each report selects the diagnostic results to present.
 
 ```python
+from viper import portable
+
 result = portable.load(result_id)
 score = result["separation"]
 address = result.address("separation")
@@ -129,7 +133,7 @@ VIPER retrieves the pinned input and checker from the artifact store, reconstruc
 
 ### What VIPER retains
 
-The private publisher verifies both worker replies before saving the input, checker and versioned `MetricResult` through `ArtifactStore`. Each result contains its plan, ordered field bits, authorizations, traces and references to both audit dependencies. Each field has a `MeasurementAddress`. A `DiagnosticResult` should reference its metrics and a `Report` should reference its diagnostics.
+The private publisher verifies both worker replies before saving the input, checker and versioned `MetricResult` through `ArtifactStore`. Each result contains its plan, ordered field bits, authorizations, traces and references to both audit dependencies. Each field has a `MeasurementAddress`. A `DiagnosticResult` retains membership and summary IDs. A `Report` selects a stored field from its diagnostics.
 
 A managed `ArtifactPointer` must identify the exact output listed in the successful attempt's `metric_verification_files` and the stage's artifacts. For standalone results, the native workspace inventory must independently list exactly the supplied `ResolvedFileRef` at the authorized output path. Managed reads require the producing run's pointer. Keep the workspace inventory and the run reference separate from editable result storage. W1-PB-07 will connect stage measurements and standalone evaluation to this publisher. Local retention lasts only as long as the artifact store keeps all three files.
 
@@ -149,13 +153,39 @@ One call to a metric produces one `MetricResult`. A metric can return a single s
 | `DiagnosticResult` | Retain the selected observation references, exclusions, summary references and findings. | Which comparisons reversed, with references to the mean separation and reversal fraction. |
 | `Report` | Present and interpret one or more diagnostic results. | A heatmap and a table can use the same diagnostic result. |
 
-The diagnostic and reporting interfaces described here are design requirements. Two diagnostics can select fields from the same stored metric result without another evaluation. Each reference keeps the producing measurement address. A diagnostic records its own grouping and selection separately. Multiple reports can in turn reuse one diagnostic result.
+Two diagnostics can select fields from the same stored metric result without another evaluation. Each reference keeps the producing measurement address. A diagnostic records its own grouping and selection separately. Multiple reports can in turn reuse one diagnostic result.
 
 A mean or reversal fraction is a metric calculation. Save the resulting certified `MetricResult` with the ordered source references, selection policy and denominator. Multiple summaries can belong to one result when the metric requests them together. Record failed or excluded comparisons separately. A group with no valid comparisons has an undefined mean and reversal fraction.
 
 A reversal uses the exact predicate `same_minus_swapped < 0`. A tie contributes zero reversals. Retain verified sign evidence for that decision because a negative rational can round to zero. For an exact mean across comparisons, retain the exact operands or compute the summary before rounding. An average of previously rounded fields is a different metric. A report can format stored numbers. Any new numerical claim needs its own metric definition and verification.
 
-The [two-question regression](../../tests/test_portable_metric_reuse.py) exercises the existing storage boundary. Two consumers select fields from the same artifact with execution, audit and input resolution disabled. It covers metric reuse. The diagnostic and reporting interfaces will use those references.
+The [two-question regression](../../tests/test_portable_metric_reuse.py) exercises the existing storage boundary. Two consumers select fields from the same artifact with execution, audit and input resolution disabled. It covers metric reuse. The [scientific regression](../../tests/test_portable_scientific.py) follows those references into saved summaries and reports.
+
+### Save a diagnostic and a report
+
+Use `portable.Metric(plan=plan).measure(artifact=path, checker=checker)` to obtain a fresh standalone measurement ID. The example below uses an existing `separation` field. Each subject names one comparison within a group. Supplying `exclusion` preserves the reason while removing that observation from both denominators.
+
+```python
+question = portable.Diagnostic(
+    question="How often does the ordering reverse?",
+    field="separation",
+    group_by="program pair",
+    inclusion="Use every eligible comparison once.",
+    interpretation="A negative gap indicates a reversal.",
+)
+row = portable.Observation(subject="2/3", group="13/15", metric_id=result_id)
+finding_id = question.save((row,))
+table_id = portable.Report.save(
+    title="Reversals", kind="table", field="reversal_fraction",
+    diagnostics=(finding_id,),
+)
+table = portable.load(table_id)
+replayed = portable.audit(table_id)
+```
+
+`load` authenticates one artifact. A report stores a table or figure projection with the exact value, diagnostic, group, summary ID and field for every cell or mark. Rendering belongs to the application. Use `audit` to follow every saved dependency, including excluded measurements, and replay the numerical checks. Each invocation checks shared inputs once. The caller supplies the authorized subject-to-ID map and the scientific grouping rule. The BAMI adapter independently compares that inventory against each saved selection.
+
+Use `result.scalar(name)` for exact comparisons. For empty groups, `summary.fields` retains two `None` values and scalar access raises an error. When all attempted measurements failed, retain a reason for every missing input. VIPER pins the installed checker for that diagnostic.
 
 ### Keeping all seven fields
 
@@ -163,7 +193,7 @@ This example is an acceptance fixture. The application defines the metric and it
 
 For a single score, VIPER may use one dot product, `dot(a - b, c - d) / 2`. If a researcher also asks for the individual products, those four numbers are part of the answer. The function can return them in a dictionary. Here is a plain callable for the proposed standalone interface.
 
-```python
+```text
 def restart_separation_fields(a_r, b_r, a_s, b_s):
     """Request the four products, two averages and the gap in that order."""
     a = a_r.mean(dim=0)
@@ -213,7 +243,7 @@ Sharing the four products avoids repeating them in the averages and gap. VIPER s
 
 ## 2. What happens when an operation lacks support?
 
-```python
+```text
 @metric(metric_id="entropy", mode="stateless")
 def entropy(p):
     return -(p * torch.log(p)).sum()
@@ -269,7 +299,7 @@ Check the declaration and available capabilities at planning. If the actual dtyp
 
 ## 3. One mathematical language across three libraries
 
-```python
+```text
 import torch
 import numpy as np
 import jax.numpy as jnp
@@ -319,7 +349,7 @@ The frontend reads a formula. The backend executes an accepted calculation. A Nu
 1. Resolve the callable, original source and helpers, config, library and version, actual argument types, dimensions, labels and immutable inputs. Select a frontend by the operations and bindings. Import aliases or function names alone provide insufficient evidence. Load optional adapters lazily.
 2. Before tracing, admit only pure, supported source constructs. Inspect the source and bindings to screen for Python type tests, hidden effects, mutation, random values, host escapes and input-dependent branches. If purity or a single interpretation cannot be established, preserve ordinary execution. Never run unknown user code speculatively and then run it again for fallback.
 3. Capture operations using the framework-specific mechanism below. Retain resolved overloads, options, shape constraints, constants, operand paths, output order and mappings back to source. Compare against an independently derived interpretation of the admitted source. Reject inconsistent traces. Keep capture assumptions in the plan identity and recheck before reuse.
-4. Translate the accepted operations into the versioned [rational language](portable-rational-language.md). Require typed decoding, complete operation coverage, checked source correspondence and a proof for each mathematical lowering. Preserve original syntax and uses before rewriting. This confines the proof to the checked mathematical expression and its established bindings. A trace alone can miss Python behavior.
+4. Translate the accepted operations into the versioned [rational language](../../contracts/portable-compiler.md#the-request). Require typed decoding, complete operation coverage, checked source correspondence and a proof for each mathematical lowering. Preserve original syntax and uses before rewriting. This confines the proof to the checked mathematical expression and its established bindings. A trace alone can miss Python behavior.
 5. Compare equivalent inputs on every frontend to independent golden expressions and exact references. Preserve frontend provenance separately even when the mathematical expression is shared.
 
 | Frontend | Capture and translation | A decisive check |

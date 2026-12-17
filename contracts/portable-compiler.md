@@ -1210,3 +1210,18 @@ The controller owns the shared interface decisions, review record, integration
 and resource allocation. W3 owns private input selection, independent numerical
 reference, application acceptance and reporting. Neither review population
 can certify an implementation it has not inspected.
+
+## Amendment A · Scientific results
+
+This branch adds W1-PB-21 on top of PB-04. PB-06 integration, independent review and formal acceptance remain open. The approved historical compiler evidence retains its original scope.
+
+| Requirement | Verifier | Observable guarantee |
+|---|---|---|
+| MR-01 | VR-MEASUREMENT | One authorized call preserves its ordered fields, exact values, rounded bits, source and checker. Multi-field scalar selection requires a name. |
+| DIAG-01 | VR-FINDING | Each question independently binds subjects, groups, ordered measurements, field addresses and exclusion reasons. A stored result retains its selections and summary IDs. |
+| DIAG-02 | VR-AGGREGATE | Each group has a two-field metric result. Count strictly negative exact gaps, include ties, divide by the eligible count and round once. Keep both fields undefined at zero eligible count. |
+| RPT-01 | VR-VIEW | A table or figure projects a saved diagnostic. Every cell identifies the diagnostic, group, summary and field. Reopen offline and replay recursively against original inputs on request. |
+
+The trusted roots are the caller's approved result ID, producing inventory, authorized comparison map and installed checker. A load authenticates the requested record. An audit also reconstructs the evidence beneath it. The application checks the subject-to-measurement assignments and interpretation against its independent selection. Shared inputs are checked once per audit call. Different authorized calls retain distinct addresses even when their values coincide.
+
+The [Lean results](../lean/Portable/Certification/Scientific.lean) cover ordered exact operands and encodings, selection, group membership, empty summaries and ordered projection. The [production cases](../tests/test_portable_scientific.py) exercise storage, worker identity and cross-process replay. Formal correspondence for the integrated compiler remains a release obligation.

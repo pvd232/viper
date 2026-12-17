@@ -26,6 +26,7 @@ import Portable.Certification.Versioned
 import Portable.Certification.ScalarInputs
 import Portable.Certification.Expansions
 import Portable.Certification.Rational
+import Portable.Certification.Scientific
 import Portable.Certification.Replay
 import Portable.Certification.Scheduling
 import Portable.Certification.Sharing
@@ -197,6 +198,15 @@ run_cmd do
     ``Portable.Certification.Rational.evaluate_iff,
     ``Portable.Certification.Rational.zero_preserves_failure,
     ``Portable.Certification.Rational.exact_sign,
+    ``Portable.Certification.Scientific.certified_iff,
+    ``Portable.Certification.Scientific.ambiguous,
+    ``Portable.Certification.Scientific.selected_member,
+    ``Portable.Certification.Scientific.undefined_iff,
+    ``Portable.Certification.Scientific.exact_summary,
+    ``Portable.Certification.Scientific.report_lineage,
+    ``Portable.Certification.Scientific.ordered_identity,
+    ``Portable.Certification.Scientific.group_spec,
+    ``Portable.Certification.Scientific.projection_iff,
     ``Portable.Certification.Sharing.matching_results_iff,
     ``Portable.Certification.Sharing.metric_result_reuse_iff,
     ``Portable.Certification.Sharing.load_preserves_verified_result,
