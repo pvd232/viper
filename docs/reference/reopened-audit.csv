@@ -12,14 +12,14 @@ _cloud.py,SnapshotCopy,locator,SnapshotCopy,independent observation,Require ever
 _cloud.py,ViperCloudProvider,implementation,,open,"Test deletion against callers of __init__, publish, configure_fetch, configure_offload, configure_transfer, publication_head, recover_publication, write_discovery, read_discovery, iter_discovery, publish_revision, fetch, fetch_to_path, read_manifest, list_files, file_version, verify_file"
 _config/validation.py,ConfigValidationError,failure,,open,Test deletion against callers of ConfigValidationError
 _diagnostic.py,Runtime,execution,,open,Test deletion against callers of current
-_diagnostic.py,Invocation,application,Invocation,open,"Test deletion against callers of field, request"
+_diagnostic.py,Invocation,application,Invocation,independent observation,Bind the left operand of a directional comparison to key 13 via request
 _diagnostic.py,DiagnosticPlan,definition,,open,Test deletion against callers of validate_profile
 _diagnostic.py,Origin,provenance,,open,Test deletion against callers of owned_path
 _diagnostic.py,Authorization,authorization,,open,Test deletion against callers of separate
 _diagnostic.py,Outcome,observation,,open,Test deletion against callers of exclusive
-_diagnostic.py,Execution,execution,Execution,open,"Test deletion against callers of execution, purpose, origin, plan, runtime, source, observations"
+_diagnostic.py,Execution,execution,Execution,independent observation,Accept a verification reply only in the verifier slot via purpose
 _diagnostic.py,DiagnosticRecord,result,,open,Test deletion against callers of select
-_diagnostic.py,DiagnosticReceipt,evidence,DiagnosticReceipt,open,"Test deletion against callers of authorization, identity, bitwise_anchor"
+_diagnostic.py,DiagnosticReceipt,evidence,DiagnosticReceipt,independent observation,Authenticate the saved diagnostic before resolving a field via identity
 _diagnostic.py,Job,application,,open,Test deletion against callers of check
 _diagnostic.py,ZeroNorm,failure,,open,Test deletion against callers of ZeroNorm
 _diagnostic_session.py,Session,implementation,,open,Test deletion against callers of __init__
@@ -28,7 +28,7 @@ _discovery.py,MissingDiscoveryBacking,failure,,open,Test deletion against caller
 _entity_probe.py,ResolutionError,failure,,open,Test deletion against callers of __init__
 _entity_probe.py,Probe,implementation,,open,"Test deletion against callers of __init__, checked_file, _require_owner, _guard, __enter__, __exit__, _exchange, _send, portable, packed, check"
 _entity_resolution.py,EntitySource,value,,open,"Test deletion against callers of scope, header"
-_entity_resolution.py,MetricInput,value,MetricInput,open,"Test deletion against callers of source, role, key, row, value"
+_entity_resolution.py,MetricInput,value,MetricInput,independent observation,Check original row 7 even when two programs have identical weights via row
 _entity_resolution.py,_Table,implementation,,open,"Test deletion against callers of packed, absent"
 _entity_resolution.py,_Index,implementation,,open,Test deletion against callers of read_metric_input
 _entity_resolution.py,EntityWorker,implementation,,open,"Test deletion against callers of __init__, _index, resolve, prepare, certify, collect"
@@ -38,7 +38,7 @@ _graph.py,_ReadBudget,implementation,,open,"Test deletion against callers of pre
 _graph.py,PromotionInventory,evidence,PromotionInventory,independent observation,Ensure all dependencies are present at publication via required_files
 _graph.py,RunGraphReader,implementation,,open,"Test deletion against callers of __init__, _record_file, discover_snapshot, discover_inventory, read_document, document_decoder, discover_reference, discover_snapshot_document, discover_plan_document, discover_plan_members, discover_stage_reference, discover_typed"
 _metric_signature.py,MetricSignature,signature,,open,"Test deletion against callers of validate_roles, wire"
-_occurrence.py,ObservationModel,observation,ObservationModel,open,"Test deletion against callers of ordinal, field, binding, outcome"
+_occurrence.py,ObservationModel,observation,ObservationModel,independent observation,Bind the reply to the second requested occurrence of a repeated call via ordinal
 _offload.py,PublicationError,failure,,open,Test deletion against callers of PublicationError
 _offload.py,PublicationRetryError,failure,,open,Test deletion against callers of PublicationRetryError
 _offload.py,PublicationStatus,view,PublicationStatus,independent observation,Tell the caller whether publication finished successfully via status
@@ -196,28 +196,26 @@ authoring.py,RunPlanDraft,definition,,open,"Test deletion against callers of sch
 authoring.py,FrozenPlanFiles,value,,open,Test deletion against callers of stage_path
 authoring.py,_CompiledPlan,value,,open,"Test deletion against callers of run, run_path, files"
 authoring.py,StageSelectionError,failure,,open,Test deletion against callers of StageSelectionError
-benchmark.py,MetricCriterion,definition,MetricCriterion,open,"Test deletion against callers of metric_id, comparison, threshold"
+benchmark.py,MetricCriterion,definition,MetricCriterion,independent observation,Apply a threshold of 3 to a measured score of 4 via comparison
 benchmark.py,RunArtifactDraft,definition,,open,"Test deletion against callers of run, artifact, benchmark_result, path, data_role"
 benchmark.py,BenchmarkDraft,definition,,open,Test deletion against callers of validate_metrics
 benchmark.py,BenchmarkSpec,definition,,open,Test deletion against callers of validate_unique_metrics
-benchmark.py,ArtifactComparisonReceipt,verification,,open,Test deletion against callers of validate_result
-benchmark.py,MetricCriterionResult,result,,open,Test deletion against callers of validate_passed
-benchmark.py,BenchmarkMetricResult,result,BenchmarkMetricResult,open,"Test deletion against callers of metric_id, candidate_citation, confirmation_citation, candidate_verification, confirmation_verification, candidate_value, confirmation_value, matched, criterion"
+benchmark.py,ArtifactComparisonReceipt,verification,,independent observation,Detect a different confirmed artifact at the same stage and output via confirmation_digest
+benchmark.py,BenchmarkMetricResult,result,BenchmarkMetricResult,independent observation,Require both candidate 4 and confirmation to meet a lower bound of 3 via confirmation_value
 benchmark.py,BenchmarkResult,result,,open,Test deletion against callers of validate_receipt_sets
 catalog.py,CatalogRun,view,,open,"Test deletion against callers of run, run_id, experiment_id, variant_id, replicate_id, status, source_commit, env_sha256, reproducibility_sha256, benchmark_id, verification, completed_at"
 catalog.py,CatalogFile,selector,,open,"Test deletion against callers of snapshot, file"
 catalog.py,CatalogArtifact,view,,open,"Test deletion against callers of run, run_id, stage_id, artifact_name, kind, data_role, files, citation"
 catalog.py,CatalogMeasurement,observation,,open,"Test deletion against callers of run, measurement, citation, run_id, attempt_id, stage_id, metric_id, value, epoch, step, origin, measured_at"
-catalog.py,CatalogBenchmark,view,,open,"Test deletion against callers of result, run, benchmark_id, status, metrics"
+catalog.py,CatalogBenchmark,view,CatalogBenchmarkSource,independent observation,Reject the wrong terminal pin for the same verified benchmark via result
 catalog.py,_RunQueryContext,execution,,open,"Test deletion against callers of experiment_id, variant_ids, run_ids, limit, cursor"
-catalog.py,RunQuery,application,RunQuery,open,"Test deletion against callers of replicate_ids, statuses, source_commit, env_sha256, reproducibility_sha256, benchmark_id, input_sha256, artifact_sha256"
-catalog.py,ArtifactQuery,application,ArtifactQuery,open,"Test deletion against callers of stage_ids, artifact_names, data_roles, sha256, source_commit"
-catalog.py,MeasurementQuery,application,MeasurementQuery,open,"Test deletion against callers of run_ids, stage_ids, metric_ids, input_sha256, env_sha256, minimum, maximum, origins"
-catalog.py,BenchmarkQuery,application,BenchmarkQuery,open,"Test deletion against callers of benchmark_ids, statuses, metric_ids, source_commit, env_sha256, input_sha256, artifact_sha256"
+catalog.py,RunQuery,application,RunQuery,independent observation,Select replicate r1 from the accepted run catalog via replicate_ids
+catalog.py,ArtifactQuery,application,ArtifactQuery,independent observation,Select the model alongside a resume checkpoint from the same stage via artifact_names
+catalog.py,MeasurementQuery,application,MeasurementQuery,independent observation,Keep a measured value of 3 at an inclusive lower limit via minimum
+catalog.py,BenchmarkQuery,application,BenchmarkQuery,independent observation,Match a benchmark recording only loss via metric_ids
 catalog.py,CatalogPage,view,,open,"Test deletion against callers of items, next_cursor"
 catalog.py,CatalogRefreshResult,result,,open,"Test deletion against callers of database, sha256, accepted, rejected"
 catalog.py,CatalogRunSource,view,,open,Test deletion against callers of from_verified
-catalog.py,CatalogBenchmarkSource,view,CatalogBenchmarkSource,open,"Test deletion against callers of reference, verified"
 catalog.py,_InvalidCatalog,failure,,open,Test deletion against callers of _InvalidCatalog
 catalog.py,Catalog,implementation,,open,"Test deletion against callers of __init__, resolve, refresh, sync, register_run, register_benchmark, refresh_knowledge, _refresh, runs, artifacts, measurements, benchmarks, lineage, reuse_candidate, knowledge"
 catalog.py,KnowledgeCatalog,implementation,,open,"Test deletion against callers of __init__, _records, diagnostics, assertions, similar"
@@ -234,7 +232,7 @@ config.py,EvalConfig,policy,,open,Test deletion against callers of exclude_share
 config.py,MetricConfig,policy,,open,Test deletion against callers of MetricConfig
 config.py,HttpConfig,policy,,open,Test deletion against callers of HttpConfig
 config.py,DiagnosticConfig,policy,,open,Test deletion against callers of DiagnosticConfig
-config.py,ConfigTypeRef,signature,ConfigTypeRef,open,"Test deletion against callers of owner, path, symbol, sha256, bytes, definition_sha256, schema_sha256"
+config.py,ConfigTypeRef,signature,ConfigTypeRef,independent observation,Load the declared configuration class when the source defines two via symbol
 evidence.py,VerificationError,failure,,independent observation,Route invalid evidence separately from an unrelated value error via raise
 evidence.py,VerificationPolicy,verification,,independent observation,Permit execution for the canonical source repository via trusted_source_repositories
 evidence.py,MetricExecutionReceipt,evidence,MetricExecutionReceipt,independent observation,Admit only a production worker in the measurement position via purpose
@@ -245,7 +243,7 @@ evidence.py,VerifiedRunPlan,evidence,VerifiedRunPlan,independent observation,Res
 evidence.py,VerifiedProducerRun,evidence,VerifiedProducerRun,independent observation,Resolve a completed producer in a run with two planned stages via resolved_stages
 evidence.py,VerifiedRunResult,evidence,VerifiedRunResult,independent observation,Locate the measured loss after payload verification via measurements
 evidence.py,VerifiedBenchmarkResult,evidence,VerifiedBenchmarkResult,independent observation,Compare the independent confirmation with a primary value of seven via confirmation_measurements
-execution/_attempt.py,_AttemptAllocation,authorization,_AttemptAllocation,open,"Test deletion against callers of plan, stages, previous_run, previous_reference, verified_previous, previous_attempts, established_downloads, attempt_id, workspace, journal"
+execution/_attempt.py,_AttemptAllocation,authorization,_AttemptAllocation,independent observation,Decide whether a prior terminal can be replaced after recovery via previous_reference
 execution/_export.py,_RecordingFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read_executable_source, read, _retain_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
 execution/_export.py,_BundleFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read, read_executable_source, _read_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
 execution/_metric.py,MetricExecutionError,failure,,open,Test deletion against callers of MetricExecutionError
@@ -255,7 +253,7 @@ execution/_promotion.py,CopyRequest,application,CopyRequest RunPromotionPolicy,i
 execution/_promotion_journal.py,_Progress,implementation,_Progress,independent observation,Resume a journal only for its original copy request via operation_sha256
 execution/_promotion_journal.py,PublicationJournal,implementation,,open,"Test deletion against callers of __init__, __enter__, __exit__, _save, publish"
 execution/_promotion_transfer.py,TransferSpace,value,,open,"Test deletion against callers of __init__, check, configure_cloud, prepare_reader, release"
-execution/_recovery.py,AbandonedAttempt,execution,AbandonedAttempt,open,"Test deletion against callers of attempt_id, path, raw, entries, purpose, plan, attempt"
+execution/_recovery.py,AbandonedAttempt,execution,AbandonedAttempt,independent observation,Detect changed local evidence between discovery and reconciliation via raw
 execution/_restore.py,_PlannedFile,value,,open,"Test deletion against callers of selector, reference, destination"
 execution/_restore.py,_IndexedFile,value,,open,"Test deletion against callers of reference, declared_path"
 execution/_stage.py,StageExecutionError,failure,,independent observation,Preserve available invocation evidence on failure via __init__
@@ -268,7 +266,7 @@ execution/errors.py,RunAdmissionError,failure,,open,Test deletion against caller
 execution/errors.py,RunPromotionError,failure,,open,Test deletion against callers of RunPromotionError
 execution/errors.py,BenchmarkExecutionError,failure,,open,Test deletion against callers of BenchmarkExecutionError
 execution/errors.py,RunExportError,failure,,open,Test deletion against callers of RunExportError
-execution/results.py,EnrolledRun,evidence,EnrolledRun,open,"Test deletion against callers of operation_path, sources"
+execution/results.py,EnrolledRun,evidence,EnrolledRun,independent observation,Follow publication progress for the selected operation via operation_path
 execution/results.py,RunExecutionResult,result,,open,"Test deletion against callers of run_id, status, completed_stage_ids, failed_stage_id"
 execution/results.py,RunBundleEntry,representation,,open,"Test deletion against callers of path, bytes, sha256, source"
 execution/results.py,RunBundleSnapshot,representation,,open,Test deletion against callers of validate_members
@@ -280,28 +278,25 @@ execution/results.py,ExperimentRunFailure,failure,,open,"Test deletion against c
 execution/results.py,ExperimentRunResult,result,,open,Test deletion against callers of validate_status
 execution/results.py,ExperimentExecutionResult,result,,open,"Test deletion against callers of runs, publication_path"
 experiments.py,FactorSpec,definition,,open,Test deletion against callers of validate_unique_levels
-experiments.py,ReplicateSpec,definition,ReplicateSpec,open,"Test deletion against callers of replicate_id, seed"
-experiments.py,ExperimentSpec,definition,,open,Test deletion against callers of validate_common_invariants
-experiments.py,VariantSpec,definition,VariantSpec,open,"Test deletion against callers of schema_version, experiment_id, variant_id, levels, config_digests"
+experiments.py,ExperimentSpec,definition,ReplicateSpec,independent observation,Verify seed 17 for r1 across two valid assignments via replicates
+experiments.py,VariantSpec,definition,VariantSpec,independent observation,Check the selected stage configuration across replicates via config_digests
 gcs.py,_DigestWriter,implementation,,open,"Test deletion against callers of __init__, write"
 gcs.py,GcsProvider,implementation,,open,"Test deletion against callers of __init__, for_identity, configure_transfer, _emit_progress, _run_parallel, _revision_prefix, _file_key, _manifest_key, write_discovery, read_discovery, iter_discovery, _upload_exact, _matches, _verified_generation, _load_manifest, publish_revision, _member, _event, fetch, fetch_to_path, _download, _download_python_to_path, _download_sliced_to_path, read_manifest, file_version, verify_file"
 http.py,HttpOrigin,value,,open,Test deletion against callers of validate_normalized_host
 http.py,EnvSecretRef,locator,,open,Test deletion against callers of validate_variable_name
 http.py,HttpRequestSpec,definition,,open,Test deletion against callers of validate_public_headers_and_credential_origin
 http.py,HttpRetrievalPolicy,policy,,open,Test deletion against callers of validate_normalized_hosts
-http.py,ExternalExecutableSpec,definition,ExternalExecutableSpec,open,"Test deletion against callers of executable_id, command, sha256, bytes"
+http.py,ExternalExecutableSpec,definition,ExternalExecutableSpec,independent observation,Accept only the executable bytes pinned at freeze time via sha256
 http.py,BuiltinHttpImplementationSpec,definition,,open,Test deletion against callers of validate_executables
 http.py,WorkspaceHttpImplementationSpec,definition,,open,Test deletion against callers of validate_unique_executables
 http.py,ObservedHttpResponse,observation,,open,Test deletion against callers of validate_persisted_headers
-http.py,ResolvedExternalExecutable,value,ResolvedExternalExecutable,open,"Test deletion against callers of spec, path"
-http.py,ResolvedHttpImplementation,value,,open,Test deletion against callers of validate_executable_resolution
+http.py,ResolvedHttpImplementation,value,ResolvedExternalExecutable,independent observation,Use the first declared tool at its verified host location via executable_paths
 http.py,ResolvedHttpRetrieval,value,,open,Test deletion against callers of validate_timing_and_content
 http.py,HttpRetrievalError,failure,,open,Test deletion against callers of HttpRetrievalError
-http.py,RuntimeHttpCredential,value,RuntimeHttpCredential,open,"Test deletion against callers of header, prefix, value"
-http.py,HttpContext,execution,HttpContext,open,"Test deletion against callers of request, credential, workspace, destination, policy, config, executables"
-http.py,HttpResult,result,HttpResult,open,"Test deletion against callers of body, response, identity"
+http.py,HttpContext,execution,RuntimeHttpCredential HttpContext,independent observation,Supply the transient header on an authorized origin only when a value exists via credential
+http.py,HttpResult,result,HttpResult,independent observation,Reject a response written outside the assigned destination via body
 http.py,CustomHttpDraft,definition,,open,"Test deletion against callers of implementation, config, executables"
-http.py,HttpDefinition,definition,HttpDefinition,open,"Test deletion against callers of id, config_type, executables"
+http.py,HttpDefinition,definition,HttpDefinition,independent observation,Require the pinned workspace downloader before invoking its callable via executables
 http.py,HttpCallable,implementation,,open,Test deletion against callers of __call__
 http.py,_BorrowedTransport,implementation,,open,"Test deletion against callers of __init__, handle_request"
 huggingface.py,HuggingFaceProvider,implementation,,open,"Test deletion against callers of __init__, configure_fetch, configure_offload, configure_transfer, _api_repo_type, publish_revision, publication_head, _head, _read_discovery_at, write_discovery, read_discovery, iter_discovery, recover_publication, _download, _member, fetch, file_version, verify_file, _chunks, _transfer, fetch_to_path, read_manifest"
@@ -322,24 +317,21 @@ inspection.py,LineageEdge,provenance,,open,"Test deletion against callers of sou
 inspection.py,RunLineage,provenance,,open,"Test deletion against callers of run_id, nodes, edges"
 journal.py,JournalEntry,observation,,open,"Test deletion against callers of sequence, state, recorded_at, event, details"
 journal.py,DurableJournal,implementation,,open,"Test deletion against callers of __init__, read, append, latest"
-journals.py,JournalSettings,policy,JournalSettings,open,"Test deletion against callers of enabled, authored_by, timeout_seconds"
-journals.py,JournalPassage,view,JournalPassage,open,"Test deletion against callers of text, byte_start, byte_end, section, kind, fields"
+journals.py,JournalSettings,policy,JournalSettings,independent observation,Publish a journal only when the workspace enables it via enabled
+journals.py,JournalPassage,view,JournalPassage,independent observation,Distinguish the first of two identical paragraphs in the same file via byte_start
 journals.py,JournalPublicationResult,result,,open,"Test deletion against callers of source, assertions, vectors, skipped"
-journals.py,JournalEncodingResult,result,JournalEncodingResult,open,"Test deletion against callers of encoder, values, encodings"
-keys.py,Train,value,Train,open,"Test deletion against callers of MODEL, RESUME_STATE"
-keys.py,Eval,value,Eval,open,"Test deletion against callers of MODEL, TEST, PREDICTIONS"
+journals.py,JournalEncodingResult,result,JournalEncodingResult,independent observation,Return the first vector in original passage order via values
 knowledge.py,DiagnosticSignature,signature,,open,"Test deletion against callers of metric_ids, validate_components"
 knowledge.py,JournalEvidence,view,,open,Test deletion against callers of require_occurrence
 knowledge.py,JournalSource,view,,open,Test deletion against callers of validate_span
 knowledge.py,JournalAssertion,view,,open,"Test deletion against callers of validate_source_text, validate_review"
 knowledge.py,DiagnosticVectorView,view,,open,Test deletion against callers of validate_metrics
-knowledge.py,JournalEncoderFile,view,JournalEncoderFile,open,"Test deletion against callers of path, sha256, bytes"
-knowledge.py,JournalEncoderSpec,definition,,open,Test deletion against callers of validate_files
-knowledge.py,JournalEncoding,view,JournalEncoding,open,"Test deletion against callers of text_sha256, encoder_sha256, token_count"
-knowledge.py,JournalVectorView,view,JournalVectorView,open,"Test deletion against callers of kind, view_id, version, embedder, dimensions, distance"
+knowledge.py,JournalEncoderSpec,definition,JournalEncoderFile,independent observation,Check the tokenizer bytes in the selected encoder snapshot via files
+knowledge.py,JournalEncoding,view,JournalEncoding,independent observation,Associate the vector with the passage actually encoded via text_sha256
+knowledge.py,JournalVectorView,view,JournalVectorView,independent observation,Admit a two-coordinate vector in the selected embedding space via dimensions
 knowledge.py,KnowledgeVector,view,,open,Test deletion against callers of validate_values
 knowledge.py,KnowledgeRecordEnvelope,representation,,open,Test deletion against callers of validate_kind
-knowledge.py,KnowledgeManifest,view,KnowledgeManifest,open,"Test deletion against callers of schema_version, record, previous, published_at"
+knowledge.py,KnowledgeManifest,view,KnowledgeManifest,independent observation,Follow the previous publication when reconstructing the record chain via previous
 knowledge.py,KnowledgePublicationResult,result,,open,"Test deletion against callers of record, manifest"
 knowledge.py,DiagnosticQuery,application,,open,"Test deletion against callers of kind, runs, stage_ids, metric_ids, limit, cursor"
 knowledge.py,AssertionQuery,application,,open,"Test deletion against callers of kind, kinds, statuses, evidence_kinds, limit, cursor"
@@ -349,19 +341,19 @@ knowledge.py,SimilarityMatch,view,,open,"Test deletion against callers of source
 knowledge.py,KnowledgeStore,implementation,,open,"Test deletion against callers of __init__, _previous, publish"
 mcp.py,MCPAdapter,implementation,,open,"Test deletion against callers of __init__, list_tools, call_tool"
 metrics.py,FloatComparator,verification,,open,Test deletion against callers of validate_tolerance
-metrics.py,MetricDependency,signature,MetricDependency,open,"Test deletion against callers of source, name, data_role"
+metrics.py,MetricDependency,signature,MetricDependency,independent observation,Choose between same-named stage input and output via source
 metrics.py,MetricSpec,definition,,open,Test deletion against callers of validate_lifecycle
-metrics.py,ResolvedMetricDependency,evidence,ResolvedMetricDependency,open,"Test deletion against callers of dependency, files"
+metrics.py,ResolvedMetricDependency,evidence,ResolvedMetricDependency,independent observation,Authenticate the ordered files used to recompute the metric via files
 metrics.py,MetricError,failure,,open,Test deletion against callers of MetricError
-metrics.py,MetricContext,execution,MetricContext,open,"Test deletion against callers of config, inputs, artifacts"
-metrics.py,MetricDefinition,definition,MetricDefinition,open,"Test deletion against callers of metric_id, mode, joint"
+metrics.py,MetricContext,execution,MetricContext,independent observation,Supply the named holdout input to a user metric via inputs
+metrics.py,MetricDefinition,definition,MetricDefinition,independent observation,Allow a file dependency with a comparator only for a stateless implementation via mode
 metrics.py,StatefulMetric,implementation,,open,"Test deletion against callers of __init__, update, compute"
 metrics.py,MetricHandle,implementation,,open,"Test deletion against callers of __init__, update, record"
 metrics.py,MeasurementSink,implementation,,open,"Test deletion against callers of __init__, append"
 metrics.py,MetricDraft,definition,,open,"Test deletion against callers of implementation, config, dependencies, comparator"
 metrics.py,MetricObjectiveDraft,definition,,open,"Test deletion against callers of metric, direction"
 metrics.py,MetricCriterionDraft,definition,,open,"Test deletion against callers of metric, comparison, threshold"
-metrics.py,MetricObjectiveSpec,definition,MetricObjectiveSpec,open,"Test deletion against callers of metric_id, direction"
+metrics.py,MetricObjectiveSpec,definition,MetricObjectiveSpec,independent observation,Require the selected objective in the stage metric IDs via metric_id
 ontology.py,PublicationError,failure,,open,Test deletion against callers of PublicationError
 ontology.py,Catalog,implementation,,open,"Test deletion against callers of __init__, transaction"
 ontology.py,Records,implementation,,open,"Test deletion against callers of __init__, lookup, _register, attach, link_check, checks, _owner, resolve, read, _validate_call, publish, issue, start, _validate, complete, seal, _archive, _seal"
@@ -389,14 +381,14 @@ references.py,StageResultRef,reference,StageResultRef,independent observation,Au
 references.py,Document,locator,,open,"Test deletion against callers of at, bind_role, check_path"
 repository.py,InitError,failure,,open,Test deletion against callers of InitError
 repository.py,InitConflict,failure,,open,Test deletion against callers of InitConflict
-repository.py,RepositorySettings,policy,RepositorySettings,open,Test deletion against callers of schema_version
+repository.py,RepositorySettings,policy,RepositorySettings,independent observation,Admit a workspace marker at the supported version and reject another version via schema_version
 repository.py,RootError,failure,,open,Test deletion against callers of RootError
 repository.py,PathError,failure,,open,Test deletion against callers of PathError
 restoration.py,RestoredFile,value,RestoredFile,independent observation,Report whether this call wrote the file via status
 restoration.py,RestoredArtifact,value,RestoredArtifact,independent observation,Group the returned paths under the requested stage output via selector
 restoration.py,RestoreResult,result,RestoreResult,independent observation,Attribute the restored selection to its sealed run via run
 resume.py,DataLoaderConfiguration,value,,open,Test deletion against callers of validate_worker_configuration
-resume.py,DataLoaderResumeState,value,DataLoaderResumeState,open,"Test deletion against callers of configuration, state_dict"
+resume.py,DataLoaderResumeState,value,DataLoaderResumeState,independent observation,Restore the next sample after an interrupted data pass via state_dict
 resume.py,ResumeState,value,,open,Test deletion against callers of validate_resume_state
 retention.py,RunFileEvictionError,failure,,open,Test deletion against callers of RunFileEvictionError
 reuse.py,ReuseFileIdentity,representation,ReuseFileIdentity,independent observation,Distinguish bundle membership from a single unnamed blob via relative_path
@@ -409,7 +401,7 @@ reuse.py,ExecutedStageCompletion,execution,ExecutedStageCompletion,independent o
 reuse.py,ReusedStageCompletion,provenance,ReusedStageCompletion,independent observation,Follow the verified remapping for a reused completion via receipt
 reuse.py,StageReuseCandidate,provenance,StageReuseCandidate,independent observation,Resolve a candidate against the selected source attempt before publication via attempt_id
 roles.py,DataRole,value,,open,Test deletion against callers of DataRole
-runs.py,AttemptFailure,failure,AttemptFailure,open,"Test deletion against callers of code, stage_id, message, occurred_at"
+runs.py,AttemptFailure,failure,AttemptFailure,independent observation,Attribute a failed attempt to the active stage via stage_id
 runs.py,RunAttempt,execution,,open,Test deletion against callers of validate_common_invariants
 runs.py,RunStageRef,reference,,open,Test deletion against callers of resolve
 runs.py,RunPlan,definition,,open,Test deletion against callers of validate_common_invariants
@@ -447,32 +439,30 @@ runtime.py,RuntimeInitialization,execution,RuntimeInitialization,independent obs
 serialization.py,UniqueKeySafeLoader,representation,,open,Test deletion against callers of UniqueKeySafeLoader
 serialization.py,_UniqueKeyCSafeLoader,representation,,open,Test deletion against callers of _UniqueKeyCSafeLoader
 stages.py,StageContext,execution,,open,"Test deletion against callers of input_file, input_dir"
-stages.py,StageDependencyRef,reference,StageDependencyRef,open,"Test deletion against callers of path, sha256, bytes"
-stages.py,StageImplementationRef,reference,StageImplementationRef,open,Test deletion against callers of dependencies
-stages.py,StageContextBinding,evidence,StageContextBinding,open,"Test deletion against callers of schema_version, run_id, attempt_id, stage_id, config_type, config_digest, inputs, outputs, metric_ids, numpy_generator_names, jax_key_names"
+stages.py,StageImplementationRef,reference,StageDependencyRef StageImplementationRef,independent observation,Verify a frozen transitive source file when the entry point is unchanged via dependencies
+stages.py,StageContextBinding,evidence,StageContextBinding,independent observation,Reject the same stage context replayed outside its attempt via attempt_id
 stages.py,StageFileAccessReceipt,evidence,,open,Test deletion against callers of validate_paths
 stages.py,StageInvocationReceipt,evidence,,independent observation,Admit only a successful invocation as evidence of execution via outcome
 stages.py,StageApplication,application,,open,Test deletion against callers of validate_output_paths
 stages.py,DownloadApplication,application,,open,Test deletion against callers of validate_download_outputs
 stages.py,ComputationApplication,application,,open,Test deletion against callers of validate_local_path_collisions
-stages.py,BuildApplication,application,BuildApplication,open,"Test deletion against callers of kind, config"
+stages.py,BuildOrDiagnosticApplication,application,BuildApplication DiagnosticApplication,independent observation,Allow an intermediate output from build while reserving diagnostic outputs for terminal use via kind
 stages.py,EmbedApplication,application,,open,Test deletion against callers of validate_objective
-stages.py,DiagnosticApplication,application,DiagnosticApplication,open,"Test deletion against callers of kind, config"
-stages.py,TrainApplication,application,,open,Test deletion against callers of validate_training_contract
-stages.py,EvalApplication,application,,open,Test deletion against callers of validate_eval_contract
-stages.py,StageResult,result,StageResult,open,"Test deletion against callers of schema_version, kind, application, artifacts, completed_at"
+stages.py,TrainApplication,application,Train,independent observation,Require the model and resume checkpoint together when resuming training via validate_training_contract
+stages.py,EvalApplication,application,Eval,independent observation,Identify the declared evaluation split for the same model via split_inputs
+stages.py,StageResult,result,StageResult,independent observation,Match a completed stage to the frozen application that produced it via application
 stages.py,DownloadResult,result,,open,"Test deletion against callers of validate_execution_environment, validate_download_retrievals"
 stages.py,ComputationResult,result,ReuseStageResult,independent observation,Select the execution or reuse verification procedure via completion
-stages.py,StageDefinition,definition,StageDefinition,open,"Test deletion against callers of kind, config_type"
+stages.py,StageDefinition,definition,StageDefinition,independent observation,Require the loaded decorator to bind the expected config class via config_type
 stages.py,StageDefinitionError,failure,,open,Test deletion against callers of StageDefinitionError
 storage.py,LocalStoreError,failure,,open,Test deletion against callers of LocalStoreError
 storage.py,StorageConfigurationError,failure,,open,Test deletion against callers of StorageConfigurationError
 storage.py,StorageSettings,policy,LocalStorageDestination,independent observation,Require a configured repository for cloud publication via destination
 storage.py,TransferLimits,policy,TransferLimits,independent observation,Allow a second simultaneous transfer only within the configured limit via connections
 storage.py,ArtifactStore,implementation,,open,"Test deletion against callers of __init__, discovery_clients, discover_terminal, discover_snapshot, _matches_committed_version, _discovered_remotes, _check_remote_member, discover_git, write, _publish, capture, hold, record_path, adopt_verified_reference, _observe, snapshot, resolved_files, _local_snapshot, _register_snapshot, _snapshot_record, snapshot_files, list_snapshot_files, reference, resolve, read, read_resolved, _check_git_reference, cache_verified_bytes, _download, _resolve, _target, _cloud"
-test_impact.py,TestSelection,value,TestSelection,open,"Test deletion against callers of tests, unresolved"
+test_impact.py,TestSelection,value,TestSelection,independent observation,Distinguish complete test coverage from a declaration with no known observer via unresolved
 verification.py,_ProofWalk,implementation,,open,"Test deletion against callers of __init__, walk"
-verification.py,_StageContext,execution,_StageContext,open,"Test deletion against callers of run, attempt_id, stage"
+verification.py,_StageContext,execution,_StageContext,independent observation,Read the exact stage occurrence in the selected attempt via attempt_id
 verification.py,_VerifiedProducerCache,implementation,,open,"Test deletion against callers of read_verified_producer, remember_verified_producer"
 verification.py,VerificationSession,implementation,,open,"Test deletion against callers of __init__, verify_benchmark, verify_benchmark_reference, verify_plan, verify_run, verify_run_reference, verify_producer, _prove_producer"
 worker.py,WorkerError,failure,,open,Test deletion against callers of WorkerError

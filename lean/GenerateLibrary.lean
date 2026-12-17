@@ -1,3 +1,4 @@
+import Ontology.Lifecycle
 import Ontology.Computation
 import Ontology.Expressions
 import Ontology.Storage
@@ -65,6 +66,10 @@ def main : IO UInt32 := do
     throw (IO.userError "missing portable computation consumer")
   IO.println (Lean.toJson (Ontology.Storage.witnesses ++ Ontology.Expressions.witnesses ++
     Ontology.Computation.witnesses)).compress
+  unless Ontology.Lifecycle.accepts library observations do
+    throw (IO.userError "unmatched lifecycle consumer or substituted source")
+  IO.println (Lean.toJson Ontology.Lifecycle.witnesses).compress
+  IO.println (Lean.toJson (Ontology.Lifecycle.trainNames, Ontology.Lifecycle.evalNames)).compress
   for m in library do
     IO.println (exportModule m).compress
   return 0

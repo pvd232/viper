@@ -11,7 +11,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from threading import Thread
@@ -240,26 +240,16 @@ class ObservedHttpResponse(ProtocolModel):
         return self
 
 
-class ResolvedExternalExecutable(ProtocolModel):
-    """Bind one frozen executable requirement to its verified host path."""
-
-    spec: ExternalExecutableSpec
-    path: Path
-
-
 class ResolvedHttpImplementation(ProtocolModel):
     """Record the HTTP and executable identities used for retrieval."""
 
     spec: HttpImplementationSpec
-    external_executables: tuple[ResolvedExternalExecutable, ...] = ()
+    executable_paths: tuple[Path, ...] = ()
 
     @model_validator(mode="after")
     def validate_executable_resolution(self) -> ResolvedHttpImplementation:
         """Resolve every declared executable exactly once."""
-        if (
-            tuple(value.spec for value in self.external_executables)
-            != self.spec.executables
-        ):
+        if len(self.executable_paths) != len(self.spec.executables):
             raise ValueError("resolved HTTP executables differ from the specification")
         return self
 
@@ -315,20 +305,11 @@ class HttpRetrievalError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class RuntimeHttpCredential:
-    """Carry one resolved secret only for the active HTTP invocation."""
-
-    header: HttpHeaderName
-    prefix: str
-    value: str
-
-
-@dataclass(frozen=True)
 class HttpContext(Generic[HttpConfigT]):
     """Supply one HTTP implementation with its request and destination."""
 
     request: HttpRequestSpec
-    credential: RuntimeHttpCredential | None
+    credential: str | None = field(repr=False)
     workspace: Path
     destination: Path
     policy: HttpRetrievalPolicy
@@ -497,18 +478,14 @@ def validate_request_policy(
 def _resolve_credential(
     reference: EnvSecretRef | None,
     environment: Mapping[str, str],
-) -> RuntimeHttpCredential | None:
+) -> str | None:
     """Resolve the required environment secret for transient use."""
     if reference is None:
         return None
     value = environment.get(reference.variable)
     if value is None or value == "":
         raise HttpRetrievalError("required HTTP credential is unavailable")
-    return RuntimeHttpCredential(
-        header=reference.header,
-        prefix=reference.prefix,
-        value=value,
-    )
+    return value
 
 
 def _observe_executable(command: str) -> tuple[Path, FileIdentity]:
@@ -539,12 +516,12 @@ def observe_aria2() -> BuiltinHttpImplementationSpec:
     )
 
 
-def _resolve_executable(spec: ExternalExecutableSpec) -> ResolvedExternalExecutable:
+def _resolve_executable(spec: ExternalExecutableSpec) -> Path:
     """Require the observed executable to match its frozen identity."""
     path, identity = _observe_executable(spec.command)
     if identity.bytes != spec.bytes or identity.sha256 != spec.sha256:
         raise HttpRetrievalError("resolved HTTP executable identity differs")
-    return ResolvedExternalExecutable(spec=spec, path=path)
+    return path
 
 
 def resolve_http(
@@ -563,12 +540,12 @@ def resolve_http(
         _load_workspace_http(root, spec)
         instantiate_config(config_path, spec.config_type, spec.config, HttpConfig)
     executables = tuple(_resolve_executable(value) for value in spec.executables)
-    return ResolvedHttpImplementation(spec=spec, external_executables=executables)
+    return ResolvedHttpImplementation(spec=spec, executable_paths=executables)
 
 
 def _credential_headers(
     request: HttpRequestSpec,
-    credential: RuntimeHttpCredential | None,
+    credential: str | None,
     url: HttpUrl,
 ) -> dict[str, str]:
     """Combine public headers with a credential authorized for this origin."""
@@ -576,7 +553,9 @@ def _credential_headers(
     if credential is None or request.credentials is None:
         return headers
     if http_origin(url) in request.credentials.authorized_origins:
-        headers[credential.header] = f"{credential.prefix}{credential.value}"
+        headers[request.credentials.header] = (
+            f"{request.credentials.prefix}{credential}"
+        )
     return headers
 
 
@@ -933,8 +912,12 @@ def invoke_http(
         policy=policy,
         config=values,
         executables={
-            value.spec.executable_id: value.path
-            for value in implementation.external_executables
+            requirement.executable_id: path
+            for requirement, path in zip(
+                implementation.spec.executables,
+                implementation.executable_paths,
+                strict=True,
+            )
         },
     )
     started = time.monotonic()

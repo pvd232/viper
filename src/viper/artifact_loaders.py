@@ -158,7 +158,7 @@ def validate_artifact_context(
     context: ArtifactLoaderWorkerContext,
 ) -> ArtifactValidationResult:
     """Invoke one loader and apply the reserved validator when applicable."""
-    if context.artifact_name == keys.Train.RESUME_STATE:
+    if context.artifact_name == keys.RESUME_STATE:
         settings = context.run.reproducibility
         with (
             resume_state_load_context()

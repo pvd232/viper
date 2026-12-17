@@ -17,6 +17,17 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("benchmark.py", "MetricCriterionResult"), ("benchmark.py", "BenchmarkMetricResult"), .derived, "Evaluate the threshold on both authenticated values"),
+  (("catalog.py", "CatalogBenchmarkSource"), ("catalog.py", "CatalogBenchmark"), .derived, "Register the pair of terminal reference and verified result directly and project the accepted benchmark"),
+  (("experiments.py", "ReplicateSpec"), ("experiments.py", "ExperimentSpec"), .derived, "Keep seed assignments in an ordered sequence of unique ID and seed pairs"),
+  (("http.py", "ResolvedExternalExecutable"), ("http.py", "ResolvedHttpImplementation"), .derived, "Zip verified host paths with the original ordered executable specifications"),
+  (("http.py", "RuntimeHttpCredential"), ("http.py", "HttpContext"), .derived, "Use the frozen request for header, prefix and allowed origins. Keep the transient value private"),
+  (("keys.py", "Train"), ("stages.py", "TrainApplication"), .derived, "Select the fixed model and resume_state names by training role"),
+  (("keys.py", "Eval"), ("stages.py", "EvalApplication"), .derived, "Select the fixed model, test and predictions names by evaluation role"),
+  (("knowledge.py", "JournalEncoderFile"), ("knowledge.py", "JournalEncoderSpec"), .derived, "Pin the inventory with SnapshotFileRef and validate its member paths"),
+  (("stages.py", "StageDependencyRef"), ("stages.py", "StageImplementationRef"), .derived, "Use SnapshotFileRef under nonempty Python source constraints"),
+  (("stages.py", "BuildApplication"), ("stages.py", "BuildOrDiagnosticApplication"), .role_required, "Select build configuration with the required kind"),
+  (("stages.py", "DiagnosticApplication"), ("stages.py", "BuildOrDiagnosticApplication"), .role_required, "Select diagnostic configuration and terminal-only use with the required kind"),
   (("_portable_plan.py", "Argument"), ("_portable_plan.py", "Plan"), .derived, "Zip first-use formula requirements with the ordered keys"),
   (("_portable_planning.py", "Factor"), ("_portable_planning.py", "Program"), .derived, "Reconstruct permitted coefficients and operand order at the original graph node"),
   (("_portable_planning.py", "Candidate"), ("_portable_planning.py", "Program"), .derived, "Record the reachable source nodes on the lowered program"),
@@ -202,7 +213,11 @@ theorem retired (baseline emitted : List Qualified) (ok : covers baseline emitte
 /-- A native measurement factors into a producer context and the common
 result. Other declarations each contribute one primary layout. -/
 def layouts (source : Qualified) : List Qualified :=
-  if source == ("_portable_scalar_inputs.py", "IndexedBinding") then
+  if source == ("knowledge.py", "JournalEncoderFile") || source == ("stages.py", "StageDependencyRef") then
+    [destination source, ("references.py", "SnapshotFileRef")]
+  else if source == ("catalog.py", "CatalogBenchmarkSource") then
+    [destination source, ("evidence.py", "VerifiedBenchmarkResult"), ("references.py", "Document")]
+  else if source == ("_portable_scalar_inputs.py", "IndexedBinding") then
     [destination source, ("_portable_tree.py", "Select"), ("_portable_tree.py", "Index"), ("_portable_tree.py", "Coordinate")]
   else if source == ("_portable_scalar_inputs.py", "VectorReduction") then
     [destination source, ("_portable_tree.py", "Select"), ("_portable_tree.py", "Reduce")]

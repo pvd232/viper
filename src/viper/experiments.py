@@ -31,13 +31,6 @@ class FactorSpec(ProtocolModel):
         return self
 
 
-class ReplicateSpec(ProtocolModel):
-    """Identify one experimental replicate and its global seed."""
-
-    replicate_id: ReplicateId
-    seed: RNGSeed
-
-
 class ExperimentSpec(ProtocolModel):
     """Declare the factors, variants, replicates, and metrics in an experiment."""
 
@@ -46,7 +39,7 @@ class ExperimentSpec(ProtocolModel):
 
     factors: tuple[FactorSpec, ...]
     variant_ids: tuple[VariantId, ...] = Field(min_length=1)
-    replicates: tuple[ReplicateSpec, ...] = Field(min_length=1)
+    replicates: tuple[tuple[ReplicateId, RNGSeed], ...] = Field(min_length=1)
     metrics: tuple[MetricSpec, ...]
 
     @model_validator(mode="after")
@@ -59,11 +52,11 @@ class ExperimentSpec(ProtocolModel):
         if len(set(self.variant_ids)) != len(self.variant_ids):
             raise ValueError("variant IDs must be unique")
 
-        replicate_ids = tuple(replicate.replicate_id for replicate in self.replicates)
+        replicate_ids = tuple(key for key, _ in self.replicates)
         if len(set(replicate_ids)) != len(replicate_ids):
             raise ValueError("replicate IDs must be unique")
 
-        replicate_seeds = tuple(replicate.seed for replicate in self.replicates)
+        replicate_seeds = tuple(seed for _, seed in self.replicates)
         if len(set(replicate_seeds)) != len(replicate_seeds):
             raise ValueError("replicate seeds must be unique")
 

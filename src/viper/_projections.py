@@ -216,8 +216,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.benchmark.RunArtifactDraft': ('definition', (('producer', 'run'), ('source', 'artifact'), ('definition', 'benchmark_result'), ('storage', 'path'), ('definition', 'data_role'))),  # noqa: E501
     'viper.benchmark.BenchmarkDraft': ('definition', (('definition', 'benchmark_id'), ('definition', 'eval_id'), ('definition', 'test'), ('definition', 'splits'), ('definition', 'metrics'), ('definition', 'criteria'), ('definition', 'execution_count'))),  # noqa: E501
     'viper.benchmark.BenchmarkSpec': ('definition', (('context', 'schema_version'), ('definition', 'benchmark_id'), ('definition', 'eval_id'), ('definition', 'test'), ('definition', 'splits'), ('definition', 'metric_ids'), ('definition', 'criteria'), ('definition', 'execution_count'))),  # noqa: E501
-    'viper.benchmark.ArtifactComparisonReceipt': ('verification', (('source', 'artifact'), ('evidence', 'candidate_stage'), ('evidence', 'confirmation_stage'), ('evidence', 'candidate_digest'), ('evidence', 'confirmation_digest'), ('evidence', 'passed'))),  # noqa: E501
-    'viper.benchmark.MetricCriterionResult': ('result', (('fields', 'criterion'), ('fields', 'candidate_passed'), ('fields', 'confirmation_passed'), ('fields', 'passed'))),  # noqa: E501
+    'viper.benchmark.ArtifactComparisonReceipt': ('verification', (('source', 'artifact'), ('evidence', 'candidate_stage'), ('evidence', 'confirmation_stage'), ('evidence', 'candidate_digest'), ('evidence', 'confirmation_digest'))),  # noqa: E501
     'viper.benchmark.BenchmarkMetricResult': ('result', (('definition', 'metric_id'), ('fields', 'candidate_citation'), ('fields', 'confirmation_citation'), ('fields', 'candidate_verification'), ('fields', 'confirmation_verification'), ('fields', 'candidate_value'), ('fields', 'confirmation_value'), ('fields', 'matched'), ('fields', 'criterion'))),  # noqa: E501
     'viper.benchmark.BenchmarkResult': ('result', (('context', 'schema_version'), ('fields', 'benchmark'), ('producer', 'run'), ('fields', 'confirmation'), ('fields', 'artifacts'), ('fields', 'metrics'), ('fields', 'status'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.catalog.CatalogRun': ('view', (('producer', 'run'), ('producer', 'run_id'), ('fields', 'experiment_id'), ('fields', 'variant_id'), ('fields', 'replicate_id'), ('fields', 'status'), ('fields', 'source_commit'), ('fields', 'env_sha256'), ('fields', 'reproducibility_sha256'), ('fields', 'benchmark_id'), ('evidence', 'verification'), ('producer', 'completed_at'))),  # noqa: E501
@@ -233,7 +232,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.catalog.CatalogPage': ('view', (('fields', 'items'), ('fields', 'next_cursor'))),  # noqa: E501
     'viper.catalog.CatalogRefreshResult': ('result', (('fields', 'database'), ('source', 'sha256'), ('fields', 'accepted'), ('fields', 'rejected'))),  # noqa: E501
     'viper.catalog.CatalogRunSource': ('view', (('fields', 'reference'), ('fields', 'verified'), ('fields', 'reuse_candidates'))),  # noqa: E501
-    'viper.catalog.CatalogBenchmarkSource': ('view', (('fields', 'reference'), ('fields', 'verified'))),  # noqa: E501
     'viper.catalog._InvalidCatalog': ('failure', ()),  # noqa: E501
     'viper.catalog.Catalog': ('implementation', ()),  # noqa: E501
     'viper.catalog.KnowledgeCatalog': ('implementation', ()),  # noqa: E501
@@ -261,7 +259,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.evidence.VerifiedProducerRun': ('evidence', (('evidence', 'result'), ('definition', 'plan'), ('evidence', 'attempts'), ('evidence', 'resolved_stages'))),  # noqa: E501
     'viper.evidence.VerifiedRunResult': ('evidence', (('evidence', 'measurements'), ('evidence', 'measurement_references'), ('arguments', 'inputs'), ('evidence', 'reuse'), ('evidence', 'attempt_stages'), ('evidence', 'attempt_inputs'), ('evidence', 'attempt_reuse'))),  # noqa: E501
     'viper.evidence.VerifiedBenchmarkResult': ('evidence', (('evidence', 'result'), ('producer', 'run'), ('evidence', 'confirmation'), ('evidence', 'confirmation_stages'), ('evidence', 'confirmation_measurements'))),  # noqa: E501
-    'viper.execution._attempt._AttemptAllocation': ('authorization', (('definition', 'plan'), ('context', 'stages'), ('context', 'previous_run'), ('context', 'previous_reference'), ('context', 'verified_previous'), ('context', 'previous_attempts'), ('context', 'established_downloads'), ('producer', 'attempt_id'), ('storage', 'workspace'), ('context', 'journal'))),  # noqa: E501
+    'viper.execution._attempt._AttemptAllocation': ('authorization', (('definition', 'plan'), ('context', 'stages'), ('context', 'previous_reference'), ('context', 'verified_previous'), ('context', 'previous_attempts'), ('context', 'established_downloads'), ('producer', 'attempt_id'), ('storage', 'workspace'), ('context', 'journal'))),  # noqa: E501
     'viper.execution._export._RecordingFetcher': ('implementation', ()),  # noqa: E501
     'viper.execution._export._BundleFetcher': ('implementation', ()),  # noqa: E501
     'viper.execution._metric.MetricExecutionError': ('failure', ()),  # noqa: E501
@@ -296,7 +294,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.execution.results.ExperimentRunResult': ('result', (('fields', 'variant_id'), ('fields', 'replicate_id'), ('producer', 'run_id'), ('fields', 'run_spec_path'), ('fields', 'status'), ('fields', 'result'), ('fields', 'failure'), ('fields', 'skip_reason'))),  # noqa: E501
     'viper.execution.results.ExperimentExecutionResult': ('result', (('fields', 'runs'), ('fields', 'publication_path'))),  # noqa: E501
     'viper.experiments.FactorSpec': ('definition', (('definition', 'factor_id'), ('definition', 'levels'))),  # noqa: E501
-    'viper.experiments.ReplicateSpec': ('definition', (('definition', 'replicate_id'), ('definition', 'seed'))),  # noqa: E501
     'viper.experiments.ExperimentSpec': ('definition', (('context', 'schema_version'), ('definition', 'experiment_id'), ('definition', 'factors'), ('definition', 'variant_ids'), ('definition', 'replicates'), ('definition', 'metrics'))),  # noqa: E501
     'viper.experiments.VariantSpec': ('definition', (('context', 'schema_version'), ('definition', 'experiment_id'), ('definition', 'variant_id'), ('definition', 'levels'), ('definition', 'config_digests'))),  # noqa: E501
     'viper.gcs._DigestWriter': ('implementation', ()),  # noqa: E501
@@ -309,11 +306,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.http.BuiltinHttpImplementationSpec': ('definition', (('context', 'kind'), ('definition', 'id'), ('definition', 'executables'))),  # noqa: E501
     'viper.http.WorkspaceHttpImplementationSpec': ('definition', (('context', 'kind'), ('definition', 'id'), ('definition', 'implementation'), ('definition', 'config_type'), ('arguments', 'config'), ('definition', 'executables'))),  # noqa: E501
     'viper.http.ObservedHttpResponse': ('observation', (('fields', 'response_url'), ('fields', 'status'), ('fields', 'response_headers'))),  # noqa: E501
-    'viper.http.ResolvedExternalExecutable': ('value', (('definition', 'spec'), ('storage', 'path'))),  # noqa: E501
-    'viper.http.ResolvedHttpImplementation': ('value', (('definition', 'spec'), ('value', 'external_executables'))),  # noqa: E501
+    'viper.http.ResolvedHttpImplementation': ('value', (('definition', 'spec'), ('value', 'executable_paths'))),  # noqa: E501
     'viper.http.ResolvedHttpRetrieval': ('value', (('value', 'input_name'), ('arguments', 'request'), ('value', 'http'), ('value', 'response'), ('value', 'body'), ('producer', 'started_at'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.http.HttpRetrievalError': ('failure', ()),  # noqa: E501
-    'viper.http.RuntimeHttpCredential': ('value', (('value', 'header'), ('value', 'prefix'), ('value', 'value'))),  # noqa: E501
     'viper.http.HttpContext': ('execution', (('arguments', 'request'), ('context', 'credential'), ('storage', 'workspace'), ('storage', 'destination'), ('constraints', 'policy'), ('arguments', 'config'), ('context', 'executables'))),  # noqa: E501
     'viper.http.HttpResult': ('result', (('fields', 'body'), ('fields', 'response'), ('source', 'identity'))),  # noqa: E501
     'viper.http.CustomHttpDraft': ('definition', (('definition', 'implementation'), ('arguments', 'config'), ('definition', 'executables'))),  # noqa: E501
@@ -339,17 +334,14 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.journal.JournalEntry': ('observation', (('fields', 'sequence'), ('fields', 'state'), ('fields', 'recorded_at'), ('fields', 'event'), ('fields', 'details'))),  # noqa: E501
     'viper.journal.DurableJournal': ('implementation', ()),  # noqa: E501
     'viper.journals.JournalSettings': ('policy', (('constraints', 'enabled'), ('constraints', 'authored_by'), ('constraints', 'timeout_seconds'))),  # noqa: E501
-    'viper.journals.JournalPassage': ('view', (('fields', 'text'), ('fields', 'byte_start'), ('fields', 'byte_end'), ('fields', 'section'), ('context', 'kind'), ('fields', 'fields'))),  # noqa: E501
+    'viper.journals.JournalPassage': ('view', (('fields', 'text'), ('fields', 'byte_start'), ('fields', 'section'), ('fields', 'fields'))),  # noqa: E501
     'viper.journals.JournalPublicationResult': ('result', (('source', 'source'), ('fields', 'assertions'), ('fields', 'vectors'), ('fields', 'skipped'))),  # noqa: E501
     'viper.journals.JournalEncodingResult': ('result', (('fields', 'encoder'), ('fields', 'values'), ('fields', 'encodings'))),  # noqa: E501
-    'viper.keys.Train': ('value', (('value', 'MODEL'), ('value', 'RESUME_STATE'))),  # noqa: E501
-    'viper.keys.Eval': ('value', (('value', 'MODEL'), ('value', 'TEST'), ('value', 'PREDICTIONS'))),  # noqa: E501
     'viper.knowledge.DiagnosticSignature': ('signature', (('context', 'schema_version'), ('producer', 'run'), ('producer', 'stage_id'), ('constraints', 'components'), ('constraints', 'created_at'))),  # noqa: E501
     'viper.knowledge.JournalEvidence': ('view', (('context', 'kind'), ('fields', 'reference'), ('source', 'citation'))),  # noqa: E501
     'viper.knowledge.JournalSource': ('view', (('fields', 'document'), ('fields', 'byte_start'), ('fields', 'byte_end'), ('fields', 'text_sha256'), ('fields', 'section'), ('fields', 'fields'))),  # noqa: E501
     'viper.knowledge.JournalAssertion': ('view', (('context', 'schema_version'), ('fields', 'assertion_id'), ('context', 'kind'), ('fields', 'text'), ('evidence', 'evidence'), ('fields', 'status'), ('fields', 'authored_by'), ('fields', 'created_at'), ('fields', 'reviewed_by'), ('fields', 'reviewed_at'), ('source', 'source'))),  # noqa: E501
     'viper.knowledge.DiagnosticVectorView': ('view', (('context', 'kind'), ('fields', 'view_id'), ('context', 'version'), ('fields', 'metric_ids'), ('fields', 'dimensions'), ('fields', 'distance'))),  # noqa: E501
-    'viper.knowledge.JournalEncoderFile': ('view', (('storage', 'path'), ('source', 'sha256'), ('fields', 'bytes'))),  # noqa: E501
     'viper.knowledge.JournalEncoderSpec': ('definition', (('definition', 'model_id'), ('definition', 'revision'), ('definition', 'pooling'), ('definition', 'normalization'), ('definition', 'prompt'), ('definition', 'truncation'), ('definition', 'max_tokens'), ('definition', 'dimensions'), ('definition', 'device'), ('definition', 'dtype'), ('definition', 'attention'), ('definition', 'threads'), ('definition', 'transformers_version'), ('definition', 'torch_version'), ('definition', 'python_version'), ('definition', 'platform'), ('definition', 'tokenizers_version'), ('definition', 'safetensors_version'), ('storage', 'files'))),  # noqa: E501
     'viper.knowledge.JournalEncoding': ('view', (('fields', 'text_sha256'), ('fields', 'encoder_sha256'), ('fields', 'token_count'))),  # noqa: E501
     'viper.knowledge.JournalVectorView': ('view', (('context', 'kind'), ('fields', 'view_id'), ('context', 'version'), ('fields', 'embedder'), ('fields', 'dimensions'), ('fields', 'distance'))),  # noqa: E501
@@ -463,7 +455,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.serialization.UniqueKeySafeLoader': ('representation', ()),  # noqa: E501
     'viper.serialization._UniqueKeyCSafeLoader': ('representation', ()),  # noqa: E501
     'viper.stages.StageContext': ('execution', (('arguments', 'config'), ('arguments', 'inputs'), ('fields', 'outputs'), ('context', 'metrics'), ('context', 'numpy_generators'), ('context', 'jax_keys'))),  # noqa: E501
-    'viper.stages.StageDependencyRef': ('reference', (('storage', 'path'), ('source', 'sha256'), ('source', 'bytes'))),  # noqa: E501
     'viper.stages.StageImplementationRef': ('reference', (('arguments', 'dependencies'),)),  # noqa: E501
     'viper.stages.StageContextBinding': ('evidence', (('context', 'schema_version'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('evidence', 'config_type'), ('evidence', 'config_digest'), ('arguments', 'inputs'), ('evidence', 'outputs'), ('evidence', 'metric_ids'), ('evidence', 'numpy_generator_names'), ('evidence', 'jax_key_names'))),  # noqa: E501
     'viper.stages.StageFileAccessReceipt': ('evidence', (('context', 'schema_version'), ('evidence', 'reads'), ('evidence', 'writes'))),  # noqa: E501
@@ -471,9 +462,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.stages.StageApplication': ('application', (('context', 'kind'), ('context', 'schema_version'), ('arguments', 'env'), ('arguments', 'metric_ids'), ('arguments', 'outputs'))),  # noqa: E501
     'viper.stages.DownloadApplication': ('application', (('context', 'kind'), ('arguments', 'inputs'), ('arguments', 'http'), ('constraints', 'policy'))),  # noqa: E501
     'viper.stages.ComputationApplication': ('application', (('arguments', 'implementation'), ('arguments', 'config_type'), ('arguments', 'reuse'), ('arguments', 'file_access'), ('arguments', 'inputs'), ('arguments', 'input_roots'))),  # noqa: E501
-    'viper.stages.BuildApplication': ('application', (('context', 'kind'), ('arguments', 'config'))),  # noqa: E501
+    'viper.stages.BuildOrDiagnosticApplication': ('application', (('context', 'kind'), ('arguments', 'config'))),  # noqa: E501
     'viper.stages.EmbedApplication': ('application', (('context', 'kind'), ('arguments', 'objective'), ('arguments', 'config'))),  # noqa: E501
-    'viper.stages.DiagnosticApplication': ('application', (('context', 'kind'), ('arguments', 'config'))),  # noqa: E501
     'viper.stages.TrainApplication': ('application', (('context', 'kind'), ('arguments', 'metric_ids'), ('arguments', 'objective'), ('arguments', 'config'))),  # noqa: E501
     'viper.stages.EvalApplication': ('application', (('context', 'kind'), ('arguments', 'eval_id'), ('arguments', 'metric_ids'), ('arguments', 'objective'), ('arguments', 'split_inputs'), ('arguments', 'config'))),  # noqa: E501
     'viper.stages.StageResult': ('result', (('context', 'schema_version'), ('context', 'kind'), ('arguments', 'application'), ('fields', 'artifacts'), ('producer', 'completed_at'))),  # noqa: E501
@@ -600,7 +590,7 @@ PRODUCTS = frozenset((
     'viper.benchmark.MetricCriterion',
     'viper.catalog.ArtifactQuery',
     'viper.catalog.BenchmarkQuery',
-    'viper.catalog.CatalogBenchmarkSource',
+    'viper.catalog.CatalogBenchmark',
     'viper.catalog.MeasurementQuery',
     'viper.catalog.RunQuery',
     'viper.config.ConfigTypeRef',
@@ -616,14 +606,13 @@ PRODUCTS = frozenset((
     'viper.execution._recovery.AbandonedAttempt',
     'viper.execution._stage.StageProcessResult',
     'viper.execution.results.EnrolledRun',
-    'viper.experiments.ReplicateSpec',
+    'viper.experiments.ExperimentSpec',
     'viper.experiments.VariantSpec',
     'viper.http.ExternalExecutableSpec',
     'viper.http.HttpContext',
     'viper.http.HttpDefinition',
     'viper.http.HttpResult',
-    'viper.http.ResolvedExternalExecutable',
-    'viper.http.RuntimeHttpCredential',
+    'viper.http.ResolvedHttpImplementation',
     'viper.inputs.DownloadSourceEdge',
     'viper.inputs.DownloadSourceNode',
     'viper.inputs.ExternalInputRef',
@@ -632,9 +621,7 @@ PRODUCTS = frozenset((
     'viper.journals.JournalEncodingResult',
     'viper.journals.JournalPassage',
     'viper.journals.JournalSettings',
-    'viper.keys.Eval',
-    'viper.keys.Train',
-    'viper.knowledge.JournalEncoderFile',
+    'viper.knowledge.JournalEncoderSpec',
     'viper.knowledge.JournalEncoding',
     'viper.knowledge.JournalVectorView',
     'viper.knowledge.KnowledgeManifest',
@@ -692,14 +679,14 @@ PRODUCTS = frozenset((
     'viper.runtime.RuntimeInitialization',
     'viper.runtime.TorchCUDAControls',
     'viper.runtime.TorchDeterminismSpec',
-    'viper.stages.BuildApplication',
+    'viper.stages.BuildOrDiagnosticApplication',
     'viper.stages.ComputationResult',
-    'viper.stages.DiagnosticApplication',
+    'viper.stages.EvalApplication',
     'viper.stages.StageContextBinding',
     'viper.stages.StageDefinition',
-    'viper.stages.StageDependencyRef',
     'viper.stages.StageImplementationRef',
     'viper.stages.StageResult',
+    'viper.stages.TrainApplication',
     'viper.storage.StorageSettings',
     'viper.storage.TransferLimits',
     'viper.test_impact.TestSelection',

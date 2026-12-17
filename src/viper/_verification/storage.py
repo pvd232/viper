@@ -557,7 +557,7 @@ def load_verified_artifact(
     observe = getattr(owner, "observe_path", VerifiedObjectCache.observe_path)
     loader_reference = declaration.loader
     if loader_reference is None:
-        if artifact_name == keys.Train.RESUME_STATE or not isinstance(
+        if artifact_name == keys.RESUME_STATE or not isinstance(
             artifact.artifact, ResolvedSingleFileArtifact
         ):
             raise VerificationError("this output requires an explicit loader")

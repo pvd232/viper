@@ -383,3 +383,45 @@ The proofs apply to the stated representations and admission conditions.
 Python tests exercise decoding, worker processes, file identity checks,
 native kernels and the correspondence between these implementations and
 the Lean definitions.
+
+## Execution, knowledge, metrics and transport
+
+The [last 50 sources](../../lean/Ontology/Lifecycle.lean) in the original
+[259-entry audit](passive-audit.csv) resolve to 47 distinct declarations.
+The comparison receipt adds a 48th decision because it also lost a stored
+flag. The [counterexamples](counterexamples.csv) give two inputs, the
+specific consumer and the two outcomes for each surviving declaration.
+The generator checks each named field or method against the emitted code.
+
+For example, a build and a diagnostic can carry the same configuration.
+Only the build can supply an intermediate result. Keeping the role in a
+shared record lets the verifier make that decision. Erasing the role would
+make those two inputs indistinguishable. The Lean coverage theorem extends
+this argument to any encoding from which the specified decision can be
+read. It establishes the need for each distinction. Other layouts can
+carry the same information.
+
+| Owner | Information retained | Reconstructed or checked |
+| --- | --- | --- |
+| Stage application | Explicit build or diagnostic kind and configuration | The kind selects the decoder and determines whether the stage can supply intermediate results. |
+| Train and evaluation stages | Fixed names for model, checkpoint, test input and predictions | Each role checks its own required inputs and outputs. |
+| Stage implementation and journal encoder | Snapshot members with digest, size and relative path | Each owner enforces its file restrictions. |
+| Experiment | Ordered replicate ID and seed pairs | IDs and seeds are each unique. |
+| Attempt and catalog | Previous terminal reference, recovery evidence and verified benchmark | The terminal pin controls replacement. Registration checks the reference against the verified result. |
+| Journal passage | Original byte offset, text, section and fields | UTF-8 length gives the end offset. The heading and fields determine the category. |
+| Benchmark | Two scores and optional criterion, or two artifact digests | Both scores must meet the inclusive bound. The digests determine artifact equality. |
+| HTTP implementation and request | Ordered paths, declared tools and approval for each origin | Resolution checks tool identity. The request supplies the header and prefix for a transient credential. |
+
+### Migration
+
+Use `BuildOrDiagnosticApplication` with an explicit `kind`, and encode
+replicates as pairs. Stage dependencies and encoder members use
+`SnapshotFileRef` in canonical `sha256`, `bytes`, `path` order.
+Regenerate affected frozen documents and their digests from source.
+Benchmark writers supply the criterion directly and omit derived flags.
+Use `meets_criterion` on the metric result and `passed` on the comparison
+receipt. HTTP implementations receive the credential value on their
+context and read its header policy from the request.
+
+All 259 original sources have a recorded decision. The wider
+[declaration inventory](reopened-audit.csv) tracks additional open work.

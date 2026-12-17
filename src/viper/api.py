@@ -52,7 +52,6 @@ from .catalog import (
     BenchmarkQuery,
     CatalogArtifact,
     CatalogBenchmark,
-    CatalogBenchmarkSource,
     CatalogMeasurement,
     CatalogPage,
     CatalogRefreshResult,
@@ -1779,9 +1778,7 @@ def catalog_refresh(
                 policy=_policy(trusted_source_repositories),
                 fetcher=fetcher,
             )
-            benchmarks.append(
-                CatalogBenchmarkSource(reference=reference, verified=verified)
-            )
+            benchmarks.append((reference, verified))
         result = catalog(root=repository_root).refresh(
             runs=sources,
             benchmarks=tuple(benchmarks),

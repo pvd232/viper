@@ -66,7 +66,6 @@ from .evidence import VerificationError
 from .experiments import (
     ExperimentSpec,
     FactorSpec,
-    ReplicateSpec,
     VariantSpec,
     stage_config_sha256,
 )
@@ -1326,7 +1325,7 @@ def _compile_plan(
         ),
         variant_ids=tuple(sorted(experiment_draft.variants)),
         replicates=tuple(
-            ReplicateSpec(replicate_id=replicate_id, seed=replicate.seed)
+            (replicate_id, replicate.seed)
             for replicate_id, replicate in sorted(experiment_draft.replicates.items())
         ),
         metrics=metrics,
@@ -1559,9 +1558,9 @@ def _stage_output(
     """Select a declared result output without guessing among several outputs."""
     if output is None:
         if kind == "train":
-            output = keys.Train.MODEL
+            output = keys.MODEL
         elif kind == "eval":
-            output = keys.Eval.PREDICTIONS
+            output = keys.PREDICTIONS
         elif len(names) == 1:
             output = names[0]
         else:

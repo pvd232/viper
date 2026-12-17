@@ -1328,14 +1328,14 @@ def verify_stored_input_selections(
 ) -> None:
     """Verify relationships among stored pointers consumed by one stage."""
     if isinstance(stage_spec, TrainApplication):
-        model_input = stage_spec.inputs.get(keys.Train.MODEL)
-        state_input = stage_spec.inputs.get(keys.Train.RESUME_STATE)
+        model_input = stage_spec.inputs.get(keys.MODEL)
+        state_input = stage_spec.inputs.get(keys.RESUME_STATE)
         if isinstance(model_input, StoredInputRef) and isinstance(
             state_input,
             StoredInputRef,
         ):
-            model_pointer = pointers[keys.Train.MODEL]
-            state_pointer = pointers[keys.Train.RESUME_STATE]
+            model_pointer = pointers[keys.MODEL]
+            state_pointer = pointers[keys.RESUME_STATE]
             # Both pointers pass independent producer verification. A copy can
             # move to another store while retaining the same authenticated run.
             model = model_pointer.occurrence()
@@ -1353,22 +1353,22 @@ def verify_stored_input_selections(
                     f"stored checkpoint inputs of stage {stage_id!r} must select "
                     "one producer stage"
                 )
-            if model_pointer.artifact.artifact_name != keys.Train.MODEL:
+            if model_pointer.artifact.artifact_name != keys.MODEL:
                 raise VerificationError(
                     f"stored checkpoint model input of stage {stage_id!r} must "
                     "select model"
                 )
-            if state_pointer.artifact.artifact_name != keys.Train.RESUME_STATE:
+            if state_pointer.artifact.artifact_name != keys.RESUME_STATE:
                 raise VerificationError(
                     f"stored checkpoint state input of stage {stage_id!r} must "
                     "select resume_state"
                 )
 
     if isinstance(stage_spec, EvalApplication):
-        model_input = stage_spec.inputs[keys.Eval.MODEL]
+        model_input = stage_spec.inputs[keys.MODEL]
         if isinstance(model_input, StoredInputRef):
-            model_pointer = pointers[keys.Eval.MODEL]
-            if model_pointer.artifact.artifact_name != keys.Train.MODEL:
+            model_pointer = pointers[keys.MODEL]
+            if model_pointer.artifact.artifact_name != keys.MODEL:
                 raise VerificationError(
                     f"stored eval model input of stage {stage_id!r} must select model"
                 )
@@ -1481,7 +1481,7 @@ def benchmark_artifact_comparisons(
     """Derive model and prediction comparisons from distinct attempt evidence."""
     selectors = (
         verified_run.plan.run.estimator,
-        StageArtifactRef(stage_id=eval_stage_id, artifact_name=keys.Eval.PREDICTIONS),
+        StageArtifactRef(stage_id=eval_stage_id, artifact_name=keys.PREDICTIONS),
     )
     selected_refs = {
         stage.stage_id: stage for stage in selected_attempt.resolved_stages
@@ -1506,7 +1506,6 @@ def benchmark_artifact_comparisons(
                 confirmation_stage=confirmation_refs[selector.stage_id],
                 candidate_digest=candidate_digest,
                 confirmation_digest=confirmation_digest,
-                passed=candidate_digest == confirmation_digest,
             )
         )
     return tuple(receipts)
@@ -1775,7 +1774,7 @@ def _verify_attempt_evidence(
             external_inputs[stage_id] = verified_external
         if plan.benchmark is not None and isinstance(stage, EvalApplication):
             for name, reference in (
-                (keys.Eval.TEST, plan.benchmark.test),
+                (keys.TEST, plan.benchmark.test),
                 *plan.benchmark.splits.items(),
             ):
                 binding = resolved_stage.inputs[name]

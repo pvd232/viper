@@ -43,7 +43,7 @@ _DEFAULT_ENCODER_TIMEOUT_SECONDS = 600
 _HEADING = re.compile(rb" {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*(?:\r?\n)?$")
 _FIELD = re.compile(r"^([A-Za-z][A-Za-z _-]*):[ \t]*(.*)$")
 _FENCE = re.compile(rb" {0,3}(`{3,}|~{3,})([^\r\n]*)(?:\r?\n)?$")
-_KINDS = {
+_KINDS: dict[str, Literal["observation", "hypothesis", "decision", "note"]] = {
     "hypothesis": "hypothesis",
     "hypotheses": "hypothesis",
     "question and hypothesis": "hypothesis",
@@ -79,17 +79,24 @@ class JournalPassage(ProtocolModel):
         description="Exact UTF-8 passage, preserving whitespace and line endings."
     )
     byte_start: int = Field(ge=0, description="Inclusive source byte offset.")
-    byte_end: int = Field(gt=0, description="Exclusive source byte offset.")
     section: NonEmptyStr = Field(
         description="Nearest Markdown heading outside code fences."
-    )
-    kind: Literal["observation", "hypothesis", "decision", "note"] = Field(
-        description="Author-declared claim category; other sections remain notes."
     )
     fields: dict[str, str] = Field(
         default_factory=dict,
         description="Author-written hypothesis, controls, and other scientific labels.",
     )
+
+    @property
+    def byte_end(self) -> int:
+        """Exclusive byte offset in the original UTF-8 source."""
+        return self.byte_start + len(self.text.encode("utf-8"))
+
+    @property
+    def kind(self) -> Literal["observation", "hypothesis", "decision", "note"]:
+        """Use a hypothesis label only when the heading leaves the kind open."""
+        kind = _KINDS.get(self.section.casefold(), "note")
+        return "hypothesis" if kind == "note" and "hypothesis" in self.fields else kind
 
 
 class JournalPublicationResult(BaseModel):
@@ -185,17 +192,12 @@ def parse_journal(raw: bytes) -> tuple[JournalPassage, ...]:
                 if key in fields:
                     raise ValueError(f"duplicate journal field: {key}")
                 fields[key] = matched[2]
-        kind = _KINDS.get(section.casefold(), "note")
-        if "hypothesis" in fields and kind == "note":
-            kind = "hypothesis"
         passages.append(
             JournalPassage.model_validate(
                 {
                     "text": text,
                     "byte_start": start,
-                    "byte_end": end,
                     "section": section,
-                    "kind": kind,
                     "fields": fields,
                 }
             )

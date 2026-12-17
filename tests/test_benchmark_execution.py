@@ -48,7 +48,6 @@ from viper.benchmark import (
 from viper.catalog import (
     ArtifactQuery,
     Catalog,
-    CatalogBenchmarkSource,
     CatalogRunSource,
 )
 from viper.cloud import PublicationTarget, ViperCloud
@@ -150,11 +149,15 @@ def test_benchmark_records_metrics_before_criteria() -> None:
     assert tuple(metric.metric_id for metric in metrics) == benchmark.metric_ids
     assert metrics[0].criterion is None
     assert metrics[1].criterion is not None
-    assert metrics[1].criterion.passed
+    assert metrics[1].meets_criterion
     assert (
         benchmark_status(
             benchmark,
-            (ArtifactComparisonReceipt.model_construct(passed=True),),
+            (
+                ArtifactComparisonReceipt.model_construct(
+                    candidate_digest="a" * 64, confirmation_digest="a" * 64
+                ),
+            ),
             metrics,
         )
         == "passed"
@@ -176,7 +179,11 @@ def test_benchmark_status_covers_verified_and_failed_results() -> None:
         "accuracy": (_file("accuracy.yaml"), _metric(0.95)),
     }
     metrics = benchmark_metric_results(verified, files, files)
-    artifacts = (ArtifactComparisonReceipt.model_construct(passed=True),)
+    artifacts = (
+        ArtifactComparisonReceipt.model_construct(
+            candidate_digest="a" * 64, confirmation_digest="a" * 64
+        ),
+    )
 
     assert benchmark_status(verified, artifacts, metrics) == "verified"
 
@@ -440,7 +447,11 @@ def test_benchmark_rejects_changed_metric_criterion() -> None:
     metric = result.metrics[0]
     assert metric.criterion is not None
     changed = metric.model_copy(
-        update={"criterion": metric.criterion.model_copy(update={"passed": False})}
+        update={
+            "criterion": metric.criterion.model_copy(
+                update={"threshold": metric.criterion.threshold + 1}
+            )
+        }
     )
     with pytest.raises(VerificationError, match="metric result differs"):
         verification.verify_benchmark_result(
@@ -702,13 +713,11 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     before = index.path.read_bytes()
     with pytest.raises(ValueError, match="benchmark"):
         index.register_benchmark(
-            CatalogBenchmarkSource(
-                reference=reference.model_copy(update={"sha256": "f" * 64}),
-                verified=verified,
-            )
+            reference.model_copy(update={"sha256": "f" * 64}),
+            verified,
         )
     assert index.path.read_bytes() == before
-    index.register_benchmark(CatalogBenchmarkSource(reference, verified))
+    index.register_benchmark(reference, verified)
     assert index.runs().items[0].run == original
     assert index.benchmarks().items[0].result == reference
 
@@ -781,3 +790,39 @@ def test_catalog_refresh_requires_registered_terminal_original(
         )
     publish.assert_not_called()
     assert not Catalog(root).path.exists()
+
+
+@pytest.mark.parametrize(
+    "comparison,candidate,confirmation,expected",
+    [
+        ("ge", 3.0, 3.0, True),
+        ("ge", 4.0, 2.0, False),
+        ("ge", 2.0, 4.0, False),
+        ("le", 3.0, 3.0, True),
+        ("le", 2.0, 4.0, False),
+        ("le", 4.0, 2.0, False),
+    ],
+)
+def test_threshold_uses_both_runs(
+    comparison: str,
+    candidate: float,
+    confirmation: float,
+    expected: bool,
+) -> None:
+    """Exercise both inclusive bounds while separating parity and threshold checks."""
+    result, _, _ = build_benchmark_fixture()
+    row = result.metrics[0]
+    payload = row.model_dump()
+    payload.update(
+        candidate_value=candidate,
+        confirmation_value=confirmation,
+        criterion={
+            "metric_id": row.metric_id,
+            "comparison": comparison,
+            "threshold": 3.0,
+        },
+    )
+    assert type(row).model_validate(payload).meets_criterion == expected
+    payload["criterion"]["metric_id"] = "other"
+    with pytest.raises(ValidationError, match="different metric"):
+        type(row).model_validate(payload)

@@ -16,6 +16,7 @@ import viper.config as config
 from examples.cpu_quickstart import training as example_training
 from tests.fixtures import write_spec_fixture
 from viper import _subprocess as subprocess
+from viper import keys
 from viper._source_closure import workspace_dependency_refs
 from viper.artifact_values import FileObject, StageArtifactRef
 from viper.authoring import (
@@ -43,7 +44,6 @@ from viper.benchmark import RunArtifactDraft, at_least, benchmark
 from viper.config import ConfigTypeRef
 from viper.experiments import (
     ExperimentSpec,
-    ReplicateSpec,
     VariantSpec,
     stage_config_sha256,
 )
@@ -56,7 +56,6 @@ from viper.http import (
     ObservedHttpResponse,
     http,
 )
-from viper.keys import Train as TrainKeys
 from viper.metrics import (
     FloatComparator,
     MetricContext,
@@ -89,7 +88,7 @@ from viper.runtime import (
 )
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import (
-    BuildApplication,
+    BuildOrDiagnosticApplication,
     DownloadApplication,
     StageContext,
     StageFileAccessMode,
@@ -530,7 +529,10 @@ def test_workspace_source_freeze_preserves_exact_reference_fields(
             "sha256": hashlib.sha256(raw).hexdigest(),
             "bytes": len(raw),
         }
-        assert isinstance(application, BuildApplication)
+        assert (
+            isinstance(application, BuildOrDiagnosticApplication)
+            and application.kind == "build"
+        )
         assert isinstance(http_spec, authoring.WorkspaceHttpImplementationSpec)
         assert application.implementation.model_dump(mode="json") == {
             **identity,
@@ -905,7 +907,7 @@ def test_plan_retains_the_author_declared_output_path(tmp_path: Path) -> None:
         parse_yaml_bytes(compiled.files[stage_path])
     )
 
-    model = frozen.outputs[TrainKeys.MODEL]
+    model = frozen.outputs[keys.MODEL]
     assert model.relative_path == "model.bin"
     assert model.path.endswith("/artifacts/train/model/model.bin")
 
@@ -1412,8 +1414,7 @@ def test_versioned_experiment_writes_separate_provenance_tree(tmp_path: Path) ->
             factors=(),
             variant_ids=tuple(base.variants),
             replicates=tuple(
-                ReplicateSpec(replicate_id=key, seed=value.seed)
-                for key, value in base.replicates.items()
+                (key, value.seed) for key, value in base.replicates.items()
             ),
             metrics=(),
         ),
@@ -1425,8 +1426,7 @@ def test_versioned_experiment_writes_separate_provenance_tree(tmp_path: Path) ->
             factors=(),
             variant_ids=tuple(updated.variants),
             replicates=tuple(
-                ReplicateSpec(replicate_id=key, seed=value.seed)
-                for key, value in updated.replicates.items()
+                (key, value.seed) for key, value in updated.replicates.items()
             ),
             metrics=(),
         ),

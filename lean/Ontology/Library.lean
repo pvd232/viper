@@ -1374,15 +1374,8 @@ private def m_benchmark : Module :=
       ⟨"candidate_stage", .evidence, (.name "StageResultRef"), none⟩,
       ⟨"confirmation_stage", .evidence, (.name "StageResultRef"), none⟩,
       ⟨"candidate_digest", .evidence, (.name "SHA256"), none⟩,
-      ⟨"confirmation_digest", .evidence, (.name "SHA256"), none⟩,
-      ⟨"passed", .evidence, (.name "bool"), none⟩
-    ], ["validate_result"]⟩,
-    ⟨"MetricCriterionResult", .result, ["ProtocolModel"], [
-      ⟨"criterion", .fields, (.name "MetricCriterion"), none⟩,
-      ⟨"candidate_passed", .fields, (.name "bool"), none⟩,
-      ⟨"confirmation_passed", .fields, (.name "bool"), none⟩,
-      ⟨"passed", .fields, (.name "bool"), none⟩
-    ], ["validate_passed"]⟩,
+      ⟨"confirmation_digest", .evidence, (.name "SHA256"), none⟩
+    ], ["passed"]⟩,
     ⟨"BenchmarkMetricResult", .result, ["ProtocolModel"], [
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"candidate_citation", .fields, (.name "ArtifactRef"), none⟩,
@@ -1392,8 +1385,8 @@ private def m_benchmark : Module :=
       ⟨"candidate_value", .fields, (.name "float"), (some "Field(allow_inf_nan=False)")⟩,
       ⟨"confirmation_value", .fields, (.name "float"), (some "Field(allow_inf_nan=False)")⟩,
       ⟨"matched", .fields, (.name "bool"), none⟩,
-      ⟨"criterion", .fields, (.either (.name "MetricCriterionResult") (.name "None")), (some "None")⟩
-    ], []⟩,
+      ⟨"criterion", .fields, (.either (.name "MetricCriterion") (.name "None")), (some "None")⟩
+    ], ["validate_subject", "meets_criterion"]⟩,
     ⟨"BenchmarkResult", .result, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "1")⟩,
       ⟨"benchmark", .fields, (.name "BenchmarkSpecFile"), none⟩,
@@ -1515,10 +1508,6 @@ private def m_catalog : Module :=
       ⟨"verified", .fields, (.name "VerifiedRunResult"), none⟩,
       ⟨"reuse_candidates", .fields, (.specialize "tuple" [(.name "StageReuseCandidate"), (.name "...")]), (some "()")⟩
     ], ["from_verified"]⟩,
-    ⟨"CatalogBenchmarkSource", .view, [], [
-      ⟨"reference", .fields, (.name "BenchmarkFile"), none⟩,
-      ⟨"verified", .fields, (.name "VerifiedBenchmarkResult"), none⟩
-    ], []⟩,
     ⟨"_InvalidCatalog", .failure, ["sqlite3.DatabaseError"], [], []⟩,
     ⟨"Catalog", .implementation, [], [], ["__init__", "resolve", "refresh", "sync", "register_run", "register_benchmark", "refresh_knowledge", "_refresh", "runs", "artifacts", "measurements", "benchmarks", "lineage", "reuse_candidate", "knowledge"]⟩,
     ⟨"KnowledgeCatalog", .implementation, [], [], ["__init__", "_records", "diagnostics", "assertions", "similar"]⟩
@@ -1657,7 +1646,6 @@ private def m_execution___attempt : Module :=
     ⟨"_AttemptAllocation", .authorization, [], [
       ⟨"plan", .definition, (.name "PlanFile"), none⟩,
       ⟨"stages", .context, (.specialize "dict" [(.name "StageId"), (.name "StageApplicationUnion")]), none⟩,
-      ⟨"previous_run", .context, (.either (.name "RunResult") (.name "None")), none⟩,
       ⟨"previous_reference", .context, (.either (.name "RunFile") (.name "None")), none⟩,
       ⟨"verified_previous", .context, (.either (.name "VerifiedRunResult") (.name "None")), none⟩,
       ⟨"previous_attempts", .context, (.specialize "tuple" [(.name "AttemptFile"), (.name "...")]), none⟩,
@@ -1916,16 +1904,12 @@ private def m_experiments : Module :=
       ⟨"factor_id", .definition, (.name "FactorId"), none⟩,
       ⟨"levels", .definition, (.specialize "tuple" [(.name "LevelId"), (.name "...")]), (some "Field(min_length=2)")⟩
     ], ["validate_unique_levels"]⟩,
-    ⟨"ReplicateSpec", .definition, ["ProtocolModel"], [
-      ⟨"replicate_id", .definition, (.name "ReplicateId"), none⟩,
-      ⟨"seed", .definition, (.name "RNGSeed"), none⟩
-    ], []⟩,
     ⟨"ExperimentSpec", .definition, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "2")]), (some "2")⟩,
       ⟨"experiment_id", .definition, (.name "ExperimentId"), none⟩,
       ⟨"factors", .definition, (.specialize "tuple" [(.name "FactorSpec"), (.name "...")]), none⟩,
       ⟨"variant_ids", .definition, (.specialize "tuple" [(.name "VariantId"), (.name "...")]), (some "Field(min_length=1)")⟩,
-      ⟨"replicates", .definition, (.specialize "tuple" [(.name "ReplicateSpec"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"replicates", .definition, (.specialize "tuple" [(.specialize "tuple" [(.name "ReplicateId"), (.name "RNGSeed")]), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"metrics", .definition, (.specialize "tuple" [(.name "MetricSpec"), (.name "...")]), none⟩
     ], ["validate_common_invariants"]⟩,
     ⟨"VariantSpec", .definition, ["ProtocolModel"], [
@@ -2003,13 +1987,9 @@ private def m_http : Module :=
       ⟨"status", .fields, (.name "int"), (some "Field(ge=100, le=599)")⟩,
       ⟨"response_headers", .fields, (.specialize "dict" [(.name "HttpHeaderName"), (.name "str")]), none⟩
     ], ["validate_persisted_headers"]⟩,
-    ⟨"ResolvedExternalExecutable", .value, ["ProtocolModel"], [
-      ⟨"spec", .definition, (.name "ExternalExecutableSpec"), none⟩,
-      ⟨"path", .storage, (.name "Path"), none⟩
-    ], []⟩,
     ⟨"ResolvedHttpImplementation", .value, ["ProtocolModel"], [
       ⟨"spec", .definition, (.name "HttpImplementationSpec"), none⟩,
-      ⟨"external_executables", .value, (.specialize "tuple" [(.name "ResolvedExternalExecutable"), (.name "...")]), (some "()")⟩
+      ⟨"executable_paths", .value, (.specialize "tuple" [(.name "Path"), (.name "...")]), (some "()")⟩
     ], ["validate_executable_resolution"]⟩,
     ⟨"ResolvedHttpRetrieval", .value, ["ProtocolModel"], [
       ⟨"input_name", .value, (.name "InputName"), none⟩,
@@ -2021,14 +2001,9 @@ private def m_http : Module :=
       ⟨"completed_at", .producer, (.name "AwareDatetime"), none⟩
     ], ["validate_timing_and_content"]⟩,
     ⟨"HttpRetrievalError", .failure, ["RuntimeError"], [], []⟩,
-    ⟨"RuntimeHttpCredential", .value, [], [
-      ⟨"header", .value, (.name "HttpHeaderName"), none⟩,
-      ⟨"prefix", .value, (.name "str"), none⟩,
-      ⟨"value", .value, (.name "str"), none⟩
-    ], []⟩,
     ⟨"HttpContext", .execution, ["Generic[HttpConfigT]"], [
       ⟨"request", .arguments, (.name "HttpRequestSpec"), none⟩,
-      ⟨"credential", .context, (.either (.name "RuntimeHttpCredential") (.name "None")), none⟩,
+      ⟨"credential", .context, (.either (.name "str") (.name "None")), (some "field(repr=False)")⟩,
       ⟨"workspace", .storage, (.name "Path"), none⟩,
       ⟨"destination", .storage, (.name "Path"), none⟩,
       ⟨"policy", .constraints, (.name "HttpRetrievalPolicy"), none⟩,
@@ -2179,11 +2154,9 @@ private def m_journals : Module :=
     ⟨"JournalPassage", .view, ["ProtocolModel"], [
       ⟨"text", .fields, (.name "NonEmptyStr"), (some "Field(description='Exact UTF-8 passage, preserving whitespace and line endings.')")⟩,
       ⟨"byte_start", .fields, (.name "int"), (some "Field(ge=0, description='Inclusive source byte offset.')")⟩,
-      ⟨"byte_end", .fields, (.name "int"), (some "Field(gt=0, description='Exclusive source byte offset.')")⟩,
       ⟨"section", .fields, (.name "NonEmptyStr"), (some "Field(description='Nearest Markdown heading outside code fences.')")⟩,
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'observation'"), (.name "'hypothesis'"), (.name "'decision'"), (.name "'note'")]), (some "Field(description='Author-declared claim category; other sections remain notes.')")⟩,
       ⟨"fields", .fields, (.specialize "dict" [(.name "str"), (.name "str")]), (some "Field(default_factory=dict, description='Author-written hypothesis, controls, and other scientific labels.')")⟩
-    ], []⟩,
+    ], ["byte_end", "kind"]⟩,
     ⟨"JournalPublicationResult", .result, ["BaseModel"], [
       ⟨"source", .source, (.either (.name "ResolvedFileRef") (.name "None")), (some "Field(default=None, description='Immutable original Markdown revision, when present.')")⟩,
       ⟨"assertions", .fields, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "Field(default=(), description='Published exact-source assertions, all initially proposed.')")⟩,
@@ -2198,17 +2171,7 @@ private def m_journals : Module :=
   ], ["load_journal_settings", "_fence_state", "parse_journal", "encode_journal", "publish_completed_journal", "publish_run_journal", "capture_completed_journal"]⟩
 
 private def m_keys : Module :=
-  ⟨"keys.py", [
-    ⟨"Train", .value, [], [
-      ⟨"MODEL", .value, (.specialize "Final" [(.name "OutputName")]), (some "'model'")⟩,
-      ⟨"RESUME_STATE", .value, (.specialize "Final" [(.name "OutputName")]), (some "'resume_state'")⟩
-    ], []⟩,
-    ⟨"Eval", .value, [], [
-      ⟨"MODEL", .value, (.specialize "Final" [(.name "InputName")]), (some "'model'")⟩,
-      ⟨"TEST", .value, (.specialize "Final" [(.name "InputName")]), (some "'test'")⟩,
-      ⟨"PREDICTIONS", .value, (.specialize "Final" [(.name "OutputName")]), (some "'predictions'")⟩
-    ], []⟩
-  ], []⟩
+  ⟨"keys.py", [], []⟩
 
 private def m_knowledge : Module :=
   ⟨"knowledge.py", [
@@ -2253,11 +2216,6 @@ private def m_knowledge : Module :=
       ⟨"dimensions", .fields, (.name "int"), (some "Field(ge=1)")⟩,
       ⟨"distance", .fields, (.specialize "Literal" [(.name "'cosine'")]), (some "'cosine'")⟩
     ], ["validate_metrics"]⟩,
-    ⟨"JournalEncoderFile", .view, ["ProtocolModel"], [
-      ⟨"path", .storage, (.name "NonEmptyStr"), (some "Field(description='File path within the pinned model snapshot.')")⟩,
-      ⟨"sha256", .source, (.name "SHA256"), (some "Field(description='Digest of the loaded file bytes.')")⟩,
-      ⟨"bytes", .fields, (.name "int"), (some "Field(ge=0, description='Size of the loaded file.')")⟩
-    ], []⟩,
     ⟨"JournalEncoderSpec", .definition, ["ProtocolModel"], [
       ⟨"model_id", .definition, (.specialize "Literal" [(.name "'Qwen/Qwen3-Embedding-0.6B'")]), (some "Field(default='Qwen/Qwen3-Embedding-0.6B', description='Selected learned document encoder on Hugging Face.')")⟩,
       ⟨"revision", .definition, (.specialize "Literal" [(.name "'97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3'")]), (some "Field(default='97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3', description='Immutable Hub commit used to download model and tokenizer.')")⟩,
@@ -2277,7 +2235,7 @@ private def m_knowledge : Module :=
       ⟨"platform", .definition, (.name "NonEmptyStr"), (some "Field(description='Observed operating-system and hardware platform.')")⟩,
       ⟨"tokenizers_version", .definition, (.name "NonEmptyStr"), (some "Field(description='Observed native tokenizer distribution version.')")⟩,
       ⟨"safetensors_version", .definition, (.name "NonEmptyStr"), (some "Field(description='Observed model-file loader distribution version.')")⟩,
-      ⟨"files", .storage, (.specialize "tuple" [(.name "JournalEncoderFile"), (.name "...")]), (some "Field(min_length=1, description='Sorted byte identities of model and tokenizer snapshot files.')")⟩
+      ⟨"files", .storage, (.specialize "tuple" [(.name "SnapshotFileRef"), (.name "...")]), (some "Field(min_length=1, description='Sorted byte identities of model and tokenizer snapshot files.')")⟩
     ], ["validate_files"]⟩,
     ⟨"JournalEncoding", .view, ["ProtocolModel"], [
       ⟨"text_sha256", .fields, (.name "SHA256"), (some "Field(description='Digest of the exact UTF-8 input passed to the tokenizer.')")⟩,
@@ -2956,14 +2914,9 @@ private def m_stages : Module :=
       ⟨"numpy_generators", .context, (.specialize "Mapping" [(.name "HumanId"), (.name "np.random.Generator")]), none⟩,
       ⟨"jax_keys", .context, (.specialize "Mapping" [(.name "HumanId"), (.name "JaxKey")]), (some "field(default_factory=dict)")⟩
     ], ["input_file", "input_dir"]⟩,
-    ⟨"StageDependencyRef", .reference, ["ProtocolModel"], [
-      ⟨"path", .storage, (.name "PythonPath"), none⟩,
-      ⟨"sha256", .source, (.name "SHA256"), none⟩,
-      ⟨"bytes", .source, (.name "int"), (some "Field(gt=0)")⟩
-    ], []⟩,
     ⟨"StageImplementationRef", .reference, ["CallableRef"], [
-      ⟨"dependencies", .arguments, (.specialize "tuple" [(.name "StageDependencyRef"), (.name "...")]), (some "()")⟩
-    ], []⟩,
+      ⟨"dependencies", .arguments, (.specialize "tuple" [(.name "SnapshotFileRef"), (.name "...")]), (some "()")⟩
+    ], ["validate_dependencies"]⟩,
     ⟨"StageContextBinding", .evidence, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "3")]), (some "3")⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
@@ -3012,19 +2965,15 @@ private def m_stages : Module :=
       ⟨"inputs", .arguments, (.specialize "dict" [(.name "InputName"), (.name "InputRef")]), (some "Field(default_factory=dict, description='Named values required by the computation.')")⟩,
       ⟨"input_roots", .arguments, (.specialize "Literal" [(.name "'any'"), (.name "'download'")]), (some "Field(default='any', description='Required terminal provenance root kind for every transitive stage input.')")⟩
     ], ["validate_local_path_collisions"]⟩,
-    ⟨"BuildApplication", .application, ["ComputationApplication"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'build'")]), (some "'build'")⟩,
-      ⟨"config", .arguments, (.name "BuildConfig"), none⟩
-    ], []⟩,
+    ⟨"BuildOrDiagnosticApplication", .application, ["ComputationApplication"], [
+      ⟨"kind", .context, (.specialize "Literal" [(.name "'build'"), (.name "'diagnostic'")]), none⟩,
+      ⟨"config", .arguments, (.either (.name "BuildConfig") (.name "DiagnosticConfig")), none⟩
+    ], ["bind_config"]⟩,
     ⟨"EmbedApplication", .application, ["ComputationApplication"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'embed'")]), (some "'embed'")⟩,
       ⟨"objective", .arguments, (.either (.name "MetricObjectiveSpec") (.name "None")), (some "None")⟩,
       ⟨"config", .arguments, (.name "EmbedConfig"), none⟩
     ], ["validate_objective"]⟩,
-    ⟨"DiagnosticApplication", .application, ["ComputationApplication"], [
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'diagnostic'")]), (some "'diagnostic'")⟩,
-      ⟨"config", .arguments, (.name "DiagnosticConfig"), none⟩
-    ], []⟩,
     ⟨"TrainApplication", .application, ["ComputationApplication"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'train'")]), (some "'train'")⟩,
       ⟨"metric_ids", .arguments, (.specialize "tuple" [(.name "MetricId"), (.name "...")]), (some "Field(min_length=1)")⟩,

@@ -11,7 +11,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from .stages import StageDependencyRef
+from .references import SnapshotFileRef
 
 
 def _source_file(value: object) -> Path | None:
@@ -34,7 +34,7 @@ def workspace_dependency_refs(
     implementation: Callable[..., Any],
     *,
     exclude: tuple[Path, ...] = (),
-) -> tuple[StageDependencyRef, ...]:
+) -> tuple[SnapshotFileRef, ...]:
     """Identify workspace source files referenced by a callable's global closure."""
     repository = root.resolve()
     environment = Path(sys.prefix).resolve()
@@ -44,7 +44,7 @@ def workspace_dependency_refs(
     excluded = {path.resolve() for path in exclude}
     pending: deque[object] = deque([implementation])
     visited_objects: set[int] = set()
-    files: dict[Path, StageDependencyRef] = {}
+    files: dict[Path, SnapshotFileRef] = {}
 
     while pending:
         value = pending.popleft()
@@ -62,7 +62,7 @@ def workspace_dependency_refs(
             continue
         if path not in excluded and path not in files:
             raw = path.read_bytes()
-            files[path] = StageDependencyRef(
+            files[path] = SnapshotFileRef(
                 path=path.relative_to(repository).as_posix(),
                 sha256=hashlib.sha256(raw).hexdigest(),
                 bytes=len(raw),

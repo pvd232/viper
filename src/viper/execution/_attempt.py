@@ -157,7 +157,6 @@ class _AttemptAllocation:
 
     plan: PlanFile
     stages: dict[StageId, StageApplicationUnion]
-    previous_run: RunResult | None
     previous_reference: RunFile | None
     verified_previous: VerifiedRunResult | None
     previous_attempts: tuple[AttemptFile, ...]
@@ -338,7 +337,6 @@ def _allocate_attempt(
     return _AttemptAllocation(
         plan=plan,
         stages=stages,
-        previous_run=previous_run,
         previous_reference=previous_reference,
         verified_previous=verified_previous,
         previous_attempts=previous_refs,
@@ -461,7 +459,6 @@ def execute_attempt(
         plan_location = plan.stored_at
         plan_snapshot = snapshot_for(plan_location)
         terminal_path = run_path.with_name("resolved.yaml")
-        previous_run = allocation.previous_run
         previous_attempts = allocation.previous_attempts
         verified_previous = allocation.verified_previous
         attempt_id = allocation.attempt_id
@@ -571,7 +568,7 @@ def execute_attempt(
                 workspace.terminal,
                 raw,
                 succeeded=attempt.status == "succeeded",
-                replace_existing=previous_run is not None,
+                replace_existing=allocation.previous_reference is not None,
             )
             return RunExecutionResult(
                 publication_path=publication.operation_path,

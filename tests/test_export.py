@@ -26,7 +26,7 @@ from viper.execution._export import (
 )
 from viper.execution.errors import RunError, RunExportError
 from viper.execution.results import RunBundleManifest
-from viper.http import ExternalExecutableSpec, ResolvedExternalExecutable
+from viper.http import ExternalExecutableSpec
 from viper.references import (
     GitFileRef,
     HuggingFaceStageResultSnapshotRef,
@@ -414,15 +414,13 @@ def test_export_retains_distinct_executable_versions(tmp_path: Path) -> None:
 
     for path, raw in ((first_path, first_raw), (second_path, second_raw)):
         recording.read_external_executable(
-            ResolvedExternalExecutable(
-                spec=ExternalExecutableSpec(
-                    executable_id="transfer",
-                    command="transfer",
-                    sha256=hashlib.sha256(raw).hexdigest(),
-                    bytes=len(raw),
-                ),
-                path=path,
-            )
+            ExternalExecutableSpec(
+                executable_id="transfer",
+                command="transfer",
+                sha256=hashlib.sha256(raw).hexdigest(),
+                bytes=len(raw),
+            ),
+            path,
         )
 
     assert len(recording.payloads) == 2

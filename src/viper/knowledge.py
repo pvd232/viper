@@ -26,6 +26,7 @@ from .references import (
     PointerFile,
     ResolvedFileRef,
     RunFile,
+    SnapshotFileRef,
     is_local_file,
 )
 from .serialization import (
@@ -207,14 +208,6 @@ class DiagnosticVectorView(ProtocolModel):
         return self
 
 
-class JournalEncoderFile(ProtocolModel):
-    """Record the exact local model or tokenizer file used for encoding."""
-
-    path: NonEmptyStr = Field(description="File path within the pinned model snapshot.")
-    sha256: SHA256 = Field(description="Digest of the loaded file bytes.")
-    bytes: int = Field(ge=0, description="Size of the loaded file.")
-
-
 class JournalEncoderSpec(ProtocolModel):
     """Pin Qwen weights, preprocessing, and the numerical encoding runtime."""
 
@@ -278,7 +271,7 @@ class JournalEncoderSpec(ProtocolModel):
     safetensors_version: NonEmptyStr = Field(
         description="Observed model-file loader distribution version."
     )
-    files: tuple[JournalEncoderFile, ...] = Field(
+    files: tuple[SnapshotFileRef, ...] = Field(
         min_length=1,
         description="Sorted byte identities of model and tokenizer snapshot files.",
     )
@@ -589,7 +582,6 @@ __all__ = [
     "DiagnosticVectorView",
     "JournalAssertion",
     "JournalSource",
-    "JournalEncoderFile",
     "JournalEncoderSpec",
     "JournalEncoding",
     "JournalEvidence",

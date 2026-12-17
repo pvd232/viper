@@ -20,14 +20,13 @@ from viper.journals import (
 )
 from viper.knowledge import (
     JournalAssertion,
-    JournalEncoderFile,
     JournalEncoderSpec,
     JournalEncoding,
     JournalEvidence,
     JournalSource,
     knowledge,
 )
-from viper.references import RunFile
+from viper.references import RunFile, SnapshotFileRef
 from viper.serialization import document_digest
 from viper.storage import ArtifactStore
 
@@ -108,7 +107,7 @@ def test_encoder_budget_covers_slow_startup_and_preserves_explicit_limits(
     """Allow a simulated 180-second worker only with the new default budget."""
     text = "Exact journal text.\r\n"
     encoder = JournalEncoderSpec(
-        files=(JournalEncoderFile(path="model.safetensors", sha256="0" * 64, bytes=1),),
+        files=(SnapshotFileRef(path="model.safetensors", sha256="0" * 64, bytes=1),),
         transformers_version="test",
         torch_version="test",
         python_version="test",
@@ -215,3 +214,16 @@ def test_publication_rejects_assertion_not_matching_retained_span(
     )
     with pytest.raises(ValueError, match="source passage differs"):
         knowledge(root=tmp_path, destination="local").publish(assertion)
+
+
+def test_repeated_unicode_passages_keep_byte_offsets() -> None:
+    """Compute UTF-8 boundaries separately for repeated paragraphs."""
+    paragraph = "Hypothesis: αβ 🧬\r\n".encode()
+    raw = paragraph + b"\r\n" + paragraph
+    first, second = parse_journal(raw)
+    assert first.kind == second.kind == "hypothesis"
+    assert first.byte_end == len(paragraph)
+    assert second.byte_start == len(paragraph) + 2
+    assert second.byte_end == len(raw)
+    assert "byte_end" not in first.model_dump()
+    assert "kind" not in first.model_dump()

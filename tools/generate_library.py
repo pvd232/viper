@@ -56,6 +56,7 @@ Evidence = tuple[
     list[tuple[str, str, str, str, str, str, bool, bool]],
     list[tuple[Qualified, list[str]]],
     list[tuple[str, str, str, str, str, str, bool, bool]],
+    list[tuple[str, str, str, str, str, str, bool, bool]],
 ]
 INTERFACES = REFERENCE / "runtime-interfaces.csv"
 GATE = REFERENCE / "counterexamples.csv"
@@ -117,6 +118,25 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("execution/_attempt.py", "_AttemptAllocation"): (
+                    "derived",
+                    "Use the previous terminal pin to decide replacement "
+                    "and keep recovered attempts separately",
+                ),
+                ("journals.py", "JournalPassage"): (
+                    "derived",
+                    "Compute the end from the UTF-8 bytes and the "
+                    "classification from the section and fields",
+                ),
+                ("http.py", "ResolvedHttpImplementation"): (
+                    "derived",
+                    "Pair the declared executables with the exact "
+                    "ordered path sequence",
+                ),
+                ("benchmark.py", "ArtifactComparisonReceipt"): (
+                    "derived",
+                    "Compare candidate and confirmation digests directly",
+                ),
                 ("_portable_plan.py", "Plan"): (
                     "derived",
                     "Keep only keys in the order dictated by the formula",
@@ -252,6 +272,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             "Ontology.Storage",
             "Ontology.Expressions",
             "Ontology.Computation",
+            "Ontology.Lifecycle",
             "Portable.Certification.Scientific",
         ],
         cwd=cwd,
@@ -282,8 +303,24 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         runtime,
         surfaces,
         witnesses,
+        lifecycle,
+        names,
         *modules,
     ) = stream.splitlines()
+    train, evaluate = json.loads(names)
+    keys = ast.parse((PACKAGE / "keys.py").read_text())
+    reserved = {
+        item.target.id: ast.literal_eval(item.value)
+        for item in keys.body
+        if isinstance(item, ast.AnnAssign)
+        and isinstance(item.target, ast.Name)
+        and item.value is not None
+    }
+    if train != [reserved["MODEL"], reserved["RESUME_STATE"]] or evaluate != [
+        reserved["MODEL"],
+        [reserved["TEST"], reserved["PREDICTIONS"]],
+    ]:
+        raise ValueError("reserved stage names differ from Lean")
     changes = [
         (x, y, rule, detail) for x, (y, (rule, detail)) in json.loads(reductions)
     ]
@@ -365,6 +402,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             json.loads(runtime),
             json.loads(surfaces),
             json.loads(witnesses),
+            json.loads(lifecycle),
         ),
     )
 
@@ -611,9 +649,19 @@ def review(
     modules: list[Module], evidence: Evidence, changes: list[Reduction]
 ) -> tuple[str, str, str]:
     """Separate supported distinctions from host types still awaiting a decision."""
-    trials, tests, routes, products, _, _, views, runtime, surfaces, witnesses = (
-        evidence
-    )
+    (
+        trials,
+        tests,
+        routes,
+        products,
+        _,
+        _,
+        views,
+        runtime,
+        surfaces,
+        witnesses,
+        lifecycle,
+    ) = evidence
     roles = {role for role, _ in trials}
     if len(roles) != 19 or len(trials) != len(roles):
         raise ValueError("missing or repeated core concept")
@@ -699,12 +747,16 @@ def review(
             (path, name, layouts.pop((path, name)), slot, consumer, first, second)
         )
         rows.writerow(("runtime", name, slot, consumer, f"{first} / {second}", a, b))
-    for path, name, slot, consumer, first, second, a, b in witnesses:
+    latest = {(path, name) for path, name, *_ in lifecycle}
+    for path, name, slot, consumer, first, second, a, b in witnesses + lifecycle:
         if a == b or first == second or (path, name) in decisions:
             raise ValueError(f"invalid consumer counterexample for {path}.{name}")
         decisions[path, name] = f"{consumer} via {slot}"
         family = "storage"
-        if path in {
+        if (path, name) in latest:
+            family = "lifecycle"
+            name = f"{Path(path).with_suffix('').as_posix().replace('/', '.')}.{name}"
+        elif path in {
             "_portable_tree.py",
             "_portable_sharing.py",
             "_portable_scalar_inputs.py",
@@ -731,11 +783,8 @@ def review(
             elif (path, name) in decisions:
                 decision = "independent observation"
                 reason = decisions.pop((path, name))
-            elif len(prior) > 1:
-                decision, reason = (
-                    "shared carrier",
-                    "One product used by " + ", ".join(prior),
-                )
+            elif prior:
+                raise ValueError(f"unwitnessed audited source {path}.{name}: {prior}")
             else:
                 decision = "open"
                 reason = "Test deletion against callers of " + (

@@ -10,7 +10,6 @@ from ..benchmark import (
     ArtifactComparisonReceipt,
     BenchmarkMetricResult,
     BenchmarkSpec,
-    MetricCriterionResult,
 )
 from ..evidence import (
     MetricExecutionReceipt,
@@ -369,24 +368,6 @@ def benchmark_metric_results(
             candidate_receipt.comparator,
         )
         criterion = criteria.get(metric_id)
-        criterion_result: MetricCriterionResult | None = None
-        if criterion is not None:
-            candidate_passed = (
-                candidate_value >= criterion.threshold
-                if criterion.comparison == "ge"
-                else candidate_value <= criterion.threshold
-            )
-            confirmation_passed = (
-                confirmation_value >= criterion.threshold
-                if criterion.comparison == "ge"
-                else confirmation_value <= criterion.threshold
-            )
-            criterion_result = MetricCriterionResult(
-                criterion=criterion,
-                candidate_passed=candidate_passed,
-                confirmation_passed=confirmation_passed,
-                passed=candidate_passed and confirmation_passed,
-            )
         results.append(
             BenchmarkMetricResult(
                 metric_id=metric_id,
@@ -397,7 +378,7 @@ def benchmark_metric_results(
                 candidate_value=candidate_value,
                 confirmation_value=confirmation_value,
                 matched=matched,
-                criterion=criterion_result,
+                criterion=criterion,
             )
         )
     return tuple(results)
@@ -412,10 +393,7 @@ def benchmark_status(
     failed = (
         not all(receipt.passed for receipt in artifacts)
         or not all(receipt.matched for receipt in metrics)
-        or any(
-            receipt.criterion is not None and not receipt.criterion.passed
-            for receipt in metrics
-        )
+        or any(not receipt.meets_criterion for receipt in metrics)
     )
     if failed:
         return "failed"

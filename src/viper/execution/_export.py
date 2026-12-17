@@ -21,7 +21,7 @@ from .._verification.storage import fetch_git_file_bytes
 from .._verified_cache import verify_resolved_file_bytes
 from ..config import Config, ConfigTypeRef
 from ..evidence import VerificationError, VerificationPolicy
-from ..http import ExternalExecutableSpec, ResolvedExternalExecutable
+from ..http import ExternalExecutableSpec
 from ..references import (
     GitFileRef,
     ResolvedFileRef,
@@ -124,12 +124,13 @@ class _RecordingFetcher:
 
     def read_external_executable(
         self,
-        executable: ResolvedExternalExecutable,
+        spec: ExternalExecutableSpec,
+        path: Path,
     ) -> bytes:
         """Read and retain one resolved external executable."""
         return self._retain_local(
-            _host_source(executable.spec),
-            executable.path.read_bytes(),
+            _host_source(spec),
+            path.read_bytes(),
         )
 
     def read_external_executable_spec(self, spec: ExternalExecutableSpec) -> bytes:
@@ -233,10 +234,11 @@ class _BundleFetcher:
 
     def read_external_executable(
         self,
-        executable: ResolvedExternalExecutable,
+        spec: ExternalExecutableSpec,
+        path: Path,
     ) -> bytes:
         """Read one bundled executable selected by a resolved retrieval."""
-        return self.read_external_executable_spec(executable.spec)
+        return self.read_external_executable_spec(spec)
 
     def read_external_executable_spec(self, spec: ExternalExecutableSpec) -> bytes:
         """Read one bundled executable selected by a planned retrieval."""

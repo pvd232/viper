@@ -370,3 +370,27 @@ def test_publication_matrix(tmp_path: Path, purpose: str, payload: str) -> None:
             with pytest.raises(o.PublicationError):
                 records.complete(proposed)
             assert records.lookup("result", grant.digest, 0) is None
+
+
+def test_all_passive_sources_have_consumer_evidence() -> None:
+    """Guard the frozen population and the linkage of the last cohort."""
+    directory = Path(__file__).parents[1] / "docs/reference"
+    with (directory / "reopened-audit.csv").open(newline="", encoding="utf-8") as file:
+        rows = [r for r in csv.DictReader(file) if r["passive sources"]]
+    assert sum(len(r["passive sources"].split()) for r in rows) == 259
+    assert {r["decision"] for r in rows} <= {
+        "independent observation",
+        "wire distinction witnessed",
+        "projection witnessed",
+    }
+    with (directory / "counterexamples.csv").open(newline="", encoding="utf-8") as file:
+        cases = [r for r in csv.DictReader(file) if r["scope"] == "lifecycle"]
+    names = {r["name"] for r in cases}
+    assert len(names) == len(cases)
+    assert all(r["answer A"] != r["answer B"] for r in cases)
+    selected = [
+        r
+        for r in rows
+        if r["module"][:-3].replace("/", ".") + "." + r["current"] in names
+    ]
+    assert sum(len(r["passive sources"].split()) for r in selected) == 50

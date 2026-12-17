@@ -1110,15 +1110,12 @@ def test_authoring_pins_and_resolves_aria2(tmp_path: Path) -> None:
     )
     assert saved == spec
     resolved = resolve_http(tmp_path, saved)
-    (executable,) = resolved.external_executables
-    with executable.path.open("rb") as stream:
-        assert (
-            hashlib.file_digest(stream, "sha256").hexdigest() == executable.spec.sha256
-        )
+    (path,) = resolved.executable_paths
+    (executable,) = resolved.spec.executables
+    with path.open("rb") as stream:
+        assert hashlib.file_digest(stream, "sha256").hexdigest() == executable.sha256
     changed = saved.model_copy(
-        update={
-            "executables": (executable.spec.model_copy(update={"sha256": "0" * 64}),)
-        }
+        update={"executables": (executable.model_copy(update={"sha256": "0" * 64}),)}
     )
     with pytest.raises(HttpRetrievalError, match="executable identity differs"):
         resolve_http(tmp_path, changed)
@@ -1236,3 +1233,30 @@ def test_aria2_refreshes_expired_redirect_once(
         assert value.body.read_bytes() == b"verified response"
         assert value.response.response_url.query == "lease=2"
     assert received.count((source, None)) == 2
+
+
+def test_executable_paths_require_exact_arity_and_private_credential(
+    tmp_path: Path,
+) -> None:
+    """Reject surplus and missing paths. A transient secret stays out of repr."""
+    spec = ExternalExecutableSpec(
+        executable_id="aria2c", command="aria2c", sha256="a" * 64, bytes=1
+    )
+    with pytest.raises(ValidationError, match="executables differ"):
+        ResolvedHttpImplementation(
+            spec=BuiltinHttpImplementationSpec(id="aria2", executables=(spec,)),
+        )
+    with pytest.raises(ValidationError, match="executables differ"):
+        ResolvedHttpImplementation(
+            spec=BuiltinHttpImplementationSpec(), executable_paths=(tmp_path,)
+        )
+    context = http.HttpContext(
+        request=_request(),
+        credential="test-secret",
+        workspace=tmp_path,
+        destination=tmp_path / "out",
+        policy=_policy(host="data.example.test", port=443),
+        config=config.HttpConfig(),
+        executables={},
+    )
+    assert "test-secret" not in repr(context)

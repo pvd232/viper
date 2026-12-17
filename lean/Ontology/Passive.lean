@@ -21,6 +21,18 @@ def owner (key : Qualified) : Qualified :=
 fixed, named operation can supply the interpretation of its payload. -/
 def direct (source : Layout) : List String :=
   match source.1 with
+  | ("catalog.py", "CatalogBenchmarkSource") => ["result", "run", "benchmark_id", "status", "metrics"]
+  | ("experiments.py", "ReplicateSpec") => ["schema_version", "experiment_id", "factors", "variant_ids", "replicates", "metrics"]
+  | ("http.py", "ResolvedExternalExecutable") => ["spec", "executable_paths"]
+  | ("http.py", "RuntimeHttpCredential") => ["request", "credential", "workspace", "destination", "policy", "config", "executables"]
+  | ("keys.py", "Train") => ["kind", "metric_ids", "objective", "config"]
+  | ("keys.py", "Eval") => ["kind", "eval_id", "metric_ids", "objective", "split_inputs", "config"]
+  | ("knowledge.py", "JournalEncoderFile") => ["model_id", "revision", "pooling", "normalization", "prompt", "truncation", "max_tokens", "dimensions", "device", "dtype", "attention", "threads", "transformers_version", "torch_version", "python_version", "platform", "tokenizers_version", "safetensors_version", "files"]
+  | ("stages.py", "StageDependencyRef") => ["dependencies"]
+  | ("stages.py", "BuildApplication") => ["kind", "config"]
+  | ("stages.py", "DiagnosticApplication") => ["kind", "config"]
+  | ("execution/_attempt.py", "_AttemptAllocation") => ["plan", "stages", "previous_reference", "verified_previous", "previous_attempts", "established_downloads", "attempt_id", "workspace", "journal"]
+  | ("journals.py", "JournalPassage") => ["text", "byte_start", "section", "fields"]
   | ("_portable_plan.py", "Argument") => ["version", "rounding", "source", "inventory", "checker", "fields", "keys"]
   | ("_portable_planning.py", "Factor") => ["nodes", "roots", "factors"]
   | ("_portable_planning.py", "Candidate") => ["nodes", "roots", "factors"]

@@ -108,8 +108,10 @@ def test_stdio_discovery_and_calls_use_the_server_workspace(
             schema = await client.call_tool("get_schema", {"name": "RunPlan"})
             assert schema.structured_content["json_schema"]["title"] == "RunPlan"
             status = await client.call_tool("status", {"path": "attempt.jsonl"})
-            assert status.structured_content["state"] == "allocated"
-            assert status.structured_content["path"] == str(root / "attempt.jsonl")
+            assert status.structured_content["result"]["state"] == "allocated"
+            assert status.structured_content["result"]["path"] == str(
+                root / "attempt.jsonl"
+            )
             search = await client.call_tool("search_runs", {"query": {"limit": 2}})
             assert search.structured_content["result"]["items"] == []
             for name, arguments in (
@@ -234,8 +236,8 @@ def test_mcp_latest_attempt_and_publication_recovery(
     (run_dir / "attempt-099").mkdir()
     (run_dir / "attempt-0").mkdir()
     observed = call_tool(root, "read", "status", {"run_id": run_id})
-    assert observed.structured_content["path"] == str(journal)
-    assert observed.structured_content["state"] == "allocated"
+    assert observed.structured_content["result"]["path"] == str(journal)
+    assert observed.structured_content["result"]["state"] == "allocated"
     (run_dir / "attempt-11").mkdir()
     pending = call_tool(root, "read", "status", {"run_id": run_id})
     assert pending.is_error
@@ -746,7 +748,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     },
                 )
                 assert not published.is_error, published.structured_content
-                manifest = published.structured_content["publication"]["manifest"]
+                manifest = published.structured_content["result"]["manifest"]
                 for arguments in ({}, {"heads": [manifest]}):
                     refreshed = await client.call_tool("knowledge_refresh", arguments)
                     assert not refreshed.is_error, refreshed.structured_content

@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Annotated, Any, Generic, Literal, TypeVar, cast
 
 import numpy as np
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from . import keys
 from ._modules import load_module
@@ -18,9 +24,9 @@ from ._schema import (
     SHA256,
     ArtifactName,
     ProtocolModel,
-    PythonPath,
     RelPath,
     validate_disjoint_paths,
+    validate_python_file_path,
 )
 from .artifact_values import (
     ArtifactObject,
@@ -58,7 +64,7 @@ from .inputs import (
 from .metrics import MetricHandle, MetricObjectiveSpec
 from .outputs import OutputDraft, OutputSpec
 from .randomness import JaxKey
-from .references import CallableRef, ResolvedFileRef, mismatch
+from .references import CallableRef, ResolvedFileRef, SnapshotFileRef, mismatch
 from .reuse import StageCompletion, StageReuseMode
 from .roles import DataRole
 from .runtime import (
@@ -102,18 +108,19 @@ class StageContext(Generic[ConfigT]):
         return value
 
 
-class StageDependencyRef(ProtocolModel):
-    """Identify a stage callable and its workspace dependencies."""
-
-    path: PythonPath
-    sha256: SHA256
-    bytes: int = Field(gt=0)
-
-
 class StageImplementationRef(CallableRef):
     """Identify one workspace-owned top-level stage callable by exact file bytes."""
 
-    dependencies: tuple[StageDependencyRef, ...] = ()
+    dependencies: tuple[SnapshotFileRef, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_dependencies(self) -> StageImplementationRef:
+        """Require nonempty Python sources for the callable's frozen dependencies."""
+        for item in self.dependencies:
+            validate_python_file_path(item.path)
+            if item.bytes <= 0:
+                raise ValueError("stage dependencies require nonempty Python files")
+        return self
 
 
 class StageContextBinding(ProtocolModel):
@@ -189,17 +196,17 @@ def validate_required_outputs(
     kind: str, outputs: Mapping[OutputName, OutputDraft | OutputSpec]
 ) -> None:
     """Require canonical outputs and preserve checkpoint validation."""
-    checkpoint = outputs.get(keys.Train.RESUME_STATE)
+    checkpoint = outputs.get(keys.RESUME_STATE)
     if checkpoint is not None and checkpoint.loader is None:
         raise ValueError("resume_state requires an explicit loader")
     if kind == "train":
-        missing = {keys.Train.MODEL, keys.Train.RESUME_STATE} - outputs.keys()
+        missing = {keys.MODEL, keys.RESUME_STATE} - outputs.keys()
         if missing:
             raise ValueError(
                 "training stages must declare terminal checkpoint artifacts: "
                 + ", ".join(sorted(missing))
             )
-    elif kind == "eval" and keys.Eval.PREDICTIONS not in outputs:
+    elif kind == "eval" and keys.PREDICTIONS not in outputs:
         raise ValueError("eval requires a predictions artifact")
 
 
@@ -323,11 +330,22 @@ class ComputationApplication(StageApplication):
         return self
 
 
-class BuildApplication(ComputationApplication):
-    """Request a workspace function that prepares data or other input artifacts."""
+class BuildOrDiagnosticApplication(ComputationApplication):
+    """Bind a non-optimizing computation to its own stage config."""
 
-    kind: Literal["build"] = "build"  # pyright: ignore[reportIncompatibleVariableOverride]
-    config: BuildConfig
+    kind: Literal["build", "diagnostic"]
+    config: BuildConfig | DiagnosticConfig
+
+    @field_validator("config", mode="before")
+    @classmethod
+    def bind_config(
+        cls, value: object, info: ValidationInfo
+    ) -> BuildConfig | DiagnosticConfig:
+        """Select the decoder before interpreting two structurally equal mappings."""
+        model = (
+            DiagnosticConfig if info.data.get("kind") == "diagnostic" else BuildConfig
+        )
+        return model.model_validate(value)
 
 
 def _validate_objective(
@@ -352,13 +370,6 @@ class EmbedApplication(ComputationApplication):
         return self
 
 
-class DiagnosticApplication(ComputationApplication):
-    """Request a diagnostic stage with terminal outputs."""
-
-    kind: Literal["diagnostic"] = "diagnostic"  # pyright: ignore[reportIncompatibleVariableOverride]
-    config: DiagnosticConfig
-
-
 class TrainApplication(ComputationApplication):
     """Request training with a measured minimization or maximization objective."""
 
@@ -371,8 +382,8 @@ class TrainApplication(ComputationApplication):
     def validate_training_contract(self) -> TrainApplication:
         """Require a declared objective and matching model and resume-state outputs."""
         _validate_objective(self.objective, self.metric_ids, "training")
-        model_input = self.inputs.get(keys.Train.MODEL)
-        state_input = self.inputs.get(keys.Train.RESUME_STATE)
+        model_input = self.inputs.get(keys.MODEL)
+        state_input = self.inputs.get(keys.RESUME_STATE)
         if (model_input is None) != (state_input is None):
             raise ValueError("checkpoint inputs must be declared together")
         if model_input is None or state_input is None:
@@ -394,9 +405,9 @@ class TrainApplication(ComputationApplication):
         ):
             if model_input.stage_id != state_input.stage_id:
                 raise ValueError("checkpoint inputs must select one producer stage")
-            if model_input.artifact_name != keys.Train.MODEL:
+            if model_input.artifact_name != keys.MODEL:
                 raise ValueError("model input must select model")
-            if state_input.artifact_name != keys.Train.RESUME_STATE:
+            if state_input.artifact_name != keys.RESUME_STATE:
                 raise ValueError("resume_state input must select resume_state")
         return self
 
@@ -417,17 +428,17 @@ class EvalApplication(ComputationApplication):
         _validate_objective(self.objective, self.metric_ids, "eval")
         if len(set(self.split_inputs)) != len(self.split_inputs):
             raise ValueError("eval split input names must be unique")
-        model_input = self.inputs.get(keys.Train.MODEL)
+        model_input = self.inputs.get(keys.MODEL)
         if model_input is None:
             raise ValueError("eval requires a model input")
-        dataset = self.inputs.get(keys.Eval.TEST)
+        dataset = self.inputs.get(keys.TEST)
         if dataset is None:
             raise ValueError("eval requires a test input")
         if not isinstance(dataset, StoredInputRef):
             raise ValueError("test must be a stored input")
         if dataset.data_role not in {DataRole.TEST, DataRole.BENCHMARK}:
             raise ValueError("test has an invalid data role")
-        reserved = {keys.Train.MODEL, keys.Eval.TEST}
+        reserved = {keys.MODEL, keys.TEST}
         if reserved & set(self.split_inputs):
             raise ValueError("eval splits must differ from reserved inputs")
         if any(name not in self.inputs for name in self.split_inputs):
@@ -441,7 +452,7 @@ class EvalApplication(ComputationApplication):
                     f"eval split input {split_name!r} data_role must match test"
                 )
         if isinstance(model_input, StageArtifactRef):
-            if model_input.artifact_name != keys.Train.MODEL:
+            if model_input.artifact_name != keys.MODEL:
                 raise ValueError("same-run eval must consume model")
         elif isinstance(model_input, StoredInputRef):
             if model_input.data_role not in {DataRole.TRAIN, DataRole.TUNE}:
@@ -456,11 +467,7 @@ class EvalApplication(ComputationApplication):
 
 
 ComputationApplicationUnion = (
-    BuildApplication
-    | EmbedApplication
-    | DiagnosticApplication
-    | TrainApplication
-    | EvalApplication
+    BuildOrDiagnosticApplication | EmbedApplication | TrainApplication | EvalApplication
 )
 
 
@@ -629,7 +636,7 @@ def verify_stage_implementation_bytes(
         )
 
 
-def verify_stage_dependency_bytes(root: Path, reference: StageDependencyRef) -> None:
+def verify_stage_dependency_bytes(root: Path, reference: SnapshotFileRef) -> None:
     """Compare one workspace dependency with its frozen byte identity."""
     raw = (root / reference.path).read_bytes()
     if mismatch(raw, reference.bytes, reference.sha256):

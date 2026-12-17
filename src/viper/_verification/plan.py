@@ -32,6 +32,7 @@ from ..references import (
     GitFileRef,
     PlanFile,
     PointerFile,
+    SnapshotFileRef,
     mismatch,
     same_git_repository,
     storage_file,
@@ -49,12 +50,10 @@ from ..serialization import load_stage_document
 from ..stages import (
     ComputationApplication,
     ComputationApplicationUnion,
-    DiagnosticApplication,
     DownloadApplication,
     EvalApplication,
     StageApplication,
     StageDefinitionError,
-    StageDependencyRef,
     StageImplementationRef,
     TrainApplication,
     verify_stage_implementation_bytes,
@@ -201,14 +200,14 @@ def _verify_stage_data_roles(
             )
 
     if isinstance(stage, EvalApplication):
-        model_role = input_roles[keys.Eval.MODEL]
+        model_role = input_roles[keys.MODEL]
         if _DATA_ROLE_RANK[model_role] > _DATA_ROLE_RANK[DataRole.TUNE]:
             raise VerificationError(
                 f"evaluation stage {stage_id!r} model must have training "
                 "or tune data_role"
             )
 
-        dataset_input = stage.inputs[keys.Eval.TEST]
+        dataset_input = stage.inputs[keys.TEST]
         assert isinstance(dataset_input, StoredInputRef)
         evaluation_role = dataset_input.data_role
         incompatible = {
@@ -271,7 +270,7 @@ def _stage_input_roles(
                 f"future input {input_name!r} of stage {stage_id!r} must select "
                 "an earlier stage"
             )
-        if isinstance(producer, DiagnosticApplication):
+        if producer.kind == "diagnostic":
             raise VerificationError("diagnostic outputs cannot feed another stage")
         declaration = future_output(input_ref, prior_stages)
         if declaration is None:
@@ -407,13 +406,11 @@ def verify_experiment_and_variant(
                 f"variant level {level_id!r} is not permitted for factor {factor_id!r}"
             )
 
-    replicates = {
-        replicate.replicate_id: replicate for replicate in experiment.replicates
-    }
+    replicates = dict(experiment.replicates)
     if run.replicate_id not in replicates:
         raise VerificationError("run replicate is not declared by the experiment")
 
-    if run.seed != replicates[run.replicate_id].seed:
+    if run.seed != replicates[run.replicate_id]:
         raise VerificationError("run seed does not match the experiment replicate")
 
     return experiment, variant
@@ -531,7 +528,7 @@ def verify_run_plan_relationships(
         stage for stage in stages.values() if isinstance(stage, EvalApplication)
     ]
     for eval in eval_stages:
-        dataset_input = eval.inputs[keys.Eval.TEST]
+        dataset_input = eval.inputs[keys.TEST]
         assert isinstance(dataset_input, StoredInputRef)
         if benchmark is not None and dataset_input.data_role != DataRole.BENCHMARK:
             raise VerificationError(
@@ -598,7 +595,7 @@ def verify_run_plan_relationships(
         raise VerificationError("benchmark runs require exactly one eval stage")
 
     eval = eval_stages[0]
-    model_input = eval.inputs[keys.Eval.MODEL]
+    model_input = eval.inputs[keys.MODEL]
     if not isinstance(model_input, StageArtifactRef):
         raise VerificationError("benchmark eval model must select the run estimator")
     if (
@@ -621,7 +618,7 @@ def verify_run_plan_relationships(
 
 def verify_benchmark_inputs(eval: EvalApplication, benchmark: BenchmarkSpec) -> None:
     """Require the evaluation's exact dataset, split and metric selections."""
-    dataset_input = eval.inputs[keys.Eval.TEST]
+    dataset_input = eval.inputs[keys.TEST]
     if not isinstance(dataset_input, StoredInputRef):
         raise VerificationError("benchmark eval dataset must be stored")
     if not _benchmark_pointer_matches(dataset_input, benchmark.test):
@@ -704,7 +701,7 @@ def verify_workspace_sources(
     experiment: ExperimentSpec,
 ) -> None:
     """Admit all pinned workspace source bytes before any payload is resolved."""
-    references: set[CallableRef | ConfigTypeRef | StageDependencyRef] = set()
+    references: set[CallableRef | ConfigTypeRef | SnapshotFileRef] = set()
     for spec in stages.values():
         references.update(
             output.loader

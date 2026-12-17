@@ -219,10 +219,7 @@ class RunPlan(ProtocolModel):
         if self.estimator.stage_id not in set(stage_ids):
             raise ValueError("estimator must select a declared run stage")
 
-        if (
-            self.benchmark_id is not None
-            and self.estimator.artifact_name != keys.Train.MODEL
-        ):
+        if self.benchmark_id is not None and self.estimator.artifact_name != keys.MODEL:
             raise ValueError("a benchmarked run must select the model artifact")
 
         return self

@@ -20,7 +20,7 @@ from tests.fixtures import (
     metric_spec,
     stage_implementation_ref,
 )
-from viper import artifact_loaders, config
+from viper import artifact_loaders, config, keys
 from viper.artifact_values import ResolvedBundleArtifact, StageArtifactRef
 from viper.evidence import VerificationPolicy, build_stage_reuse_key
 from viper.experiments import VariantSpec, stage_config_sha256
@@ -29,8 +29,6 @@ from viper.inputs import (
     ResolvedExternalInputRef,
     StoredInputRef,
 )
-from viper.keys import Eval as EvalKeys
-from viper.keys import Train as TrainKeys
 from viper.knowledge import (
     DiagnosticVectorView,
     KnowledgeVector,
@@ -72,7 +70,6 @@ from viper.serialization import (
 from viper.stages import (
     ComputationApplication,
     StageContextBinding,
-    StageDependencyRef,
     StageImplementationRef,
     TrainApplication,
 )
@@ -83,8 +80,8 @@ SHA_B = "b" * 64
 GIT_COMMIT = "a" * 40
 
 
-def test_callable_identity_preserves_version_one_serialization() -> None:
-    """Keep explicit callable records byte-for-byte compatible."""
+def test_callable_identity_and_canonical_snapshot_order() -> None:
+    """Keep callable bytes stable and use the shared snapshot order for dependencies."""
     raw = b"def load(path): return path.read_bytes()"
     identity = FileIdentity.from_bytes(raw)
     assert identity.bytes == len(raw)
@@ -104,7 +101,7 @@ def test_callable_identity_preserves_version_one_serialization() -> None:
     stage = StageImplementationRef(
         **expected,
         dependencies=(
-            StageDependencyRef(path="project/helper.py", sha256=SHA_B, bytes=1),
+            SnapshotFileRef(path="project/helper.py", sha256=SHA_B, bytes=1),
         ),
     )
     assert isinstance(stage, CallableRef)
@@ -113,7 +110,7 @@ def test_callable_identity_preserves_version_one_serialization() -> None:
         {
             **expected,
             "dependencies": [
-                {"path": "project/helper.py", "sha256": SHA_B, "bytes": 1}
+                {"sha256": SHA_B, "bytes": 1, "path": "project/helper.py"}
             ],
         },
         allow_unicode=True,
@@ -369,12 +366,12 @@ def train_payload() -> dict:
             "learning_rate": 0.001,
         },
         "outputs": {
-            TrainKeys.MODEL: artifact(
+            keys.MODEL: artifact(
                 f"{RUN_ROOT}/artifacts/train/model/parameters.safetensors",
                 "parameters.safetensors",
                 "parameters",
             ),
-            TrainKeys.RESUME_STATE: artifact(
+            keys.RESUME_STATE: artifact(
                 f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.pt",
                 "resume_state.pt",
                 "resume_state",
@@ -409,7 +406,7 @@ def run_payload() -> dict:
         ],
         "estimator": {
             "stage_id": "train",
-            "artifact_name": TrainKeys.MODEL,
+            "artifact_name": keys.MODEL,
         },
     }
 
@@ -425,7 +422,7 @@ class RunPlanTests(unittest.TestCase):
         self.assertIsInstance(run.env, GCEEnvironmentSpec)
         assert isinstance(run.env, GCEEnvironmentSpec)
         self.assertEqual(run.env.machine_type, "n2-standard-8")
-        self.assertEqual(run.estimator.artifact_name, TrainKeys.MODEL)
+        self.assertEqual(run.estimator.artifact_name, keys.MODEL)
 
     def test_unbenchmarked_run_may_select_a_declared_terminal_artifact(self) -> None:
         """Allow plan verification to resolve an unbenchmarked result."""
@@ -674,14 +671,14 @@ class TrainingCheckpointTests(unittest.TestCase):
             TrainApplication.model_validate(invalid_pointer)
 
         invalid_output = train_payload()
-        invalid_output["outputs"][TrainKeys.MODEL]["path"] = (
+        invalid_output["outputs"][keys.MODEL]["path"] = (
             "artifacts/parameters.safetensors"
         )
         with self.assertRaisesRegex(ValidationError, "stage and output identity"):
             TrainApplication.model_validate(invalid_output)
 
         wrong_stage_identity = train_payload()
-        wrong_stage_identity["outputs"][TrainKeys.MODEL]["path"] = (
+        wrong_stage_identity["outputs"][keys.MODEL]["path"] = (
             f"{RUN_ROOT}/artifacts/priors/strand/parameters.safetensors"
         )
         with self.assertRaisesRegex(ValidationError, "stage and output identity"):
@@ -707,33 +704,33 @@ class TrainingCheckpointTests(unittest.TestCase):
     def test_artifact_identity_is_independent_of_script_directory(self) -> None:
         """Allow protocol artifact identity to differ from source-code layout."""
         payload = train_payload()
-        payload["outputs"][TrainKeys.MODEL]["path"] = (
+        payload["outputs"][keys.MODEL]["path"] = (
             f"{RUN_ROOT}/artifacts/train/model/alternate.safetensors"
         )
-        payload["outputs"][TrainKeys.MODEL]["relative_path"] = "alternate.safetensors"
+        payload["outputs"][keys.MODEL]["relative_path"] = "alternate.safetensors"
 
         spec = TrainApplication.model_validate(payload)
 
         self.assertTrue(
-            spec.outputs[TrainKeys.MODEL].path.endswith("/alternate.safetensors")
+            spec.outputs[keys.MODEL].path.endswith("/alternate.safetensors")
         )
 
     def test_reserved_artifact_names_are_stage_specific(self) -> None:
         """Verify that reserved artifact names are stage specific."""
         payload = train_payload()
-        payload["outputs"][EvalKeys.PREDICTIONS] = artifact(
+        payload["outputs"][keys.PREDICTIONS] = artifact(
             f"{RUN_ROOT}/artifacts/train/predictions/predictions.json",
             "predictions.json",
             "json_file",
         )
 
         spec = TrainApplication.model_validate(payload)
-        self.assertIn(EvalKeys.PREDICTIONS, spec.outputs)
+        self.assertIn(keys.PREDICTIONS, spec.outputs)
 
     def test_train_requires_both_terminal_checkpoint_artifacts(self) -> None:
         """Verify that train requires both terminal checkpoint artifacts."""
         payload = train_payload()
-        del payload["outputs"][TrainKeys.RESUME_STATE]
+        del payload["outputs"][keys.RESUME_STATE]
 
         with self.assertRaisesRegex(ValidationError, "state"):
             TrainApplication.model_validate(payload)
@@ -745,11 +742,11 @@ class TrainingCheckpointTests(unittest.TestCase):
             {
                 "model": {
                     "stage_id": "train_01",
-                    "artifact_name": TrainKeys.MODEL,
+                    "artifact_name": keys.MODEL,
                 },
                 "resume_state": {
                     "stage_id": "train_01",
-                    "artifact_name": TrainKeys.RESUME_STATE,
+                    "artifact_name": keys.RESUME_STATE,
                 },
             }
         )
@@ -767,7 +764,7 @@ class TrainingCheckpointTests(unittest.TestCase):
         payload = train_payload()
         payload["inputs"]["model"] = {
             "stage_id": "train_01",
-            "artifact_name": TrainKeys.MODEL,
+            "artifact_name": keys.MODEL,
         }
 
         with self.assertRaisesRegex(ValidationError, "declared together"):
@@ -780,11 +777,11 @@ class TrainingCheckpointTests(unittest.TestCase):
             {
                 "model": {
                     "stage_id": "train_01",
-                    "artifact_name": TrainKeys.MODEL,
+                    "artifact_name": keys.MODEL,
                 },
                 "resume_state": {
                     "stage_id": "train_02",
-                    "artifact_name": TrainKeys.RESUME_STATE,
+                    "artifact_name": keys.RESUME_STATE,
                 },
             }
         )
@@ -833,7 +830,7 @@ class EvaluationTests(unittest.TestCase):
                 "inputs": {
                     "model": {
                         "stage_id": "train",
-                        "artifact_name": TrainKeys.MODEL,
+                        "artifact_name": keys.MODEL,
                     },
                     "test": stored_input(
                         "inputs/datasets/replogle_test/dataset.h5ad",
@@ -848,7 +845,7 @@ class EvaluationTests(unittest.TestCase):
                 },
                 "config": {},
                 "outputs": {
-                    EvalKeys.PREDICTIONS: artifact(
+                    keys.PREDICTIONS: artifact(
                         f"{RUN_ROOT}/artifacts/eval/predictions/predictions.json",
                         "predictions.json",
                         "json_file",
@@ -858,7 +855,7 @@ class EvaluationTests(unittest.TestCase):
             }
         )
 
-        self.assertIn(EvalKeys.PREDICTIONS, spec.outputs)
+        self.assertIn(keys.PREDICTIONS, spec.outputs)
         duplicate = spec.model_dump(mode="json")
         duplicate["metric_ids"] = ["pearson_correlation", "pearson_correlation"]
         with self.assertRaisesRegex(ValidationError, "stage metric IDs must be unique"):
@@ -879,7 +876,7 @@ class EvaluationTests(unittest.TestCase):
             "inputs": {
                 "model": {
                     "stage_id": "train",
-                    "artifact_name": TrainKeys.MODEL,
+                    "artifact_name": keys.MODEL,
                 },
                 "test": stored_input(
                     "inputs/datasets/test/data.bin",
@@ -894,7 +891,7 @@ class EvaluationTests(unittest.TestCase):
             },
             "config": {},
             "outputs": {
-                EvalKeys.PREDICTIONS: {
+                keys.PREDICTIONS: {
                     "kind": "bundle",
                     "path": (f"{RUN_ROOT}/artifacts/eval/predictions/bundle"),
                     "relative_path": "bundle",
@@ -908,7 +905,7 @@ class EvaluationTests(unittest.TestCase):
 
         spec = EvaluateSpec.model_validate(payload)
 
-        self.assertEqual(spec.outputs[EvalKeys.PREDICTIONS].kind, "bundle")
+        self.assertEqual(spec.outputs[keys.PREDICTIONS].kind, "bundle")
 
     def test_evaluation_inputs_use_role_specific_paths(self) -> None:
         """Verify that evaluation inputs use role specific paths."""
@@ -943,7 +940,7 @@ class EvaluationTests(unittest.TestCase):
             },
             "config": {},
             "outputs": {
-                EvalKeys.PREDICTIONS: artifact(
+                keys.PREDICTIONS: artifact(
                     f"{RUN_ROOT}/artifacts/eval/predictions/predictions.json",
                     "predictions.json",
                     "json_file",
@@ -1028,13 +1025,13 @@ class EvaluationTests(unittest.TestCase):
             },
             "config": {},
             "outputs": {
-                EvalKeys.PREDICTIONS: artifact(
+                keys.PREDICTIONS: artifact(
                     f"{RUN_ROOT}/artifacts/eval/predictions/predictions.json",
                     "predictions.json",
                     "json_file",
                     DataRole.TEST,
                 ),
-                TrainKeys.MODEL: artifact(
+                keys.MODEL: artifact(
                     f"{RUN_ROOT}/artifacts/eval/model/parameters.safetensors",
                     "parameters.safetensors",
                     "parameters",
@@ -1044,7 +1041,7 @@ class EvaluationTests(unittest.TestCase):
         }
 
         spec = EvaluateSpec.model_validate(payload)
-        self.assertIn(TrainKeys.MODEL, spec.outputs)
+        self.assertIn(keys.MODEL, spec.outputs)
 
 
 class ArtifactAndVariantTests(unittest.TestCase):
@@ -1528,7 +1525,7 @@ def test_bound_computation_identity_rejects_changed_argument(field: str) -> None
         stage["implementation"]["sha256"] = SHA_B
     elif field == "dependency":
         stage["implementation"]["dependencies"] = [
-            {"path": "project/helper.py", "sha256": SHA_B, "bytes": 1}
+            {"sha256": SHA_B, "bytes": 1, "path": "project/helper.py"}
         ]
     elif field == "output":
         output = stage["outputs"]["model"]
@@ -1723,3 +1720,17 @@ def test_document_role_is_part_of_the_slot() -> None:
         RunFile.model_validate(plan.model_dump())
     with pytest.raises(ValueError):
         Document.model_validate(raw)
+
+
+@pytest.mark.parametrize("path,size", [("src/helper.txt", 1), ("src/helper.py", 0)])
+def test_snapshot_member_needs_nonempty_python_source(path: str, size: int) -> None:
+    """A valid snapshot member may still fail callable admission."""
+    item = SnapshotFileRef(path=path, sha256=SHA_B, bytes=size)
+    with pytest.raises(ValidationError, match="Python"):
+        StageImplementationRef(
+            path="src/build.py",
+            symbol="build",
+            sha256=SHA_A,
+            bytes=1,
+            dependencies=(item,),
+        )

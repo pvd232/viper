@@ -259,14 +259,6 @@ class CatalogRunSource:
         return cls(reference, verified, catalog_reuse_candidates(reference, verified))
 
 
-@dataclass(frozen=True)
-class CatalogBenchmarkSource:
-    """Pair one immutable benchmark reference with its verified contents."""
-
-    reference: BenchmarkFile
-    verified: VerifiedBenchmarkResult
-
-
 _CATALOG_VERSION = 3
 _SCHEMA = f"PRAGMA user_version = {_CATALOG_VERSION};" + ";".join(CATALOG)
 
@@ -707,29 +699,30 @@ def _knowledge_chain(
 
 def _write_benchmark_source(
     connection: sqlite3.Connection,
-    source: CatalogBenchmarkSource,
+    reference: BenchmarkFile,
+    verified: VerifiedBenchmarkResult,
     *,
     incremental: bool = False,
 ) -> bool:
     """Write a benchmark against its exact accepted candidate run."""
-    error = _source_error(source.reference, source.verified.result, "benchmark")
-    if error is None and not _has_run(connection, source.verified.result.run):
+    error = _source_error(reference, verified.result, "benchmark")
+    if error is None and not _has_run(connection, verified.result.run):
         error = "benchmark run is absent from the accepted catalog sources"
-    key = _record_source(connection, source.reference, error, incremental=incremental)
+    key = _record_source(connection, reference, error, incremental=incremental)
     if key is None:
         return False
-    result = source.verified.result
-    benchmark_id = source.verified.run.plan.run.benchmark_id
+    result = verified.result
+    benchmark_id = verified.run.plan.run.benchmark_id
     if benchmark_id is None:
         raise ValueError("verified benchmark run has no benchmark ID")
     records = o.Records(connection)
-    specs = {m.metric_id: m for m in source.verified.run.plan.experiment.metrics}
-    for row in source.verified.confirmation_measurements:
+    specs = {m.metric_id: m for m in verified.run.plan.experiment.metrics}
+    for row in verified.confirmation_measurements:
         spec = specs.get(row.fields[0][0])
         if spec is not None and spec.dependencies:
             citations((row,), spec, records)
     benchmark = CatalogBenchmark(
-        result=source.reference,
+        result=reference,
         benchmark_id=benchmark_id,
         **result.model_dump(include=set(CatalogBenchmark.model_fields)),
     )
@@ -825,7 +818,7 @@ class Catalog:
         self,
         *,
         runs: tuple[CatalogRunSource, ...] = (),
-        benchmarks: tuple[CatalogBenchmarkSource, ...] = (),
+        benchmarks: tuple[tuple[BenchmarkFile, VerifiedBenchmarkResult], ...] = (),
         knowledge: tuple[ResolvedFileRef, ...] = (),
         knowledge_fetcher: StorageFetcher | None = None,
     ) -> CatalogRefreshResult:
@@ -907,9 +900,7 @@ class Catalog:
                         raise VerificationError(
                             "benchmark result path differs from its plan"
                         )
-                    self.register_benchmark(
-                        CatalogBenchmarkSource(reference, benchmark)
-                    )
+                    self.register_benchmark(reference, benchmark)
                     candidate_key = document_digest(result.run)
                     if candidate_key not in known:
                         accepted += 1
@@ -938,17 +929,19 @@ class Catalog:
         with _catalog_writer(self.path) as connection:
             _write_run_source(connection, source, preserve_reuse_sources=True)
 
-    def register_benchmark(self, source: CatalogBenchmarkSource) -> None:
+    def register_benchmark(
+        self, reference: BenchmarkFile, verified: VerifiedBenchmarkResult
+    ) -> None:
         """Index one verified benchmark while retaining the existing catalog."""
         with _catalog_writer(self.path) as connection:
-            candidate = source.verified.result.run
+            candidate = verified.result.run
             if not _has_run(connection, candidate):
                 _write_run_source(
                     connection,
-                    CatalogRunSource.from_verified(candidate, source.verified.run),
+                    CatalogRunSource.from_verified(candidate, verified.run),
                     preserve_reuse_sources=True,
                 )
-            _write_benchmark_source(connection, source, incremental=True)
+            _write_benchmark_source(connection, reference, verified, incremental=True)
 
     def refresh_knowledge(
         self,
@@ -969,7 +962,7 @@ class Catalog:
         self,
         *,
         runs: tuple[CatalogRunSource, ...],
-        benchmarks: tuple[CatalogBenchmarkSource, ...],
+        benchmarks: tuple[tuple[BenchmarkFile, VerifiedBenchmarkResult], ...],
         knowledge: tuple[ResolvedFileRef, ...],
         preserve_execution: bool = False,
         knowledge_fetcher: StorageFetcher | None = None,
@@ -999,8 +992,8 @@ class Catalog:
                     accepted += 1
                 else:
                     rejected += 1
-            for source in benchmarks:
-                if _write_benchmark_source(connection, source):
+            for reference, verified in benchmarks:
+                if _write_benchmark_source(connection, reference, verified):
                     accepted += 1
                 else:
                     rejected += 1
@@ -1308,7 +1301,6 @@ __all__ = [
     "Catalog",
     "CatalogArtifact",
     "CatalogBenchmark",
-    "CatalogBenchmarkSource",
     "CatalogFile",
     "CatalogMeasurement",
     "CatalogRefreshResult",

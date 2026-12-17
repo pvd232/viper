@@ -19,7 +19,7 @@ from viper._metric_signature import MetricSignature
 from viper._verification.plan import verify_metric_signature
 from viper.authoring import _compile_metric
 from viper.evidence import VerificationError
-from viper.experiments import ExperimentSpec, ReplicateSpec
+from viper.experiments import ExperimentSpec
 from viper.metrics import (
     MetricError,
     MetricSpec,
@@ -76,7 +76,7 @@ def test_derive_ordered_roles(tmp_path: Path, probe: Probe) -> None:
         experiment_id="diagnostics",
         factors=(),
         variant_ids=("baseline",),
-        replicates=(ReplicateSpec(replicate_id="r1", seed=7),),
+        replicates=(("r1", 7),),
         metrics=(spec,),
     )
     saved = ExperimentSpec.model_validate_json(plan.model_dump_json()).metrics[0]

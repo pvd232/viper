@@ -124,30 +124,11 @@ class ArtifactComparisonReceipt(ProtocolModel):
     confirmation_stage: StageResultRef
     candidate_digest: SHA256
     confirmation_digest: SHA256
-    passed: bool
 
-    @model_validator(mode="after")
-    def validate_result(self) -> ArtifactComparisonReceipt:
-        """Derive the comparison outcome from the two canonical digests."""
-        if self.passed != (self.candidate_digest == self.confirmation_digest):
-            raise ValueError("artifact comparison outcome differs from its digests")
-        return self
-
-
-class MetricCriterionResult(ProtocolModel):
-    """Record one threshold result for both benchmark executions."""
-
-    criterion: MetricCriterion
-    candidate_passed: bool
-    confirmation_passed: bool
-    passed: bool
-
-    @model_validator(mode="after")
-    def validate_passed(self) -> MetricCriterionResult:
-        """Require the combined result to equal both execution results."""
-        if self.passed != (self.candidate_passed and self.confirmation_passed):
-            raise ValueError("criterion result differs from its execution results")
-        return self
+    @property
+    def passed(self) -> bool:
+        """Compare the two authenticated payload digests."""
+        return self.candidate_digest == self.confirmation_digest
 
 
 class BenchmarkMetricResult(ProtocolModel):
@@ -161,7 +142,27 @@ class BenchmarkMetricResult(ProtocolModel):
     candidate_value: float = Field(allow_inf_nan=False)
     confirmation_value: float = Field(allow_inf_nan=False)
     matched: bool
-    criterion: MetricCriterionResult | None = None
+    criterion: MetricCriterion | None = None
+
+    @model_validator(mode="after")
+    def validate_subject(self) -> BenchmarkMetricResult:
+        """Reject a criterion attached to another metric."""
+        if self.criterion is not None and self.criterion.metric_id != self.metric_id:
+            raise ValueError("criterion selects a different metric")
+        return self
+
+    @property
+    def meets_criterion(self) -> bool:
+        """Both independent executions must satisfy the declared threshold."""
+        criterion = self.criterion
+        if criterion is None:
+            return True
+        if criterion.comparison == "ge":
+            return (
+                min(self.candidate_value, self.confirmation_value)
+                >= criterion.threshold
+            )
+        return max(self.candidate_value, self.confirmation_value) <= criterion.threshold
 
 
 class BenchmarkResult(ProtocolModel):

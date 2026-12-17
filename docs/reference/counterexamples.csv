@@ -190,3 +190,51 @@ computation,_portable_resident.Program,evaluate,Deliver fields only in the worke
 computation,_portable_scheduling.Schedule,tiles,Account for repeated physical work after eviction,"[0,0] / [0,1]",True,False
 computation,_portable_scheduling.Attempt,error,Propagate a failed shared operation to all consuming batches,false / true,True,False
 computation,_portable_scheduling.Result,failed,Withhold the entire failed batch even if some fields succeeded,"[""b""] / [""a"",""b""]",True,False
+lifecycle,_diagnostic.Invocation,request,Bind the left operand of a directional comparison to key 13,"[13,15] / [15,13]",True,False
+lifecycle,_diagnostic.Execution,purpose,Accept a verification reply only in the verifier slot,"""verification"" / ""measurement""",True,False
+lifecycle,_diagnostic.DiagnosticReceipt,identity,Authenticate the saved diagnostic before resolving a field,"""digest-a"" / ""digest-b""",True,False
+lifecycle,_entity_resolution.MetricInput,row,Check original row 7 even when two programs have identical weights,7 / 8,True,False
+lifecycle,_occurrence.ObservationModel,ordinal,Bind the reply to the second requested occurrence of a repeated call,1 / 0,True,False
+lifecycle,benchmark.MetricCriterion,comparison,Apply a threshold of 3 to a measured score of 4,"""ge"" / ""le""",True,False
+lifecycle,benchmark.BenchmarkMetricResult,confirmation_value,Require both candidate 4 and confirmation to meet a lower bound of 3,3 / 2,True,False
+lifecycle,catalog.RunQuery,replicate_ids,Select replicate r1 from the accepted run catalog,"[""r1""] / [""r2""]",True,False
+lifecycle,catalog.ArtifactQuery,artifact_names,Select the model alongside a resume checkpoint from the same stage,"[""model""] / [""resume_state""]",True,False
+lifecycle,catalog.MeasurementQuery,minimum,Keep a measured value of 3 at an inclusive lower limit,3 / 4,True,False
+lifecycle,catalog.BenchmarkQuery,metric_ids,Match a benchmark recording only loss,"[""loss""] / [""accuracy""]",True,False
+lifecycle,catalog.CatalogBenchmark,result,Reject the wrong terminal pin for the same verified benchmark,"""terminal-a"" / ""terminal-b""",True,False
+lifecycle,config.ConfigTypeRef,symbol,Load the declared configuration class when the source defines two,"""TrainConfig"" / ""EvalConfig""",True,False
+lifecycle,execution._attempt._AttemptAllocation,previous_reference,Decide whether a prior terminal can be replaced after recovery,"""terminal"" / null",True,False
+lifecycle,execution._recovery.AbandonedAttempt,raw,Detect changed local evidence between discovery and reconciliation,"""allocated"" / ""changed""",True,False
+lifecycle,execution.results.EnrolledRun,operation_path,Follow publication progress for the selected operation,"""a.json"" / ""b.json""",True,False
+lifecycle,experiments.ExperimentSpec,replicates,Verify seed 17 for r1 across two valid assignments,"[[""r1"",17],[""r2"",19]] / [[""r1"",19],[""r2"",17]]",True,False
+lifecycle,experiments.VariantSpec,config_digests,Check the selected stage configuration across replicates,"[[""fit"",""digest-a""]] / [[""fit"",""digest-b""]]",True,False
+lifecycle,http.ExternalExecutableSpec,sha256,Accept only the executable bytes pinned at freeze time,"""digest-a"" / ""digest-b""",True,False
+lifecycle,http.ResolvedHttpImplementation,executable_paths,Use the first declared tool at its verified host location,"[""/a"",""/b""] / [""/b"",""/a""]",True,False
+lifecycle,http.HttpContext,credential,Supply the transient header on an authorized origin only when a value exists,"""example"" / null",True,False
+lifecycle,http.HttpResult,body,Reject a response written outside the assigned destination,"""/work/body"" / ""/other/body""",True,False
+lifecycle,http.HttpDefinition,executables,Require the pinned workspace downloader before invoking its callable,"[""fetch""] / []",True,False
+lifecycle,journals.JournalSettings,enabled,Publish a journal only when the workspace enables it,true / false,True,False
+lifecycle,journals.JournalPassage,byte_start,Distinguish the first of two identical paragraphs in the same file,0 / 12,True,False
+lifecycle,journals.JournalEncodingResult,values,Return the first vector in original passage order,"[[1,0],[0,1]] / [[0,1],[1,0]]",True,False
+lifecycle,stages.TrainApplication,validate_training_contract,Require the model and resume checkpoint together when resuming training,"[""model"",""resume_state""] / [""model""]",True,False
+lifecycle,stages.EvalApplication,split_inputs,Identify the declared evaluation split for the same model,"[""holdout""] / [""validation""]",True,False
+lifecycle,knowledge.JournalEncoderSpec,files,Check the tokenizer bytes in the selected encoder snapshot,"[[""tokenizer.json"",""digest-a""]] / [[""tokenizer.json"",""digest-b""]]",True,False
+lifecycle,knowledge.JournalEncoding,text_sha256,Associate the vector with the passage actually encoded,"""digest-a"" / ""digest-b""",True,False
+lifecycle,knowledge.JournalVectorView,dimensions,Admit a two-coordinate vector in the selected embedding space,2 / 3,True,False
+lifecycle,knowledge.KnowledgeManifest,previous,Follow the previous publication when reconstructing the record chain,"""parent"" / null",True,False
+lifecycle,metrics.MetricDependency,source,Choose between same-named stage input and output,"""input"" / ""artifact""",True,False
+lifecycle,metrics.ResolvedMetricDependency,files,Authenticate the ordered files used to recompute the metric,"[""a"",""b""] / [""b"",""a""]",True,False
+lifecycle,metrics.MetricContext,inputs,Supply the named holdout input to a user metric,"[[""test"",1]] / [[""test"",2]]",True,False
+lifecycle,metrics.MetricDefinition,mode,Allow a file dependency with a comparator only for a stateless implementation,"""stateless"" / ""stateful""",True,False
+lifecycle,metrics.MetricObjectiveSpec,metric_id,Require the selected objective in the stage metric IDs,"""loss"" / ""accuracy""",True,False
+lifecycle,repository.RepositorySettings,schema_version,Admit a workspace marker at the supported version and reject another version,2 / 3,True,False
+lifecycle,resume.DataLoaderResumeState,state_dict,Restore the next sample after an interrupted data pass,"[[""cursor"",2]] / [[""cursor"",3]]",True,False
+lifecycle,runs.AttemptFailure,stage_id,Attribute a failed attempt to the active stage,"""train"" / ""eval""",True,False
+lifecycle,stages.StageImplementationRef,dependencies,Verify a frozen transitive source file when the entry point is unchanged,"[[""util.py"",""a""]] / [[""util.py"",""b""]]",True,False
+lifecycle,stages.StageContextBinding,attempt_id,Reject the same stage context replayed outside its attempt,1 / 2,True,False
+lifecycle,stages.BuildOrDiagnosticApplication,kind,Allow an intermediate output from build while reserving diagnostic outputs for terminal use,"""build"" / ""diagnostic""",True,False
+lifecycle,stages.StageResult,application,Match a completed stage to the frozen application that produced it,"""application-a"" / ""application-b""",True,False
+lifecycle,stages.StageDefinition,config_type,Require the loaded decorator to bind the expected config class,"""BuildConfig"" / ""DiagnosticConfig""",True,False
+lifecycle,test_impact.TestSelection,unresolved,Distinguish complete test coverage from a declaration with no known observer,"[] / [""unobserved""]",True,False
+lifecycle,verification._StageContext,attempt_id,Read the exact stage occurrence in the selected attempt,1 / 2,True,False
+lifecycle,benchmark.ArtifactComparisonReceipt,confirmation_digest,Detect a different confirmed artifact at the same stage and output,"""digest-a"" / ""digest-b""",True,False

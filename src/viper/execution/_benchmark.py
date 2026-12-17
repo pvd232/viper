@@ -24,7 +24,7 @@ from ..benchmark import (
     BenchmarkResult,
     BenchmarkSpec,
 )
-from ..catalog import Catalog, CatalogBenchmarkSource
+from ..catalog import Catalog
 from ..evidence import VerificationPolicy
 from ..references import (
     BenchmarkFile,
@@ -253,9 +253,7 @@ def benchmark(
         publication.record_terminal(reference)
         publication.note_result(result.status != "failed")
         try:
-            Catalog(root).register_benchmark(
-                CatalogBenchmarkSource(reference=reference, verified=verified_benchmark)
-            )
+            Catalog(root).register_benchmark(reference, verified_benchmark)
         except Exception as exc:
             logging.getLogger(__name__).warning(
                 "Benchmark catalog registration failed: %s. Preserve its result path.",

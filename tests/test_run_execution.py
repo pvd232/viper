@@ -44,7 +44,7 @@ from tests.fixtures import (
 from tests.git_repository import REPOSITORY, run_git
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _subprocess as subprocess
-from viper import config
+from viper import config, keys
 from viper import ontology as o
 from viper._cloud import (
     GcsRepository,
@@ -126,7 +126,6 @@ from viper.execution.errors import RunAdmissionError, RunError, RunPromotionErro
 from viper.execution.results import RunExecutionResult
 from viper.experiments import (
     ExperimentSpec,
-    ReplicateSpec,
     VariantSpec,
     stage_config_sha256,
 )
@@ -137,7 +136,6 @@ from viper.inputs import (
     StoredInputRef,
 )
 from viper.journal import DurableJournal
-from viper.keys import Train as TrainKeys
 from viper.mcp import call_tool
 from viper.metrics import (
     FloatComparator,
@@ -426,7 +424,7 @@ def freeze_protocol_plan(
         reproducibility=reproducibility(),
         execution_policy="custom",
         stages=tuple(references),
-        estimator=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
+        estimator=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
     )
     run_path = f"{RUN_ROOT}/spec.yaml"
     run_raw = serialize_document(run)
@@ -704,7 +702,7 @@ def test_train_stage_captures_local_external_input(
         dependencies=(
             MetricDependency(
                 source="artifact",
-                name=TrainKeys.MODEL,
+                name=keys.MODEL,
                 data_role=DataRole.TRAIN,
             ),
             MetricDependency(source="input", name="prior", data_role=DataRole.TRAIN),
@@ -728,7 +726,7 @@ def test_train_stage_captures_local_external_input(
         experiment_id="example",
         factors=(),
         variant_ids=("baseline",),
-        replicates=(ReplicateSpec(replicate_id="r1", seed=7),),
+        replicates=(("r1", 7),),
         metrics=(parameter_bytes, epoch_mean),
     )
     variant = VariantSpec(
@@ -840,7 +838,7 @@ def test_train_stage_captures_local_external_input(
         config=train_config,
         file_access="declared",
         outputs={  # pyright: ignore[reportArgumentType]
-            TrainKeys.MODEL: OutputSpec(
+            keys.MODEL: OutputSpec(
                 path=f"{RUN_ROOT}/artifacts/train/model/model.bin",
                 relative_path="model.bin",
                 loader=CallableRef(
@@ -853,7 +851,7 @@ def test_train_stage_captures_local_external_input(
                 ),
                 data_role=DataRole.TRAIN,
             ),
-            TrainKeys.RESUME_STATE: OutputSpec(
+            keys.RESUME_STATE: OutputSpec(
                 path=f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.bin",
                 relative_path="resume_state.bin",
                 loader=CallableRef(
@@ -890,10 +888,9 @@ def test_train_stage_captures_local_external_input(
     resolved_train = verified.resolved_stages["train"]
     assert isinstance(resolved_train, ComputationResult)
     assert resolved_train.kind == "train"
-    assert resolved_train.artifacts[TrainKeys.MODEL].relative_path == "model.bin"
+    assert resolved_train.artifacts[keys.MODEL].relative_path == "model.bin"
     assert (
-        resolved_train.artifacts[TrainKeys.RESUME_STATE].relative_path
-        == "resume_state.bin"
+        resolved_train.artifacts[keys.RESUME_STATE].relative_path == "resume_state.bin"
     )
     resolved_input = resolved_train.inputs["prior"]
 
@@ -2709,7 +2706,7 @@ def test_stage_selection_rejects_invalid_parent_records(tmp_path: Path) -> None:
             root,
             "execute",
             "execute_stage",
-            {"stage_spec": path.relative_to(root).as_posix()},
+            {"path": path.relative_to(root).as_posix()},
         )
         assert result.is_error
         return result.structured_content
@@ -3377,11 +3374,8 @@ def test_verified_reuse_skips_stage_process(
     reused_train = second_verified.resolved_stages["train"]
     assert isinstance(reused_train, ComputationResult)
     assert reused_train.kind == "train"
-    assert reused_train.artifacts[TrainKeys.MODEL].relative_path == "model.bin"
-    assert (
-        reused_train.artifacts[TrainKeys.RESUME_STATE].relative_path
-        == "resume_state.bin"
-    )
+    assert reused_train.artifacts[keys.MODEL].relative_path == "model.bin"
+    assert reused_train.artifacts[keys.RESUME_STATE].relative_path == "resume_state.bin"
     completion = reused_train.completion
 
     assert len(verifier_calls) == 2
@@ -3607,7 +3601,7 @@ def test_promotion_discovers_mixed_cloud_ancestors(
 
 def test_promotion_rejects_legacy_address_without_reading() -> None:
     """Reject the retired provider-neutral source at the protocol boundary."""
-    with pytest.raises(ValidationError, match="union_tag_invalid"):
+    with pytest.raises(ValidationError) as rejected:
         RunFile.model_validate(
             {
                 "stored_at": {
@@ -3621,6 +3615,13 @@ def test_promotion_rejects_legacy_address_without_reading() -> None:
                 "sha256": "b" * 64,
             }
         )
+    assert any(
+        error["loc"][0] == "stored_at"
+        and error["loc"][-1] == "kind"
+        and error["type"] == "extra_forbidden"
+        and error["input"] == "viper_cloud"
+        for error in rejected.value.errors()
+    )
 
 
 def test_republication_preserves_files_and_follows_new_references(

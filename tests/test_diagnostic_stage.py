@@ -50,13 +50,13 @@ def test_diagnostic_spec_is_in_frozen_and_resolved_unions() -> None:
     resolved_mapping = TypeAdapter(stages.StageResultUnion).json_schema()[
         "discriminator"
     ]["mapping"]
-    assert "DiagnosticApplication" in spec_mapping["diagnostic"]
+    assert "BuildOrDiagnosticApplication" in spec_mapping["diagnostic"]
     assert "ComputationResult" in resolved_mapping["diagnostic"]
 
 
 def test_diagnostic_spec_has_no_optimization_objective() -> None:
     """Keep diagnostics descriptive rather than optimizing."""
-    assert "objective" not in stages.DiagnosticApplication.model_fields
+    assert "objective" not in stages.BuildOrDiagnosticApplication.model_fields
 
 
 def test_diagnostic_output_can_be_terminal_result() -> None:
@@ -164,4 +164,4 @@ def test_diagnostic_rejects_an_objective_field() -> None:
     """Reject persisted diagnostic documents that request optimization."""
     payload = {"kind": "diagnostic", "schema_version": 1, "objective": {}}
     with pytest.raises(ValidationError, match="objective"):
-        stages.DiagnosticApplication.model_validate(payload)
+        stages.BuildOrDiagnosticApplication.model_validate(payload)

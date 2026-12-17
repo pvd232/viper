@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import torch
 import yaml
-from pydantic import HttpUrl, TypeAdapter
+from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from tests.fixtures import (
     DEFAULT_ARTIFACT_LOADER_SOURCE,
@@ -37,7 +37,7 @@ from tests.fixtures import (
 )
 from tests.git_repository import run_git
 from viper import _subprocess as subprocess
-from viper import config
+from viper import config, keys
 from viper._schema import NonEmptyStr
 from viper._source import RunFetcher
 from viper._verification.attempt import (
@@ -75,7 +75,6 @@ from viper.evidence import (
 )
 from viper.experiments import (
     ExperimentSpec,
-    ReplicateSpec,
     VariantSpec,
     stage_config_sha256,
 )
@@ -85,7 +84,6 @@ from viper.inputs import (
     ResolvedProducerInputRef,
     StoredInputRef,
 )
-from viper.keys import Train as TrainKeys
 from viper.metrics import MetricObjectiveSpec, MetricSpec
 from viper.outputs import OutputSpec
 from viper.randomness import JaxKeyState
@@ -130,10 +128,9 @@ from viper.runtime import (
 )
 from viper.serialization import document_digest, semantic_document_digest
 from viper.stages import (
-    BuildApplication,
+    BuildOrDiagnosticApplication,
     ComputationApplicationUnion,
     ComputationResult,
-    DiagnosticApplication,
     DownloadApplication,
     DownloadResult,
     EvalApplication,
@@ -337,7 +334,7 @@ def run_spec(
     stage_specs: list[tuple[str, object]],
     *,
     estimator_stage: str = "train",
-    estimator_artifact: str = TrainKeys.MODEL,
+    estimator_artifact: str = keys.MODEL,
 ) -> tuple[RunPlan, dict[str, bytes]]:
     """Build a run plan and the stage-spec files it identifies."""
     documents: dict[str, bytes] = {}
@@ -357,7 +354,7 @@ def run_spec(
         )
         if isinstance(spec, TrainApplication):
             documents[str(spec.implementation.path)] = b"def fit(context):\n    pass\n"
-        elif isinstance(spec, BuildApplication):
+        elif isinstance(spec, BuildOrDiagnosticApplication) and spec.kind == "build":
             documents[str(spec.implementation.path)] = (
                 b"def build_prior(context):\n    pass\n"
             )
@@ -414,14 +411,14 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
             {"epochs": 10, "batch_size": 64, "learning_rate": 0.001}
         ),
         outputs={  # pyright: ignore[reportArgumentType]
-            TrainKeys.MODEL: OutputSpec(
+            keys.MODEL: OutputSpec(
                 kind="file",
                 path=(f"{RUN_ROOT}/artifacts/train/model/parameters.safetensors"),
                 relative_path="parameters.safetensors",
                 loader=loader_ref("parameters"),
                 data_role=DataRole.TRAIN,
             ),
-            TrainKeys.RESUME_STATE: OutputSpec(
+            keys.RESUME_STATE: OutputSpec(
                 kind="file",
                 path=f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.pt",
                 relative_path="resume_state.pt",
@@ -432,9 +429,10 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
     )
 
 
-def build_spec() -> BuildApplication:
+def build_spec() -> BuildOrDiagnosticApplication:
     """Build a valid prior-construction request."""
-    return BuildApplication(
+    return BuildOrDiagnosticApplication(
+        kind="build",
         implementation=stage_implementation_ref(
             "domain/prior_builder.py",
             b"def build_prior(context):\n    pass\n",
@@ -482,7 +480,7 @@ def resolved_environment(lock_raw: bytes) -> ResolvedGCEEnv:
 def invocation_evidence(
     run: RunPlan,
     stage_id: str,
-    stage: TrainApplication | BuildApplication,
+    stage: TrainApplication | BuildOrDiagnosticApplication,
     *,
     inputs: dict[str, str],
     started_at: datetime,
@@ -575,7 +573,7 @@ class FileVerificationTests(unittest.TestCase):
         )
         base = train_spec()
         outputs = dict(base.outputs)
-        outputs[TrainKeys.MODEL] = outputs[TrainKeys.MODEL].model_copy(
+        outputs[keys.MODEL] = outputs[keys.MODEL].model_copy(
             update={"loader": loader_ref("parameters", loader_raw)}
         )
         spec = base.model_copy(
@@ -585,7 +583,7 @@ class FileVerificationTests(unittest.TestCase):
             }
         )
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL]
+        declaration = spec.outputs[keys.MODEL]
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
@@ -616,7 +614,7 @@ class FileVerificationTests(unittest.TestCase):
             validation = load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=POLICY,
                 fetcher=reader,
@@ -636,7 +634,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=POLICY,
                 fetcher=lambda _: loader_raw,
@@ -646,7 +644,7 @@ class FileVerificationTests(unittest.TestCase):
         """Check both in-memory and local files, including same-length changes."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL].model_copy(update={"loader": None})
+        declaration = spec.outputs[keys.MODEL].model_copy(update={"loader": None})
         content = b"abcd"
         saved = SnapshotFileRef(
             path=str(declaration.path), sha256=sha256(content), bytes=len(content)
@@ -660,7 +658,7 @@ class FileVerificationTests(unittest.TestCase):
                 artifact=resolved, data_role=declaration.data_role, files=(file,)
             )
             result = load_verified_artifact(
-                run, declaration, TrainKeys.MODEL, verified, policy=POLICY
+                run, declaration, keys.MODEL, verified, policy=POLICY
             )
             self.assertEqual(result.guarantee, "artifact.loadability")
 
@@ -685,7 +683,7 @@ class FileVerificationTests(unittest.TestCase):
         """Reject loader execution when the source repository is not trusted."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL]
+        declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -710,7 +708,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=VerificationPolicy(trusted_source_repositories=frozenset()),
                 fetcher=lambda _: b"def load(path): return path.read_bytes()\n",
@@ -720,7 +718,7 @@ class FileVerificationTests(unittest.TestCase):
         """Reject loader bytes whose SHA-256 differs at the same byte count."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL]
+        declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -742,7 +740,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=POLICY,
                 fetcher=SyntheticSourceReader(lambda _: bytes(tampered)),
@@ -753,12 +751,12 @@ class FileVerificationTests(unittest.TestCase):
         loader_raw = b"def load(path):\n    raise ValueError('broken')\n"
         base = train_spec()
         outputs = dict(base.outputs)
-        outputs[TrainKeys.MODEL] = outputs[TrainKeys.MODEL].model_copy(
+        outputs[keys.MODEL] = outputs[keys.MODEL].model_copy(
             update={"loader": loader_ref("parameters", loader_raw)}
         )
         spec = base.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL]
+        declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -778,7 +776,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=POLICY,
                 fetcher=SyntheticSourceReader(lambda _: loader_raw),
@@ -789,12 +787,12 @@ class FileVerificationTests(unittest.TestCase):
         loader_raw = b"def load(path):\n    return {}\n"
         base = train_spec()
         outputs = dict(base.outputs)
-        outputs[TrainKeys.RESUME_STATE] = outputs[TrainKeys.RESUME_STATE].model_copy(
+        outputs[keys.RESUME_STATE] = outputs[keys.RESUME_STATE].model_copy(
             update={"loader": loader_ref("resume_state", loader_raw)}
         )
         spec = base.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.RESUME_STATE]
+        declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -817,7 +815,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.RESUME_STATE,
+                keys.RESUME_STATE,
                 verified,
                 policy=POLICY,
                 fetcher=SyntheticSourceReader(lambda _: loader_raw),
@@ -834,12 +832,12 @@ class FileVerificationTests(unittest.TestCase):
         )
         base = train_spec()
         outputs = dict(base.outputs)
-        outputs[TrainKeys.RESUME_STATE] = outputs[TrainKeys.RESUME_STATE].model_copy(
+        outputs[keys.RESUME_STATE] = outputs[keys.RESUME_STATE].model_copy(
             update={"loader": loader_ref("resume_state", loader_raw)}
         )
         spec = base.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.RESUME_STATE]
+        declaration = spec.outputs[keys.RESUME_STATE]
         saved = resume_state()
         assert saved.dataloader is not None
         saved.dataloader.state_dict["pool_seen"] = np.array([1, 0], dtype=np.int32)
@@ -862,7 +860,7 @@ class FileVerificationTests(unittest.TestCase):
         validation = load_verified_artifact(
             run,
             declaration,
-            TrainKeys.RESUME_STATE,
+            keys.RESUME_STATE,
             verified,
             policy=POLICY,
             fetcher=SyntheticSourceReader(lambda _: loader_raw),
@@ -873,7 +871,7 @@ class FileVerificationTests(unittest.TestCase):
         """Verify that resume state must match run dataloader."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.RESUME_STATE]
+        declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
 
         resolved = ResolvedSingleFileArtifact(
@@ -911,7 +909,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.RESUME_STATE,
+                keys.RESUME_STATE,
                 verified,
                 policy=POLICY,
                 fetcher=SyntheticSourceReader(lambda _: loader_raw),
@@ -921,7 +919,7 @@ class FileVerificationTests(unittest.TestCase):
         """Match the saved generator and key identities to the run."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.RESUME_STATE]
+        declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -1006,7 +1004,7 @@ class FileVerificationTests(unittest.TestCase):
                 )
                 value = mismatched.model_dump(mode="python")
                 loader_raw = (f"def load(path):\n    return {value!r}\n").encode()
-                declaration = spec.outputs[TrainKeys.RESUME_STATE].model_copy(
+                declaration = spec.outputs[keys.RESUME_STATE].model_copy(
                     update={"loader": loader_ref("resume_state", loader_raw)}
                 )
 
@@ -1014,7 +1012,7 @@ class FileVerificationTests(unittest.TestCase):
                     load_verified_artifact(
                         selected_run,
                         declaration,
-                        TrainKeys.RESUME_STATE,
+                        keys.RESUME_STATE,
                         verified,
                         policy=POLICY,
                         fetcher=SyntheticSourceReader(lambda _: loader_raw),
@@ -1270,14 +1268,14 @@ class RunAndStageVerificationTests(unittest.TestCase):
         consumer_payload["inputs"] = {
             "first_model": {
                 "stage_id": "train",
-                "artifact_name": TrainKeys.MODEL,
+                "artifact_name": keys.MODEL,
             },
             "second_model": {
                 "stage_id": "train_02",
-                "artifact_name": TrainKeys.MODEL,
+                "artifact_name": keys.MODEL,
             },
         }
-        consumer = BuildApplication.model_validate(consumer_payload)
+        consumer = BuildOrDiagnosticApplication.model_validate(consumer_payload)
         run, documents = run_spec(
             [("train", first), ("train_02", second), ("build", consumer)]
         )
@@ -1311,10 +1309,10 @@ class RunAndStageVerificationTests(unittest.TestCase):
             "    return path.read_bytes()\n"
         ).encode()
         outputs = dict(spec.outputs)
-        outputs[TrainKeys.MODEL] = outputs[TrainKeys.MODEL].model_copy(
+        outputs[keys.MODEL] = outputs[keys.MODEL].model_copy(
             update={"loader": loader_ref("parameters", loader_raw)}
         )
-        outputs[TrainKeys.RESUME_STATE] = outputs[TrainKeys.RESUME_STATE].model_copy(
+        outputs[keys.RESUME_STATE] = outputs[keys.RESUME_STATE].model_copy(
             update={"loader": loader_ref("resume_state", loader_raw)}
         )
         spec = spec.model_copy(update={"outputs": outputs})
@@ -1357,20 +1355,20 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 )
             },
             artifacts={
-                TrainKeys.MODEL: ResolvedSingleFileArtifact(
+                keys.MODEL: ResolvedSingleFileArtifact(
                     kind="file",
-                    relative_path=spec.outputs[TrainKeys.MODEL].relative_path,
+                    relative_path=spec.outputs[keys.MODEL].relative_path,
                     file=SnapshotFileRef(
-                        path=str(spec.outputs[TrainKeys.MODEL].path),
+                        path=str(spec.outputs[keys.MODEL].path),
                         sha256=sha256(model_raw),
                         bytes=len(model_raw),
                     ),
                 ),
-                TrainKeys.RESUME_STATE: ResolvedSingleFileArtifact(
+                keys.RESUME_STATE: ResolvedSingleFileArtifact(
                     kind="file",
-                    relative_path=spec.outputs[TrainKeys.RESUME_STATE].relative_path,
+                    relative_path=spec.outputs[keys.RESUME_STATE].relative_path,
                     file=SnapshotFileRef(
-                        path=str(spec.outputs[TrainKeys.RESUME_STATE].path),
+                        path=str(spec.outputs[keys.RESUME_STATE].path),
                         sha256=sha256(resume_raw),
                         bytes=len(resume_raw),
                     ),
@@ -1407,8 +1405,8 @@ class RunAndStageVerificationTests(unittest.TestCase):
             str(spec.implementation.path): source_raw,
             invocation.stored_at.path: invocation_raw,
             "uv.lock": lock_raw,
-            str(spec.outputs[TrainKeys.MODEL].path): model_raw,
-            str(spec.outputs[TrainKeys.RESUME_STATE].path): resume_raw,
+            str(spec.outputs[keys.MODEL].path): model_raw,
+            str(spec.outputs[keys.RESUME_STATE].path): resume_raw,
             "project/loaders/parameters.py": loader_raw,
             "project/loaders/resume_state.py": loader_raw,
             attempt_ref.stored_at.path: attempt_raw,
@@ -1625,7 +1623,7 @@ def experiment_and_variant(
             experiment_id="e001_strand",
             factors=(),
             variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
+            replicates=(("replicate_01", 42),),
             metrics=metrics,
         ),
         VariantSpec(
@@ -1838,7 +1836,8 @@ class RunPlanRelationshipTests(unittest.TestCase):
     def test_plan_accepts_terminal_diagnostic_output(self) -> None:
         """Allow diagnostics as an ordinary run's terminal result."""
         build = build_spec()
-        diagnostic = DiagnosticApplication(
+        diagnostic = BuildOrDiagnosticApplication(
+            kind="diagnostic",
             implementation=build.implementation,
             config_type=config_type_ref("diagnostic"),
             inputs=build.inputs,
@@ -2122,7 +2121,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             inputs={
                 "model": StageArtifactRef(
                     stage_id="train",
-                    artifact_name=TrainKeys.MODEL,
+                    artifact_name=keys.MODEL,
                 ),
                 "test": StoredInputRef(
                     kind="stored",
@@ -2357,7 +2356,7 @@ class StoredInputSelectionTests(unittest.TestCase):
         payload = train_spec().model_dump(mode="python")
         payload["inputs"].update(
             {
-                TrainKeys.MODEL: {
+                keys.MODEL: {
                     "kind": "stored",
                     "data_role": "train",
                     "pointer": resolved_pointer(
@@ -2365,7 +2364,7 @@ class StoredInputSelectionTests(unittest.TestCase):
                     ),
                     "path": "inputs/models/toy/parameters.bin",
                 },
-                TrainKeys.RESUME_STATE: {
+                keys.RESUME_STATE: {
                     "kind": "stored",
                     "data_role": "train",
                     "pointer": resolved_pointer(
@@ -2389,13 +2388,13 @@ class StoredInputSelectionTests(unittest.TestCase):
         )
         model_pointer = ArtifactPointer(
             run=run_reference,
-            artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
+            artifact=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
         )
         state_pointer = ArtifactPointer(
             run=run_reference,
             artifact=StageArtifactRef(
                 stage_id="train",
-                artifact_name=TrainKeys.RESUME_STATE,
+                artifact_name=keys.RESUME_STATE,
             ),
         )
 
@@ -2403,8 +2402,8 @@ class StoredInputSelectionTests(unittest.TestCase):
             "train_resume",
             spec,
             {
-                TrainKeys.MODEL: model_pointer,
-                TrainKeys.RESUME_STATE: state_pointer,
+                keys.MODEL: model_pointer,
+                keys.RESUME_STATE: state_pointer,
             },
         )
 
@@ -2430,8 +2429,8 @@ class StoredInputSelectionTests(unittest.TestCase):
                 "train_resume",
                 spec,
                 {
-                    TrainKeys.MODEL: model_pointer,
-                    TrainKeys.RESUME_STATE: candidate,
+                    keys.MODEL: model_pointer,
+                    keys.RESUME_STATE: candidate,
                 },
             )
 
@@ -2460,8 +2459,8 @@ class StoredInputSelectionTests(unittest.TestCase):
                 "train_resume",
                 spec,
                 {
-                    TrainKeys.MODEL: model_pointer,
-                    TrainKeys.RESUME_STATE: state_pointer.model_copy(
+                    keys.MODEL: model_pointer,
+                    keys.RESUME_STATE: state_pointer.model_copy(
                         update={"run": other_run}
                     ),
                 },
@@ -2564,20 +2563,20 @@ class FutureInputVerificationTests(unittest.TestCase):
                 ),
             },
             artifacts={
-                TrainKeys.MODEL: ResolvedSingleFileArtifact(
+                keys.MODEL: ResolvedSingleFileArtifact(
                     kind="file",
-                    relative_path=train.outputs[TrainKeys.MODEL].relative_path,
+                    relative_path=train.outputs[keys.MODEL].relative_path,
                     file=SnapshotFileRef(
-                        path=str(train.outputs[TrainKeys.MODEL].path),
+                        path=str(train.outputs[keys.MODEL].path),
                         sha256="1" * 64,
                         bytes=1,
                     ),
                 ),
-                TrainKeys.RESUME_STATE: ResolvedSingleFileArtifact(
+                keys.RESUME_STATE: ResolvedSingleFileArtifact(
                     kind="file",
-                    relative_path=train.outputs[TrainKeys.RESUME_STATE].relative_path,
+                    relative_path=train.outputs[keys.RESUME_STATE].relative_path,
                     file=SnapshotFileRef(
-                        path=str(train.outputs[TrainKeys.RESUME_STATE].path),
+                        path=str(train.outputs[keys.RESUME_STATE].path),
                         sha256="2" * 64,
                         bytes=1,
                     ),
@@ -2810,3 +2809,26 @@ def test_pointer_producer_rejects_active_run_cycle(
         VerificationError, match="cycle in stored producer relationships"
     ):
         verify_pointer_producer(pointer, policy=POLICY, fetcher=None)
+
+
+@pytest.mark.parametrize("kind", ["build", "diagnostic"])
+def test_stage_tag_selects_config_before_decoding(kind: str) -> None:
+    """Equal JSON shapes admit just the config type selected by the stage."""
+    fields = build_spec().model_dump(mode="json")
+    fields.update(kind=kind, config_type=config_type_ref(kind).model_dump(mode="json"))
+    expected, wrong = (
+        (config.BuildConfig, config.DiagnosticConfig)
+        if kind == "build"
+        else (config.DiagnosticConfig, config.BuildConfig)
+    )
+    selected = BuildOrDiagnosticApplication.model_validate(fields)
+    assert type(selected.config) is expected
+    assert (
+        BuildOrDiagnosticApplication.model_validate_json(selected.model_dump_json())
+        == selected
+    )
+    with pytest.raises(ValidationError, match="config"):
+        BuildOrDiagnosticApplication.model_validate({**fields, "config": wrong()})
+    del fields["kind"]
+    with pytest.raises(ValidationError, match="kind"):
+        BuildOrDiagnosticApplication.model_validate(fields)

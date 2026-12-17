@@ -19,18 +19,19 @@ except ModuleNotFoundError as error:
     raise RuntimeError("journal encoding requires viper-provenance[journal]") from error
 
 from .journals import JournalEncodingResult
-from .knowledge import JournalEncoderFile, JournalEncoderSpec, JournalEncoding
+from .knowledge import JournalEncoderSpec, JournalEncoding
+from .references import SnapshotFileRef
 from .serialization import document_digest
 
 MODEL_ID = "Qwen/Qwen3-Embedding-0.6B"
 REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
 
 
-def _file_identity(snapshot: Path, path: Path) -> JournalEncoderFile:
+def _file_identity(snapshot: Path, path: Path) -> SnapshotFileRef:
     """Hash one downloaded model file while closing its file descriptor."""
     with path.open("rb") as stream:
         sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
-    return JournalEncoderFile(
+    return SnapshotFileRef(
         path=path.relative_to(snapshot).as_posix(),
         sha256=sha256,
         bytes=path.stat().st_size,

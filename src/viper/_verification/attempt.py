@@ -293,9 +293,11 @@ def verify_download_retrieval(
     http = retrieval.http
     bundle_reader = getattr(fetcher, "read_external_executable", None)
     if bundle_reader is not None:
-        for executable in http.external_executables:
-            executable_raw = bundle_reader(executable)
-            if mismatch(executable_raw, executable.spec.bytes, executable.spec.sha256):
+        for executable, path in zip(
+            http.spec.executables, http.executable_paths, strict=True
+        ):
+            executable_raw = bundle_reader(executable, path)
+            if mismatch(executable_raw, executable.bytes, executable.sha256):
                 raise VerificationError(
                     f"HTTP retrieval {input_name!r} executable identity differs"
                 )
