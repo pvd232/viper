@@ -1,0 +1,108 @@
+"""Prepared 19 x 2000 synthetic binary32 bank. No output caching."""
+import ctypes as C
+import sys, json, random
+from pathlib import Path
+from time import perf_counter_ns as clock
+from statistics import median
+import numpy as np
+from viper._portable_wide import plan_dot
+
+m,n=19,2000
+x=np.random.default_rng(241717).standard_normal((m,n)).astype("<f4").astype("f8")
+D=max(float(v).as_integer_ratio()[1] for v in x.flat)
+z=(x*D).astype(np.int64)
+assert np.array_equal(z/D,x) and z.flags.c_contiguous
+ij=np.triu_indices(m,k=1)
+pairs=list(zip(*[u.tolist() for u in ij]))
+A=int(abs(z).max())
+assert n*A*A < (1<<127) and sys.byteorder=="little"
+rows=z.tolist()
+oracle=[sum(a*b for a,b in zip(rows[i],rows[j])) for i,j in pairs]
+
+# Exact integer squared norms bound every partial product sum by Cauchy-Schwarz.
+def limbs(k):
+    h=(z+(1<<(k-1)))>>k
+    l=z-(h<<k)
+    return h,l,h+l
+
+def bound(t):
+    if n*int(abs(t).max())**2 < 1<<63:
+        return int(np.sum(t*t,axis=1).max())
+    return max(sum(v*v for v in row) for row in t.tolist())
+
+def select():
+    return min((max(map(bound,limbs(k))),k) for k in range(18,25))
+cost,k=select()
+assert cost <= 1<<53
+def build():
+    return tuple(t.astype("f8") for t in limbs(k))
+h,l,s=build()
+
+def grams():
+    return h@h.T,l@l.T,s@s.T
+
+def decode(result):
+    hh,ll,ss=(t[ij].astype("i8").tolist() for t in result)
+    return [(a<<(2*k))+((c-a-b)<<k)+b for a,b,c in zip(hh,ll,ss)]
+
+def three():
+    return decode(grams())
+
+# Compare a pre-bound C kernel passing both 64-bit words back to Python.
+out=np.empty((len(pairs),2),dtype=np.uint64)
+fn=C.CDLL(str(Path("bank.so").resolve())).gram
+fn.argtypes=[C.c_void_p,C.c_longlong,C.c_longlong,C.c_void_p]
+fn.restype=None
+args=(z.ctypes.data,n,m,out.ctypes.data)
+def raw():
+    fn(*args)
+    return out
+
+def native():
+    t=raw().tobytes()
+    return [int.from_bytes(t[i:i+16],"little",signed=True) for i in range(0,len(t),16)]
+
+def scalar():
+    return [np.dot(x[i],x[j]) for i,j in pairs]
+def matrix():
+    return (x@x.T)[ij].tolist()
+
+# Compare planner output on the identical integer bank.
+plan=plan_dot(n,A,A)
+def repeated():
+    return [plan.run(z[i],z[j]) for i,j in pairs]
+def cold():
+    b,shift=select()
+    assert b<=1<<53 and shift==k
+    return decode(tuple(t@t.T for t in build()))
+
+assert len(oracle)==171 and three()==oracle==native()==repeated()==cold()
+for arr,integers in zip(grams(),limbs(k)):
+    assert np.array_equal(arr,integers@integers.T)
+routes=dict(numpy171=scalar,numpyGram=matrix,threeKernel=grams,three=three,
+            nativeKernel=raw,native=native,prepare=build,select=select,cold=cold,repeated=repeated)
+rng=random.Random(241717)
+timings={k:[] for k in routes}
+keys=list(routes)
+for rep in range(-3,32):
+    rng.shuffle(keys)
+    for name in keys:
+        f=routes[name]
+        count=1 if name in ("repeated","cold","select") else 16
+        start=clock()
+        for _ in range(count):
+            ans=f()
+        dt=clock()-start
+        if name in ("three","native","repeated","cold"):
+            assert ans==oracle
+        if rep>=0:
+            timings[name].append(dt/count)
+
+result=dict(seed=241717, shape=x.shape, D=D, A=A, plan=str(plan),pairs=len(pairs),
+    norm_by_shift={k:max(map(bound,limbs(k))) for k in range(18,25)},shift=k,
+    oracle=[str(v) for v in oracle],
+    round_mismatch={name:sum(bool(y!=o/(D*D)) for y,o in zip(f(),oracle))
+                    for name,f in (("numpy171",scalar),("numpyGram",matrix))},
+    ns=timings,median_us={name:median(v)/1000 for name,v in timings.items()})
+print(result["median_us"],result["round_mismatch"],k,cost,flush=True)
+Path(sys.argv[1]).write_text(json.dumps(result,separators=(",",":"))+"\n")

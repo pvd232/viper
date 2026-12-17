@@ -1,0 +1,5 @@
+macOS-26.6.2-arm64-arm-64bit-Mach-O 3.14.10 2.5.5 7820
+0 {'native128': 1242, 'two': 2618, 'three': 2868, 'four': 3677, 'three_i': 3945, 'four_i': 5069, 'shift': 4661, 'numpy_dot': 717, 'split3': 12371, 'split4': 11620, 'old': 391551, 'fast': 10027, 'numpy4': 2871, 'numpy1': 2727, 'native_fused': 3930}
+8 {'native128': 1273, 'two': 2740, 'three': 2936, 'four': 3760, 'three_i': 4008, 'four_i': 5203, 'shift': 4831, 'numpy_dot': 733, 'split3': 12909, 'split4': 12007, 'old': 388159, 'fast': 10546, 'numpy4': 3000, 'numpy1': 2426, 'native_fused': 4042}
+16 {'native128': 1216, 'two': 2587, 'three': 2772, 'four': 3576, 'three_i': 3823, 'four_i': 4936, 'shift': 4599, 'numpy_dot': 699, 'split3': 12314, 'split4': 11487, 'old': 379159, 'fast': 9385, 'numpy4': 2859, 'numpy1': 2246, 'native_fused': 3841}
+24 {'native128': 1435, 'two': 2853, 'three': 2970, 'four': 3885, 'three_i': 4163, 'four_i': 5419, 'shift': 5199, 'numpy_dot': 896, 'split3': 14096, 'split4': 13503, 'old': 413840, 'fast': 10267, 'numpy4': 3069, 'numpy1': 2392, 'native_fused': 4184}

@@ -1,0 +1,373 @@
+diff --git a/lean/Portable/Certification/Wide.lean b/lean/Portable/Certification/Wide.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..76e6d99de996e867eb9dae7d354c9e121fe46354
+--- /dev/null
++++ b/lean/Portable/Certification/Wide.lean
+@@ -0,0 +1,86 @@
++import Portable.Certification.Prepared
++
++/-! A coarse dot and a residue suffice when the signed correction fits. -/
++namespace Portable.Certification.Prepared
++
++/-- A wrapping 64-bit dot still supplies the exact low word. -/
++theorem dot_residue (pairs : List (Int × Int)) :
++    (dot64 pairs).toInt % (↑(2^64 : Nat) : Int) = dotZ pairs % (↑(2^64 : Nat) : Int) := by
++  induction pairs with
++  | nil => simp [dot64, dotZ]
++  | cons p rest ih =>
++    rcases p with ⟨x,y⟩
++    change (dot64 ((x,y) :: rest)).toInt % (↑(2^64 : Nat) : Int) = (x*y + dotZ rest) % (↑(2^64 : Nat) : Int)
++    rw [dot64, Int64.toInt_add, Int64.toInt_mul, Int64.toInt_ofInt, Int64.toInt_ofInt]
++    rw [Int.bmod_emod, Int.add_emod]
++    rw [Int.bmod_emod, Int.mul_emod (x.bmod _) (y.bmod _)]
++    rw [Int.bmod_emod, Int.bmod_emod]
++    rw [← Int.mul_emod]
++    rw [ih, ← Int.add_emod]
++
++/-- If u and v are shift bases, x = u*h + r and y = v*k + s.
++The per-coordinate error uses magnitudes, so signs can be arbitrary. -/
++theorem product_error (x y u v : Int) (hu : 0 < u) (hv : 0 < v)
++    (a b : Nat) (hx : x.natAbs ≤ a) (hy : y.natAbs ≤ b) :
++    (x*y - (x/u)*(y/v)*(u*v)).natAbs ≤
++      a * (v.toNat-1) + b * (u.toNat-1) + (u.toNat-1)*(v.toNat-1) := by
++  have rem (z d : Int) (hd : 0 < d) : (z % d).natAbs ≤ d.toNat - 1 := by
++    have := Int.emod_nonneg z (by omega : d ≠ 0)
++    have := Int.emod_lt_of_pos z hd
++    omega
++  have eq : x*y - (x/u)*(y/v)*(u*v) =
++      x*(y%v) + y*(x%u) - (x%u)*(y%v) := by
++    have ex := Int.emod_add_mul_ediv x u
++    have ey := Int.emod_add_mul_ediv y v
++    grind
++  rw [eq]
++  apply Nat.le_trans (Int.natAbs_sub_le _ _)
++  apply Nat.add_le_add
++  · apply Nat.le_trans (Int.natAbs_add_le _ _)
++    rw [Int.natAbs_mul, Int.natAbs_mul]
++    exact Nat.add_le_add (Nat.mul_le_mul hx (rem y v hv)) (Nat.mul_le_mul hy (rem x u hu))
++  · rw [Int.natAbs_mul]
++    exact Nat.mul_le_mul (rem x u hu) (rem y v hv)
++
++/-- The correction is unique in the signed range, even for negative dots. -/
++theorem recover_dot (pairs : List (Int × Int)) (estimate : Int)
++    (safe : (dotZ pairs - estimate).natAbs ≤ limit) :
++    estimate + ((dot64 pairs).toInt - estimate).bmod (2^64) = dotZ pairs := by
++  have same : ((dot64 pairs).toInt - estimate).bmod (2^64) =
++      (dotZ pairs - estimate).bmod (2^64) := by
++    have eq : ((dot64 pairs).toInt - estimate) % (↑(2^64 : Nat) : Int) =
++        (dotZ pairs - estimate) % (↑(2^64 : Nat) : Int) := by
++      rw [Int.sub_emod, dot_residue, ← Int.sub_emod]
++    rw [Int.bmod_eq_emod, Int.bmod_eq_emod]
++    rw [eq]
++  rw [same, Int.bmod_eq_of_le] <;> unfold limit at safe <;> omega
++
++/-- Summing the individual errors justifies the correction for a whole block. -/
++theorem wide_exact (pairs : List (Int × Int)) (u v : Int) (hu : 0 < u) (hv : 0 < v)
++    (a b : Nat) (inputs : ∀ p ∈ pairs, p.1.natAbs ≤ a ∧ p.2.natAbs ≤ b)
++    (safe : pairs.length * (a*(v.toNat-1) + b*(u.toNat-1) +
++      (u.toNat-1)*(v.toNat-1)) ≤ limit) :
++    let high := dotZ (pairs.map (fun p => (p.1/u, p.2/v))) * (u*v)
++    high + ((dot64 pairs).toInt - high).bmod (2^64) = dotZ pairs := by
++  let cost := a*(v.toNat-1) + b*(u.toNat-1) + (u.toNat-1)*(v.toNat-1)
++  apply recover_dot
++  apply Nat.le_trans _ safe
++  clear safe
++  induction pairs with
++  | nil => simp [dotZ]
++  | cons p rest ih =>
++    rcases p with ⟨x,y⟩
++    obtain ⟨hx,hy⟩ := inputs (x,y) (by simp)
++    have head := product_error x y u v hu hv a b hx hy
++    have tail := ih (fun p h => inputs p (by simp [h]))
++    let z := dotZ (rest.map fun p => (p.1/u,p.2/v))
++    change (x*y + dotZ rest - (x/u*(y/v) + z)*(u*v)).natAbs ≤ (rest.length+1)*cost
++    have regroup (i j k l : Int) : i+j-(k+l) = (i-k)+(j-l) := by omega
++    rw [Int.add_mul, regroup, Nat.succ_mul, Nat.add_comm]
++    exact Nat.le_trans (Int.natAbs_add_le _ _) (Nat.add_le_add head tail)
++
++/-- The block length computed by integer division is maximal for this guard. -/
++theorem block_iff (n work : Nat) (positive : 0 < work) :
++    n ≤ limit / work ↔ n * work ≤ limit := Nat.le_div_iff_mul_le positive
++
++end Portable.Certification.Prepared
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index 21e8e230a1cc09f71390f9decd73d97c3e692aa7..d893aa449907f014c4489d9d1dddc0cdbee07004 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Wide
+ import Portable.Certification.Prepared
+ import Portable.Certification.Cost
+ import Portable.Certification.Bilinear
+@@ -36,6 +37,11 @@ run_cmd do
+     ``Portable.Certification.Planning.factor_right_correct,
+     ``Portable.Certification.Planning.first_error,
+     ``Portable.Certification.Planning.scaled_correct,
++    ``Portable.Certification.Prepared.dot_residue,
++    ``Portable.Certification.Prepared.product_error,
++    ``Portable.Certification.Prepared.recover_dot,
++    ``Portable.Certification.Prepared.wide_exact,
++    ``Portable.Certification.Prepared.block_iff,
+     ``Portable.Certification.Prepared.sub_exact,
+     ``Portable.Certification.Prepared.dot_exact,
+     ``Portable.Certification.Prepared.restore_scale,
+diff --git a/src/viper/_portable_prepared.py b/src/viper/_portable_prepared.py
+index 89c0ca8e9f6284c0534349f183c4b1f35d3a458a..780ec4b786447df14582c0ec31909d50c7e8b096 100644
+--- a/src/viper/_portable_prepared.py
++++ b/src/viper/_portable_prepared.py
+@@ -10,9 +10,9 @@ from numpy.typing import NDArray
+ 
+ from . import _portable_sharing as cs
+ from ._portable_planning import Decision, Guard, Prices, Program, choose
++from ._portable_wide import LIMIT, Dot, plan_dot
+ from .evidence import VerificationError
+ 
+-_LIMIT = (1 << 63) - 1
+ _Row = tuple[int, ...]
+ _Value = _Row | NDArray[np.int64] | Fraction
+ 
+@@ -25,6 +25,7 @@ class Prepared:
+     denominator: int
+     int64: bool
+     evaluate: Callable[[], Fraction]
++    dots: tuple[Dot, ...]
+ 
+ 
+ def _sources(program: Program) -> tuple[dict[int, _Row], int]:
+@@ -51,22 +52,29 @@ def _sources(program: Program) -> tuple[dict[int, _Row], int]:
+     return reduced, denominator // common
+ 
+ 
+-def _fits(program: Program, rows: dict[int, _Row]) -> bool:
++def _plans(program: Program, rows: dict[int, _Row]) -> dict[int, Dot] | None:
+     """Bound every intermediate in Python integers before any narrow operation."""
++    dots = {}
+     bounds = {i: max(map(abs, v), default=0) for i, v in rows.items()}
+-    if any(b > _LIMIT for b in bounds.values()):
+-        return False
++    if any(b > LIMIT for b in bounds.values()):
++        return None
+     for i, step in enumerate(program.nodes):
+         if isinstance(step, Guard) or step.op.tag not in ("vsub", "dot"):
+             continue
+         a, b = (bounds[k] for k in step.children)
+         if step.op.tag == "vsub":
+             bounds[i] = a + b
+-            if bounds[i] > _LIMIT:
+-                return False
+-        elif len(step.op.axis or ()) * a * b > _LIMIT:
+-            return False
+-    return True
++            if bounds[i] > LIMIT:
++                return None
++        else:
++            width = len(step.op.axis or ())
++            if width * a * b <= LIMIT:
++                continue
++            dot = plan_dot(width, a, b)
++            if dot is None:
++                return None
++            dots[i] = dot
++    return dots
+ 
+ 
+ def _freeze(row: _Row) -> NDArray[np.int64]:
+@@ -92,13 +100,15 @@ def prepare(request: cs.Request) -> Prepared:
+         ):
+             raise VerificationError("VR-PLAN unsupported prepared operation")
+     rows, denominator = _sources(program)
+-    narrow = _fits(program, rows)
++    plans = _plans(program, rows)
++    dots = plans or {}
++    narrow = plans is not None and not dots
+     scale = denominator * denominator
+     root = program.roots[0][1]
+     # Each guard follows its checked dependencies in topological order.
+     initial: list[_Value] = [()] * len(program.nodes)
+     for i, row in rows.items():
+-        initial[i] = _freeze(row) if narrow else row
++        initial[i] = _freeze(row) if plans is not None else row
+     frozen = tuple(initial)
+     steps = tuple((i, s) for i, s in enumerate(program.nodes) if i not in rows)
+ 
+@@ -122,7 +132,11 @@ def prepare(request: cs.Request) -> Prepared:
+             if isinstance(a, Fraction) and isinstance(b, Fraction):
+                 values[i] = a + b if tag == "add" else a - b
+             elif isinstance(a, np.ndarray) and isinstance(b, np.ndarray):
+-                values[i] = a - b if tag == "vsub" else Fraction(int(a @ b), scale)
++                values[i] = (
++                    a - b
++                    if tag == "vsub"
++                    else Fraction(dots[i].run(a, b) if i in dots else int(a @ b), scale)
++                )
+             elif isinstance(a, tuple) and isinstance(b, tuple):
+                 pairs = zip(a, b, strict=True)
+                 if tag == "vsub":
+@@ -136,4 +150,4 @@ def prepare(request: cs.Request) -> Prepared:
+             raise VerificationError("VR-PLAN expected an exact scalar")
+         return answer
+ 
+-    return Prepared(decision, denominator, narrow, evaluate)
++    return Prepared(decision, denominator, narrow, evaluate, tuple(dots.values()))
+diff --git a/src/viper/_portable_wide.py b/src/viper/_portable_wide.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..03145a5f3c4f519e24c65f698db06ff4dbd6868e
+--- /dev/null
++++ b/src/viper/_portable_wide.py
+@@ -0,0 +1,75 @@
++"""Plan exact CPU dot products from integer operand bounds."""
++
++from dataclasses import dataclass
++
++import numpy as np
++from numpy.typing import NDArray
++
++LIMIT = (1 << 63) - 1
++_Array = NDArray[np.int64]
++
++
++@dataclass(frozen=True, slots=True)
++class Dot:
++    """Each block uses a direct dot or a residue and a coarse dot."""
++
++    span: int
++    left: int = 0
++    right: int = 0
++    direct: int = 0
++
++    def calls(self, width: int) -> int:
++        """Count reductions, including a partial final block."""
++        blocks, tail = divmod(width, self.span)
++        if not (self.left or self.right):
++            return blocks + bool(tail)
++        return 2 * blocks + bool(tail) + (tail > self.direct)
++
++    def _block(self, x: _Array, y: _Array) -> int:
++        if len(x) <= self.direct or not (self.left or self.right):
++            return int(x @ y)
++        # The low word is intentionally computed in the unsigned residue ring.
++        low = int(x.view(np.uint64) @ y.view(np.uint64))
++        a = x >> self.left if self.left else x
++        b = y >> self.right if self.right else y
++        high = int(a @ b) << (self.left + self.right)
++        # The proved error bound identifies a unique signed correction.
++        return high + ((low - high + (1 << 63)) % (1 << 64) - (1 << 63))
++
++    def run(self, x: _Array, y: _Array) -> int:
++        """Accumulate exact block answers in an unbounded Python integer."""
++        if len(x) <= self.span:
++            return self._block(x, y)
++        k = self.span
++        return sum(self._block(x[i : i + k], y[i : i + k]) for i in range(0, len(x), k))
++
++
++def _bounds(a: int, b: int, p: int, q: int) -> tuple[int, int]:
++    """Per-coordinate magnitude bounds for the coarse product and residual."""
++    r, s = (1 << p) - 1, (1 << q) - 1
++    coarse = ((a + r) >> p) * ((b + s) >> q)
++    error = a * s + b * r + r * s
++    return coarse, error
++
++
++def plan_dot(width: int, a: int, b: int) -> Dot | None:
++    """Minimize the number of bounded reductions. Prefer direct dots on ties."""
++    if width * a * b <= LIMIT:
++        return Dot(max(1, width))
++    direct = LIMIT // (a * b)
++    best = None
++    # Move along the crossing of a decreasing product and an increasing error.
++    # If product dominates, smaller q cannot help. Otherwise larger p cannot.
++    p, q = 0, b.bit_length()
++    while p <= a.bit_length() and q >= 0:
++        coarse, error = _bounds(a, b, p, q)
++        span = LIMIT // max(coarse, error, 1)
++        if (p or q) and span and (best is None or span > best.span):
++            best = Dot(span, p, q, direct)
++        if coarse > error:
++            p += 1
++        else:
++            q -= 1
++    if direct and (best is None or Dot(direct).calls(width) <= best.calls(width)):
++        return Dot(direct)
++    return best
+diff --git a/tests/test_portable_prepared.py b/tests/test_portable_prepared.py
+index 872d66e832ed582bb1de38fd85a01b64e3025622..73c44698c342e833cb2ea663b1005936ac8de7d3 100644
+--- a/tests/test_portable_prepared.py
++++ b/tests/test_portable_prepared.py
+@@ -3,6 +3,7 @@
+ from dataclasses import replace
+ from fractions import Fraction
+ 
++import numpy as np
+ import pytest
+ 
+ from tests import _sharing_cases
+@@ -10,6 +11,7 @@ from tests._sharing_cases import AX, ROWS, SCOPE, call
+ from tests.test_portable_planning import _contrast
+ from viper import _portable_prepared as fast
+ from viper import _portable_sharing as cs
++from viper import _portable_wide as wide
+ from viper import portable as p
+ from viper.evidence import VerificationError
+ 
+@@ -56,6 +58,10 @@ def test_integer_range(x, y, narrow):
+     field = p.dot(p.input("x", AX), p.input("y", AX))
+     item = call(3, [("z", field)], [("x", (4,)), ("y", (7,))], rows=(x, y, *ROWS[2:]))
+     ready = _compare(cs.Request(SCOPE, (item,), ("B",)), narrow)
++    if x[0] == 2**32:
++        assert ready.dots and ready.dots[0].calls(2) == 2
++    if x[1] == 2**127:
++        assert not ready.dots
+     assert ready.evaluate() == sum(Fraction(a) * Fraction(b) for a, b in zip(x, y))
+ 
+ 
+@@ -93,3 +99,49 @@ def test_admission():
+     for word in (0x7F800000, 0xFFC00000, -1, 2**32):
+         with pytest.raises(VerificationError, match="VR-MAP"):
+             cs.units(word)
++
++
++@pytest.mark.parametrize("width", [1, 2000, 8657, 8658, 17315])
++def test_residue_blocks(width):
++    """Exercise wrap, negative floor division and both sides of a block boundary."""
++    a, b = 132621795328, 127546433536
++    dot = wide.plan_dot(width, a, b)
++    assert dot is not None
++    assert dot == wide.Dot(8657, 12, 12)
++    assert dot.calls(width) == 2 * ((width + 8656) // 8657)
++    rng = np.random.default_rng(width)
++    x = rng.integers(-a, a + 1, width, dtype=np.int64)
++    y = rng.integers(-b, b + 1, width, dtype=np.int64)
++    assert dot.run(x, y) == sum(i * j for i, j in zip(x.tolist(), y.tolist()))
++    # Opposite signs and negative residues can put every correction on one side.
++    for i, j in [(a, -b), (-a + 4095, -b + 4095), (2**32, 2**32)]:
++        x.fill(i)
++        y.fill(j)
++        assert dot.run(x, y) == width * i * j
++
++
++def test_shift_search():
++    """Compare the staircase against every shift pair and optimal block packing."""
++    rng = np.random.default_rng(241717)
++    for _ in range(80):
++        a, b = (int(rng.integers(1, 1 << int(k))) for k in rng.integers(12, 61, 2))
++        n = int(rng.integers(1, 20001))
++        direct = wide.LIMIT // (a * b)
++        capacity = 2 * direct
++        for shift in range(a.bit_length() + 1):
++            for q in range(b.bit_length() + 1):
++                u, v = 1 << shift, 1 << q
++                high = (-(-a // u)) * (-(-b // v))
++                err = a * (v - 1) + b * (u - 1) + (u - 1) * (v - 1)
++                capacity = max(capacity, wide.LIMIT // max(high, err))
++        dot = wide.plan_dot(n, a, b)
++        if not capacity:
++            assert dot is None
++            continue
++        assert dot is not None
++        # k pairs of calls cover k*capacity coordinates. One extra covers direct.
++        k, tail = divmod(n, capacity)
++        assert dot.calls(n) == 2 * k + (tail > 0) + (tail > direct)
++        if dot.left or dot.right:
++            assert dot.span == capacity
++    assert wide.plan_dot(2, 1 << 60, 1 << 60) is None

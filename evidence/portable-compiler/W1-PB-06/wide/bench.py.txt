@@ -1,0 +1,159 @@
+"""Cross-check independent exact paths and time paired process sessions."""
+import ctypes as C
+import importlib.util
+import json
+import multiprocessing as mp
+import os
+import platform
+import random
+import statistics
+import sys
+from fractions import Fraction
+from pathlib import Path
+from time import perf_counter_ns as clock
+
+import numpy as np
+from baseline import SEED, SESSIONS, WIDE, N, setup, fast, cs
+
+# Use the parent implementation for the old path, leaving the new one untouched.
+spec = importlib.util.spec_from_file_location("viper._wide_old", "old.py")
+old = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = old
+spec.loader.exec_module(old)
+lib = C.CDLL(str(Path("probe.so").resolve()))
+K = 19
+MASK = (1<<K)-1
+
+def prepare(module, request):
+    """Time the real admission and the remaining preparation separately."""
+    original = cs.discover
+    def timed(r):
+        nonlocal admitted
+        g = original(r)
+        admitted = clock()
+        return g
+    cs.discover = timed
+    admitted = 0
+    try:
+        start = clock()
+        ready = module.prepare(request)
+        end = clock()
+    finally:
+        cs.discover = original
+    assert admitted > start
+    return ready, admitted-start, end-admitted
+
+def native(fn, *rows):
+    """Bind pointers once to contiguous immutable arrays, retaining their owners."""
+    assert all(x.shape == (N,) and x.dtype == np.int64 and x.flags.c_contiguous for x in rows)
+    out = (C.c_ulonglong*2)()
+    fn.argtypes = [C.c_void_p]*len(rows)+[C.c_longlong,C.c_void_p]
+    fn.restype = None
+    args = (*(x.ctypes.data for x in rows),N,C.addressof(out))
+    def run(keep=rows):
+        fn(*args)
+        z = out[0]+(out[1]<<64)
+        return z-(1<<128) if z>=1<<127 else z
+    return run
+
+def split(x,y,parts,dtype):
+    """Precompute limbs alone. All scalar products remain in the timed function."""
+    def limbs(t):
+        low, high = (t & MASK).astype(dtype), (t >> K).astype(dtype)
+        return (low,high,low+high) if parts == 3 else (low,high)
+    u,v = limbs(x),limbs(y)
+    def run():
+        lo,hi = int(u[0] @ v[0]),int(u[1] @ v[1])
+        mid = int(u[2] @ v[2])-lo-hi if parts==3 else int(u[0] @ v[1])+int(u[1] @ v[0])
+        return lo+(mid<<K)+(hi<<(2*K))
+    return run
+
+def two(x,y,dot):
+    xl,yl=x.view(np.uint64),y.view(np.uint64)
+    xh,yh=x>>dot.left,y>>dot.right
+    def run():
+        high=int(xh@yh)<<(dot.left+dot.right)
+        return high+((int(xl@yl)-high+(1<<63))%(1<<64)-(1<<63))
+    return run
+
+def measure(routes, oracle, rng, count):
+    """Two warm-ups and five timed groups in shuffled order."""
+    samples={k:[] for k in routes}
+    keys=list(routes)
+    for rep in range(-2,5):
+        rng.shuffle(keys)
+        for k in keys:
+            f=routes[k]
+            t=clock()
+            for _ in range(count):
+                answer=f()
+            dt=clock()-t
+            if not k.startswith("numpy"):
+                assert answer == oracle, (k,answer,oracle)
+            if rep>=0:
+                samples[k].append(dt/count)
+    return samples
+
+def session(i,request,expected):
+    rng=random.Random(SEED+i)
+    order=[("old",old),("fast",fast)]
+    rng.shuffle(order)
+    pre={k:prepare(m,request) for k,m in order}
+    ready=pre["fast"][0]
+    (dot,)=ready.dots
+    assert (dot.span,dot.left,dot.right)==(8657,12,12)
+    D=ready.denominator
+    assert D==1<<34
+    scale=2*D*D
+    a,b,c,d=(WIDE[j].astype(np.float64) for j in (0,1,2,4))
+    raw=tuple((r*D).astype(np.int64) for r in (a,b,c,d))
+    assert all(np.array_equal(r*D,t) for r,t in zip((a,b,c,d),raw))
+    x,y=raw[0]-raw[1],raw[2]-raw[3]
+    for r in (*raw,x,y):
+        r.flags.writeable=False
+    z=sum(i*j for i,j in zip(x.tolist(),y.tolist()))
+    assert Fraction(z,scale)==expected
+    # 19-bit low limbs plus signed high limbs fit a 20-bit magnitude.
+    assert max(int(abs(x).max()),int(abs(y).max())) < 1<<37
+    assert N*(1<<40)<1<<53 and N*(1<<74)<1<<127
+    xd,yd=a-b,c-d
+    def four():
+        return ((np.dot(a,c)+np.dot(b,d))-(np.dot(a,d)+np.dot(b,c)))*0.5
+    def one():
+        return np.dot(a-b,c-d)*0.5
+    def build_two():
+        return two(x,y,dot)
+    def build_three():
+        return split(x,y,3,np.float64)
+    def build_four():
+        return split(x,y,4,np.float64)
+    makers=dict(native128=lambda:native(lib.probe,x,y),two=build_two,
+                three=build_three,four=build_four,three_i=lambda:split(x,y,3,np.int64),
+                four_i=lambda:split(x,y,4,np.int64))
+    setup_ns={}
+    kernels={}
+    for k,make in makers.items():
+        t=clock()
+        for _ in range(32):
+            run=make()
+        setup_ns[k]=(clock()-t)/32
+        kernels[k]=run
+    kernels.update(shift=lambda:dot.run(x,y),numpy_dot=lambda:np.dot(xd,yd),
+                   split3=lambda:build_three()(),split4=lambda:build_four()())
+    fuse=native(lib.fused,*raw)
+    full=dict(old=pre['old'][0].evaluate,fast=ready.evaluate,numpy4=four,numpy1=one,
+              native_fused=lambda:Fraction(fuse(),scale))
+    return dict(i=i,exact=str(expected), rounded=float(expected).hex(),
+                numpy4=float(four()).hex(),numpy1=float(one()).hex(),
+                prep={k:p[1:] for k,p in pre.items()},setup=setup_ns,
+                full=measure(full,expected,rng,32), kernel=measure(kernels,z,rng,32))
+
+if __name__=="__main__":
+    request,_,expected=setup(WIDE)
+    print(platform.platform(),sys.version.split()[0],np.__version__,os.getpid(),flush=True)
+    with open(sys.argv[1],"w") as f,mp.get_context("spawn").Pool(1,maxtasksperchild=1) as pool:
+        for i in range(int(sys.argv[2]) if len(sys.argv)>2 else SESSIONS):
+            row=pool.apply(session,(i,request,expected))
+            print(json.dumps(row,separators=(",",":")),file=f,flush=True)
+            if i%8==0:
+                print(i,{k:round(statistics.median(v)) for g in ("kernel","full") for k,v in row[g].items()},flush=True)
