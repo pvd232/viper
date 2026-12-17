@@ -1,3 +1,4 @@
+import Ontology
 import Portable.Certification.Radix
 import Portable.Certification.PackedDiagnostic
 import Portable.Certification.SparseResidual
@@ -46,6 +47,40 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Ontology.address_eq_iff,
+    ``Ontology.resolve_reference,
+    ``Ontology.collision_rejected,
+    ``Ontology.selection_preserves_address,
+    ``Ontology.resolve_whole,
+    ``Ontology.distinct_executions,
+    ``Ontology.resolve_whole_iff,
+    ``Ontology.forget_injective_iff,
+    ``Ontology.position_bijective_iff,
+    ``Ontology.lookup_suffices,
+    ``Ontology.reference_suffices,
+    ``Ontology.address_survives_append,
+    ``Ontology.entry_ref_iff,
+    ``Ontology.resolve_entry,
+    ``Ontology.report_is_function,
+    ``Ontology.at_position,
+    ``Ontology.replay_iff,
+    ``Ontology.result_is_observation,
+    ``Ontology.result_at_producer,
+    ``Ontology.recover_old,
+    ``Ontology.recover_new,
+    ``Ontology.Verification.verifier_is_computation,
+    ``Ontology.Verification.passed_sound,
+    ``Ontology.Verification.failed_sound,
+    ``Ontology.Verification.no_conflict,
+    ``Ontology.Verification.decisive,
+    ``Ontology.Diagnostic.diagnostic_is_result,
+    ``Ontology.Diagnostic.coverage_iff,
+    ``Ontology.Diagnostic.pinned_iff,
+    ``Ontology.Citation.selection_criterion,
+    ``Ontology.Citation.extra_identifier,
+    ``Ontology.Citation.target_recovers_slot,
+    ``Ontology.Citation.two_uses,
+
     ``Portable.Certification.SparseResidual.support_mono,
     ``Portable.Certification.SparseResidual.shift_guard,
     ``Portable.Certification.SparseResidual.minimal_shift,
