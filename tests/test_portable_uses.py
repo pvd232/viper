@@ -162,10 +162,17 @@ def test_binding_and_use_integrity():
         changed = tuple((n, b[1]) for n, b in zip(names, c.bindings, strict=True))
         reject("VR-MAP", discover, replace(r, calls=(replace(c, bindings=changed),)))
     leaf = g.uses[2]
+    assert leaf.op.source is not None
     for bad in (
         replace(leaf, role="u"),
-        replace(leaf, reads=leaf.reads[::-1]),
-        replace(leaf, reads=((1, leaf.reads[0][1]), *leaf.reads[1:])),
+        replace(
+            leaf,
+            op=replace(
+                leaf.op,
+                source=replace(leaf.op.source, members=leaf.op.source.members[::-1]),
+            ),
+        ),
+        replace(leaf, op=replace(leaf.op, positions=(1, *leaf.op.positions[1:]))),
         replace(leaf, path=(1, 0)),
         replace(leaf, address=replace(leaf.address, batch="other")),
         replace(leaf, address=replace(leaf.address, field=False)),
@@ -292,8 +299,10 @@ def test_preserve_original_bindings():
         if u.op.source is not None:
             assert u.role is not None
             assert isinstance(u.op.source, Source)
-            assert u.op.source.pin is c.pin.pin
-            assert u.op.source.selection is dict(c.bindings)[u.role]
+            assert isinstance(u.op.source.origin, tuple)
+            pin, selection = u.op.source.origin
+            assert pin is c.pin.pin
+            assert selection is dict(c.bindings)[u.role]
     for update in ({"restart": False}, {"keys": [4, 9]}, {"keys": (4.0, 9)}):
         forged = (name, q.model_copy(update=update))
         bad = replace(c, bindings=(forged, c.bindings[1]))

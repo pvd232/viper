@@ -112,12 +112,7 @@ def test_unknown_and_unsafe():
             discover,
             replace(r, calls=(replace(r.calls[0], ordinal=cast(int, ordinal)),)),
         )
-    for op in (
-        Op("unknown", None),
-        Op("add", None, schema=2),
-        Op("add", None, policy="fast"),
-    ):
-        reject("VR-GRAPH", compute, op, (Fraction(1), Fraction(2)))
+    reject("VR-GRAPH", compute, Op("unknown", None), (Fraction(1), Fraction(2)))
     reject("VR-KEY", discover, r, sharing="unknown")
     reject(
         "VR-MAP",
@@ -187,8 +182,8 @@ def test_axes_and_renumbering():
             for i in perm
         ),
         links=tuple(perm[k] for k in g.links),
-        roots=tuple((a, perm[k]) for a, k in g.roots),
     )
+    assert reordered.roots == tuple((a, perm[k]) for a, k in g.roots)
     assert evaluate(r, reordered) == evaluate(r, g)
 
 
@@ -208,10 +203,12 @@ def test_lean_graph_replay():
         tag = keys[node.op.tag]
         if node.op.source:
             src = node.op.source
-            assert src.pin == c.pin.pin
-            assert src.selection.keys == ((4, 9) if tag == "km" else (7,))
+            assert isinstance(src.origin, tuple)
+            source_pin, selection = src.origin
+            assert source_pin == c.pin.pin
+            assert selection.keys == ((4, 9) if tag == "km" else (7,))
             assert [m.column for m in src.members] == [
-                labels.index(k) for k in src.selection.keys
+                labels.index(k) for k in selection.keys
             ]
             return f".leaf {tag}"
         i, j = node.children

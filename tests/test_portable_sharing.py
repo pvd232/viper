@@ -2,6 +2,9 @@
 
 from dataclasses import replace
 from fractions import Fraction
+from typing import Any, cast
+
+import pytest
 
 from tests import _sharing_cases
 from tests._sharing_cases import (
@@ -47,12 +50,10 @@ def test_collision():
     g = discover(r, digest=collide)
     assert len(seen) == 6 and g.links == (2, 0, 1, 4, 1, 3)
     n = g.nodes[1]
-    for op in (
-        replace(n.op, schema=2),
-        replace(n.op, policy="fast"),
-        replace(n.op, axis=AX[::-1]),
-    ):
-        reject("VR-KEY", expand, r, corrupt_node(g, 1, op=op))
+    reject("VR-KEY", expand, r, corrupt_node(g, 1, op=replace(n.op, axis=AX[::-1])))
+    for changed in ({"schema": 2}, {"schema": True}, {"policy": "fast"}):
+        with pytest.raises(TypeError):
+            cast(Any, replace)(n.op, **changed)
 
 
 def test_unequal_source():
@@ -117,13 +118,14 @@ def test_forged_output_map():
     """A root cannot be dropped, added, renamed or redirected."""
     r = pair()
     g = discover(r)
-    for roots in (
-        g.roots[:-1],
-        g.roots * 2,
-        g.roots[::-1],
-        ((g.roots[0][0], 0), g.roots[1]),
-    ):
-        reject("VR-GRAPH", expand, r, replace(g, roots=roots))
+    assert g.roots == tuple(
+        (u.address, g.links[i]) for i, u in enumerate(g.uses) if not u.path
+    )
+    for roots in (g.roots[:-1], g.roots * 2, g.roots[::-1]):
+        with pytest.raises(TypeError):
+            cast(Any, replace)(g, roots=roots)
+    # Link substitution is still possible on an untrusted graph.
+    reject("VR-KEY", expand, r, replace(g, links=change(g.links, 0, 0)))
 
 
 def test_duplicate_class_and_surplus_node():
@@ -137,12 +139,6 @@ def test_duplicate_class_and_surplus_node():
     reject("VR-GRAPH", evaluate, r, replace(g, links=change(g.links, 2, False)))
     reject("VR-GRAPH", evaluate, r, replace(g, links=change(g.links, 2, -1)))
     reject("VR-USE", evaluate, r, replace(g, links=g.links[:-1]))
-    reject(
-        "VR-KEY",
-        evaluate,
-        r,
-        corrupt_node(g, 0, op=replace(g.nodes[0].op, schema=True)),
-    )
 
 
 def test_source_pin_and_coefficient_classes():

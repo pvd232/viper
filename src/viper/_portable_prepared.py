@@ -93,11 +93,7 @@ def prepare(request: cs.Request) -> Prepared:
         if isinstance(step, Guard):
             continue
         op = step.op
-        if (
-            op.schema != 1
-            or op.policy != "exact/binary64-nearest-even"
-            or op.tag not in ("input", "mean", "dot", "vsub", "scale", "add", "sub")
-        ):
+        if op.tag not in ("input", "mean", "dot", "vsub", "scale", "add", "sub"):
             raise VerificationError("VR-PLAN unsupported prepared operation")
     rows, denominator = source_rows(program)
     plans = _plans(program, rows)

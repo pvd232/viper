@@ -561,12 +561,7 @@ def _match(request: cs.Request) -> cs.Graph | None:
 
 def _eligible(graph: cs.Graph) -> cs.Graph | None:
     """Recognize the same ordered dot shape for both input transports."""
-    if any(
-        node.op.schema != 1
-        or node.op.policy != "exact/binary64-nearest-even"
-        or node.op.tag not in ("input", "mean", "dot")
-        for node in graph.nodes
-    ):
+    if any(node.op.tag not in ("input", "mean", "dot") for node in graph.nodes):
         return None
     if len({node.op.axis for node in graph.nodes}) != 1:
         return None
@@ -727,9 +722,7 @@ def prepare_ordered(
     """
     graph = cs.discover(request)
     if not graph.roots or any(
-        n.op.schema != 1
-        or n.op.policy != "exact/binary64-nearest-even"
-        or n.op.tag not in ("input", "mean", "dot", "vsub", "add", "sub", "scale")
+        n.op.tag not in ("input", "mean", "dot", "vsub", "add", "sub", "scale")
         for n in graph.nodes
     ):
         return None

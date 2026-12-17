@@ -51,32 +51,21 @@ class Request:
 
 @dataclass(frozen=True)
 class Source:
-    """Full producer, assignment and member identity, independent of role."""
+    """Bind ordered members to a plan digest or to a producer and its selection."""
 
-    pin: Pin
-    selection: Selection
+    origin: str | tuple[Pin, Selection]
     members: tuple[Member, ...]
 
 
-@dataclass(frozen=True)
-class KeyedSource:
-    """Rows from one authenticated plan, including equal values at distinct keys."""
-
-    plan: str
-    members: tuple[Member, ...]
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Op:
     """A frontend-independent resolved operator with ordered vector labels."""
 
     tag: str
     axis: tuple[str, ...] | None
-    source: Source | KeyedSource | None = None
+    source: Source | None = None
     factor: Fraction | None = None
     positions: tuple[int, ...] = ()
-    schema: int = 1
-    policy: str = "exact/binary64-nearest-even"
 
 
 @dataclass(frozen=True)
@@ -99,7 +88,12 @@ class Use:
     path: tuple[int, ...]
     role: str | None
     op: Op
-    reads: tuple[tuple[int, Member], ...]
+
+    @property
+    def reads(self) -> tuple[tuple[int, Member], ...]:
+        """Recover the ordered reads from the authenticated operator."""
+        members = self.op.source.members if self.op.source is not None else ()
+        return tuple(zip(self.op.positions, members, strict=True))
 
 
 @dataclass(frozen=True)
@@ -117,8 +111,16 @@ class Graph:
     uses: tuple[Use, ...]
     links: tuple[int, ...]
     nodes: tuple[Node, ...]
-    roots: tuple[tuple[Address, int], ...]
     sharing: bool
+
+    @property
+    def roots(self) -> tuple[tuple[Address, int], ...]:
+        """A root is exactly a use at the empty operand path."""
+        return tuple(
+            (u.address, node)
+            for u, node in zip(self.uses, self.links, strict=True)
+            if not u.path
+        )
 
 
 def same(a: object, b: object) -> bool:
@@ -289,8 +291,7 @@ def _uses(
 
         sources = {
             role: Source(
-                c.pin.pin if isinstance(c, ProjectedCall) else c.pin,
-                selection,
+                (c.pin.pin if isinstance(c, ProjectedCall) else c.pin, selection),
                 p.groups[j],
             )
             for j, (role, selection) in enumerate(c.bindings)
@@ -350,7 +351,7 @@ def _field_uses(
     expression: Expr,
     field: Address,
     axis_labels: tuple[str, ...] | None,
-    sources: Mapping[str, Source | KeyedSource],
+    sources: Mapping[str, Source],
 ) -> tuple[Use, ...]:
     """Preserve each path and role before sharing any arithmetic."""
     uses: list[Use] = []
@@ -366,8 +367,7 @@ def _field_uses(
         ):
             raise VerificationError("VR-USE unsupported expression")
         role = None
-        reads: tuple[tuple[int, Member], ...] = ()
-        source: Source | KeyedSource | None = None
+        source: Source | None = None
         positions: tuple[int, ...] = ()
         if isinstance(x, (ex.Input, ex.Mean)):
             role = x.role if isinstance(x, ex.Input) else x.collection_name
@@ -375,7 +375,8 @@ def _field_uses(
             if axis_labels is not None and x.axis != axis_labels:
                 raise VerificationError("VR-USE unresolved axis")
             source = sources[role]
-            reads = tuple(zip(positions, source.members, strict=True))
+            if len(positions) != len(source.members):
+                raise VerificationError("VR-USE source positions and members differ")
         axis = (
             x.left.axis
             if isinstance(x, ex.Dot)
@@ -394,7 +395,6 @@ def _field_uses(
                 path,
                 role,
                 Op(x.op, axis, source, weight, positions),
-                reads,
             )
         )
         for k, y in enumerate(_children(x)):
@@ -412,8 +412,7 @@ def keyed_graph(scope: Scope, plan: Plan, rows: Rows) -> Graph:
         members.setdefault(arg.role, []).append(item)
 
     sources = {
-        role: KeyedSource(scope.workload, tuple(group))
-        for role, group in members.items()
+        role: Source(scope.workload, tuple(group)) for role, group in members.items()
     }
     uses: list[Use] = []
     for index, field in enumerate(plan.fields):
@@ -525,10 +524,9 @@ def _intern(
         links[pos] = idx
         return idx
 
-    roots = []
     while cursor < len(uses):
-        roots.append((uses[cursor].address, intern()))
-    return Graph(uses, tuple(links), tuple(nodes), tuple(roots), sharing)
+        intern()
+    return Graph(uses, tuple(links), tuple(nodes), sharing)
 
 
 def expand(
@@ -561,7 +559,7 @@ def _reconstruct(
         raise VerificationError("VR-USE missing, moved or substituted occurrence")
     if type(sharing) is not bool or g.sharing is not sharing:
         raise VerificationError("VR-KEY sharing control changed")
-    if type(g.nodes) is not tuple or type(g.roots) is not tuple:
+    if type(g.nodes) is not tuple:
         raise VerificationError("VR-GRAPH malformed tables")
     for i, node in enumerate(g.nodes):
         if (
@@ -616,27 +614,20 @@ def _reconstruct(
         return _expr.validate_python(data, strict=True)
 
     output = []
-    root = 0
     for i, (ordinal, batch, formulas) in enumerate(calls):
         rebuilt = []
         for j, f in enumerate(formulas):
             a = Address(scope, i, ordinal, batch, j, f.name)
-            if (
-                root >= len(g.roots)
-                or type(g.roots[root]) is not tuple
-                or len(g.roots[root]) != 2
-                or not same(g.roots[root][0], a)
-            ):
-                raise VerificationError("VR-GRAPH wrong root address")
-            x = walk(a, (), g.roots[root][1])
+            if cursor >= len(uses):
+                raise VerificationError("VR-GRAPH missing root")
+            x = walk(a, (), g.links[cursor])
             if not isinstance(x, (ex.Binary, ex.Dot, ex.Scale)):
                 raise VerificationError("VR-GRAPH wrong result type")
             rebuilt.append(Formula(name=a.name, expression=x))
-            root += 1
         if not same(tuple(rebuilt), formulas):
             raise VerificationError("VR-GRAPH reconstruction mismatch")
         output.append(tuple(rebuilt))
-    if root != len(g.roots) or cursor != len(uses) or len(touched) != len(g.nodes):
+    if cursor != len(uses) or len(touched) != len(g.nodes):
         raise VerificationError("VR-GRAPH surplus nodes or roots")
     return tuple(output)
 
@@ -656,7 +647,7 @@ def _word(w: int) -> Fraction:
 
 def compute(op: Op, args: tuple[Value, ...]) -> Value:
     """Evaluate strict partial operations without rounding or cancellation."""
-    if op.schema != 1 or op.policy != "exact/binary64-nearest-even":
+    if type(op) is not Op:
         raise VerificationError("VR-GRAPH unsupported semantics")
     if op.source and op.tag in ("input", "mean") and not args:
         rows = op.source.members
