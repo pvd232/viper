@@ -1,0 +1,72 @@
+"""Exhaustively vary four products' order, grouping, sign and scale."""
+
+from fractions import Fraction
+from itertools import permutations
+
+from viper._portable_planning import discover_factors
+from viper._portable_sharing import Graph, Node, Op
+
+AXIS = ("first", "last")
+# Structural fixture, not a source authorization. Numerical rows are distinct.
+dots = [(0, 2, 1), (1, 3, 1), (0, 3, -1), (1, 2, -1)]
+vectors = ((2, 4), (1, 0), (4, 8), (0, 1))
+
+
+def forms(xs):
+    if len(xs) == 1:
+        yield xs[0]
+        return
+    for split in range(1, len(xs)):
+        for a in forms(xs[:split]):
+            for b in forms(xs[split:]):
+                yield a, b
+
+
+def exercise(form, multiplier, changed):
+    nodes = [Node(Op("input", AXIS), ()) for _ in range(4)]
+    visits = []
+
+    def emit(op, *kids):
+        nodes.append(Node(op, kids))
+        return len(nodes) - 1
+
+    def build(tree):
+        if len(tree) == 3:
+            a, b, sign = tree
+            k = multiplier * sign
+            if changed == len(visits) // 2:
+                k += Fraction(1, 11)
+            visits.extend([a, b])
+            return emit(Op("scale", None, factor=k), emit(Op("dot", AXIS), a, b))
+        return emit(Op("add", None), build(tree[0]), build(tree[1]))
+
+    root = build(form)
+    graph = Graph((), (), tuple(nodes), (), True)
+    choices = [f for f in discover_factors(graph) if f.node == root]
+    if changed is not None:
+        assert not choices
+        return
+    (choice,) = choices
+    assert choice.checks == tuple(visits)
+
+    def delta(ids):
+        a, b = ids
+        return [x - y for x, y in zip(vectors[a], vectors[b], strict=True)]
+
+    left, right = delta(choice.left), delta(choice.right)
+    assert (
+        choice.multiplier * sum(x * y for x, y in zip(left, right, strict=True))
+        == multiplier * 32
+    )
+
+
+count = 0
+for products in permutations(dots):
+    for form in forms(products):
+        for scale in [Fraction(-3, 7), Fraction(1, 2), Fraction(0)]:
+            for altered in [None, 0, 1, 2, 3]:
+                exercise(form, scale, altered)
+                count += 1
+print(
+    f"{count} checks passed ({count // 5} legal, {4 * count // 5} single-weight changes)"
+)
