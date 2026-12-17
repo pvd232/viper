@@ -1,14 +1,17 @@
 """Check exact factor discovery on resolved graph nodes before cost selection."""
 
+from dataclasses import replace
 from fractions import Fraction
 
 import pytest
 
 from tests import _sharing_cases
 from tests._sharing_cases import AX, SCOPE, call
+from viper import _portable_scheduling as sc
 from viper import _portable_sharing as sharing
 from viper import portable as p
-from viper._portable_planning import discover_factors
+from viper._portable_planning import Guard, discover_factors, lower
+from viper.evidence import VerificationError
 
 _setup = _sharing_cases.sharing_environment
 
@@ -84,3 +87,148 @@ def test_keep_reference():
     ]
     # Rows 9 and 12 have equal bits but distinct authenticated identities.
     assert not discover_factors(_graph("acbd", fields, [4, 9, 7, 12]))
+
+
+def _contrast(width=1):
+    """Expose the gap alone, with its products, or with both component scores."""
+    a, c, b, d = (p.input(name, AX) for name in "acbd")
+    ac, bd, ad, bc = p.dot(a, c), p.dot(b, d), p.dot(a, d), p.dot(b, c)
+    half = p.Rational(numerator=1, denominator=2)
+    match = p.scale(half, p.add(ac, bd))
+    cross = p.scale(half, p.add(ad, bc))
+    fields = [
+        ("gap", p.sub(match, cross)),
+        ("ac", ac),
+        ("bd", bd),
+        ("ad", ad),
+        ("bc", bc),
+        ("match", match),
+        ("cross", cross),
+    ]
+    bindings = [("a", (4,)), ("c", (9,)), ("b", (7,)), ("d", (16,))]
+    return sharing.Request(SCOPE, (call(9, fields[:width], bindings),), ("A",))
+
+
+@pytest.mark.parametrize("width", [1, 5, 7])
+def test_executed_products(width, monkeypatch):
+    """Count real dot calls. Forcing the scalar rewrite can add a fifth dot."""
+    request = _contrast(width)
+    original = sc.schedule(request)
+    alternative = replace(original, factors=discover_factors(original.graph))
+    expected = sharing.evaluate(request, original.graph)
+    assert tuple(v for _, v in expected) == (16, 40, 0, 4, 4, 20, 4)[:width]
+
+    calls = []
+    compute = sharing.compute
+
+    def observe(op, args):
+        calls.append(op.tag)
+        return compute(op, args)
+
+    monkeypatch.setattr(sharing, "compute", observe)
+    for plan, dots in ((original, 4), (alternative, 1 if width == 1 else 5)):
+        calls.clear()
+        result = sc.execute(request, plan)
+        assert not result.failed and result.fields == expected
+        assert calls.count("dot") == dots
+        program = lower(plan.graph, plan.factors)
+        steps = [program.nodes[a.node] for a in result.attempts]
+        assert [s.op.tag for s in steps if isinstance(s, sharing.Node)] == calls
+        assert len(steps) == len(calls)
+        sc.check_replies(request, plan, result)
+    with pytest.raises(VerificationError, match="VR-TILE"):
+        sc.check_replies(
+            request,
+            alternative,
+            replace(result, fields=result.fields[::-1] if width > 1 else ()),
+        )
+
+
+def test_shared_replacements():
+    """Two differently grouped outputs share one dot under distinct guards."""
+    a, c, b, d = (p.input(name, AX) for name in "acbd")
+    ac, bd, ad, bc = p.dot(a, c), p.dot(b, d), p.dot(a, d), p.dot(b, c)
+    direct = p.sub(p.add(ac, bd), p.add(ad, bc))
+    grouped = p.add(p.sub(ac, ad), p.sub(bd, bc))
+    fields = [("first", direct), ("second", grouped)]
+    bindings = [("a", (4,)), ("c", (9,)), ("b", (7,)), ("d", (16,))]
+    request = sharing.Request(SCOPE, (call(5, fields, bindings),), ("A",))
+    plan = sc.schedule(request)
+    rules = discover_factors(plan.graph)
+    roots = {i for _, i in plan.graph.roots}
+    factors = tuple(f for f in rules if f.node in roots)
+    program = lower(plan.graph, factors)
+    guards = [s for s in program.nodes if isinstance(s, Guard)]
+    assert len(guards) == 2 and guards[0].children[-1] == guards[1].children[-1]
+    result = sc.execute(request, replace(plan, factors=factors))
+    assert result.fields == sharing.evaluate(request, plan.graph)
+    assert sum(a.node == guards[0].children[-1] for a in result.attempts) == 1
+    # Inner rewrites hidden by the grouped root cannot be claimed as executed.
+    with pytest.raises(VerificationError, match="unreachable"):
+        sc.execute(request, replace(plan, factors=rules))
+
+
+def test_invalid_factors():
+    """Reject changed coefficients, source edges, guard order and duplicates."""
+    request = _contrast()
+    plan = sc.schedule(request)
+    (f,) = discover_factors(plan.graph)
+    for bad in (
+        (replace(f, multiplier=-f.multiplier),),
+        (replace(f, left=f.left[::-1]),),
+        (replace(f, checks=f.checks[::-1]),),
+        (replace(f, checks=f.checks[:-1]),),
+        (f, f),
+    ):
+        with pytest.raises(VerificationError, match="VR-PLAN"):
+            sc.execute(request, replace(plan, factors=bad))
+
+
+def test_guard_order(monkeypatch):
+    """A failing second read must precede the new left difference."""
+    request = _contrast()
+    plan = sc.schedule(request)
+    reads = []
+    compute = sharing.compute
+
+    def fail(op, args):
+        if op.source:
+            reads.append(op.source.members[0].label)
+            if reads[-1] == 9:
+                raise ArithmeticError("invalid second operand")
+        return compute(op, args)
+
+    monkeypatch.setattr(sharing, "compute", fail)
+    for factors in ((), discover_factors(plan.graph)):
+        reads.clear()
+        result = sc.execute(request, replace(plan, factors=factors))
+        assert reads == [4, 9]
+        assert result.failed == ("A",) and not result.fields
+
+
+def test_shared_rewrite_failure(monkeypatch):
+    """A late failure in new arithmetic invalidates all and only its consumers."""
+    request = _contrast()
+    (first,) = request.calls
+    z = p.input("z", AX)
+    extra = call(11, [("other", p.dot(z, z))], [("z", (17,))])
+    calls = (first, replace(first, ordinal=4), extra)
+    request = replace(request, calls=calls, batches=("A", "B", "C"))
+    plan = sc.schedule(request)
+    expected = sharing.evaluate(request, plan.graph)
+    compute = sharing.compute
+    visits = 0
+
+    def fail(op, args):
+        nonlocal visits
+        if op.tag == "dot":
+            visits += 1
+            if visits == 2:
+                raise ArithmeticError("recomputed dot failed")
+        return compute(op, args)
+
+    monkeypatch.setattr(sharing, "compute", fail)
+    plan = replace(plan, factors=discover_factors(plan.graph))
+    result = sc.execute(request, plan, flush_after=(0,))
+    assert visits == 3 and result.failed == ("A", "B")
+    assert result.fields == (expected[2],)

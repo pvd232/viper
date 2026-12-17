@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from . import _portable_sharing as cs
+from ._portable_planning import Factor, Guard, lower
 from .evidence import VerificationError
 
 
@@ -26,11 +27,12 @@ class Schedule:
 
     graph: cs.Graph
     tiles: tuple[Tile, ...]
+    factors: tuple[Factor, ...] = ()  # Empty selects the reference graph.
 
 
 @dataclass(frozen=True, slots=True)
 class Attempt:
-    """Record a physical node evaluation, including failed attempts."""
+    """Record a physical evaluation by lowered program index, including failure."""
 
     tile: int
     slot: int
@@ -162,13 +164,16 @@ def _execute_checked(
         or len(set(flush_after)) != len(flush_after)
     ):
         raise VerificationError("VR-TILE invalid eviction boundary")
-    graph = plan.graph
+    graph = lower(plan.graph, plan.factors)
     consumers: list[set[str]] = [set() for _ in graph.nodes]
-    for use, node in zip(graph.uses, graph.links, strict=True):
-        consumers[node].add(use.address.batch)
     roots: list[list[tuple[cs.Address, int]]] = [[] for _ in batches]
     for address, node in graph.roots:
         roots[address.call].append((address, node))
+        consumers[node].add(address.batch)
+    # Propagate batch ownership through both new arithmetic and validation edges.
+    for i in reversed(range(len(graph.nodes))):
+        for child in graph.nodes[i].children:
+            consumers[child].update(consumers[i])
     failed: set[str] = set()
     dead: set[int] = set()
     cache: dict[int, cs.Value] = {}
@@ -188,6 +193,9 @@ def _execute_checked(
             if operand is None:
                 return None
             inputs.append(operand)
+        if isinstance(operation, Guard):
+            # Checks have run. Only arithmetic and source reads count as attempts.
+            return inputs[-1]
         try:
             value = cs.compute(operation.op, tuple(inputs))
         except (ArithmeticError, VerificationError) as exc:

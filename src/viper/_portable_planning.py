@@ -1,9 +1,10 @@
-"""Discover one-dot alternatives inside an authenticated, shared v1 graph."""
+"""Build one-dot alternatives inside an authenticated, shared v1 graph."""
 
 from dataclasses import dataclass
 from fractions import Fraction
 
-from ._portable_sharing import Graph, Node
+from ._portable_sharing import Address, Graph, Node, Op, same
+from .evidence import VerificationError
 
 # Each term retains the original ordered pair of vector node IDs and its weight.
 Terms = tuple[tuple[int, int, Fraction], ...]
@@ -70,3 +71,79 @@ def discover_factors(graph: Graph) -> tuple[Factor, ...]:
         if candidate := _factor(index, terms):
             found.append(candidate)
     return tuple(found)
+
+
+@dataclass(frozen=True, slots=True)
+class Guard:
+    """Visit the original vector operands in order, then return the last child."""
+
+    children: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Program:
+    """Index physical attempts separately from the immutable source graph."""
+
+    nodes: tuple[Node | Guard, ...]
+    roots: tuple[tuple[Address, int], ...]
+
+
+def lower(graph: Graph, factors: tuple[Factor, ...] = ()) -> Program:
+    """Rebuild only demanded work from a checked graph and verified proposals."""
+    if type(factors) is not tuple or (factors and not graph.sharing):
+        raise VerificationError("VR-PLAN expected a tuple of shared rewrites")
+    if not factors:
+        # Preserve reference node IDs, including intentionally unshared copies.
+        return Program(graph.nodes, graph.roots)
+
+    legal = {f.node: f for f in discover_factors(graph)}
+    chosen: dict[int, Factor] = {}
+    for f in factors:
+        if (
+            type(f) is not Factor
+            or type(f.node) is not int
+            or f.node in chosen
+            or not same(legal.get(f.node), f)
+        ):
+            raise VerificationError("VR-PLAN invalid or repeated derivation")
+        chosen[f.node] = legal[f.node]
+
+    nodes: list[Node | Guard] = []
+    ids: dict[Node | Guard, int] = {}
+    mapped: dict[int, int] = {}
+
+    def emit(step: Node | Guard) -> int:
+        # Equal arithmetic can share a result even under different visit orders.
+        index = ids.setdefault(step, len(nodes))
+        if index == len(nodes):
+            nodes.append(step)
+        return index
+
+    def visit(i: int) -> int:
+        if i in mapped:
+            return mapped[i]
+        if i in chosen:
+            rule = chosen[i]
+            checks = tuple(visit(k) for k in rule.checks)
+            axis = graph.nodes[rule.left[0]].op.axis
+
+            def operand(side: tuple[int, ...]) -> int:
+                args = tuple(mapped[k] for k in side)
+                return args[0] if len(args) == 1 else emit(Node(Op("vsub", axis), args))
+
+            args = (operand(rule.left), operand(rule.right))
+            result = emit(Node(Op("dot", axis), args))
+            if rule.multiplier != 1:
+                scale = Op("scale", None, factor=rule.multiplier)
+                result = emit(Node(scale, (result,)))
+            mapped[i] = emit(Guard((*checks, result)))
+        else:
+            old = graph.nodes[i]
+            mapped[i] = emit(Node(old.op, tuple(visit(k) for k in old.children)))
+        return mapped[i]
+
+    # A replaced parent can hide a child unless another field still needs it.
+    roots = tuple((address, visit(i)) for address, i in graph.roots)
+    if chosen.keys() - mapped.keys():
+        raise VerificationError("VR-PLAN unreachable rewrite")
+    return Program(tuple(nodes), roots)
