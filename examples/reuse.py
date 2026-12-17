@@ -4,11 +4,11 @@ import hashlib
 
 from examples.cpu_quickstart import fit, load_json, load_state, mse, study
 from viper import api, execution
+from viper.artifact_values import StageArtifactRef
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.metrics import min
 from viper.outputs import output
 from viper.repository import resolve_root
-from viper.artifact_values import StageArtifactRef
 from viper.roles import DataRole
 
 forced_training = stage(

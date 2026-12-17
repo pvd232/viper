@@ -1398,9 +1398,10 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         numpy_generators={},
     )
     exec(compile(blocks[1], "documented_record_call", "exec"), namespace)
-    assert namespace["measurement"].value == 2.5
+    assert recorded_value(namespace["measurement"]) == 2.5
     saved = json.loads(path.read_text())
-    assert (saved["value"], saved["epoch"], saved["step"]) == (2.5, 1, 1)
+    assert saved["fields"] == [["mean_squared_error", 0x4004000000000000]]
+    assert (saved["producer"]["epoch"], saved["producer"]["step"]) == (1, 1)
     for predictions, targets in [((), ()), ((1.0,), (1.0, 2.0))]:
         with pytest.raises(ValueError):
             mse.record(predictions, targets)

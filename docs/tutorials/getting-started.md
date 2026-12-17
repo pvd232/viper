@@ -60,7 +60,7 @@ from viper.artifact_values import FileObject
 from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
-from viper.metrics import MetricContext, measure, metric, min
+from viper.metrics import MetricContext, measure, metric, min, recorded_value
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
@@ -110,8 +110,8 @@ stage runs. The declaration in step 3 supplies the names used here:
   destinations for the two output files.
 - `context.metrics["mean_squared_error"]` is the handle for the attached
   metric. Its `record()` method calls the metric with predictions and targets,
-  saves the measurement, and returns a `Measurement` object. Its `.value`
-  contains the computed mean squared error.
+  returns a `RecordedMetric` with its producer and one named binary64 field.
+  `recorded_value` decodes the mean squared error.
 - `context.numpy_generators` contains the initialized generators whose state
   the checkpoint saves for resuming training.
 
@@ -137,7 +137,7 @@ def fit(context: StageContext[TrainConfig]) -> None:
         measurement = context.metrics["mean_squared_error"].record(
             predictions, targets, epoch=epoch, step=epoch
         )
-        loss = measurement.value
+        loss = recorded_value(measurement)
         errors = tuple(
             prediction - target for prediction, target in zip(predictions, targets)
         )

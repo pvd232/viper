@@ -231,7 +231,7 @@ def _verified_run_document(verified: VerifiedRunResult) -> dict[str, Any]:
             verified.measurement_references,
             plan.experiment.metrics,
         )
-        for row, (_, _, _, ref) in zip(rows, refs, strict=True):
+        for row, (_, _, ref) in zip(rows, refs, strict=True):
             row["citation"] = ref.model_dump(mode="json")
     measurements = sorted(
         rows,

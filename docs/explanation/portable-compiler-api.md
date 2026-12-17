@@ -40,8 +40,10 @@ Calling `restart_separation(a_r, b_r, a_s, b_s)` directly on tensors always uses
 Attach the measured metric to the existing stage with `metrics=(separation,)`. Inside that stage, the following call records a scalar. Here `groups` maps the four parameter names to the corresponding groups supplied by the dataset adapter.
 
 ```text
+from viper.metrics import recorded_value
+
 measurement = context.metrics["restart_separation"].record(**groups)
-print(measurement.value)
+print(recorded_value(measurement))
 print(measurement.status)   # proposed field, e.g. "certified"
 ```
 

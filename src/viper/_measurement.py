@@ -91,12 +91,12 @@ def observations(
     references: tuple[ResolvedFileRef, ...],
     metrics: tuple[MetricSpec, ...],
     records: o.Records | None = None,
-) -> Iterator[tuple[RecordedMetric, ResolvedFileRef, int, o.ArtifactRef]]:
+) -> Iterator[tuple[RecordedMetric, ResolvedFileRef, o.ArtifactRef]]:
     """Enumerate contiguous native files and preserve their original positions."""
     definitions = {metric.metric_id: metric for metric in metrics}
     pairs = zip(measurements, references, strict=True)
     for ref, rows in groupby(pairs, key=lambda row: row[1]):
         stream = tuple(row for row, _ in rows)
         refs = citations(stream, definitions.get(stream[0].fields[0][0]), records)
-        for ordinal, (row, citation) in enumerate(zip(stream, refs, strict=True)):
-            yield row, ref, ordinal, citation
+        for row, citation in zip(stream, refs, strict=True):
+            yield row, ref, citation

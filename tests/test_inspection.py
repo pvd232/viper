@@ -37,12 +37,10 @@ from viper.inspection import (
 )
 from viper.journal import DurableJournal
 from viper.knowledge import (
-    DiagnosticComponent,
     DiagnosticSignature,
     DiagnosticVectorView,
     KnowledgeVector,
     SimilarityQuery,
-    diagnostic_component_sha256,
     knowledge,
 )
 from viper.metrics import RecordedMetric
@@ -903,42 +901,34 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             path="runs/final.yaml",
         ),
     )
-    first_components = (
-        DiagnosticComponent(
-            metric_id="loss",
-            measurement=ResolvedFileRef(
-                sha256="c" * 64,
-                bytes=10,
-                stored_at=LocalFileRef(
-                    workspace=Path("/workspace"),
-                    commit="d" * 64,
-                    path="measurements/first.json",
-                ),
-            ),
-            value=1.0,
-        ),
-    )
-    second_components = (
-        DiagnosticComponent(
-            metric_id="loss",
-            measurement=ResolvedFileRef(
-                sha256="e" * 64,
-                bytes=10,
-                stored_at=LocalFileRef(
-                    workspace=Path("/workspace"),
-                    commit="f" * 64,
-                    path="measurements/second.json",
-                ),
-            ),
-            value=2.0,
-        ),
-    )
+    owner = o.ArtifactRef(digest="c" * 64)
+    first_components = (owner.select(0).select("loss"),)
+    second_components = (o.ArtifactRef(digest="e" * 64).select("loss"),)
+
+    def signature(*parts: o.ArtifactRef) -> DiagnosticSignature:
+        return DiagnosticSignature(
+            run=run, stage_id="train", components=parts, created_at=created
+        )
+
+    for bad in (
+        owner,
+        owner.select(0),
+        owner.select("x").select("loss"),
+        owner.select("Loss"),
+    ):
+        with pytest.raises(ValueError):
+            signature(bad)
+    with pytest.raises(ValueError, match="unique and sorted"):
+        signature(*first_components, *first_components)
+    later = owner.select(1).select("loss")
+    assert signature(*first_components, later).metric_ids == ("loss", "loss")
+    with pytest.raises(ValueError, match="unique and sorted"):
+        signature(later, *first_components)
     first_signature = store.publish(
         DiagnosticSignature(
             run=run,
             stage_id="train",
             components=first_components,
-            component_sha256=diagnostic_component_sha256(first_components),
             created_at=created,
         )
     )
@@ -949,7 +939,6 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
                     run=run,
                     stage_id="blocked",
                     components=first_components,
-                    component_sha256=diagnostic_component_sha256(first_components),
                     created_at=created,
                 )
             )
@@ -958,7 +947,6 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             run=run,
             stage_id="eval",
             components=second_components,
-            component_sha256=diagnostic_component_sha256(second_components),
             created_at=created,
         )
     )

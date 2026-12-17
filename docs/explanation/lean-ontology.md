@@ -27,7 +27,7 @@ producer and the registry binding.
   verified output or measurement and pass it to `catalog().resolve(citation)`.
   Historical imports retain the verified assignment and its occurrence.
   Worker-start evidence is available only when recorded.
-- For a [portable metric](../../src/viper/portable.py), `Metric.measure`
+- For a [portable metric](../../src/viper/portable.py), `Plan.measure`
   returns the whole result reference. Use `portable.load(ref)` for its
   registered result and `portable.value(ref.select(name))` for a finite
   scalar. `portable.evidence(ref)` checks the backing document and producer.
@@ -48,54 +48,66 @@ neither registration nor numerical correctness. The registry is a trust
 boundary. An attacker with permission to replace the entire registry and its
 trusted roots lies outside this model.
 
+## What a representation must preserve
+
+Two records can share a representation exactly when every required observation
+agrees. [Minimal.lean](../../lean/Ontology/Minimal.lean) constructs the quotient
+by that relation. It proves that any sufficient encoding factors through the
+observable classes on its reachable image. For references, deleting the owner
+conflates two publications. Deleting the selector conflates two occurrences.
+For results, deleting the producer conflates independent executions with the
+same value. A field determined by another field adds no distinction.
+
+This gives concrete rules for the Python schema.
+
+- A signature stores the ordered references to metric fields. The last selection
+  gives the metric name. A preceding position distinguishes repeated observations.
+  The registered owner supplies the value. A catalog filter preserves that path.
+- A native `RecordedMetric` specializes `Result` to a recording context and one
+  named binary64 field. `recorded_value(row)` decodes all 64 bits, including
+  negative zero. A worker receipt cites the result and retains both checks.
+- A file location describes how to obtain authenticated bytes. Nine document
+  roles share the same layout. The role remains observable where the receiver
+  must distinguish a run, a plan or another document.
+- Operations that take the same argument can share a request layout. Their
+  handlers still perform the checks associated with the selected operation.
+
 ## Coverage
 
-The [original migration](../reference/ontology-legacy.csv) starts at
-`e3ac9674`. The [expanded migration](../reference/ontology-map.csv) includes
-the compiler and scientific report code in `1b7d8c06`. A blank original name
-denotes a later addition. Counts include local class declarations. Model
-annotations include directly declared private attributes. Runtime projection
-uses public model fields, including inherited fields, and never restores
-private trust state.
+The [original inventory](../reference/ontology-legacy.csv) starts at `e3ac9674`.
+The [expanded inventory](../reference/ontology-map.csv) includes the compiler
+and reports in `1b7d8c06` and records their destinations in `02ffe779`.
+The [current reduction](../reference/ontology-reduction.csv) lists every
+declaration in that last revision, its ordered fields, its destination and
+the rule used. These historical inventories are build inputs only.
 
-| Population | Original | Expanded | Emitted |
-| --- | ---: | ---: | ---: |
-| Python classes | 574 | 612 | 624 |
-| Direct annotations across all classes | 1,865 | 2,007 | 2,036 |
-| Pydantic model declarations | 432 | 442 | 451 |
-| Direct annotations on models | 1,643 | 1,679 | 1,708 |
-| Registry and catalog tables | 19 | 19 | 21 |
+| Population | Original | Expanded | Before reduction | Current |
+| --- | ---: | ---: | ---: | ---: |
+| Python classes including local declarations | 574 | 612 | 624 | 562 |
+| Direct annotations across all classes | 1,865 | 2,007 | 2,036 | 1,929 |
+| Pydantic model declarations | 432 | 442 | 451 | 390 |
+| Direct annotations on models, including private attributes | 1,643 | 1,679 | 1,708 | 1,606 |
+| Registry and catalog tables | 19 | 19 | 21 | 21 |
 
-The [formal and SQL mapping](../reference/ontology-schema.csv) includes all
-56 original structures, 22 inductive types and the 16 later compiler types.
-The check compares the defining source for each retained Lean module and
-the normalized DDL for every original SQL table. The two additional tables
-store canonical records and immutable bindings.
+[Reduction.lean](../../lean/Ontology/Reduction.lean) checks that every original
+declaration has one destination, that each retired declaration has gone and that
+its replacement exists. It also specifies the typed document slots and result
+specializations. The [library](../../lean/Ontology/Library.lean) gives each
+class a concept and each field an ordered role. The [SQL inventory](../reference/ontology-schema.csv)
+tracks the original tables. Two further tables store canonical owners and
+immutable bindings.
 
-The [library](../../lean/Ontology/Library.lean) assigns each declaration one
-concept and each field an ordered role. The [migration](../../lean/Ontology/Migration.lean)
-checks the Git inventory against this library. The kernel proves that accepted
-layouts retain every source declaration and recover its ordered projection.
-The Git extractor and the semantic classification of a field remain reviewable
-inputs. Equal field spellings alone give no evidence that two computations
-implement the same function.
-
-The two renamings separate evidence from results. The former portable
-`MetricResult` becomes `MetricEvidence`, and `DiagnosticRef` becomes
-`DiagnosticReceipt`. The shared result is `Result[Producer, Fields]`.
-The [wire schema](../../lean/Ontology/Wire.lean) instantiates its payload
-with ordered metric fields, ordered target references or a verdict.
-Native measurement rows, file locators and historical addresses remain
-available for existing persisted evidence. Class coverage and removal of
-older storage interfaces are separate properties.
+These proofs establish minimality relative to the chosen observations.
+Choosing those observations and assigning each production operation to a
+rule requires semantic review. The class count also includes error classes,
+adapters and implementations. It has no theoretical lower bound in this model.
 
 ## Build and proof boundary
 
 With the [repository environment](../../CONTRIBUTING.md) active, run
 `python tools/verify_lean.py` for kernel replay, the repository axiom
-allowlist, and generation checks. Run
-`python tools/generate_library.py --verify-history` in a full Git clone
-to compare both original trees with the published tables.
+allowlist and generation checks. The build checks the pinned source inventory
+and regenerates the current reduction table and projections from Lean.
 Use `python tools/generate_library.py --emit build/import --wheel build/linked`
 with fresh destinations to produce an importable tree and verified wheel.
 The [release candidate job](../../.github/workflows/ci.yml) uses

@@ -2096,7 +2096,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     )
     old_key = local.reuse["prepare"].key
     new_key = verified.reuse["prepare"].key
-    assert old_key.schema_version == 5
+    assert old_key.schema_version == 6
     assert old_key == new_key
     assert (root / "build_calls.txt").read_bytes() == calls_before == b"1\n"
     assert (
@@ -3330,7 +3330,7 @@ def test_verified_reuse_skips_stage_process(
         fetcher=fetcher,
     )
     assert all(
-        candidate.key.schema_version == 5
+        candidate.key.schema_version == 6
         for candidate in catalog_reuse_candidates(first.reference, first_verified)
     )
     if scenario == "manual":
@@ -3387,14 +3387,14 @@ def test_verified_reuse_skips_stage_process(
         assert (root / "worker_calls.txt").read_text(encoding="utf-8") == "1\n"
         assert tuple(second_verified.reuse) == ("train",)
         assert second_verified.reuse["train"].source_run == first.reference
-        assert second_verified.reuse["train"].key.schema_version == 5
+        assert second_verified.reuse["train"].key.schema_version == 6
         # Reuse points to the producer's occurrence and adds no consumer row.
         (row,) = Catalog(root).measurements().items
         assert row.run == first.reference
         assert row.measurement == second_verified.reuse["train"].metrics[0].measurement
         assert row.run_id == first_verified.plan.run.run_id
         assert row.attempt_id == first_verified.attempts[-1].attempt_id
-        assert row.ordinal == 0
+        assert row.citation.selector == (0,)
         catalog = Catalog(root)
         assert row.citation and isinstance(
             catalog.resolve(row.citation), o.MetricResult

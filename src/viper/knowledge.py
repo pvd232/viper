@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -47,41 +46,40 @@ AssertionId = Annotated[str, StringConstraints(min_length=1)]
 VectorViewId = Annotated[str, StringConstraints(min_length=1)]
 
 
-class DiagnosticComponent(ProtocolModel):
-    """Bind one metric value to its immutable measurement."""
-
-    metric_id: MetricId
-    measurement: ResolvedFileRef
-    value: float = Field(allow_inf_nan=False)
-
-
-def diagnostic_component_sha256(components: tuple[DiagnosticComponent, ...]) -> str:
-    """Hash one ordered diagnostic component tuple."""
-    payload = [component.model_dump(mode="json") for component in components]
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(raw).hexdigest()
+_metric_id = TypeAdapter(MetricId)
 
 
 class DiagnosticSignature(ProtocolModel):
-    """Store a deterministic metric signature for one stage."""
+    """Cite the ordered metric fields that form one stage's diagnostic."""
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     run: RunFile
     stage_id: StageId
-    components: tuple[DiagnosticComponent, ...] = Field(min_length=1)
-    component_sha256: SHA256
+    components: tuple[ArtifactRef, ...] = Field(min_length=1)
     created_at: AwareDatetime
+
+    @property
+    def metric_ids(self) -> tuple[MetricId, ...]:
+        """Read the name selected on each whole metric or original history row."""
+        return tuple(
+            _metric_id.validate_python(ref.selector[-1]) for ref in self.components
+        )
 
     @model_validator(mode="after")
     def validate_components(self) -> Self:
-        """Require stable component order and the exact component digest."""
+        """Admit named fields only, with a single optional history index."""
+        for ref in self.components:
+            match ref.selector:
+                case (str(),) | (int(), str()):
+                    pass
+                case _:
+                    raise ValueError("expected a metric field selection")
         keys = tuple(
-            (str(item.metric_id), item.measurement.sha256) for item in self.components
+            (name, ref.digest, ref.selector[:-1])
+            for name, ref in zip(self.metric_ids, self.components, strict=True)
         )
         if keys != tuple(sorted(set(keys))):
             raise ValueError("diagnostic components must be unique and sorted")
-        if self.component_sha256 != diagnostic_component_sha256(self.components):
-            raise ValueError("diagnostic component digest differs")
         return self
 
 
@@ -586,7 +584,6 @@ __all__ = [
     "AssertionQuery",
     "AssertionId",
     "CatalogKnowledgeRecord",
-    "DiagnosticComponent",
     "DiagnosticQuery",
     "DiagnosticSignature",
     "DiagnosticVectorView",
@@ -610,6 +607,5 @@ __all__ = [
     "SimilarityQuery",
     "VectorViewId",
     "VectorViewSpec",
-    "diagnostic_component_sha256",
     "knowledge",
 ]

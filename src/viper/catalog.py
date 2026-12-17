@@ -135,7 +135,6 @@ class CatalogMeasurement(BaseModel):
     citation: o.ArtifactRef
     run_id: RunId
     attempt_id: int = Field(strict=True, ge=1)
-    ordinal: int = Field(strict=True, ge=0)
     stage_id: StageId
     metric_id: MetricId
     value: float = Field(allow_inf_nan=False)
@@ -268,7 +267,7 @@ class CatalogBenchmarkSource:
     verified: VerifiedBenchmarkResult
 
 
-_CATALOG_VERSION = 2
+_CATALOG_VERSION = 3
 _SCHEMA = f"PRAGMA user_version = {_CATALOG_VERSION};" + ";".join(CATALOG)
 
 
@@ -414,7 +413,7 @@ def _measurement_rows(
 ) -> Iterator[CatalogMeasurement]:
     """Number verified JSONL records in file order before querying the catalog."""
     verified = source.verified
-    for measurement, reference, ordinal, citation in observations(
+    for measurement, reference, citation in observations(
         verified.measurements,
         verified.measurement_references,
         verified.plan.experiment.metrics,
@@ -425,7 +424,6 @@ def _measurement_rows(
             measurement=reference,
             citation=citation,
             origin="executed",
-            ordinal=ordinal,
             **display(measurement),
         )
 
@@ -1120,7 +1118,7 @@ class Catalog:
                 item.measured_at,
                 document_digest(item.measurement),
                 document_digest(item.run),
-                item.ordinal,
+                item.citation.selector,
             ),
         )
         return _page(query, values, CatalogPage[CatalogMeasurement])
@@ -1226,8 +1224,7 @@ class KnowledgeCatalog:
             and (not query.stage_ids or item.record.value.stage_id in query.stage_ids)
             and (
                 not query.metric_ids
-                or set(query.metric_ids)
-                <= {part.metric_id for part in item.record.value.components}
+                or set(query.metric_ids) <= set(item.record.value.metric_ids)
             )
         )
         return _page(query, values, CatalogPage[CatalogKnowledgeRecord])
@@ -1274,8 +1271,7 @@ class KnowledgeCatalog:
             source_value = source.record.value
             if query.metric_ids and not (
                 isinstance(source_value, DiagnosticSignature)
-                and set(query.metric_ids)
-                <= {part.metric_id for part in source_value.components}
+                and set(query.metric_ids) <= set(source_value.metric_ids)
             ):
                 continue
             if query.assertion_statuses and not (

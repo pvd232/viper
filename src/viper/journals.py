@@ -302,7 +302,7 @@ def publish_completed_journal(
         if "metric" in passage.fields:
             selected = [
                 (reference, citation)
-                for measurement, reference, _, citation in occurrences
+                for measurement, reference, citation in occurrences
                 if measurement.fields[0][0] == passage.fields["metric"]
                 and (
                     "stage" not in passage.fields

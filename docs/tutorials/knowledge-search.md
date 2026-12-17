@@ -14,10 +14,10 @@ actual measurement values and references from the catalog.
 
 ## Bind the vector to measurements
 
-The program selects the last measurement of each metric, creates sorted
-`DiagnosticComponent` records, and publishes a `DiagnosticSignature`. Each
-component retains the immutable measurement-file reference and its observed value.
-`diagnostic_component_sha256()` hashes that ordered tuple.
+The program selects the last measurement of each metric and publishes
+a `DiagnosticSignature`. Each component selects a field on a verified
+occurrence. Its path preserves the original observation index for training
+measurements. The published vector stores the numerical coordinates.
 
 The two coordinates have these meanings:
 
@@ -88,14 +88,12 @@ from viper.catalog import MeasurementQuery, RunQuery, catalog
 from viper.config import MetricConfig
 from viper.knowledge import (
     AssertionQuery,
-    DiagnosticComponent,
     DiagnosticSignature,
     DiagnosticVectorView,
     JournalAssertion,
     JournalEvidence,
     KnowledgeVector,
     SimilarityQuery,
-    diagnostic_component_sha256,
     knowledge,
 )
 from viper.metrics import (
@@ -162,13 +160,7 @@ if __name__ == "__main__":
             (row for row in rows if row.metric_id == metric_id),
             key=lambda row: (row.step or 0, row.measured_at),
         )
-        components.append(
-            DiagnosticComponent(
-                metric_id=selected.metric_id,
-                measurement=selected.measurement,
-                value=selected.value,
-            )
-        )
+        components.append(selected)
     ordered = tuple(components)
     now = datetime.now(UTC)
     store = knowledge(root=root)
@@ -176,8 +168,7 @@ if __name__ == "__main__":
         DiagnosticSignature(
             run=result.reference,
             stage_id="train",
-            components=ordered,
-            component_sha256=diagnostic_component_sha256(ordered),
+            components=tuple(part.citation.select(part.metric_id) for part in ordered),
             created_at=now,
         )
     )

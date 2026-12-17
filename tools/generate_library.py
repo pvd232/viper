@@ -85,6 +85,14 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("knowledge.py", "DiagnosticSignature"): (
+                    "derived",
+                    "Field selection supplies the metric name and resolves the value",
+                ),
+                ("catalog.py", "CatalogMeasurement"): (
+                    "derived",
+                    "The original position is in the citation",
+                ),
                 ("_portable_results.py", "Cell"): (
                     "derived",
                     "The report fixes the selected field",

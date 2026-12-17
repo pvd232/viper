@@ -15,6 +15,7 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("knowledge.py", "DiagnosticComponent"), ("_ontology.py", "ArtifactRef"), .citation_minimal, "Select the named metric on its original occurrence"),
   (("_diagnostic.py", "Observation"), ("_occurrence.py", "ObservationModel"), .derived, "ObservationModel[Outcome]"),
   (("_diagnostic.py", "FieldValue"), ("_occurrence.py", "ObservationModel"), .derived, "Worker execution and original observation"),
   (("_diagnostic.py", "BoundMeasurement"), ("_ontology.py", "ArtifactRef"), .citation_minimal, "history.select(index).select(field)"),

@@ -59,16 +59,18 @@ Attaching `mse` through `stage(metrics=(mse,))`, as shown below, makes a
 computes and saves the measurement:
 
 ```python
+from viper.metrics import recorded_value
+
 measurement = context.metrics["mean_squared_error"].record(
     predictions, targets, epoch=epoch, step=epoch
 )
-loss = measurement.value
+loss = recorded_value(measurement)
 ```
 
 `record()` supplies the metric context and calls `mean_squared_error` with
 the predictions and targets. It
-returns a `Measurement` containing the computed value and records its epoch
-and step. See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for
+returns a `RecordedMetric` containing one named binary64 field. The producer
+records the epoch and step. See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for
 stateful metrics and recomputation from saved files.
 
 ## Declare a stage

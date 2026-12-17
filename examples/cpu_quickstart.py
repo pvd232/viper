@@ -9,7 +9,7 @@ from viper.artifact_values import FileObject
 from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import MetricConfig, TrainConfig
-from viper.metrics import MetricContext, measure, metric, min
+from viper.metrics import MetricContext, measure, metric, min, recorded_value
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
@@ -66,7 +66,7 @@ def fit(context: StageContext[TrainConfig]) -> None:
         measurement = context.metrics["mean_squared_error"].record(
             predictions, targets, epoch=epoch, step=epoch
         )
-        loss = measurement.value
+        loss = recorded_value(measurement)
         errors = tuple(
             prediction - target for prediction, target in zip(predictions, targets)
         )

@@ -2,9 +2,19 @@
 
 ## Unreleased
 
+- Break the previous schema. Cite results and observations with `ArtifactRef`.
+  Use `Plan.measure`, `portable.load`, `portable.value` and `portable.audit` for
+  portable metrics. Decode native rows with `recorded_value`.
+- Require selected metric fields in diagnostic signatures, exact stored files
+  for inputs and an explicit execution mode. Use reuse keys v6 and catalog v3.
+  Rebuild the derived index from current records. Older measurement files and
+  receipts require their original release.
+- Generate document and result specializations from Lean. Check the
+  [full class reduction](docs/reference/ontology-reduction.csv) at build time.
+
 - Speed up repeated diagnostic requests by sharing immutable observations,
   reusing the two communication threads and comparing authenticated bytes
-  before decoding again. Keep the existing plan and record formats.
+  before decoding again.
 
 ## 0.7.6b5 — Development candidate
 

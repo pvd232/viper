@@ -11,14 +11,12 @@ from viper.catalog import MeasurementQuery, RunQuery, catalog
 from viper.config import MetricConfig
 from viper.knowledge import (
     AssertionQuery,
-    DiagnosticComponent,
     DiagnosticSignature,
     DiagnosticVectorView,
     JournalAssertion,
     JournalEvidence,
     KnowledgeVector,
     SimilarityQuery,
-    diagnostic_component_sha256,
     knowledge,
 )
 from viper.metrics import (
@@ -87,13 +85,7 @@ if __name__ == "__main__":
             (row for row in rows if row.metric_id == metric_id),
             key=lambda row: (row.step or 0, row.measured_at),
         )
-        components.append(
-            DiagnosticComponent(
-                metric_id=selected.metric_id,
-                measurement=selected.measurement,
-                value=selected.value,
-            )
-        )
+        components.append(selected)
     ordered = tuple(components)
     now = datetime.now(UTC)
     store = knowledge(root=root)
@@ -101,8 +93,7 @@ if __name__ == "__main__":
         DiagnosticSignature(
             run=result.reference,
             stage_id="train",
-            components=ordered,
-            component_sha256=diagnostic_component_sha256(ordered),
+            components=tuple(part.citation.select(part.metric_id) for part in ordered),
             created_at=now,
         )
     )

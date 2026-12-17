@@ -199,7 +199,8 @@ def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> N
     exec(compile(blocks[2], "docs/explanation/how-viper-works.md", "exec"), namespace)
     assert namespace["loss"] == 2.5
     saved = json.loads(sink.path.read_text())
-    assert (saved["value"], saved["epoch"], saved["step"]) == (2.5, 7, 7)
+    assert saved["fields"] == [["mean_squared_error", 0x4004000000000000]]
+    assert (saved["producer"]["epoch"], saved["producer"]["step"]) == (7, 7)
     for predictions, targets in (((), ()), ((1.0,), (1.0, 2.0))):
         with pytest.raises(ValueError):
             handle.record(predictions, targets)

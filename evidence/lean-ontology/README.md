@@ -5,6 +5,8 @@ The [original crosswalk](../../docs/reference/ontology-legacy.csv) targets
 covers `1b7d8c06`. [Formal types and SQL](../../docs/reference/ontology-schema.csv)
 account for the two private Lean structures as well as the public declarations.
 
+This evidence describes the baseline at `02ffe779`. See the [current reduction](../../docs/reference/ontology-reduction.csv) for the replacement schema.
+
 ## Static scope
 
 [Class uses](class-uses.csv) records the nominal owner and destination of each
@@ -27,7 +29,7 @@ identifies the trust boundaries and generation procedure.
 | --- | --- |
 | `python tools/verify_lean.py` with Lean 4.37.0 | 99 modules replayed, axiom checks and both generator checks passed |
 | `python tools/generate_library.py --verify-history` | 574 and 612 classes mapped with all original annotated fields in order |
-| [Migration check](../../lean/Ontology/Migration.lean) on altered inputs | Accepted the receipt rename. Rejected a missing class, duplicate class, extra source field and reordered fields |
+| [Migration check](https://github.com/pvd232/viper/blob/02ffe779/lean/Ontology/Migration.lean) on altered inputs | Accepted the receipt rename. Rejected a missing class, duplicate class, extra source field and reordered fields |
 | `python tools/generate_library.py --verify-history --dist ../candidate` | Both distributions built, each package file verified. All 149 package files matched the separately installed BAMI wheel |
 | `python -m twine check ../candidate/*` | Source archive and wheel passed |
 | Installed candidate with `python -m pytest -q -o pythonpath= tests/test_public_api.py tests/test_portable_routing.py` | 9 passed. Capability discovery and help for init, status and compare-runs also passed |

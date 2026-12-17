@@ -1749,7 +1749,6 @@ private def m_catalog : Module :=
       ⟨"citation", .source, (.name "o.ArtifactRef"), none⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(strict=True, ge=1)")⟩,
-      ⟨"ordinal", .selector, (.name "int"), (some "Field(strict=True, ge=0)")⟩,
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"value", .fields, (.name "float"), (some "Field(allow_inf_nan=False)")⟩,
@@ -2549,19 +2548,13 @@ private def m_keys : Module :=
 
 private def m_knowledge : Module :=
   ⟨"knowledge.py", [
-    ⟨"DiagnosticComponent", .view, ["ProtocolModel"], [
-      ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
-      ⟨"measurement", .evidence, (.name "ResolvedFileRef"), none⟩,
-      ⟨"value", .fields, (.name "float"), (some "Field(allow_inf_nan=False)")⟩
-    ], []⟩,
     ⟨"DiagnosticSignature", .signature, ["ProtocolModel"], [
-      ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "1")⟩,
+      ⟨"schema_version", .context, (.specialize "Literal" [(.name "2")]), (some "2")⟩,
       ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
-      ⟨"components", .constraints, (.specialize "tuple" [(.name "DiagnosticComponent"), (.name "...")]), (some "Field(min_length=1)")⟩,
-      ⟨"component_sha256", .constraints, (.name "SHA256"), none⟩,
+      ⟨"components", .constraints, (.specialize "tuple" [(.name "ArtifactRef"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"created_at", .constraints, (.name "AwareDatetime"), none⟩
-    ], ["validate_components"]⟩,
+    ], ["metric_ids", "validate_components"]⟩,
     ⟨"JournalEvidence", .view, ["ProtocolModel"], [
       ⟨"kind", .context, (.name "JournalEvidenceKind"), none⟩,
       ⟨"reference", .fields, (.name "ResolvedFileRef"), none⟩,
@@ -2693,7 +2686,7 @@ private def m_knowledge : Module :=
       ⟨"distance", .fields, (.name "float"), (some "Field(ge=0.0, allow_inf_nan=False)")⟩
     ], []⟩,
     ⟨"KnowledgeStore", .implementation, [], [], ["__init__", "_previous", "publish"]⟩
-  ], ["diagnostic_component_sha256", "knowledge"]⟩
+  ], ["knowledge"]⟩
 
 private def m_mcp : Module :=
   ⟨"mcp.py", [

@@ -211,16 +211,13 @@ It identifies the plan, both executions and the exact bytes of the record.
    last check catches it. A failed attempt consumes its ID and publishes
    no checked result.
 
-Use `portable.reload(plan, reference, artifact=path, checker=binary, store=store)`
-to check the saved bytes and repeat the parent's checks. A new process can
-restore the plan first using its separately retained identity. Use the same
-checker build that the plan identifies.
+Call `portable.audit(ref)` with the registered metric result to repeat
+verification. `portable.evidence(ref)` checks its stored document and producer.
+Use the same checker build that the plan identifies.
 
-In the [test](../../tests/test_portable_plan.py), `record.measurement.report`
-contains separation followed by squared distance. `record.address("distance")`
-points to result 1 in the original file because counting starts at zero.
-The input rows for that field are 3, 4, 3, 4. The output position tells you
-where to find the answer. The input rows tell you how to recompute it.
+For a field named `distance`, select `ref.select("distance")` and pass it to
+`portable.value`. The name selects the result inside its immutable owner.
+The plan retains the ordered input rows needed to reproduce that value.
 
 ## Naming and types
 
