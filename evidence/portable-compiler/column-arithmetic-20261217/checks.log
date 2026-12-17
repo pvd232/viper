@@ -1,0 +1,171 @@
+All checks passed!
+6 files already formatted
+ INFO 0 errors (1 warning not shown, use `--min-severity=warn` to see it)
+............................................                             [100%]
+44 passed in 41.56s
+........................................................................ [ 23%]
+........................................................................ [ 47%]
+.......................................................F................ [ 71%]
+........................................................................ [ 95%]
+.............                                                            [100%]
+=================================== FAILURES ===================================
+__________________________ test_executed_products[7] ___________________________
+
+rule = 'VR-MAP'
+checker = PosixPath('VIPER_CHECKOUT/lean/.lake/build/bin/verifyPortableOutput')
+expected = FileIdentity(sha256='923ae320980113963f3e7b3cb1dc490c1a2c01fe237efc828e8283d2592745b0', bytes=116888112)
+request = [{'identity': 'c2a53fbb51f9c944154ade64f7bd1685f1278c2749cc6184cdc0e782ce0a9cd2', 'tensor': False, 'axis': ['x', 'y'],... [{'restart': 0, 'keys': [4]}, {'restart': 0, 'keys': [9]}, {'restart': 0, 'keys': [7]}, {'restart': 0, 'keys': [16]}]]
+reply = b'{"axis":["x","y"],"groups":[[{"column":0,"label":4,"restart":0,"words":[1073741824,1082130432]}],[{"column":2,"label...,"selection":[{"keys":[4],"restart":0},{"keys":[9],"restart":0},{"keys":[7],"restart":0},{"keys":[16],"restart":0}]}\n'
+
+    def _run(
+        rule: Literal["VR-BATCH", "VR-MAP", "VR-SCALAR", "VR-V2"],
+        checker: Path,
+        expected: FileIdentity,
+        request: object,
+        reply: bytes | None,
+    ) -> bytes:
+        """Send separate request and wire text without accepting partial stdout."""
+        if rule == "VR-V2":
+            mode = "--evaluate-exact"
+        elif rule == "VR-SCALAR":
+            mode = "--evaluate-scalar"
+        elif rule == "VR-MAP":
+            mode = "--projection"
+        else:
+            mode = "--evaluate-batch" if reply is None else "--batch"
+        binary = checker.absolute()
+        try:
+>           _, before = identify_path(binary, expected=expected)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+src/viper/_portable_checker.py:33:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src/viper/_file_identity.py:94: in identify_path
+    return _identify(path, stream, status, expected)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+path = PosixPath('VIPER_CHECKOUT/lean/.lake/build/bin/verifyPortableOutput')
+stream = <_io.BufferedReader name=11>
+status = os.stat_result(st_mode=33216, st_ino=326261892, st_dev=16777232, st_nlink=1, st_uid=501, st_gid=20, st_size=116888112, st_atime=1797528258, st_mtime=1797524901, st_ctime=1797524901)
+expected = FileIdentity(sha256='923ae320980113963f3e7b3cb1dc490c1a2c01fe237efc828e8283d2592745b0', bytes=116888112)
+
+    def _identify(
+        path: Path, stream: BinaryIO, status: os.stat_result, expected: FileIdentity | None
+    ) -> tuple[FileIdentity, FileObservation]:
+        """Only reuse a digest for the exact unchanged file in the active scope."""
+        observed = file_observation(status)
+        checked = _CHECKED_FILES.get()
+        entry = checked.get(path) if checked is not None else None
+        if expected is not None and status.st_size != expected.bytes:
+            raise ValueError("live output bytes differ: byte-count mismatch")
+        if entry is not None and entry[0] == observed and entry[1].bytes == status.st_size:
+            identity = entry[1]
+        else:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()  # type: ignore[arg-type]
+            stream.seek(0)
+            identity = FileIdentity(sha256=digest, bytes=status.st_size)
+        if not _unchanged(path, stream, observed):
+>           raise ValueError("payload changed during verification")
+E           ValueError: payload changed during verification
+
+src/viper/_file_identity.py:81: ValueError
+
+The above exception was the direct cause of the following exception:
+
+width = 7, monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x10bbe3150>
+
+    @pytest.mark.parametrize("width", [1, 5, 7])
+    def test_executed_products(width, monkeypatch):
+        """Count real dot calls. Forcing the scalar rewrite can add a fifth dot."""
+        request = _contrast(width)
+        original = replace(sc.schedule(request), factors=())
+        alternative = replace(original, factors=discover_factors(original.graph))
+        expected = sharing.evaluate(request, original.graph)
+        assert tuple(v for _, v in expected) == (16, 40, 0, 4, 4, 20, 4)[:width]
+
+        calls = []
+        compute = sharing.compute
+
+        def observe(op, args):
+            calls.append(op.tag)
+            return compute(op, args)
+
+        monkeypatch.setattr(sharing, "compute", observe)
+        for plan, dots in ((original, 4), (alternative, 1 if width == 1 else 5)):
+            calls.clear()
+            result = sc.execute(request, plan)
+            assert not result.failed and result.fields == expected
+            assert calls.count("dot") == dots
+            assert plan.factors is not None
+            program = lower(plan.graph, plan.factors)
+            steps = [program.nodes[a.node] for a in result.attempts]
+            assert [s.op.tag for s in steps if isinstance(s, sharing.Node)] == calls
+            assert len(steps) == len(calls)
+>           sc.check_replies(request, plan, result)
+
+tests/test_portable_planning.py:139:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src/viper/_portable_scheduling.py:266: in check_replies
+    expected = execute(request, plan, sharing=sharing, flush_after=flush_after)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/viper/_portable_scheduling.py:151: in execute
+    _check(request, plan, sharing)
+src/viper/_portable_scheduling.py:108: in _check
+    cs.expand(request, plan.graph, sharing=sharing)
+src/viper/_portable_sharing.py:562: in expand
+    uses = authenticate(request)
+           ^^^^^^^^^^^^^^^^^^^^^
+src/viper/_portable_sharing.py:293: in authenticate
+    p = verify_projection(c.pin, c.artifact, selections, c.projection)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/viper/_portable_projection.py:319: in verify_projection
+    return _checked(pin, artifact, selection, reply, inventory, checker)[0]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/viper/_portable_projection.py:275: in _checked
+    replay(
+src/viper/_portable_checker.py:71: in replay
+    _run(rule, checker, expected, request, reply)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+rule = 'VR-MAP'
+checker = PosixPath('VIPER_CHECKOUT/lean/.lake/build/bin/verifyPortableOutput')
+expected = FileIdentity(sha256='923ae320980113963f3e7b3cb1dc490c1a2c01fe237efc828e8283d2592745b0', bytes=116888112)
+request = [{'identity': 'c2a53fbb51f9c944154ade64f7bd1685f1278c2749cc6184cdc0e782ce0a9cd2', 'tensor': False, 'axis': ['x', 'y'],... [{'restart': 0, 'keys': [4]}, {'restart': 0, 'keys': [9]}, {'restart': 0, 'keys': [7]}, {'restart': 0, 'keys': [16]}]]
+reply = b'{"axis":["x","y"],"groups":[[{"column":0,"label":4,"restart":0,"words":[1073741824,1082130432]}],[{"column":2,"label...,"selection":[{"keys":[4],"restart":0},{"keys":[9],"restart":0},{"keys":[7],"restart":0},{"keys":[16],"restart":0}]}\n'
+
+    def _run(
+        rule: Literal["VR-BATCH", "VR-MAP", "VR-SCALAR", "VR-V2"],
+        checker: Path,
+        expected: FileIdentity,
+        request: object,
+        reply: bytes | None,
+    ) -> bytes:
+        """Send separate request and wire text without accepting partial stdout."""
+        if rule == "VR-V2":
+            mode = "--evaluate-exact"
+        elif rule == "VR-SCALAR":
+            mode = "--evaluate-scalar"
+        elif rule == "VR-MAP":
+            mode = "--projection"
+        else:
+            mode = "--evaluate-batch" if reply is None else "--batch"
+        binary = checker.absolute()
+        try:
+            _, before = identify_path(binary, expected=expected)
+            payload = json.dumps(
+                request if reply is None else [request, reply.decode("utf-8")],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode()
+            result = subprocess.run(
+                [binary, mode], input=payload, capture_output=True, timeout=120
+            )
+            if file_observation(binary.lstat()) != before:
+                raise VerificationError(f"{rule} checker changed during replay")
+        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+>           raise VerificationError(f"{rule} cannot replay request") from exc
+E           viper.evidence.VerificationError: VR-MAP cannot replay request
+
+src/viper/_portable_checker.py:45: VerificationError
+1 failed, 300 passed in 123.37s (0:02:03)

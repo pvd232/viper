@@ -43,8 +43,19 @@ def _target() -> tuple[Path, list[str]] | None:
         or ct.sizeof(ct.c_void_p) != 8
     ):
         return None
-    flags = ["-O3", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror"]
-    flags += ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-pthread"]
+    flags = [
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fPIC",
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ]
+    flags += (
+        ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-pthread", "-lm"]
+    )
     digest = hashlib.sha256(_SOURCE.read_bytes() + repr(flags).encode()).hexdigest()
     return (
         _SOURCE.parents[2]
@@ -87,6 +98,12 @@ def _load() -> ct.CDLL | None:
         lib.pack32.restype = None
         lib.execute.argtypes = [p] * 6
         lib.execute.restype = None
+        lib.round_columns.argtypes = (
+            [ct.c_size_t] * 3 + [ct.c_int, ct.c_int, ct.c_double] + [p] * 5
+        )
+        lib.round_columns.restype = None
+        lib.run_columns.argtypes = [p, p, p, ct.c_double, ct.c_double, ct.c_int, p, p]
+        lib.run_columns.restype = None
         return lib
     except (AttributeError, OSError):
         return None

@@ -518,3 +518,243 @@ void execute(const I *meta, const I *ij, const I *tail, const void *data, const 
     Job j = {shape(meta), ij, tail, data, top, out};
     each(j.s.lanes, ordered, &j);
 }
+
+/* One rounding of a complete expression. The caller checks input range,
+ * dimensions and precision before admission. All pointers are call-local.
+ * Compile without reassociation or implicit contraction. */
+#include <fenv.h>
+#include <math.h>
+
+typedef struct {
+    size_t rows, width, lanes;
+    int single, kind;
+    double error;
+    const void *x, *y, *z;
+    void *out;
+    unsigned char *retry;
+} RoundJob;
+
+static inline double two_sum(double a, double b, double *tail) {
+    double s = a + b, t = s - a;
+    *tail = (a - (s - t)) + (b - t);
+    return s;
+}
+
+static inline double item(const void *p, size_t i, int single) {
+    return single ? ((const float *)p)[i] : ((const double *)p)[i];
+}
+
+static void rounded_rows(void *opaque, size_t lane) {
+    const RoundJob *r = opaque;
+    size_t start = lane * r->rows / r->lanes, stop = (lane + 1) * r->rows / r->lanes;
+    if (fegetround() != FE_TONEAREST) {
+        memset(r->retry + start, 1, stop - start);
+        return;
+    }
+    if (r->kind == 2) {
+        /* Admission excludes overflow and nonzero underflow. */
+        if (r->single) {
+            const float *x=r->x,*y=r->y,*z=r->z;
+            float *restrict out=r->out;
+            for (size_t i=start;i<stop;i++) out[i]=fmaf(x[i],y[i],z[i])+0.0f;
+        } else {
+            const double *x=r->x,*y=r->y,*z=r->z;
+            double *restrict out=r->out;
+            for (size_t i=start;i<stop;i++) out[i]=fma(x[i],y[i],z[i])+0.0;
+        }
+        memset(r->retry+start,0,stop-start);
+        return;
+    }
+    for (size_t i = start; i < stop; i++) {
+        double hi[8] = {0}, lo[8] = {0};
+        size_t k=0;
+        for (; k+8<=r->width; k+=8) {
+            size_t pos=i*r->width+k;
+            if (r->single) {
+                const float *x=r->x,*y=r->y;
+                for (size_t j=0;j<8;j++) {
+                    double p=(double)x[pos+j]*(r->kind ? (double)y[pos+j] : 1.0), t;
+                    hi[j]=two_sum(hi[j],p,&t);
+                    lo[j]+=t;
+                }
+            } else {
+                const double *x=r->x,*y=r->y;
+                for (size_t j=0;j<8;j++) {
+                    double a=x[pos+j], b=r->kind ? y[pos+j] : 1.0, p=a*b, t;
+                    hi[j]=two_sum(hi[j],p,&t);
+                    lo[j]+=t+(r->kind ? fma(a,b,-p) : 0.0);
+                }
+            }
+        }
+        for (;k<r->width;k++) {
+            size_t pos = i * r->width + k, j = k % 8;
+            double a = item(r->x, pos, r->single);
+            double b = r->kind ? item(r->y, pos, r->single) : 1;
+            double p = a * b, t;
+            hi[j] = two_sum(hi[j], p, &t);
+            lo[j] += t + (r->kind && !r->single ? fma(a, b, -p) : 0);
+        }
+        double sum = 0, corr = 0, tail;
+        for (int j = 0; j < 8; j++) {
+            sum = two_sum(sum, hi[j], &tail);
+            corr += tail + lo[j];
+        }
+        double s = two_sum(sum, corr, &tail);
+        if (r->single) {
+            if (fabs(s) > 0x1.fffffep127) {r->retry[i] = 1; continue;}
+            float f = (float)s;
+            double delta = s - (double)f;
+            double step = fabs((double)nextafterf(f, delta < 0 ? -INFINITY : INFINITY) - f);
+            ((float *)r->out)[i] = f;
+            r->retry[i] = !(f != 0 && isfinite(step) && fabs(delta) + fabs(tail) + 2*r->error < step*0.5);
+        } else {
+            double step = fabs(nextafter(s, tail < 0 ? -INFINITY : INFINITY) - s);
+            ((double *)r->out)[i] = s;
+            r->retry[i] = !(fabs(tail) + 2*r->error < step*0.5);
+        }
+    }
+}
+
+void round_columns(size_t rows, size_t width, size_t lanes, int single, int kind,
+                   double error, const void *x, const void *y, const void *z,
+                   void *out, unsigned char *retry) {
+    RoundJob r = {rows, width, lanes, single, kind, error, x, y, z, out, retry};
+    each(lanes, rounded_rows, &r);
+}
+
+/* Small straight-line integer circuit. The compiler admits only exact
+ * binary64 leaves and checks the bound of every intermediate. A register
+ * retains both parts of a rounded sum. Ambiguous rows return to the same
+ * circuit in arbitrary precision. */
+typedef struct {double h, l;} Pair64;
+typedef struct {
+    size_t rows, lanes, inputs, steps, num, den;
+    const int32_t *code;
+    const double *const *columns;
+    double en, ed;
+    int single;
+    void *out;
+    unsigned char *retry;
+} Circuit;
+
+static inline Pair64 combine64(int op, Pair64 a, Pair64 b) {
+    double p, t, e;
+    if (op == 2) {
+        p = a.h * b.h;
+        t = fma(a.h, b.h, -p) + (a.h*b.l + a.l*b.h);
+    } else {
+        p = two_sum(a.h, op ? -b.h : b.h, &e);
+        t = e + (op ? a.l-b.l : a.l+b.l);
+    }
+    Pair64 z;
+    z.h = two_sum(p,t,&z.l);
+    return z;
+}
+
+static inline int project64(const Circuit *c, size_t i, Pair64 a, Pair64 b) {
+    double scale = fabs(b.h) - (fabs(b.l) + c->ed);
+    if (!(scale > fabs(b.h)*0.5)) return 1;
+    double q = a.h / b.h;
+    double corr = fma(-q, b.h, a.h) + (a.l - q*b.l);
+    double z = q + corr / b.h;
+    double step;
+    ((double *)c->out)[i] = z;
+    step = fabs(z - nextafter(z, 0));
+    if (z == 0) {
+        if (a.h != 0 || a.l != 0 || c->en >= 0.5) return 1;
+        ((double *)c->out)[i] = 0;
+        return 0;
+    }
+    /* Enclose the residual of the proposed output against the original
+       integer units. The smaller adjacent spacing handles powers of two. */
+    double r = fma(-z,b.h,a.h), s = z*b.l;
+    double residual = r + (a.l-s);
+    double error = 0x1p-48 * (fabs(r)+fabs(a.l)+fabs(s))
+                    + 2*(c->en + fabs(z)*c->ed);
+    return !(fabs(residual)+error < step*scale*(0.5-0x1p-46));
+}
+
+/* For a binary32 destination a single binary64 estimate often determines
+ * the unique rounding bin. Compare the residual in numerator units to the
+ * smaller distance to either bin edge. Ambiguous rows use exact integers. */
+static void single_rows(const Circuit *c, size_t start, size_t stop) {
+    enum { TILE=128 };
+    double r[64][TILE];
+    for (size_t i=start;i<stop;i+=TILE) {
+        size_t n=stop-i<TILE?stop-i:TILE;
+        for (size_t j=0;j<c->inputs;j++)
+            memcpy(r[j],c->columns[j]+i,n*sizeof(double));
+        for (size_t j=0;j<c->steps;j++) {
+            const int32_t *p=c->code+3*j;
+            const double *a=r[p[1]],*b=r[p[2]];
+            double *restrict dst=r[c->inputs+j];
+            if (p[0]==2) {
+                for (size_t v=0;v<n;v++) dst[v]=a[v]*b[v];
+            } else if (p[0]==1) {
+                for (size_t v=0;v<n;v++) dst[v]=a[v]-b[v];
+            } else {
+                for (size_t v=0;v<n;v++) dst[v]=a[v]+b[v];
+            }
+        }
+        for (size_t v=0;v<n;v++) {
+            double a=r[c->num][v], b=r[c->den][v];
+            if (fabs(b)<=2*c->ed || fabs(a)>0x1.fffffep127*fabs(b)) {
+                c->retry[i+v]=1;
+                continue;
+            }
+            float z=(float)(a/b);
+            ((float *)c->out)[i+v]=z;
+            /* Positive normal encodings are ordered by their unsigned bits. */
+            float mag=fabsf(z), prev;
+            uint32_t bits;
+            memcpy(&bits,&mag,sizeof(bits));
+            if (!bits) {c->retry[i+v]=1;continue;}
+            bits--;
+            memcpy(&prev,&bits,sizeof(bits));
+            double residual=fabs(fma(-(double)z,b,a));
+            double uncertainty=2*(c->en+fabs(z)*c->ed);
+            double radius=((double)mag-prev)*(fabs(b)-c->ed)*(0.5-0x1p-46);
+            c->retry[i+v]=!(residual+uncertainty<radius);
+        }
+    }
+}
+
+/* Group 32 adjacent rows per instruction to keep dispatch outside the SIMD loop. */
+static void circuit_rows(void *opaque,size_t lane) {
+    const Circuit *c=opaque;
+    size_t start=lane*c->rows/c->lanes, stop=(lane+1)*c->rows/c->lanes;
+    if (fegetround()!=FE_TONEAREST) {
+        memset(c->retry+start,1,stop-start);
+        return;
+    }
+    if (c->single) {single_rows(c,start,stop);return;}
+    enum { TILE=32 };
+    Pair64 r[64][TILE];
+    for (size_t i=start;i<stop;i+=TILE) {
+        size_t n=stop-i<TILE?stop-i:TILE;
+        for (size_t j=0;j<c->inputs;j++) {
+            const double *src=c->columns[j]+i;
+            for (size_t v=0;v<n;v++) r[j][v]=(Pair64){src[v],0};
+        }
+        for (size_t j=0;j<c->steps;j++) {
+            const int32_t *p=c->code+3*j;
+            const Pair64 *a=r[p[1]],*b=r[p[2]];
+            Pair64 *restrict dst=r[c->inputs+j];
+            if (p[0]==2) {
+                for (size_t v=0;v<n;v++) dst[v]=combine64(2,a[v],b[v]);
+            } else if (p[0]==1) {
+                for (size_t v=0;v<n;v++) dst[v]=combine64(1,a[v],b[v]);
+            } else {
+                for (size_t v=0;v<n;v++) dst[v]=combine64(0,a[v],b[v]);
+            }
+        }
+        for (size_t v=0;v<n;v++)
+            c->retry[i+v]=(unsigned char)project64(c,i+v,r[c->num][v],r[c->den][v]);
+    }
+}
+
+void run_columns(const size_t *dims,const int32_t *code,const double *const *columns,
+                 double en,double ed,int single,void *out,unsigned char *retry) {
+    Circuit c={dims[0],dims[1],dims[2],dims[3],dims[4],dims[5],code,columns,en,ed,single,out,retry};
+    each(c.lanes,circuit_rows,&c);
+}

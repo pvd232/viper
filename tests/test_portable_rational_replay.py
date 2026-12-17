@@ -9,6 +9,7 @@ import pytest
 
 from tests import test_portable_projection as sources
 from tests.test_portable_tree import _q
+from viper import _portable_columns as columns
 from viper import _portable_rational_replay as replay
 from viper import _portable_scalar_inputs as inputs
 from viper import _portable_tree as tree
@@ -206,3 +207,38 @@ def test_empty_and_underflow(checker):
     request, files = _literal(checker, tiny)
     result = replay._calculate(request, files)
     assert result.negative and result.bits == 1 << 63
+
+
+@pytest.mark.parametrize("op", ["dot", "squaredDistance"])
+def test_shared_geometry(op, tmp_path: Path, checker: Path, monkeypatch):
+    """Feed original projected words to the column evaluator inside the audit."""
+    request, files = _bank(checker, tmp_path)
+    args = tuple(
+        inputs.SourceBinding(name=name, selection=Selection(restart=0, keys=(key,)))
+        for name, key in [("u", 4), ("v", 12)]
+    )
+    left, right = (tree.VectorInput(binding=b.name, axis=("a", "b")) for b in args)
+    root = tree.Binary(op=op, left=left, right=right)
+    request = request.model_copy(
+        update={
+            "plan": request.plan.model_copy(
+                update={"expression": root, "bindings": args}
+            )
+        }
+    )
+    expected = replay._calculate(
+        request.model_copy(update={"mode": "reference"}), files
+    )
+    routes = []
+    before = columns.prepare
+
+    def watch(*a, **kw):
+        p = before(*a, **kw)
+        routes.append(p.route)
+        return p
+
+    monkeypatch.setattr(columns, "prepare", watch)
+    result = replay._calculate(request, files)
+    assert routes and expected.value == result.value and expected.bits == result.bits
+    ref = _publish(request, files, tmp_path)
+    assert _fresh(request, ref, replay.receipt_identity(ref), files, tmp_path) == result

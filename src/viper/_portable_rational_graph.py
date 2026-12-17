@@ -8,12 +8,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cached_property
 from math import prod
 from operator import add, mul, sub, truediv
 from typing import Literal
 
+import numpy as np
 from pydantic import ConfigDict, StrictInt
 
+from . import _portable_columns as columns
 from . import _portable_scalar_inputs as inputs
 from . import _portable_tree as tree
 from ._portable_projection import Member, Projection
@@ -27,10 +30,18 @@ Axis = tuple[str, ...]
 Path = tuple[int, ...]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class _Row:
     axis: Axis
-    values: tuple[Fraction, ...]
+    cells: tuple[Fraction, ...] = ()
+    member: Member | None = None
+
+    @cached_property
+    def values(self) -> tuple[Fraction, ...]:
+        """Expand authenticated source coordinates only on scalar access."""
+        if self.member is None:
+            return self.cells
+        return tuple(Fraction(units(w), 1 << 149) for w in self.member.words)
 
 
 _Item = Fraction | _Row
@@ -76,7 +87,28 @@ def _series(value: _Value) -> _Series:
 
 
 def _read(axis: Axis, m: Member) -> _Row:
-    return _Row(axis, tuple(Fraction(units(w), 1 << 149) for w in m.words))
+    return _Row(axis, member=m)
+
+
+def _geometry(op: str, a: _Row, b: _Row) -> Fraction:
+    """Use the same column compiler at a verified vector operation boundary."""
+    if a.member is None or b.member is None:
+        return _binary(op, a, b)
+    x = tree.VectorInput(binding="left", axis=a.axis)
+    y = tree.VectorInput(binding="right", axis=b.axis)
+    expr = tree.Binary(op="dot" if op == "dot" else "squaredDistance", left=x, right=y)
+    args = {
+        x.binding: columns.Column(
+            np.asarray([a.member.words], np.uint32).view(np.float32), axis=a.axis
+        ),
+        y.binding: columns.Column(
+            np.asarray([b.member.words], np.uint32).view(np.float32), axis=b.axis
+        ),
+    }
+    out = columns.prepare(expr, args).run()
+    if not isinstance(out, columns.Exact):
+        raise VerificationError("VR-V2 missing exact result")
+    return out.fractions()[0]
 
 
 def _select(axis: Axis, group: _Group, positions: tuple[int, ...]) -> _Series:
@@ -249,7 +281,10 @@ def compute(
                 case tree.Select():
                     return _select(axis, groups[node.binding], node.positions)
                 case tree.Binary():
-                    return _binary(op, get(edges[0]), get(edges[1]))
+                    left, right = get(edges[0]), get(edges[1])
+                    if mode == "shared" and op in ("dot", "squaredDistance"):
+                        return _geometry(op, _row(left), _row(right))
+                    return _binary(op, left, right)
                 case tree.Power():
                     return _scalar(get(edges[0])) ** node.exponent
                 case tree.Tabulate():
