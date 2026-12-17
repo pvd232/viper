@@ -67,27 +67,27 @@ requirement_ids = ["PERF-02", "PERF-03"]
 
 [[repository_bindings]]
 repository_id = "viper"
-checkout = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper"
+checkout = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu"
 
 [[repository_bindings.executables]]
 command = "python"
-path = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper/.venv/bin/python"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python"
 
 [[repository_bindings.executables]]
 command = "python3"
-path = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper/.venv/bin/python3"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python3"
 
 [[repository_bindings.executables]]
 command = "pyrefly"
-path = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper/.venv/bin/pyrefly"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/pyrefly"
 
 [[repository_bindings.executables]]
 command = "ruff"
-path = "/Users/machina/Documents/ChatGPT/Bami 2/scientific-results/viper/.venv/bin/ruff"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/ruff"
 
 [[repository_bindings.executables]]
 command = "pytest"
-path = "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/pytest"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/pytest"
 
 [[repository_bindings.executables]]
 command = "lean"

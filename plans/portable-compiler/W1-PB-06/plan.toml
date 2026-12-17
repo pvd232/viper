@@ -1,0 +1,66 @@
+schema_version = 1
+contract_id = "portable-compiler"
+package_sha256 = "8e9369f62940e1ec72b4701f063e619c7d37a2254538657bace24742351bb3a4"
+pair_block_id = "W1-PB-06"
+baseline_commit = "9fb22644a7d1d7b955a06b90e28bfe0dfa924523"
+change_summary = ["Rebuild the entire bounded CPU inventory from original typed formulas and row keys.", "Reconstruct v2 occurrences, edges and local visits before publication and on fresh audit."]
+deviation_summary = "This plan checks the final verification changes on the consolidated compiler baseline. It exercises both original contract verifier suites."
+
+[[actions]]
+operation = "patch"
+patch_path = "patches/change.patch"
+target_paths = ["docs/engineering/cpu-correspondence.md", "docs/reference/component-index.md", "lean/Portable/Certification/PlanReplay.lean", "lean/Portable/Certification/WorkerReplay.lean", "lean/VerifyAxioms.lean", "lean/VerifyPortableOutput.lean", "src/viper/_portable_checker.py", "src/viper/_portable_execution.py", "src/viper/_portable_rational_replay.py", "src/viper/_portable_trace.py", "tests/test_portable_independent_verification.py", "tests/test_portable_rational_replay.py"]
+
+[[handoff_targets]]
+label = "Review CPU correspondence and formal checks"
+source = "plan"
+path = "patches/change.patch"
+
+[gate]
+source_roots = ["src", "lean", "pyproject.toml", "uv.lock", "README.md", "setup.py", "tools", "Makefile", "docs", "examples"]
+test_roots = ["tests"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["lean", "--version"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["sh", "-c", "if [ -d \"$1\" ]; then /bin/cp -cR \"$1\" lean/.lake; fi", "cache", "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/lean/.lake"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["env", "LEAN_NUM_THREADS=4", "make", "check-lean"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["sh", "-c", "/usr/bin/shasum -a 256 lean/.lake/build/bin/verifyPortableOutput"]
+
+[[gate.steps]]
+role = "typecheck"
+working_directory = "."
+argv = ["pyrefly", "check", "--python-interpreter-path", "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python", "src/viper/_portable_checker.py", "src/viper/_portable_execution.py", "src/viper/_portable_rational_replay.py", "src/viper/_portable_trace.py", "tests/test_portable_independent_verification.py", "tests/test_portable_rational_replay.py"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1", "VECLIB_MAXIMUM_THREADS=1", "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python", "-m", "pytest", "-v", "-p", "no:cacheprovider", "--tb=short", "tests/test_portable_planning.py", "tests/test_portable_graph_trace.py", "tests/test_portable_rational_replay.py", "tests/test_portable_independent_verification.py", "tests/test_portable_sharing_replay.py"]
+
+[[gate.steps]]
+role = "documentation"
+working_directory = "."
+argv = ["ruff", "check", "--select", "D100,D101,D102,D103,D104,D105,D106,D107", "src/viper/_portable_checker.py", "src/viper/_portable_execution.py", "src/viper/_portable_rational_replay.py", "src/viper/_portable_trace.py", "tests/test_portable_independent_verification.py", "tests/test_portable_rational_replay.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "check", "src/viper/_portable_checker.py", "src/viper/_portable_execution.py", "src/viper/_portable_rational_replay.py", "src/viper/_portable_trace.py", "tests/test_portable_independent_verification.py", "tests/test_portable_rational_replay.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "format", "--check", "src/viper/_portable_checker.py", "src/viper/_portable_execution.py", "src/viper/_portable_rational_replay.py", "src/viper/_portable_trace.py", "tests/test_portable_independent_verification.py", "tests/test_portable_rational_replay.py"]
