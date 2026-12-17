@@ -11,10 +11,7 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
-import csv
-import io
 import json
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -34,10 +31,9 @@ Module = tuple[str, list[str], list[Declaration]]
 
 
 Schema = dict[str, list[str]]
-Rename = tuple[tuple[str, str], tuple[str, str]]
 
 
-def library() -> tuple[list[Module], Schema, list[Rename]]:
+def library() -> tuple[list[Module], Schema]:
     """Evaluate the checked Lean inventory and reject drift before linking."""
     cwd = ROOT / "lean"
     subprocess.run(
@@ -47,7 +43,7 @@ def library() -> tuple[list[Module], Schema, list[Rename]]:
             "build",
             "Ontology.Inventory",
             "Ontology.Relations",
-            "Ontology.Migration",
+            "Ontology.Minimal",
             "Ontology.Correspondence",
         ],
         cwd=cwd,
@@ -56,7 +52,7 @@ def library() -> tuple[list[Module], Schema, list[Rename]]:
     stream = subprocess.check_output(
         ["lake", "env", "lean", "--run", "GenerateLibrary.lean"], cwd=cwd
     )
-    header, renames, *modules = stream.splitlines()
+    header, *modules = stream.splitlines()
     schema = dict(json.loads(header))
     for groups in (("STORAGE", "RETENTION", "PUBLICATION"), ("CATALOG",)):
         with closing(sqlite3.connect(":memory:")) as db:
@@ -67,7 +63,7 @@ def library() -> tuple[list[Module], Schema, list[Rename]]:
             db.execute("PRAGMA foreign_key_check").fetchall()
             if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise ValueError("invalid generated SQLite schema")
-    return [json.loads(line) for line in modules], schema, json.loads(renames)
+    return [json.loads(line) for line in modules], schema
 
 
 def _functions(node: ast.Module | ast.ClassDef) -> list[str]:
@@ -135,257 +131,6 @@ def index(modules: list[Module], schema: Schema) -> str:
             pairs = tuple((part, k) for k, part, _, _ in fields)
             lines.append(f"    {key!r}: ({concept!r}, {pairs!r}),  # noqa: E501")
     return "\n".join([*lines, "}", "# fmt: on", ""])
-
-
-def crosswalk(
-    baseline: str, modules: list[Module], renames: list[Rename], table: Path | None
-) -> None:
-    """Require a unique destination with every original field in its original order."""
-    source = subprocess.check_output(
-        ["git", "archive", baseline, "src/viper"], cwd=ROOT
-    )
-    targets = {
-        (path, c[0]): [f[0] for f in c[4]] for path, _, cs in modules for c in cs
-    }
-    seen: dict[tuple[str, str], tuple[str, list[str]]] = {}
-    original: list[tuple[tuple[str, str], list[str]]] = []
-    classes: list[ast.ClassDef] = []
-    count = 0
-    with tarfile.open(fileobj=io.BytesIO(source)) as archive:
-        for item in archive:
-            if not item.isfile() or not item.name.endswith(".py"):
-                continue
-            file = archive.extractfile(item)
-            if file is None:
-                raise ValueError(item.name)
-            tree = ast.parse(file.read())
-            path = item.name.removeprefix("src/viper/")
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.ClassDef):
-                    continue
-                name = (path, node.name)
-                for a, b in renames:
-                    if name == tuple(a):
-                        name = tuple(b)
-                    elif name == tuple(b):
-                        name = tuple(a)
-                if name in seen or name not in targets:
-                    raise ValueError(f"missing or ambiguous destination: {name}")
-                fields = [
-                    ast.unparse(f.target)
-                    for f in node.body
-                    if isinstance(f, ast.AnnAssign)
-                ]
-                original.append(((path, node.name), fields))
-                classes.append(node)
-                seen[name] = (node.name, fields)
-                count += len(fields)
-                if fields != [key for key in targets[name] if key in fields]:
-                    raise ValueError(f"missing or reordered fields: {name}")
-    # Independently check the unmodified Git declarations against Lean's actual
-    # library. No Python translation or destination list enters this check.
-    subprocess.run(
-        ["lake", "env", "lean", "--run", "GenerateLibrary.lean", "--check-migration"],
-        cwd=ROOT / "lean",
-        input=json.dumps(original).encode(),
-        check=True,
-    )
-    if table:
-        with table.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle, lineterminator="\n")
-            writer.writerow(
-                [
-                    "module",
-                    "original",
-                    "current",
-                    "concept",
-                    "original fields",
-                    "ordered field roles",
-                    "host methods",
-                ]
-            )
-            for path, _, cs in modules:
-                for name, concept, _, methods, attributes in cs:
-                    previous, names = seen.get((path, name), ("", []))
-                    writer.writerow(
-                        [
-                            path,
-                            previous,
-                            name,
-                            concept,
-                            " ".join(names),
-                            " ".join(f"{key}={role}" for key, role, _, _ in attributes),
-                            " ".join(methods),
-                        ]
-                    )
-    print(
-        json.dumps(
-            {
-                "baseline": baseline,
-                "mapped_classes": len(seen),
-                "mapped_fields": count,
-                **model_counts(classes),
-            }
-        )
-    )
-
-
-def model_counts(classes: list[ast.ClassDef]) -> dict[str, int]:
-    """Count nominal model declarations without executing the legacy checkout."""
-    bases = {"BaseModel", "RootModel", "BaseSettings"}
-
-    def model(node: ast.ClassDef) -> bool:
-        return any(
-            ast.unparse(b).split("[", 1)[0].rsplit(".", 1)[-1] in bases
-            for b in node.bases
-        )
-
-    while True:
-        added = {n.name for n in classes if model(n)} - bases
-        if not added:
-            break
-        bases.update(added)
-    models = [n for n in classes if model(n)]
-    return {
-        "model_classes": len(models),
-        "model_annotations": sum(
-            isinstance(f, ast.AnnAssign) for n in models for f in n.body
-        ),
-    }
-
-
-def _definitions(
-    revision: str,
-) -> tuple[dict[tuple[str, str], str], dict[str, tuple[str, str]]]:
-    """Read immutable source, including private structures and both SQLite stores."""
-    raw = subprocess.check_output(
-        [
-            "git",
-            "archive",
-            revision,
-            "lean",
-            "src/viper/_storage_registry.py",
-            "src/viper/catalog.py",
-        ],
-        cwd=ROOT,
-    )
-    declarations: dict[tuple[str, str], str] = {}
-    tables: dict[str, tuple[str, str]] = {}
-    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
-        for entry in archive:
-            if not entry.isfile() or not entry.name.endswith((".lean", ".py")):
-                continue
-            stream = archive.extractfile(entry)
-            if stream is None:
-                raise ValueError(entry.name)
-            source = stream.read()
-            if entry.name.endswith(".lean"):
-                names = re.findall(
-                    r"^((?:private )?(?:structure|inductive)) (\w+)",
-                    source.decode(),
-                    re.MULTILINE,
-                )
-                if names and source != (ROOT / entry.name).read_bytes():
-                    raise ValueError(
-                        f"review changed formal definitions in {entry.name}"
-                    )
-                for kind, key in names:
-                    identifier = (entry.name.removeprefix("lean/"), key)
-                    if identifier in declarations:
-                        raise ValueError(f"ambiguous formal declaration {identifier}")
-                    declarations[identifier] = kind
-            else:
-                for node in ast.walk(ast.parse(source)):
-                    if not isinstance(node, ast.Constant) or not isinstance(
-                        node.value, str
-                    ):
-                        continue
-                    for part in node.value.split(";"):
-                        sql = " ".join(part.split())
-                        match = re.match(r"CREATE TABLE (?:IF NOT EXISTS )?(\w+)", sql)
-                        if match:
-                            key = match[1]
-                            if key in tables:
-                                raise ValueError(f"ambiguous table {key}")
-                            tables[key] = (entry.name, sql)
-    return declarations, tables
-
-
-def correspondence(path: Path) -> None:
-    """Match each original formal type and SQL definition to its Lean role."""
-    definitions, sql = json.loads(
-        subprocess.check_output(
-            [
-                "lake",
-                "env",
-                "lean",
-                "--run",
-                "GenerateLibrary.lean",
-                "--correspondence",
-            ],
-            cwd=ROOT / "lean",
-        )
-    )
-    prior, before = _definitions("e3ac9674addf6a70675d52e8ed03535e7d7dad20")
-    current, after = _definitions("1b7d8c064ba88cdeff22fee61791e48c4dc4737b")
-    if not prior.items() <= current.items() or before != after:
-        raise ValueError("the two migration baselines disagree")
-    if {tuple(k) for k, _ in definitions} != current.keys():
-        raise ValueError("different Lean declaration set")
-    if {k for k, _ in sql} != set(before) | {"records", "bindings"}:
-        raise ValueError("different SQL table set")
-    with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle, lineterminator="\n")
-        writer.writerow(
-            (
-                "kind",
-                "declaration",
-                "concept",
-                "definition",
-                "introduced",
-                "disposition",
-            )
-        )
-        for (module, name), role in definitions:
-            key = (module, name)
-            writer.writerow(
-                (
-                    current[key],
-                    name,
-                    role,
-                    "lean/" + module,
-                    "legacy" if key in prior else "compiler",
-                    "preserved",
-                )
-            )
-        for name, (role, ddl) in sql:
-            legacy = name in before
-            if legacy and before[name][1] != ddl:
-                raise ValueError(f"SQL definition changed: {name}")
-            writer.writerow(
-                (
-                    "SQL table",
-                    name,
-                    role,
-                    "lean/Ontology/Relations.lean",
-                    "legacy" if legacy else "ontology",
-                    f"preserves DDL in {before[name][0]}"
-                    if legacy
-                    else "new binding store",
-                )
-            )
-    print(
-        json.dumps(
-            {
-                "formal": len(current),
-                "legacy": collections.Counter(
-                    x.removeprefix("private ") for x in prior.values()
-                ),
-                "original_tables": len(before),
-                "generated_tables": len(sql),
-            }
-        )
-    )
 
 
 def emit(output: Path, generated: dict[str, str]) -> None:
@@ -498,14 +243,10 @@ def build(wheel: Path, generated: dict[str, str], *, sdist: bool = False) -> Non
 def generate(
     modules: list[Module],
     schema: Schema,
-    renames: list[Rename],
     output: Path | None,
     write: bool,
-    baseline: str | None,
-    table: Path | None,
     wheel: Path | None,
     dist: Path | None,
-    verify_history: bool,
 ) -> None:
     """Check every Python module, including modules without classes."""
     actual = {p.relative_to(PACKAGE).as_posix() for p in PACKAGE.rglob("*.py")} - {
@@ -514,29 +255,6 @@ def generate(
     paths = {m[0] for m in modules}
     if actual != paths or len(modules) != len(paths):
         raise ValueError(f"module inventory: {actual ^ paths}")
-    if baseline:
-        crosswalk(baseline, modules, renames, table)
-    if verify_history:
-        with TemporaryDirectory() as temp:
-            formal = Path(temp) / "ontology-schema.csv"
-            correspondence(formal)
-            if (
-                formal.read_bytes()
-                != (ROOT / "docs/reference" / formal.name).read_bytes()
-            ):
-                raise ValueError("stale formal and SQL correspondence")
-        for ref, filename in (
-            ("e3ac9674addf6a70675d52e8ed03535e7d7dad20", "ontology-legacy.csv"),
-            ("1b7d8c064ba88cdeff22fee61791e48c4dc4737b", "ontology-map.csv"),
-        ):
-            with TemporaryDirectory() as temp:
-                export = Path(temp) / filename
-                crosswalk(ref, modules, renames, export)
-                if (
-                    export.read_bytes()
-                    != (ROOT / "docs/reference" / filename).read_bytes()
-                ):
-                    raise ValueError(f"stale migration table: {filename}")
     generated = {INDEX: index(modules, schema)}
     stale = []
     for m in modules:
@@ -587,9 +305,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emit", type=Path)
     parser.add_argument("--write", action="store_true")
-    parser.add_argument(
-        "--baseline", help="Compare every class and field against a Git revision."
-    )
     distribution = parser.add_mutually_exclusive_group()
     distribution.add_argument(
         "--dist",
@@ -599,31 +314,8 @@ def main() -> None:
     distribution.add_argument(
         "--wheel", type=Path, help="Build and verify a wheel in this directory."
     )
-    parser.add_argument("--table", type=Path, help="Export the class crosswalk as CSV.")
-    parser.add_argument(
-        "--verify-history",
-        action="store_true",
-        help="Check both committed crosswalks against their Git trees.",
-    )
-    parser.add_argument(
-        "--schema", type=Path, help="Export Lean and SQL correspondence."
-    )
     args = parser.parse_args()
-    if args.table and not args.baseline:
-        parser.error("--table requires --baseline")
-    declarations = library()
-    if args.schema:
-        correspondence(args.schema)
-    generate(
-        *declarations,
-        args.emit,
-        args.write,
-        args.baseline,
-        args.table,
-        args.wheel,
-        args.dist,
-        args.verify_history,
-    )
+    generate(*library(), args.emit, args.write, args.wheel, args.dist)
 
 
 if __name__ == "__main__":

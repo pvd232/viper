@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          fetch-depth: ${{ matrix.shard == 1 && '0' || '2' }}
+          fetch-depth: 2
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.14"
@@ -78,7 +78,6 @@ jobs:
             exit 0
           fi
           make check-lean
-          python tools/generate_library.py --verify-history
       - name: Run integration tests
         run: |
           python -m pytest tests -q -m "integration and not live_cuda" \

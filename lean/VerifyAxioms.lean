@@ -1,5 +1,5 @@
 import Ontology.Correspondence
-import Ontology.Migration
+import Ontology.Minimal
 import Ontology.Replay
 import Ontology.Inventory
 import Ontology.Relations
@@ -60,12 +60,19 @@ run_cmd do
     ``Ontology.Replay.unique_result,
     ``Ontology.Relations.unique_names,
     ``Ontology.Relations.emitted,
-    ``Ontology.Mapping.exchange_twice,
-    ``Ontology.Mapping.recover_name,
-    ``Ontology.Mapping.distinct_names,
-    ``Ontology.Mapping.covers_iff,
-    ``Ontology.Mapping.total,
-    ``Ontology.Mapping.restore,
+    ``Ontology.Minimal.quotient_minimal,
+    ``Ontology.Minimal.factor_correct,
+    ``Ontology.Minimal.cannot_merge,
+    ``Ontology.Minimal.derived,
+    ``Ontology.Minimal.role_required,
+    ``Ontology.Minimal.citation_minimal,
+    ``Ontology.Minimal.owner_required,
+    ``Ontology.Minimal.selector_required,
+    ``Ontology.Minimal.group_address_derived,
+    ``Ontology.Minimal.result_minimal,
+    ``Ontology.Minimal.producer_required,
+    ``Ontology.Minimal.fields_required,
+    ``Ontology.Minimal.shared_input,
     ``Ontology.Mapping.formal_unique,
     ``Ontology.Mapping.checked,
     ``Ontology.Mapping.module_names,
