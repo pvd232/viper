@@ -252,6 +252,7 @@ using operations that Lean can evaluate.
 | [portable.py](../../src/viper/portable.py) | Build formulas from named inputs, means, vector differences, dot products and arithmetic on single numbers. |
 | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
 | [_portable_columns.py](../../src/viper/_portable_columns.py) | Prepare immutable typed columns, preserve domain checks and select a numerical route. |
+| [_portable_numpy.py](../../src/viper/_portable_numpy.py) | Check NumPy dispatch against admitted source and lower ordered fields to the existing expression language. |
 | [_portable_moments.py](../../src/viper/_portable_moments.py) | Evaluate digit reductions and refine ambiguous binary32 distances and variances. |
 | [_portable_screen.py](../../src/viper/_portable_screen.py) | Bind screened and refined words to immutable sources and replay their exact trace through Lean. |
 | [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
@@ -429,6 +430,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_expression.py](../../tests/test_portable_expression.py) | Check the formulas that Python builds, saves and reads. Reject reversed columns, unknown operations, repeated positions and invalid fractions. |
 | [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
 | [test_portable_columns.py](../../tests/test_portable_columns.py) | Compare prepared arithmetic with exact answers and test strict domains, axes and reuse. |
+| [test_portable_numpy_frontend.py](../../tests/test_portable_numpy_frontend.py) | Check dispatch, exact worker plans, rounding boundaries and rejection of changed NumPy operations. |
 | [test_portable_batch.py](../../tests/test_portable_batch.py) | Check ordered batch replies, incompatible calls and atomic rejection. |
 | [test_portable_uses.py](../../tests/test_portable_uses.py) | Rebuild use paths and exercise rejection of missing or moved occurrences. |
 | [test_portable_sharing_reference.py](../../tests/test_portable_sharing_reference.py) | Compare shared execution with independently derived values and projections. |
