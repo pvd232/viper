@@ -510,8 +510,12 @@ Successful execution automatically registers its verified result with
 `Catalog.register_run(CatalogRunSource(...))`, preserving other indexed records.
 `Catalog.refresh()` rebuilds the index from the explicitly supplied sources.
 See [automatic registration and refresh](../how-to/catalog-knowledge-mcp.md#build-the-local-catalog).
-A catalog measurement and a bound diagnostic expose the same
-[`MeasurementAddress`](../../src/viper/metrics.py). The ordinal counts
+Resolve an output or measurement with `catalog().resolve(row.citation)` after
+checking that the citation is present. See [artifact identity and the Lean
+mapping](../explanation/lean-ontology.md) for original positions, independently
+published observations and the two migration tables.
+A catalog measurement and a bound diagnostic retain the physical
+[`MeasurementAddress`](../../src/viper/metrics.py) for historical reads. Its ordinal counts
 nonblank measurement records in the original file before filtering or
 pagination. Reuse preserves the producer address. Use `catalog-refresh`
 to rebuild a derived index from a previous release.
