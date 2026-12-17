@@ -528,12 +528,17 @@ def _reconstruct(
     return tuple(output)
 
 
-def _word(w: int) -> Fraction:
+def units(w: int) -> int:
+    """Decode a finite binary32 word in exact units of 2**-149."""
     if type(w) is not int or not 0 <= w < 2**32 or (w >> 23) & 255 == 255:
         raise VerificationError("VR-MAP invalid binary32")
     e = (w >> 23) & 255
     m = (w & 0x7FFFFF) + (1 << 23 if e else 0)
-    return Fraction((-m if w >> 31 else m) << max(e - 1, 0), 1 << 149)
+    return (-m if w >> 31 else m) << max(e - 1, 0)
+
+
+def _word(w: int) -> Fraction:
+    return Fraction(units(w), 1 << 149)
 
 
 def compute(op: Op, args: tuple[Value, ...]) -> Value:
