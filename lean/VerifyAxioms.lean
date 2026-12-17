@@ -1,3 +1,4 @@
+import Portable.Certification.Reuse
 import Portable.Certification.Direct
 import Portable.Certification.Energy
 import Portable.Certification.Adaptive
@@ -38,6 +39,13 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Reuse.reuse_exact,
+    ``Portable.Certification.Reuse.reject_changed,
+    ``Portable.Certification.Reuse.run_again,
+    ``Portable.Certification.Reuse.endpoints,
+    ``Portable.Certification.Reuse.delivery,
+    ``Portable.Certification.Reuse.derive_eq,
+    ``Portable.Certification.Reuse.new_fields,
     ``Portable.Certification.Prepared.direct_units,
     ``Portable.Certification.Prepared.prefix_products,
     ``Portable.Certification.Prepared.prefix_panel,
