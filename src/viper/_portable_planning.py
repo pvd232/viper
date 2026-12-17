@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import chain, combinations, islice
 
 from ._portable_sharing import Address, Graph, Node, Op, same
 from .evidence import VerificationError
@@ -88,6 +89,14 @@ class Program:
     roots: tuple[tuple[Address, int], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """Pair a reachable derivation with the program it actually constructs."""
+
+    factors: tuple[Factor, ...]
+    program: Program
+
+
 def lower(graph: Graph, factors: tuple[Factor, ...] = ()) -> Program:
     """Rebuild only demanded work from a checked graph and verified proposals."""
     if type(factors) is not tuple or (factors and not graph.sharing):
@@ -108,6 +117,14 @@ def lower(graph: Graph, factors: tuple[Factor, ...] = ()) -> Program:
             raise VerificationError("VR-PLAN invalid or repeated derivation")
         chosen[f.node] = legal[f.node]
 
+    option = _build(graph, chosen)
+    if len(option.factors) != len(chosen):
+        raise VerificationError("VR-PLAN unreachable rewrite")
+    return option.program
+
+
+def _build(graph: Graph, chosen: dict[int, Factor]) -> Candidate:
+    """Lower discovered rules and report only those reached from a root."""
     nodes: list[Node | Guard] = []
     ids: dict[Node | Guard, int] = {}
     mapped: dict[int, int] = {}
@@ -144,6 +161,95 @@ def lower(graph: Graph, factors: tuple[Factor, ...] = ()) -> Program:
 
     # A replaced parent can hide a child unless another field still needs it.
     roots = tuple((address, visit(i)) for address, i in graph.roots)
-    if chosen.keys() - mapped.keys():
-        raise VerificationError("VR-PLAN unreachable rewrite")
-    return Program(tuple(nodes), roots)
+    used = tuple(rule for i, rule in chosen.items() if i in mapped)
+    return Candidate(used, Program(tuple(nodes), roots))
+
+
+# Bound the number of graphs built independently of coefficients and prices.
+MAX_TRIALS = 32
+
+
+def candidates(graph: Graph) -> tuple[Candidate, ...]:
+    """Try the reference, all reachable rewrites, then subsets by size."""
+    reference = Candidate((), Program(graph.nodes, graph.roots))
+    rules = discover_factors(graph) if graph.sharing else ()
+    if not rules:
+        return (reference,)
+
+    # The combined trial also covers large groups of independent matches.
+    subsets = (s for n in range(1, len(rules)) for s in combinations(rules, n))
+    trials = chain((rules,), islice(subsets, MAX_TRIALS - 2))
+    unique: dict[tuple[Factor, ...], Candidate] = {(): reference}
+    for trial in trials:
+        option = _build(graph, {f.node: f for f in trial})
+        unique.setdefault(option.factors, option)
+    return tuple(unique.values())
+
+
+@dataclass(frozen=True, slots=True)
+class Prices:
+    """Integer work units per dot coordinate, difference coordinate and scalar."""
+
+    dot: int = 2
+    vsub: int = 1
+    scalar: int = 1
+
+    def __post_init__(self) -> None:
+        """Exclude negative weights, floating point values and boolean aliases."""
+        if any(type(x) is not int or x < 0 for x in (self.dot, self.vsub, self.scalar)):
+            raise VerificationError("VR-PLAN invalid prices")
+
+    def work(self, step: Node | Guard) -> int:
+        """Charge the lowered arithmetic and one read per source element."""
+        if isinstance(step, Guard):
+            return 0
+        op = step.op
+        width = len(op.axis or ())
+        if op.tag == "dot":
+            return width * self.dot
+        if op.tag == "vsub":
+            return width * self.vsub
+        if op.tag in ("add", "sub", "scale"):
+            return self.scalar
+        if op.source and op.tag in ("input", "mean"):
+            reads = width * len(op.source.members)
+            # A mean adds each element starting from zero, then divides once.
+            return reads if op.tag == "input" else reads + (reads + width) * self.scalar
+        raise VerificationError("VR-PLAN unpriced operation")
+
+
+def _cost(program: Program, prices: Prices, epochs: tuple[int, ...]) -> int:
+    """Count each shared operation once between successive cache flushes."""
+    if not epochs:
+        return sum(prices.work(node) for node in program.nodes)
+
+    # A bit per cache lifetime. Union counts overlapping demands only once.
+    masks = [0] * len(program.nodes)
+    for address, root in program.roots:
+        masks[root] |= 1 << epochs[address.call]
+    total = 0
+    for i in reversed(range(len(program.nodes))):
+        step = program.nodes[i]
+        total += masks[i].bit_count() * prices.work(step)
+        for child in step.children:
+            masks[child] |= masks[i]
+    return total
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """Retain the checked alternatives and their ordered scores for replay."""
+
+    options: tuple[Candidate, ...]
+    costs: tuple[int, ...]
+    winner: int
+
+
+def choose(graph: Graph, prices: Prices, epochs: tuple[int, ...] = ()) -> Decision:
+    """Freeze eligibility first. The earliest minimum wins, reference first."""
+    options = candidates(graph)
+    if type(prices) is not Prices:
+        raise VerificationError("VR-PLAN invalid cost profile")
+    costs = tuple(_cost(option.program, prices, epochs) for option in options)
+    winner = min(range(len(costs)), key=costs.__getitem__)
+    return Decision(options, costs, winner)

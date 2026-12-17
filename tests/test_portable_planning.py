@@ -10,7 +10,7 @@ from tests._sharing_cases import AX, SCOPE, call
 from viper import _portable_scheduling as sc
 from viper import _portable_sharing as sharing
 from viper import portable as p
-from viper._portable_planning import Guard, discover_factors, lower
+from viper._portable_planning import Guard, Prices, choose, discover_factors, lower
 from viper.evidence import VerificationError
 
 _setup = _sharing_cases.sharing_environment
@@ -113,7 +113,7 @@ def _contrast(width=1):
 def test_executed_products(width, monkeypatch):
     """Count real dot calls. Forcing the scalar rewrite can add a fifth dot."""
     request = _contrast(width)
-    original = sc.schedule(request)
+    original = replace(sc.schedule(request), factors=())
     alternative = replace(original, factors=discover_factors(original.graph))
     expected = sharing.evaluate(request, original.graph)
     assert tuple(v for _, v in expected) == (16, 40, 0, 4, 4, 20, 4)[:width]
@@ -131,6 +131,7 @@ def test_executed_products(width, monkeypatch):
         result = sc.execute(request, plan)
         assert not result.failed and result.fields == expected
         assert calls.count("dot") == dots
+        assert plan.factors is not None
         program = lower(plan.graph, plan.factors)
         steps = [program.nodes[a.node] for a in result.attempts]
         assert [s.op.tag for s in steps if isinstance(s, sharing.Node)] == calls
@@ -232,3 +233,111 @@ def test_shared_rewrite_failure(monkeypatch):
     result = sc.execute(request, plan, flush_after=(0,))
     assert visits == 3 and result.failed == ("A", "B")
     assert result.fields == (expected[2],)
+
+
+@pytest.mark.parametrize(
+    ("width", "costs", "dots"), [(1, (29, 17), 1), (5, (29, 33), 4), (7, (29, 37), 4)]
+)
+def test_automatic_dispatch(width, costs, dots, monkeypatch):
+    """Measure the chosen program at the actual arithmetic boundary."""
+    request = _contrast(width)
+    plan = sc.schedule(request)
+    expected = sharing.evaluate(request, plan.graph)
+    calls = []
+    compute = sharing.compute
+
+    def observe(op, args):
+        calls.append(op.tag)
+        return compute(op, args)
+
+    monkeypatch.setattr(sharing, "compute", observe)
+    result = sc.execute(request, plan)
+    assert result.fields == expected and not result.failed
+    assert calls.count("dot") == dots
+    decision = result.decision
+    assert decision and decision.costs == costs
+    assert decision.winner == costs.index(min(costs))
+    sc.check_replies(request, plan, result)
+
+
+def test_cost_changes_legality():
+    """Reject changed eligibility or a nonminimal winner, even for equal answers."""
+    request = _contrast()
+    plan = sc.schedule(request)
+    run = sc.execute(request, plan)
+    normal = run.decision
+    assert normal and normal.winner == 1
+    for price, score in ((4, 29), (5, 33)):
+        other = sc.execute(request, replace(plan, prices=Prices(vsub=price)))
+        assert other.fields == run.fields
+        d = other.decision
+        assert d and d.options == normal.options
+        assert d.costs == (29, score) and d.winner == 0
+
+    original, alternative = normal.options
+    (rule,) = alternative.factors
+    forged = replace(alternative, factors=(replace(rule, multiplier=Fraction(9)),))
+    for bad in (
+        replace(normal, options=(original, forged)),
+        replace(normal, options=(alternative,), costs=(17,), winner=0),
+        replace(normal, costs=(0, 17)),
+        replace(normal, winner=0),
+    ):
+        with pytest.raises(VerificationError, match="VR-PLAN"):
+            sc.check_replies(request, plan, replace(run, decision=bad))
+    with pytest.raises(VerificationError, match="VR-PLAN"):
+        Prices(dot=-1)
+
+
+def test_premature_rounding():
+    """Both averages round to the same binary64 value. The exact gap survives."""
+    request = _contrast(7)
+    (sample,) = request.calls
+    rows = ((2**53, 1), (2**53, 0), (1, 1), (1, 1), (0, 0), (-1, 3))
+    bindings = [(name, sel.keys) for name, sel in sample.bindings]
+    fields = [(f.name, f.expression) for f in sample.fields]
+    fresh = call(9, fields, bindings, rows=rows)
+    for width in (1, 7):
+        item = replace(fresh, fields=fresh.fields[:width])
+        current = replace(request, calls=(item,))
+        plan = sc.schedule(current)
+        result = sc.execute(current, plan)
+        assert result.fields == sharing.evaluate(current, plan.graph)
+        address, gap = result.fields[0]
+        assert gap == Fraction(1, 2)
+        if width == 7:
+            assert float(result.fields[-2][1]) == float(result.fields[-1][1]) == 2**52
+        wrong = ((address, Fraction(0)), *result.fields[1:])
+        with pytest.raises(VerificationError, match="VR-TILE"):
+            sc.check_replies(current, plan, replace(result, fields=wrong))
+
+
+def test_reprice_eviction():
+    """One shared gap costs twice as much across a cache flush."""
+    request = _contrast()
+    (a,) = request.calls
+    request = replace(request, calls=(a, replace(a, ordinal=2)), batches=("A", "B"))
+    plan = sc.schedule(request, order=(1, 0))
+    resident = sc.execute(request, plan)
+    flushed = sc.execute(request, plan, flush_after=(0,))
+    assert resident.fields == flushed.fields
+    assert resident.decision and resident.decision.costs == (29, 17)
+    assert flushed.decision and flushed.decision.costs == (58, 34)
+    assert len(flushed.attempts) == 2 * len(resident.attempts)
+
+
+def test_fallback_and_nested_search():
+    """Keep squared distance intact and search inside an unfamiliar outer sum."""
+    x, y, z = (p.input(n, AX) for n in "xyz")
+    delta = p.vsub(x, y)
+    distance = p.dot(delta, delta)
+    base = _graph("xy", [("distance", distance)], [4, 7])
+    assert len(choose(base, Prices()).options) == 1
+    gap = p.sub(p.dot(x, z), p.dot(y, z))
+    total = p.add(distance, gap)
+    g = _graph("xyz", [("risk", total)], [4, 7, 9])
+    decision = choose(g, Prices())
+    assert decision.winner == 1
+    # The difference already exists for distance. Reuse it in the new dot.
+    steps = decision.options[1].program.nodes
+    assert sum(isinstance(s, sharing.Node) and s.op.tag == "vsub" for s in steps) == 1

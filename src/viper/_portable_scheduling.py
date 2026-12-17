@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from . import _portable_sharing as cs
-from ._portable_planning import Factor, Guard, lower
+from ._portable_planning import Decision, Factor, Guard, Prices, choose, lower
 from .evidence import VerificationError
 
 
@@ -27,7 +27,9 @@ class Schedule:
 
     graph: cs.Graph
     tiles: tuple[Tile, ...]
-    factors: tuple[Factor, ...] = ()  # Empty selects the reference graph.
+    # None selects automatically. An empty tuple forces the reference.
+    factors: tuple[Factor, ...] | None = None
+    prices: Prices = Prices()
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +50,7 @@ class Result:
     failed: tuple[str, ...]
     attempts: tuple[Attempt, ...]
     evictions: tuple[tuple[int, tuple[int, ...]], ...]
+    decision: Decision | None = None
 
 
 def _compatible(request: cs.Request) -> None:
@@ -151,7 +154,8 @@ def execute(
 
 def execute_single(graph: cs.Graph) -> Result:
     """Give a reconstructed single-call graph the same scheduler and fresh cache."""
-    return _execute_checked(Schedule(graph, ((Slot(0, 0),),)), ("single",), ())
+    # The existing worker trace still uses original node IDs.
+    return _execute_checked(Schedule(graph, ((Slot(0, 0),),), ()), ("single",), ())
 
 
 def _execute_checked(
@@ -164,7 +168,23 @@ def _execute_checked(
         or len(set(flush_after)) != len(flush_after)
     ):
         raise VerificationError("VR-TILE invalid eviction boundary")
-    graph = lower(plan.graph, plan.factors)
+    decision = None
+    if plan.factors is None:
+        epochs: list[int] = []
+        if flush_after:
+            # Tiles can run out of caller order. Assign each call its cache lifetime.
+            epochs = [0] * len(batches)
+            epoch = 0
+            for t, tile in enumerate(plan.tiles):
+                for slot in tile:
+                    if slot is not None:
+                        epochs[slot.call] = epoch
+                if t in flush_after:
+                    epoch += 1
+        decision = choose(plan.graph, plan.prices, tuple(epochs))
+        graph = decision.options[decision.winner].program
+    else:
+        graph = lower(plan.graph, plan.factors)
     consumers: list[set[str]] = [set() for _ in graph.nodes]
     roots: list[list[tuple[cs.Address, int]]] = [[] for _ in batches]
     for address, node in graph.roots:
@@ -229,7 +249,7 @@ def _execute_checked(
             cache.clear()
     fields = tuple((a, staged[a]) for a, _ in graph.roots if a.batch not in failed)
     rejected = tuple(b for b in dict.fromkeys(batches) if b in failed)
-    return Result(fields, rejected, tuple(attempts), tuple(evictions))
+    return Result(fields, rejected, tuple(attempts), tuple(evictions), decision)
 
 
 def check_replies(
@@ -243,4 +263,6 @@ def check_replies(
     """Replay an exact CPU result and reject altered fields, traces or failures."""
     expected = execute(request, plan, sharing=sharing, flush_after=flush_after)
     if not cs.same(result, expected):
+        if type(result) is Result and not cs.same(result.decision, expected.decision):
+            raise VerificationError("VR-PLAN changed alternatives, costs or winner")
         raise VerificationError("VR-TILE result differs from checked execution")

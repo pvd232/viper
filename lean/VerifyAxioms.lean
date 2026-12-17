@@ -1,3 +1,4 @@
+import Portable.Certification.Cost
 import Portable.Certification.Bilinear
 import Portable.Certification.Reductions
 import Portable.Certification.Selection
@@ -34,6 +35,8 @@ run_cmd do
     ``Portable.Certification.Planning.factor_right_correct,
     ``Portable.Certification.Planning.first_error,
     ``Portable.Certification.Planning.scaled_correct,
+    ``Portable.Certification.Planning.first_minimum,
+    ``Portable.Certification.Planning.selection_preserves,
     ``Portable.Certification.Rational.power_iff,
     ``Portable.Certification.Rational.mean_iff,
     ``Portable.Certification.Rational.meanRows_iff,
