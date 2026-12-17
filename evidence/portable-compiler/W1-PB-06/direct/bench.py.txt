@@ -1,0 +1,145 @@
+"""Compare single-threaded exact and floating all-pair means on identical words."""
+
+import hashlib, json, math, platform, random, sys
+from fractions import Fraction
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns as clock
+import numpy as np
+from viper import (
+    _portable_energy as energy,
+    _portable_gram as gram,
+    _portable_sharing as cs,
+)
+
+
+def measure(methods, repeat):
+    order = list(methods)
+    rng = random.Random(7112026)
+    times = {k: [] for k in order}
+    for i in range(-3, 15):
+        rng.shuffle(order)
+        for key in order:
+            f = methods[key]
+            t = clock()
+            for _ in range(repeat):
+                f()
+            elapsed = clock() - t
+            if i >= 0:
+                times[key].append(elapsed)
+    return times
+
+
+def sweep(n, w=2000):
+    a = np.random.default_rng(241717).standard_normal((n, w)).astype("<f4")
+    x = a.astype("f8")
+    words = a.view("u4")
+    rows = tuple(map(tuple, words.tolist()))
+    pairs = tuple((i, j) for i in range(n) for j in range(i + 1, n))
+    count = len(pairs)
+
+    def numpy(z):
+        y = z.sum(axis=0)
+        f = z.ravel()
+        return (y @ y - f @ f) / (2 * count)
+
+    # Previous numerical preparation from trusted tuples, excluding graph checks.
+    t = clock()
+    scaled = tuple(tuple(map(cs.units, r)) for r in rows)
+    common = math.gcd(1 << 149, *(math.gcd(*r) for r in scaled))
+    ints = tuple(tuple(v // common for v in r) for r in scaled)
+    d = (1 << 149) // common
+    _, _, prior = gram._compile(ints, pairs)
+    target = Fraction(prior.total(), d * d * count)
+    old = clock() - t
+    del scaled, ints
+    p = energy.prepare32(words)
+    r = energy.prepare32(words, 1000)
+    assert p.mode == "prefix" and r.mode == "packed"
+    assert target == r.run() == p.run()
+
+    def trusted():
+        return energy.prepare32(gram._words(rows)).run()
+
+    assert trusted() == target
+    direct = []
+    for _ in range(5):
+        t = clock()
+        value = trusted()
+        direct.append(clock() - t)
+        assert value == target
+    first = measure(
+        dict(
+            prefix=lambda: energy.prepare32(words).run(),
+            packed=lambda: energy.prepare32(words, 1000).run(),
+            f64=lambda: numpy(a.astype("f8")),
+            f32=lambda: numpy(a),
+            read=lambda: a.sum(),
+        ),
+        1,
+    )
+    hot = measure(
+        dict(
+            prefix=p.run,
+            packed=r.run,
+            f64=lambda: numpy(x),
+            f32=lambda: numpy(a),
+            old=lambda: Fraction(prior.total(), d * d * count),
+        ),
+        8,
+    )
+    m = next(
+        i
+        for i in range(1, 100)
+        if min(energy._work(n, w, i), key=lambda kv: kv[1])[0] == "packed"
+    )
+    auth = {}
+    if n == 19:
+        from tests.test_portable_gram import _bank
+
+        req = _bank(a, pairs)
+        for name, f in [
+            ("old", lambda: gram.prepare(req).mean()),
+            ("direct", lambda: gram.prepare_mean(req).run()),
+        ]:
+            t = clock()
+            value = f()
+            auth[name] = clock() - t
+            assert value == target
+    print(
+        n,
+        "us",
+        round(old / 1000),
+        round(median(direct) / 1000),
+        *[round(median(t) / 1000, 2) for t in first.values()],
+        *[round(median(t) / 8000, 2) for t in hot.values()],
+        m,
+        auth,
+        flush=True,
+    )
+    return dict(
+        n=n,
+        w=w,
+        sha=hashlib.sha256(a.tobytes()).hexdigest(),
+        exact=str(target),
+        f32=float(numpy(a)),
+        f64=float(numpy(x)),
+        old=old,
+        trusted=direct,
+        first=first,
+        hot=hot,
+        predicted=m,
+        auth=auth,
+    )
+
+
+result = dict(
+    machine=platform.machine(),
+    platform=platform.system(),
+    python=platform.python_version(),
+    numpy=np.__version__,
+    data=[],
+)
+for n in (19, 64, 112, 113, 128, 256, 512):
+    result["data"].append(sweep(n))
+    Path(sys.argv[1]).write_text(json.dumps(result, separators=(",", ":")) + "\n")

@@ -1,0 +1,121 @@
+from pathlib import Path
+import hashlib,json,re,subprocess,sys,xml.etree.ElementTree as tree
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+def passed(host):
+    names=[]
+    for suite,n in [('prepared',44),('regression',29),('identity',14)]:
+        root=tree.parse(f'{host}/{suite}.xml')
+        cases=root.findall('.//testcase')
+        assert len(cases)==n and not any(c.findall('failure') or c.findall('error') or c.findall('skipped') for c in cases)
+        names.extend(c.attrib['classname'].replace('.','/')+'.py::'+c.attrib['name'] for c in cases)
+        log=Path(f'{host}/{suite}.log').read_text()
+        assert f'{n} passed' in log
+        print(host,suite,log.splitlines()[-1])
+    assert len(set(names)) == 74
+    assert '0 errors' in Path(host+'/types.log').read_text()
+    assert all('All checks passed!' in Path(host+'/'+f+'.log').read_text() for f in ['docs','ruff'])
+    assert '5 files already formatted' in Path(host+'/format.log').read_text()
+    assert 'Axiom audit passed' in Path(host+'/axioms.log').read_text()
+    assert 'replaying Portable.Certification.Direct' in Path(host+'/kernel.log').read_text()
+    assert 'Build completed successfully' in Path(host+'/build.log').read_text()
+
+    return sorted(set(names))
+
+names=passed('mac')
+assert names==passed('linux')
+for line in Path('linux/SHA256SUMS').read_text().splitlines():
+    digest,file=line.split()
+    where=Path('linux')/file
+    assert sha(where if where.exists() else file)==digest
+prev=json.loads(Path('../energy/preview.json').read_text())
+from contract_protocol import load_current_execution_state,select_current_pair_block
+from pathlib import PurePosixPath
+state=load_current_execution_state(Path('../../../../checklists/portable-compiler.toml').resolve(),PurePosixPath('evidence/compiled/portable-compiler/current.json'))
+assert select_current_pair_block(state).spec.id=='W1-PB-06'
+assert state.contract('portable-compiler').package.sha256==prev['contract']
+raw=sha('../../../../contracts/portable-compiler.toml')
+assert raw=='d6aaeec69cc7b735fe25c4365d1a1428ab4e7f7dd539388853e2fdbf421ede11'
+assert raw+'  contracts/portable-compiler.toml' in Path('base.sha256').read_text().splitlines()
+assert len(Path('base.sha256').read_text().splitlines())==352
+assert sha('base.sha256')=='9d27e5e37e8f8488b5f254da1ae4f097b9feb24463841d1a96d8ff27031d9fb2'
+assert sha('pb06-direct.patch')=='b462f66a783710cbcff5644f55037e8731080e2a24b60b866c35f6ca0e33712f'
+assert sha('linux/SHA256SUMS') in Path('install.sh').read_text()
+import tomllib
+pkg=tomllib.loads(Path('../../../../contracts/portable-compiler.toml').read_text())
+verifiers={v['id']:v for v in pkg['verifiers'] if v['id'] in ('VR-PLAN','VR-V2','VR-KEY','VR-GRAPH')}
+assert len(verifiers)==4
+declared={vid:[x['path']+'::'+x['symbol'] for x in [v['success_case'],*v['rejection_cases']]] for vid,v in verifiers.items()}
+
+from statistics import median
+
+import math
+from fractions import Fraction
+assert sha('first.patch')=='8ca19049f0426eaebc954f0037e29dfe94f98390f7b938dd657a300beb7a0c2e'
+assert sha('after.sha256')=='94621cdf4fddf6e8686fdd4ec3818287cdbce2ef6f1f1b8d2c9dc33c2383b093'
+assert sha('matched.py.txt')=='563513d3ab66a33f74c059adaf2bf95558ff33b3cad4501bcee5251d23270e77'
+assert sha('linux/matched.json')=='5a578da40abeb46b6bc7561b91e0f38dccfb1ab92f7a74ef803d6cd622cd84c1'
+assert sha('mac/fuzz.log')==sha('linux/fuzz.log')
+assert '1616 079fe398a3d9d8b735ba0232339ebecb2aa0e73eb57ab4d1ae63c39f232d2c5e' in Path('mac/fuzz.log').read_text()
+
+def report(host):
+    data=json.loads(Path(f'{host}/{host}.json').read_text())
+    assert [r['n'] for r in data['data']]==[19,64,112,113,128,256,512]
+    for r in data['data']:
+        n=r['n']
+        assert r['w']==2000 and r['old']>0 and len(r['trusted'])==5
+        r['tuple_us']=median(r.pop('trusted'))/1000
+        r['previous_tuple_us']=r.pop('old')/1000
+        r['tuple_ratio']=round(r['previous_tuple_us']/r['tuple_us'],3)
+        for key,k in [('first',1),('hot',8)]:
+            values=r.pop(key)
+            assert all(len(v)==15 and min(v)>0 for v in values.values())
+            r[key+'_us']={name:round(median(v)/1000/k,4) for name,v in values.items()}
+        a,b=r['first_us'],r['hot_us']
+        r['first_GBps']=4*n*r['w']/a['prefix']/1000
+        r['packed_GBps']=4*n*r['w']/b['packed']/1000
+        r['crossover_estimate']=max(1,math.ceil(1+(a['packed']-a['prefix'])/(b['prefix']-b['packed']))) if b['prefix']>b['packed'] else None
+        r['speed_over_f64_prepared']=round(b['f64']/b['packed'],3)
+        r['speed_over_f32_prepared']=round(b['f32']/b['packed'],3)
+        r['f32_abs_error']=abs(float(Fraction(r['f32'])-Fraction(r['exact'])))
+        r['f64_abs_error']=abs(float(Fraction(r['f64'])-Fraction(r['exact'])))
+        print(host,n,'first',a['prefix'],a['f64'],'prepared',b['packed'],b['f64'],b['f32'],'crossover',r['predicted'],r['crossover_estimate'],'gain',r['speed_over_f64_prepared'],'x',r['speed_over_f32_prepared'],'x')
+    matched=json.loads(Path(host+'/matched.json').read_text())
+    for entry,r in zip(matched,data['data'],strict=True):
+        assert entry['n']==r['n'] and entry['values']['packed']==r['exact']
+        assert all(len(s)==15 and min(s)>0 for s in entry['ns'].values())
+        m={k:round(median(s)/8000,5) for k,s in entry['ns'].items()}
+        r['matched_us']=m
+        r['matched_speed']= {k:round(m[k]/m['packed'],5) for k in ['f32','f64']}
+    def profile(file):
+        tables=json.loads(Path(f'{host}/{file}.json').read_text())
+        assert all(len(rows)==7 for rows in tables.values())
+        return {k:{j:round(median(v[j] for v in rows)/1e6,4) for j in rows[0]} for k,rows in tables.items()}
+    data['before_ms']=profile('before_auth')
+    data['after_ms']=profile('auth')
+    data['full_ratio']=data['before_ms']['panel']['total']/data['after_ms']['direct']['total']
+    print(host,data['before_ms']['panel'],data['after_ms']['direct'],data['full_ratio'])
+    return data
+
+stats={host:report(host) for host in ('mac','linux')}
+for a,b in zip(stats['mac']['data'],stats['linux']['data'],strict=True):
+    assert all(a[k]==b[k] for k in ['sha','exact','n','w','predicted'])
+Path('timings.json').write_text(json.dumps(stats,indent=2)+'\n')
+info=dict(block='W1-PB-06',requirement='GPU-03',stage='Direct exact scalar reduction and reuse of authenticated operation fields. CPU preview only.',
+    contract=prev['contract'],declaration_file_sha256=raw,mac_base='787c34ebea7ff5c2e667aea0f1660095d975f05b',
+    vm_base='d0f8d65c218ee934f456ae89473902d6856c06e3 plus applied steps through energy',
+    input_sha256=sha('base.sha256'),input_count=352,patch_sha256=sha('pb06-direct.patch'),first_patch_sha256=sha('first.patch'),
+    commands=["export PYTHONPATH=\"$PWD/src:$PWD\" OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 BLIS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1;  export RUFF_CACHE_DIR=\"$PWD/ruff\"; python -m viper._portable_energy | tee energy-build.log; python -c \"from viper import _portable_energy as e; assert e._LIB is not None\"","files=(src/viper/_portable_energy.py src/viper/_portable_gram.py tests/test_portable_gram.py)\nexport PYTHONPATH=\"$PWD/src:$PWD\" RUFF_CACHE_DIR=\"$PWD/ruff\" PYTHONDONTWRITEBYTECODE=1\nruff format --check \"${files[@]}\" | tee format.log\nruff check --select D100,D101,D102,D103,D104,D105,D106,D107 \"${files[@]}\" | tee docs.log\nruff check \"${files[@]}\" | tee ruff.log\npyrefly check --python-interpreter-path \"$(command -v python)\" \"${files[@]}\" 2>&1 | tee types.log","(cd lean\nlake build Portable.Certification.Direct > ../build.log 2>&1 || { grep -A6 '^error:' ../build.log | cut -c1-180 | head -34; exit 1; }\ntail -2 ../build.log\nlake env leanchecker -v Portable.Certification.Direct > ../kernel.log 2>&1 || { tail -12 ../kernel.log; exit 1; }\ntail -3 ../kernel.log\nlake env lean VerifyAxioms.lean > ../axioms.log 2>&1 || { tail -12 ../axioms.log; exit 1; }\necho \"Axiom audit passed\" | tee -a ../axioms.log\n)","python -m pytest -q -p no:cacheprovider tests/test_portable_gram.py tests/test_portable_prepared.py -o junit_family=xunit1 --junitxml=prepared.xml >prepared.log 2>&1 &\np=$!\npython -m pytest -q -p no:cacheprovider tests/test_portable_planning.py tests/test_portable_sharing.py -o junit_family=xunit1 --junitxml=regression.xml >regression.log 2>&1 &\nq=$!\nfail=0\nwait \"$p\" || fail=1\nwait \"$q\" || fail=1\ntail -30 prepared.log\ntail -8 regression.log\ntest \"$fail\" -eq 0","export PYTHONPATH=\"$PWD/src:$PWD\" OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 BLIS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1;  export RUFF_CACHE_DIR=\"$PWD/ruff\"; python fuzz.py && python bench.py HOST.json && python observe.py HOST.json","files=(src/viper/_portable_sharing.py tests/test_portable_sharing.py src/viper/_portable_energy.py src/viper/_portable_gram.py tests/test_portable_gram.py)\nexport PYTHONPATH=\"$PWD/src:$PWD\" RUFF_CACHE_DIR=\"$PWD/ruff\" PYTHONDONTWRITEBYTECODE=1\nruff format --check \"${files[@]}\" | tee format.log\nruff check --select D100,D101,D102,D103,D104,D105,D106,D107 \"${files[@]}\" | tee docs.log\nruff check \"${files[@]}\" | tee ruff.log\npyrefly check --python-interpreter-path \"$(command -v python)\" \"${files[@]}\" 2>&1 | tee types.log","python -m pytest -q -p no:cacheprovider tests/test_portable_sharing.py tests/test_portable_gram.py -k 'test_intern_identity or test_direct_admission or test_direct_fallback or test_gram_request or test_collision or test_unequal_source or test_ordered_children or test_one_mean_two_roles or test_expand_every_root or test_forged_output_map or test_source_pin_and_coefficient_classes or test_cycle or test_wrong_edge or test_duplicate_class_and_surplus_node' -o junit_family=xunit1 --junitxml=identity.xml >identity.log 2>&1 || { tail -35 identity.log;exit 1; };tail -5 identity.log","export PYTHONPATH=\"$PWD/src:$PWD\" OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 BLIS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1;  export RUFF_CACHE_DIR=\"$PWD/ruff\"; python observe.py HOST.json && python matched.py HOST.json"],
+    passed_on_both=names,
+    tests='Each host passed 44 prepared and Gram cases and 29 planning and sharing cases on the numerical candidate. 14 targeted tests passed with the sharing delta, 13 overlapping. 74 distinct cases across both stages. 1616 numerical and guard checks per host. Lean, native and numerical files are unchanged between stages.',
+    covered_named_cases={v:[t for t in ts if t in names] for v,ts in declared.items()},
+    pending_runtime_cases={v:[t for t in ts if t not in names] for v,ts in declared.items()},
+    benchmark='2000 binary32 inputs per row from seed 241717. Three warmups and 15 shuffled groups. Single-threaded numerical libraries. See README.md.',
+    timings='timings.json',vm_directory='~/evidence/viper/checks/W1-PB-06-direct-01',
+    lean='Prepared.direct_units, prefix_products, prefix_panel, prefix_bound. Python, native path and actual machine correspondence are tested empirically.',
+    pending=['Worker dispatch and replay','Full production correspondence','Distribution packaging','GPU and acceptance'])
+Path('preview.json').write_text(json.dumps(info,indent=2)+'\n')
+files=sorted(f for f in Path().rglob('*') if f.is_file() and str(f)!='SHA256SUMS')
+Path('SHA256SUMS').write_text(''.join(f'{sha(f)}  {f}\n' for f in files))

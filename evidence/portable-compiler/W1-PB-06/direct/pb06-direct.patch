@@ -1,0 +1,607 @@
+diff --git a/lean/Portable/Certification/Direct.lean b/lean/Portable/Certification/Direct.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ca7ac7f5a0b907fc81705c811f177e91ec18de2
+--- /dev/null
++++ b/lean/Portable/Certification/Direct.lean
+@@ -0,0 +1,76 @@
++import Portable.Binary32
++import Portable.Certification.Energy
++
++/-! A running sum gives every unordered dot once, without a matrix of products. -/
++namespace Portable.Certification.Prepared
++
++/-- Remove a common binary scale directly from a word. An exponent of
++zero uses no hidden bit. Either sign of zero can use every base. -/
++def directUnits (w base : Nat) : Int :=
++  let e := (w / 2^23) % 256
++  let m := w % 2^23 + (if e = 0 then 0 else 2^23)
++  let v : Nat := m * 2^((e-1)-base)
++  if w < 2^31 then v else -(v : Int)
++
++/-- The shift removed from units32 is base = lowest nonzero level minus one. -/
++theorem direct_units (w base : Nat)
++    (span : base ≤ (w / 2^23) % 256 - 1 ∨
++      ((w / 2^23) % 256 = 0 ∧ w % 2^23 = 0)) :
++    units32 w = directUnits w base * (2:Int)^base := by
++  have scale (m e : Nat) (h : base ≤ e) :
++      (m * 2^e : Nat) = (m * 2^(e-base)) * 2^base := by
++    rw [Nat.mul_assoc, ← Nat.pow_add, Nat.sub_add_cancel h]
++  unfold units32 directUnits
++  dsimp only
++  by_cases zero : (w / 2^23) % 256 = 0
++  · rcases span with h | ⟨_,h⟩
++    · have : base = 0 := by omega
++      simp [zero,this]
++    · simp [zero,h]
++  · have h : base ≤ (w / 2^23) % 256 - 1 := by omega
++    simp only [ite_eq_right zero, Nat.add_comm (w % 2^23), scale _ _ h]
++    split <;> simp [Int.neg_mul]
++
++/-- Process an arbitrary suffix with an initial prefix sum and accumulator. -/
++theorem prefix_products (xs : List Int) (s a : Int) :
++    xs.foldl (fun p x => (p.1+x, p.2+p.1*x)) (s,a) =
++      (s+xs.sum, a+s*xs.sum+pairSum xs) := by
++  induction xs generalizing s a with
++  | nil => simp [pairSum]
++  | cons x rest ih =>
++    rw [List.foldl_cons, ih, List.sum_cons, pairSum]
++    simp only [Prod.mk.injEq]
++    constructor <;> grind
++
++/-- Adding the per-coordinate prefix results agrees with the energy identity. -/
++theorem prefix_panel (cols : List (List Int)) :
++    (cols.map fun xs =>
++      (xs.foldl (fun p x => (p.1+x,p.2+p.1*x)) (0,0)).2).sum =
++      ((cols.map fun xs => xs.sum*xs.sum).sum -
++       (cols.map fun xs => (xs.map fun x => x*x).sum).sum) / 2 := by
++  rw [panel_total]
++  simp [prefix_products]
++
++/-- Bound any partial accumulation by the number of processed products
++times the maximum coordinate and the maximum prefix magnitude. -/
++theorem prefix_bound (ps : List (Int × Int)) (n w m : Nat)
++    (count : ps.length ≤ w*n)
++    (small : ∀ p ∈ ps, p.1.natAbs ≤ n*m ∧ p.2.natAbs ≤ m)
++    (safe : w*((n*m)*(n*m)) < 2^127) : (dotZ ps).natAbs < 2^127 := by
++  have reorder : w*((n*m)*(n*m)) = w*n*((n*m)*m) := by grind
++  rw [reorder] at safe
++  apply Nat.lt_of_le_of_lt _ safe
++  apply Nat.le_trans _ (Nat.mul_le_mul_right _ count)
++  clear count safe
++  induction ps with
++  | nil => simp [dotZ]
++  | cons p ps ih =>
++    obtain ⟨a,b⟩ := small p (by simp)
++    have tail := ih (fun q h => small q (by simp [h]))
++    change (p.1*p.2 + dotZ ps).natAbs ≤ _
++    rw [List.length_cons, Nat.succ_mul, Nat.add_comm _ (n*m*m)]
++    apply Nat.le_trans (Int.natAbs_add_le _ _)
++    rw [Int.natAbs_mul]
++    exact Nat.add_le_add (Nat.mul_le_mul a b) tail
++
++end Portable.Certification.Prepared
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index bdfaaef0a9659ad78f7b708b12c701186c058497..6407af8284dfc6e54344077d2aeea3d301aec534 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Direct
+ import Portable.Certification.Energy
+ import Portable.Certification.Adaptive
+ import Portable.Certification.Moments
+@@ -37,6 +38,10 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Prepared.direct_units,
++    ``Portable.Certification.Prepared.prefix_products,
++    ``Portable.Certification.Prepared.prefix_panel,
++    ``Portable.Certification.Prepared.prefix_bound,
+     ``Portable.Certification.Prepared.magnitude_energy,
+     ``Portable.Certification.Prepared.scaled_energy,
+     ``Portable.Certification.Prepared.fused_energy,
+diff --git a/src/viper/_portable_energy.c b/src/viper/_portable_energy.c
+index 397b7c74405ef044426d93d727b69df58d0421e8..8c6c132da3630c1505e594240de994b53ef8fe0d 100644
+--- a/src/viper/_portable_energy.c
++++ b/src/viper/_portable_energy.c
+@@ -71,3 +71,78 @@ void energies(const Job *a, const Job *b, U64 *out) {
+     evaluate(a, out);
+     if (b) evaluate(b, out + 2);
+ }
++
++/* For a finite binary32 word, value = signed significand * 2^(level - 150).
++   Zeros need no precision. Subnormals and the first normal share level 1. */
++typedef long long S64;
++typedef __int128 S128;
++
++static U32 level(U32 word) {
++    U32 e = (word >> 23) & 255;
++    return e ? e : 1;
++}
++
++static U32 coefficient(U32 word) {
++    return (word & 0x7fffff) | ((U32)((word & 0x7f800000) != 0) << 23);
++}
++
++static S64 scaled(U32 word, U32 base) {
++    /* Zero can have a lower level than base. Its coefficient is still zero. */
++    S64 v = (S64)coefficient(word) << ((level(word) - base) & 63);
++    S64 sign = -(S64)(word >> 31);
++    return (v ^ sign) - sign;
++}
++
++/* Scan unsigned magnitudes so neither NaNs nor subnormals need FP arithmetic. */
++U32 span32(const U32 *x, U64 n) {
++    U32 lo = 0x7fffffff, hi = 0;
++    for (U64 i = 0; i < n; ++i) {
++        U32 a = x[i] & 0x7fffffff;
++        U32 nz = a ? a : 0x7fffffff;
++        if (nz < lo) lo = nz;
++        if (a > hi) hi = a;
++    }
++    return (level(hi ? lo : 0) << 8) | level(hi);
++}
++
++/* Before row r, sums[j] contains rows 0 .. r-1 of coordinate j.
++   Multiplying once by that prefix includes each earlier row exactly once. */
++void prefix32(const U32 *restrict x, U64 rows, U64 width, U32 base,
++              S64 *restrict sums, U64 *restrict out) {
++    S128 total = 0;
++    for (U64 j = 0; j < width; ++j) sums[j] = scaled(x[j], base);
++    for (U64 i = 1; i < rows; ++i) {
++        for (U64 j = 0; j < width; ++j) {
++            S64 v = scaled(x[i*width+j], base);
++            total += (S128)sums[j] * v;
++            sums[j] += v;
++        }
++    }
++    emit((U128)total, out);
++}
++
++/* Counting sort by exponent while computing the independent column sums.
++   The caller has established the nonzero span and every accumulation bound. */
++void pack32(const U32 *restrict x, U64 rows, U64 width, U32 base,
++            U32 *restrict digits, U64 *restrict ends, S64 *restrict sums) {
++    U64 n = rows * width;
++    for (U64 i = 0; i < n; ++i) {
++        U32 a = x[i] & 0x7fffffff;
++        U32 g = a ? level(a)-base : 0;
++        ++ends[g];
++    }
++    U64 pos[64], offset = 0;
++    for (U32 g = 0; g < 64; ++g) {
++        pos[g] = offset;
++        offset += ends[g];
++        ends[g] = offset;
++    }
++    for (U64 i = 0; i < rows; ++i) {
++        for (U64 j = 0; j < width; ++j) {
++            U32 word = x[i*width+j];
++            U32 g = (word & 0x7fffffff) ? level(word)-base : 0;
++            digits[pos[g]++] = coefficient(word);
++            sums[j] += scaled(word, base);
++        }
++    }
++}
+diff --git a/src/viper/_portable_energy.py b/src/viper/_portable_energy.py
+index e15ab2a22b4e6f725f8484244af405488a54a63c..62272d711cb18334e68cebe5e4c46e063de207f0 100644
+--- a/src/viper/_portable_energy.py
++++ b/src/viper/_portable_energy.py
+@@ -7,12 +7,16 @@ import subprocess
+ import sys
+ from collections.abc import Callable
+ from dataclasses import dataclass
++from fractions import Fraction
++from functools import lru_cache
+ from pathlib import Path
+ from tempfile import TemporaryDirectory
+ 
+ import numpy as np
+ from numpy.typing import NDArray
+ 
++from .evidence import VerificationError
++
+ _SOURCE = Path(__file__).with_suffix(".c")
+ _U64 = (1 << 64) - 1
+ _Result = ct.c_uint64 * 2
+@@ -76,6 +80,13 @@ def _load() -> ct.CDLL | None:
+         ct.POINTER(ct.c_uint64),
+     ]
+     lib.energies.restype = None
++    ptr, size, word = ct.c_void_p, ct.c_uint64, ct.c_uint32
++    lib.span32.argtypes = [ptr, size]
++    lib.span32.restype = word
++    lib.prefix32.argtypes = [ptr, size, size, word, ptr, ptr]
++    lib.prefix32.restype = None
++    lib.pack32.argtypes = [ptr, size, size, word, ptr, ptr, ptr]
++    lib.pack32.restype = None
+     return lib
+ 
+ 
+@@ -185,16 +196,109 @@ def difference(
+     lhs, rhs = _plan(left, native, fold), _plan(right, native, fold)
+     if lhs is None or rhs is None:
+         return None
++    return lhs[0], rhs[0], _difference(lhs[1], rhs[1])
++
++
++def _difference(a: _Job, b: _Job) -> Callable[[], int]:
++    """Retain two prepared jobs and subtract after unsigned reconstruction."""
++    assert _LIB is not None
+     evaluate = _LIB.energies
+     result = ct.c_uint64 * 4
+-    a, b = lhs[1], rhs[1]
+ 
+     def run() -> int:
+         out = result()
+         evaluate(a, b, out)
+         return ((out[1] - out[3]) << 64) + out[0] - out[2]
+ 
+-    return lhs[0], rhs[0], run
++    return run
++
++
++@dataclass(frozen=True, slots=True)
++class PairMean:
++    """A scalar reduction with its predicted work over the expected uses."""
++
++    mode: str
++    costs: tuple[tuple[str, int], ...]
++    run: Callable[[], Fraction]
++
++
++@lru_cache(maxsize=128)
++def _work(rows: int, width: int, uses: int) -> tuple[tuple[str, int], ...]:
++    """Cache dimension-only work estimates. Each input is checked afresh."""
++    size = rows * width
++    # Relative work units. A prefix product includes a wide multiply and decode.
++    # Packing counts exponents, scatters digits, and plans the combined row.
++    prefix = 12 * size * uses
++    packed = 40 * size + 512 * width + (size + 5 * width) * uses
++    return (("prefix", prefix), ("packed", packed))
++
++
++def prepare32(values: NDArray[np.uint32], uses: int = 1) -> PairMean | None:
++    """Mean of all distinct unordered row dots from finite binary32 encodings."""
++    if type(uses) is not int or uses < 1:
++        raise ValueError("expected uses must be a positive integer")
++    lib = _LIB
++    if lib is None or type(values) is not np.ndarray or values.dtype != np.uint32:
++        return None
++    if values.ndim != 2 or values.shape[0] < 2 or not values.shape[1]:
++        return None
++
++    # Capture bytes once. The range scan and both execution paths see the same bits.
++    rows, width = values.shape
++    x = _ptr(values)
++    span = lib.span32(x, values.size)
++    base, high = divmod(span, 256)
++    if high == 255:
++        raise VerificationError("VR-MAP invalid binary32")
++
++    # Every scaled magnitude is strictly below 2**bits, including subnormals.
++    bits = 24 + high - base
++    peak = (1 << bits) - 1
++    if rows * peak >= 1 << 62 or width * (rows * peak) ** 2 >= 1 << 127:
++        return None
++
++    # Each product has the scale twice. Positive scales go into the numerator.
++    exponent = 2 * (base - 150)
++    divisor = (rows * (rows - 1) // 2) << max(0, -exponent)
++    shift = max(0, exponent)
++    costs = _work(rows, width, uses)
++    mode = min(costs, key=lambda item: item[1])[0]
++
++    if mode == "prefix":
++        execute = lib.prefix32
++        scratch = ct.c_int64 * width
++
++        def direct() -> Fraction:
++            # Call-local scratch makes simultaneous evaluations independent.
++            out = _Result()
++            execute(x, rows, width, base, scratch(), out)
++            value = (ct.c_int64(out[1]).value << 64) + out[0]
++            return Fraction(value << shift, divisor)
++
++        return PairMean(mode, costs, direct)
++
++    # Bounded counting sort. Coefficients are at most 24 bits by construction.
++    digits = np.empty(values.size, dtype=np.uint32)
++    ends = np.zeros(64, dtype=np.uint64)
++    sums = np.zeros(width, dtype=np.int64)
++    lib.pack32(
++        x, rows, width, base, digits.ctypes.data, ends.ctypes.data, sums.ctypes.data
++    )
++    combined = _plan(sums, 1, 4)
++    if combined is None:
++        return None
++    groups = high - base + 1
++    args = (_ptr(digits), _ptr(ends[:groups]), _ptr(np.arange(groups, dtype=np.uint8)))
++    batch = min(values.size, _U64 // ((1 << 24) - 1) ** 2)
++    bank = _Job(*args, groups, batch, 0)
++    bank.owners = args
++    delta = _difference(combined[1], bank)
++
++    def packed() -> Fraction:
++        # Each unordered pair occurs twice after diagonal subtraction.
++        return Fraction((delta() // 2) << shift, divisor)
++
++    return PairMean(mode, costs, packed)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/src/viper/_portable_gram.py b/src/viper/_portable_gram.py
+index c9c0bc7a3f9ac808bb545d808742c2ba95c61aca..615cafa1302c85632b14f83649f6d0635f3fb549 100644
+--- a/src/viper/_portable_gram.py
++++ b/src/viper/_portable_gram.py
+@@ -1,5 +1,6 @@
+ """Prepare exact CPU Gram evaluations for authenticated direct dot requests."""
+ 
++from array import array
+ from collections.abc import Callable, Iterator
+ from dataclasses import dataclass, replace
+ from fractions import Fraction
+@@ -542,7 +543,7 @@ def _fixed(
+     return k, bound, _Kernel(stream, linear or total)
+ 
+ 
+-def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
++def _match(request: cs.Request) -> cs.Graph | None:
+     """Authenticate first. Leave other expressions to the ordinary evaluator."""
+     graph = cs.discover(request)
+     if any(
+@@ -556,6 +557,17 @@ def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
+         return None
+     if any(graph.nodes[i].op.tag != "dot" for _, i in graph.roots):
+         return None
++    return graph
++
++
++def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
++    """Retain the full ordered output interface."""
++    graph = _match(request)
++    return None if graph is None else _full(graph, prices)
++
++
++def _full(graph: cs.Graph, prices: Prices) -> Gram:
++    """Lower the admitted graph once, including the exact fallback."""
+     sources, denominator = source_rows(graph)
+     index = {node: i for i, node in enumerate(sources)}
+     pairs = []
+@@ -564,3 +576,42 @@ def prepare(request: cs.Request, *, prices: Prices = Prices()) -> Gram | None:
+         pairs.append((index[a], index[b]))
+     k, bound, run = _compile(tuple(sources.values()), tuple(pairs), prices)
+     return Gram(tuple(addr for addr, _ in graph.roots), denominator**2, k, bound, run)
++
++
++def _words(rows: tuple[tuple[int, ...], ...]) -> NDArray[np.uint32]:
++    """Pack authenticated native words once per row, with no float round trip."""
++    if array("I").itemsize != 4:
++        return np.asarray(rows, dtype=np.uint32)
++    return np.stack([np.frombuffer(array("I", row), dtype=np.uint32) for row in rows])
++
++
++def prepare_mean(request: cs.Request, *, uses: int = 1) -> energy.PairMean | None:
++    """Prepare only the scalar mean when the caller consumes a complete panel."""
++    graph = _match(request)
++    if graph is None:
++        return None
++    if type(uses) is not int or uses < 1:
++        raise ValueError("expected uses must be a positive integer")
++    sources = {
++        i: node.op.source for i, node in enumerate(graph.nodes) if node.op.source
++    }
++    n = len(sources)
++    if (
++        n >= 2
++        and len(graph.roots) == n * (n - 1) // 2
++        and all(len(source.members) == 1 for source in sources.values())
++    ):
++        # Distinct non-loop edges at this cardinality cover every unordered pair.
++        seen = set()
++        for _, root in graph.roots:
++            a, b = graph.nodes[root].children
++            if a == b or a not in sources or b not in sources:
++                break
++            seen.add((min(a, b), max(a, b)))
++        if len(seen) == len(graph.roots):
++            words = _words(tuple(s.members[0].words for s in sources.values()))
++            selected = energy.prepare32(words, uses)
++            if selected is not None:
++                return selected
++    # No second authentication. Preserve the same graph, roots and full evaluator.
++    return energy.PairMean("panel", (), _full(graph, Prices()).mean)
+diff --git a/src/viper/_portable_sharing.py b/src/viper/_portable_sharing.py
+index c6e6e76ebc874e6e2104a8be8d0ccddaef0f67f2..bacd514b81444a23feb60be0277e280d4344bb85 100644
+--- a/src/viper/_portable_sharing.py
++++ b/src/viper/_portable_sharing.py
+@@ -124,6 +124,10 @@ def same(a: object, b: object) -> bool:
+     """Compare records without accepting Python's True == 1 or 1.0 == 1."""
+     if type(a) is not type(b):
+         return False
++    # Axis labels and encoded words dominate repeated structural comparisons.
++    # After the type check these builtins need no dataclass or model dispatch.
++    if type(a) is str or type(a) is int:
++        return a == b
+     if isinstance(a, tuple) and isinstance(b, tuple):
+         return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+     if is_dataclass(a) and not isinstance(a, type):
+@@ -387,6 +391,7 @@ def _intern(
+         raise VerificationError("VR-KEY unknown sharing mode")
+     nodes: list[Node] = []
+     buckets: dict[int, list[int]] = {}
++    op_fields = tuple(f.name for f in fields(Op))
+     links = [-1] * len(uses)
+     cursor = 0
+ 
+@@ -403,7 +408,14 @@ def _intern(
+             return links[pos]
+         bucket = buckets.setdefault(digest(key), [])
+         for idx in bucket:
+-            if same(nodes[idx], key):
++            prior = nodes[idx]
++            # These operations have already passed authentication. Identical
++            # immutable fields need no traversal of the same axis and words.
++            # Children are local integer IDs. Preserve their order.
++            identical = prior.children == key.children and all(
++                getattr(prior.op, name) is getattr(op, name) for name in op_fields
++            )
++            if identical or same(prior, key):
+                 links[pos] = idx
+                 return idx
+         idx = len(nodes)
+diff --git a/tests/test_portable_gram.py b/tests/test_portable_gram.py
+index dc0bb2a13d684fc0ddf6d19ba85f9c41a2a16d13..7d97756e64e566e7318586228b5501b6aa4550b4 100644
+--- a/tests/test_portable_gram.py
++++ b/tests/test_portable_gram.py
+@@ -432,3 +432,110 @@ def test_energy_difference():
+     a.fill(0)
+     b.fill(0)
+     assert delta() == expected == left.run() - right.run()
++
++
++def _mean_reference(data):
++    """Independently sum every dyadic pair with Python integer ratios."""
++    scale = max(float(x).as_integer_ratio()[1] for x in data.flat)
++    rows = [[int(float(x) * scale) for x in row] for row in data]
++    n = len(rows)
++    result = sum(
++        sum(a * b for a, b in zip(rows[i], rows[j], strict=True))
++        for i in range(n)
++        for j in range(i)
++    )
++    return Fraction(result, scale**2 * (n * (n - 1) // 2))
++
++
++def test_direct_words():
++    """Exercise zeros, subnormals, positive shifts, cancellation and striding."""
++    if energy._LIB is None:
++        pytest.skip("optional energy kernel is absent")
++    rng = np.random.default_rng(91728)
++    for x in (
++        np.array([[0.0, -0.0], [-0.0, 0.0], [0.0, 0.0]], dtype="f4"),
++        np.array([[1, 0x807FFFFF], [0x00800000, 0x80000001], [7, 0]], dtype="u4").view(
++            "f4"
++        ),
++        np.array([[0x7F7FFFFF], [0xFF7FFFFF]], dtype="u4").view("f4"),
++        rng.standard_normal((7, 79)).astype("f4")[::-2, ::3],
++        rng.standard_normal((19, 211)).astype("f4"),
++    ):
++        target = _mean_reference(x)
++        for uses, mode in ((1, "prefix"), (1000, "packed")):
++            plan = energy.prepare32(x.view("u4"), uses)
++            assert plan and plan.mode == mode
++            assert min(plan.costs, key=lambda item: item[1])[0] == mode
++            assert plan.run() == target
++
++
++def test_direct_admission(monkeypatch):
++    """Reordering rows is legal only after validating the full pair cover."""
++    data = np.random.default_rng(1847).standard_normal((5, 11)).astype("f4")
++    pairs = [(j, i) for i in range(5) for j in range(i + 1, 5)][::-1]
++    request = _bank(data, pairs)
++    target = _mean_reference(data)
++    broken = replace(request.calls[0], projection=b"{}")
++    with pytest.raises(VerificationError):
++        gram.prepare_mean(replace(request, calls=(broken,)))
++    assert gram.prepare_mean(repeated()) is None
++    if energy._LIB is not None:
++
++        def fail(*args):
++            raise AssertionError("a scalar-only reduction built a panel")
++
++        with monkeypatch.context() as m:
++            m.setattr(gram, "_full", fail)
++            for uses in (1, 1000):
++                plan = gram.prepare_mean(request, uses=uses)
++                assert plan and plan.run() == target
++    with monkeypatch.context() as m:
++        m.setattr(energy, "_LIB", None)
++        fallback = gram.prepare_mean(request)
++        assert fallback and fallback.mode == "panel" and fallback.run() == target
++
++
++def test_direct_fallback():
++    """Preserve repeated and missing pairs, self-dots and the full exponent range."""
++    data = np.array([[1, 2], [3, 4], [-2, 0]], dtype="f4")
++    full = [(0, 1), (2, 0), (1, 2)]
++    for req in (
++        _bank(data, [(0, 1), (1, 0), (2, 0)]),
++        _bank(data, [(0, 1), (2, 0), (1, 1)]),
++        _bank(data, full[:-1]),
++        _bank(np.array([[2**-149, 0], [1, -1], [0, -(2**127)]], dtype="f4"), full),
++        pair(),
++    ):
++        expected = gram.prepare(req)
++        plan = gram.prepare_mean(req)
++        assert expected and plan and plan.mode == "panel"
++        assert plan.run() == expected.mean()
++
++
++def test_direct_reuse():
++    """Cache work estimates without retaining data or trusting a previous span."""
++    if energy._LIB is None:
++        pytest.skip("optional energy kernel is absent")
++    a = np.arange(1, 121, dtype="f4").reshape(10, 12)
++    for uses in (1, 1000):
++        x = a.copy()
++        first = energy.prepare32(x.view("u4"), uses)
++        assert first
++        x *= -2
++        second = energy.prepare32(x.view("u4"), uses)
++        assert second and second.costs is first.costs
++        assert second.run() == 4 * first.run() == _mean_reference(x)
++        x[0, 1] = np.inf
++        with pytest.raises(VerificationError, match="binary32"):
++            energy.prepare32(x.view("u4"), uses)
++        x[0, 2] = np.nan
++        with pytest.raises(VerificationError, match="binary32"):
++            energy.prepare32(x.view("u4"), uses)
++        with ThreadPoolExecutor(4) as pool:
++            assert (
++                list(pool.map(lambda _: first.run(), range(12)))
++                == [_mean_reference(a)] * 12
++            )
++    for invalid in (0, -1, True):
++        with pytest.raises(ValueError, match="positive"):
++            energy.prepare32(a.view("u4"), invalid)
+diff --git a/tests/test_portable_sharing.py b/tests/test_portable_sharing.py
+index c53e722599e8b09c206df46394f51f71229713a8..7a93e9376388e7404d5cae848f0a7330aa2dda84 100644
+--- a/tests/test_portable_sharing.py
++++ b/tests/test_portable_sharing.py
+@@ -14,6 +14,7 @@ from tests._sharing_cases import (
+     reject,
+     repeated,
+ )
++from viper import _portable_sharing as cs
+ from viper import portable as p
+ from viper._portable_projection import project
+ from viper._portable_sharing import Request, discover, evaluate, expand
+@@ -166,3 +167,27 @@ def test_source_pin_and_coefficient_classes():
+     assert len(g.nodes) == 8
+     assert len({i for _, i in g.roots}) == 4
+     assert [v for _, v in evaluate(r, g)] == [Fraction(20, 3), Fraction(40, 3)] * 2
++
++
++def test_intern_identity(monkeypatch):
++    """Reuse immutable operands while preserving collision and strict type checks."""
++    assert not cs.same((1,), (True,))
++    assert not cs.same((1,), (1.0,))
++    assert not cs.same(("7",), (7,))
++    a, b = p.input("a", AX), p.input("b", AX)
++    c = call(8, [("ab", p.dot(a, b)), ("ba", p.dot(b, a))], [("a", (4,)), ("b", (9,))])
++    request = Request(SCOPE, (c,), ("X",))
++    uses = cs.authenticate(request)
++    original = cs.same
++
++    def compare(left, right):
++        if type(left) is cs.Source and left is right:
++            raise AssertionError("traversed a repeated authenticated source")
++        return original(left, right)
++
++    with monkeypatch.context() as m:
++        m.setattr(cs, "same", compare)
++        shared = cs._intern(uses, True, lambda _: 0)
++    assert shared.links == (2, 0, 1, 3, 1, 0)
++    assert cs.expand(request, shared) == (c.fields,)
++    assert len(cs._intern(uses, False, hash).nodes) == 6

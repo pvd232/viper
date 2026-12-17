@@ -1,0 +1,716 @@
+{
+  "mac": {
+    "machine": "arm64",
+    "platform": "Darwin",
+    "python": "3.14.10",
+    "numpy": "2.5.5",
+    "data": [
+      {
+        "n": 19,
+        "w": 2000,
+        "sha": "8abf1044db08deb7b2b5ced5f24f459459b758fe4fea2b14476b0e9d309c7008",
+        "exact": "41356231221652597289645/25235145892834666610688",
+        "f32": 1.6388431787490845,
+        "f64": 1.6388346394852886,
+        "predicted": 7,
+        "auth": {
+          "old": 867466541,
+          "direct": 888576583
+        },
+        "tuple_us": 396.625,
+        "previous_tuple_us": 21051.042,
+        "tuple_ratio": 53.075,
+        "first_us": {
+          "prefix": 44.5,
+          "packed": 154.292,
+          "f64": 21.875,
+          "f32": 8.625,
+          "read": 8.084
+        },
+        "hot_us": {
+          "prefix": 29.8281,
+          "packed": 4.2136,
+          "f64": 15.0886,
+          "f32": 8.3229,
+          "old": 4.3332
+        },
+        "first_GBps": 3.4157303370786516,
+        "packed_GBps": 36.07366622365674,
+        "crossover_estimate": 6,
+        "speed_over_f64_prepared": 3.581,
+        "speed_over_f32_prepared": 1.975,
+        "f32_abs_error": 8.539263390282494e-06,
+        "f64_abs_error": 4.055656342334051e-13,
+        "matched_us": {
+          "packed": 4.4635,
+          "f32": 2.94787,
+          "f64": 8.27088
+        },
+        "matched_speed": {
+          "f32": 0.66044,
+          "f64": 1.853
+        }
+      },
+      {
+        "n": 64,
+        "w": 2000,
+        "sha": "640ad472e3bc192c3caff482db14581de0141b7c9ef66cdd47ae2637d8efa76e",
+        "exact": "187497884280882341428075/170005193383307227693056",
+        "f32": 1.1028956174850464,
+        "f64": 1.102895038377129,
+        "predicted": 5,
+        "auth": {},
+        "tuple_us": 1332.458,
+        "previous_tuple_us": 61841.208,
+        "tuple_ratio": 46.411,
+        "first_us": {
+          "prefix": 133.25,
+          "packed": 414.5,
+          "f64": 67.5,
+          "f32": 20.25,
+          "read": 24.25
+        },
+        "hot_us": {
+          "prefix": 101.2917,
+          "packed": 10.4062,
+          "f64": 45.1615,
+          "f32": 21.474,
+          "old": 10.7707
+        },
+        "first_GBps": 3.8424015009380863,
+        "packed_GBps": 49.20143760450501,
+        "crossover_estimate": 5,
+        "speed_over_f64_prepared": 4.34,
+        "speed_over_f32_prepared": 2.064,
+        "f32_abs_error": 5.791073969355569e-07,
+        "f64_abs_error": 5.204622350771547e-13,
+        "matched_us": {
+          "packed": 10.73438,
+          "f32": 5.91137,
+          "f64": 24.02613
+        },
+        "matched_speed": {
+          "f32": 0.5507,
+          "f64": 2.23824
+        }
+      },
+      {
+        "n": 112,
+        "w": 2000,
+        "sha": "722e688865e180605b705a8bbd5e7951d38e69f6599fdf447b9ec1061f89e03e",
+        "exact": "3091714109603792803959655/4193461436788244949762048",
+        "f32": 0.7372720241546631,
+        "f64": 0.7372701898433007,
+        "predicted": 5,
+        "auth": {},
+        "tuple_us": 2642.5,
+        "previous_tuple_us": 110332.292,
+        "tuple_ratio": 41.753,
+        "first_us": {
+          "prefix": 228.583,
+          "packed": 702.458,
+          "f64": 111.625,
+          "f32": 32.417,
+          "read": 40.833
+        },
+        "hot_us": {
+          "prefix": 172.125,
+          "packed": 16.5156,
+          "f64": 76.0678,
+          "f32": 33.9584,
+          "old": 16.5938
+        },
+        "first_GBps": 3.9198015600460225,
+        "packed_GBps": 54.25173775097484,
+        "crossover_estimate": 5,
+        "speed_over_f64_prepared": 4.606,
+        "speed_over_f32_prepared": 2.056,
+        "f32_abs_error": 1.8343107989059008e-06,
+        "f64_abs_error": 5.634527750498815e-13,
+        "matched_us": {
+          "packed": 16.90625,
+          "f32": 8.85938,
+          "f64": 39.46875
+        },
+        "matched_speed": {
+          "f32": 0.52403,
+          "f64": 2.33457
+        }
+      },
+      {
+        "n": 113,
+        "w": 2000,
+        "sha": "ae974a2dfcb883b70dcfc19442c1f173453f362a0783a16047e7adf7598f5c99",
+        "exact": "73947838000829743586495409/119532540414396459649073152",
+        "f32": 0.6186431050300598,
+        "f64": 0.6186419007276153,
+        "predicted": 5,
+        "auth": {},
+        "tuple_us": 2556.917,
+        "previous_tuple_us": 128537.25,
+        "tuple_ratio": 50.27,
+        "first_us": {
+          "prefix": 234.458,
+          "packed": 703.25,
+          "f64": 113.125,
+          "f32": 32.542,
+          "read": 42.167
+        },
+        "hot_us": {
+          "prefix": 173.7188,
+          "packed": 16.6043,
+          "f64": 77.6303,
+          "f32": 34.526,
+          "old": 16.927
+        },
+        "first_GBps": 3.855701234336214,
+        "packed_GBps": 54.443728431791776,
+        "crossover_estimate": 4,
+        "speed_over_f64_prepared": 4.675,
+        "speed_over_f32_prepared": 2.079,
+        "f32_abs_error": 1.2043018837869533e-06,
+        "f64_abs_error": 5.607593258214066e-13,
+        "matched_us": {
+          "packed": 16.948,
+          "f32": 9.05213,
+          "f64": 39.78125
+        },
+        "matched_speed": {
+          "f32": 0.53411,
+          "f64": 2.34725
+        }
+      },
+      {
+        "n": 128,
+        "w": 2000,
+        "sha": "8943d802d5d9be446509174202cf3d864d7d40d22c8dddfe194dc3a7cec0b6f1",
+        "exact": "173742468033528336265244463/153533579091057905187684352",
+        "f32": 1.1316263675689697,
+        "f64": 1.131625205782518,
+        "predicted": 5,
+        "auth": {},
+        "tuple_us": 3022.709,
+        "previous_tuple_us": 146512.75,
+        "tuple_ratio": 48.471,
+        "first_us": {
+          "prefix": 258.208,
+          "packed": 793.708,
+          "f64": 126.375,
+          "f32": 35.958,
+          "read": 45.5
+        },
+        "hot_us": {
+          "prefix": 196.4011,
+          "packed": 18.474,
+          "f64": 86.6303,
+          "f32": 38.7396,
+          "old": 18.5781
+        },
+        "first_GBps": 3.965795017970008,
+        "packed_GBps": 55.429251921619574,
+        "crossover_estimate": 5,
+        "speed_over_f64_prepared": 4.689,
+        "speed_over_f32_prepared": 2.097,
+        "f32_abs_error": 1.161785908318419e-06,
+        "f64_abs_error": 5.433904160234225e-13,
+        "matched_us": {
+          "packed": 18.99475,
+          "f32": 9.974,
+          "f64": 44.823
+        },
+        "matched_speed": {
+          "f32": 0.52509,
+          "f64": 2.35976
+        }
+      },
+      {
+        "n": 256,
+        "w": 2000,
+        "sha": "96280342e9eedc21f6d1923013622222bb412079f9e0f95591ae7ea6a4619232",
+        "exact": "67999900161433239481031871/102758694667243479850024960",
+        "f32": 0.6617445945739746,
+        "f64": 0.6617435184594012,
+        "predicted": 4,
+        "auth": {},
+        "tuple_us": 5780.416,
+        "previous_tuple_us": 298855.75,
+        "tuple_ratio": 51.701,
+        "first_us": {
+          "prefix": 520.625,
+          "packed": 1561.667,
+          "f64": 261.958,
+          "f32": 75.666,
+          "read": 92.166
+        },
+        "hot_us": {
+          "prefix": 394.6198,
+          "packed": 35.901,
+          "f64": 175.5312,
+          "f32": 72.2031,
+          "old": 36.224
+        },
+        "first_GBps": 3.9337334933973587,
+        "packed_GBps": 57.04576474192919,
+        "crossover_estimate": 4,
+        "speed_over_f64_prepared": 4.889,
+        "speed_over_f32_prepared": 2.011,
+        "f32_abs_error": 1.0761142208151535e-06,
+        "f64_abs_error": 3.5263542820598043e-13,
+        "matched_us": {
+          "packed": 36.54163,
+          "f32": 19.90625,
+          "f64": 89.29688
+        },
+        "matched_speed": {
+          "f32": 0.54476,
+          "f64": 2.4437
+        }
+      },
+      {
+        "n": 512,
+        "w": 2000,
+        "sha": "97fb5624aa3463969c926522ff80fef8bd4ed5bfc36acac0090394495d8ec5b8",
+        "exact": "21847534025807347750673732893/316293680037414660236726239232",
+        "f32": 0.06907746195793152,
+        "f64": 0.06907357119220653,
+        "predicted": 4,
+        "auth": {},
+        "tuple_us": 11999.334,
+        "previous_tuple_us": 699385.958,
+        "tuple_ratio": 58.285,
+        "first_us": {
+          "prefix": 1062.917,
+          "packed": 3270.583,
+          "f64": 547.833,
+          "f32": 160.709,
+          "read": 185.417
+        },
+        "hot_us": {
+          "prefix": 803.5469,
+          "packed": 73.2708,
+          "f64": 397.4323,
+          "f32": 133.1979,
+          "old": 73.8021
+        },
+        "first_GBps": 3.853546419899202,
+        "packed_GBps": 55.90221479770933,
+        "crossover_estimate": 5,
+        "speed_over_f64_prepared": 5.424,
+        "speed_over_f32_prepared": 1.818,
+        "f32_abs_error": 3.890765415172502e-06,
+        "f64_abs_error": 3.0981730669334906e-13,
+        "matched_us": {
+          "packed": 75.30725,
+          "f32": 44.151,
+          "f64": 202.3385
+        },
+        "matched_speed": {
+          "f32": 0.58628,
+          "f64": 2.68684
+        }
+      }
+    ],
+    "before_ms": {
+      "direct": {
+        "verify_projection": 192.1255,
+        "authenticate": 373.673,
+        "_intern": 469.3452,
+        "_match": 845.2202,
+        "_words": 0.427,
+        "total": 845.8047,
+        "after_match": 0.5992,
+        "other_auth": 179.0865
+      },
+      "panel": {
+        "verify_projection": 191.2413,
+        "authenticate": 370.3758,
+        "_intern": 472.7407,
+        "_match": 844.2781,
+        "_full": 24.8109,
+        "total": 869.1201,
+        "after_match": 24.842,
+        "other_auth": 178.6129
+      }
+    },
+    "after_ms": {
+      "direct": {
+        "verify_projection": 197.6532,
+        "authenticate": 284.5945,
+        "_intern": 1.1605,
+        "_match": 286.0095,
+        "_words": 0.41,
+        "total": 286.5625,
+        "after_match": 0.5825,
+        "other_auth": 89.2005
+      },
+      "panel": {
+        "verify_projection": 199.8141,
+        "authenticate": 287.5247,
+        "_intern": 1.2209,
+        "_match": 288.9255,
+        "_full": 25.2593,
+        "total": 314.1285,
+        "after_match": 25.2893,
+        "other_auth": 89.53
+      }
+    },
+    "full_ratio": 3.032916379498364
+  },
+  "linux": {
+    "machine": "x86_64",
+    "platform": "Linux",
+    "python": "3.14.6",
+    "numpy": "2.5.5",
+    "data": [
+      {
+        "n": 19,
+        "w": 2000,
+        "sha": "8abf1044db08deb7b2b5ced5f24f459459b758fe4fea2b14476b0e9d309c7008",
+        "exact": "41356231221652597289645/25235145892834666610688",
+        "f32": 1.6388317346572876,
+        "f64": 1.6388346394854587,
+        "predicted": 7,
+        "auth": {
+          "old": 1208336092,
+          "direct": 1204263323
+        },
+        "tuple_us": 567.47,
+        "previous_tuple_us": 29645.947,
+        "tuple_ratio": 52.242,
+        "first_us": {
+          "prefix": 84.68,
+          "packed": 279.96,
+          "f64": 34.55,
+          "f32": 15.56,
+          "read": 10.78
+        },
+        "hot_us": {
+          "prefix": 56.9588,
+          "packed": 6.11,
+          "f64": 15.8525,
+          "f32": 10.9763,
+          "old": 6.3087
+        },
+        "first_GBps": 1.7949929145016532,
+        "packed_GBps": 24.877250409165303,
+        "crossover_estimate": 5,
+        "speed_over_f64_prepared": 2.595,
+        "speed_over_f32_prepared": 1.796,
+        "f32_abs_error": 2.9048284065925055e-06,
+        "f64_abs_error": 2.3547946686083113e-13,
+        "matched_us": {
+          "packed": 5.8175,
+          "f32": 5.49125,
+          "f64": 6.96
+        },
+        "matched_speed": {
+          "f32": 0.94392,
+          "f64": 1.19639
+        }
+      },
+      {
+        "n": 64,
+        "w": 2000,
+        "sha": "640ad472e3bc192c3caff482db14581de0141b7c9ef66cdd47ae2637d8efa76e",
+        "exact": "187497884280882341428075/170005193383307227693056",
+        "f32": 1.1028975248336792,
+        "f64": 1.1028950383772698,
+        "predicted": 5,
+        "auth": {},
+        "tuple_us": 1908.26,
+        "previous_tuple_us": 99897.319,
+        "tuple_ratio": 52.35,
+        "first_us": {
+          "prefix": 242.52,
+          "packed": 718.15,
+          "f64": 109.77,
+          "f32": 38.14,
+          "read": 28.53
+        },
+        "hot_us": {
+          "prefix": 188.115,
+          "packed": 16.6812,
+          "f64": 60.2751,
+          "f32": 32.915,
+          "old": 17.0613
+        },
+        "first_GBps": 2.1111660893946893,
+        "packed_GBps": 30.69323549864518,
+        "crossover_estimate": 4,
+        "speed_over_f64_prepared": 3.613,
+        "speed_over_f32_prepared": 1.973,
+        "f32_abs_error": 2.486456029748057e-06,
+        "f64_abs_error": 3.796859555546849e-13,
+        "matched_us": {
+          "packed": 13.75125,
+          "f32": 13.38375,
+          "f64": 22.73613
+        },
+        "matched_speed": {
+          "f32": 0.97328,
+          "f64": 1.65339
+        }
+      },
+      {
+        "n": 112,
+        "w": 2000,
+        "sha": "722e688865e180605b705a8bbd5e7951d38e69f6599fdf447b9ec1061f89e03e",
+        "exact": "3091714109603792803959655/4193461436788244949762048",
+        "f32": 0.7372707724571228,
+        "f64": 0.737270189843591,
+        "predicted": 5,
+        "auth": {},
+        "tuple_us": 3804.919,
+        "previous_tuple_us": 170306.252,
+        "tuple_ratio": 44.759,
+        "first_us": {
+          "prefix": 443.56,
+          "packed": 1274.55,
+          "f64": 182.21,
+          "f32": 68.549,
+          "read": 60.78
+        },
+        "hot_us": {
+          "prefix": 328.545,
+          "packed": 30.7249,
+          "f64": 95.4287,
+          "f32": 56.9486,
+          "old": 30.2875
+        },
+        "first_GBps": 2.0200198394805664,
+        "packed_GBps": 29.16201517336102,
+        "crossover_estimate": 4,
+        "speed_over_f64_prepared": 3.106,
+        "speed_over_f32_prepared": 1.853,
+        "f32_abs_error": 5.826132586226978e-07,
+        "f64_abs_error": 2.731294541104031e-13,
+        "matched_us": {
+          "packed": 21.15887,
+          "f32": 21.5675,
+          "f64": 36.8025
+        },
+        "matched_speed": {
+          "f32": 1.01931,
+          "f64": 1.73934
+        }
+      },
+      {
+        "n": 113,
+        "w": 2000,
+        "sha": "ae974a2dfcb883b70dcfc19442c1f173453f362a0783a16047e7adf7598f5c99",
+        "exact": "73947838000829743586495409/119532540414396459649073152",
+        "f32": 0.6186455488204956,
+        "f64": 0.618641900727905,
+        "predicted": 5,
+        "auth": {},
+        "tuple_us": 3372.57,
+        "previous_tuple_us": 205085.978,
+        "tuple_ratio": 60.81,
+        "first_us": {
+          "prefix": 430.289,
+          "packed": 1238.829,
+          "f64": 162.531,
+          "f32": 61.19,
+          "read": 47.6
+        },
+        "hot_us": {
+          "prefix": 325.4086,
+          "packed": 29.5225,
+          "f64": 91.3312,
+          "f32": 55.7888,
+          "old": 27.715
+        },
+        "first_GBps": 2.100913572041117,
+        "packed_GBps": 30.620713015496655,
+        "crossover_estimate": 4,
+        "speed_over_f64_prepared": 3.094,
+        "speed_over_f32_prepared": 1.89,
+        "f32_abs_error": 3.6480923195779687e-06,
+        "f64_abs_error": 2.709911163942408e-13,
+        "matched_us": {
+          "packed": 20.92112,
+          "f32": 19.46,
+          "f64": 40.16125
+        },
+        "matched_speed": {
+          "f32": 0.93016,
+          "f64": 1.91965
+        }
+      },
+      {
+        "n": 128,
+        "w": 2000,
+        "sha": "8943d802d5d9be446509174202cf3d864d7d40d22c8dddfe194dc3a7cec0b6f1",
+        "exact": "173742468033528336265244463/153533579091057905187684352",
+        "f32": 1.1316282749176025,
+        "f64": 1.1316252057828098,
+        "predicted": 5,
+        "auth": {},
+        "tuple_us": 3905.3,
+        "previous_tuple_us": 224080.406,
+        "tuple_ratio": 57.379,
+        "first_us": {
+          "prefix": 466.9,
+          "packed": 1308.939,
+          "f64": 178.46,
+          "f32": 64.68,
+          "read": 53.099
+        },
+        "hot_us": {
+          "prefix": 370.8888,
+          "packed": 44.4763,
+          "f64": 150.3861,
+          "f32": 78.3363,
+          "old": 47.1213
+        },
+        "first_GBps": 2.1931891197258513,
+        "packed_GBps": 23.023497907874532,
+        "crossover_estimate": 4,
+        "speed_over_f64_prepared": 3.381,
+        "speed_over_f32_prepared": 1.761,
+        "f32_abs_error": 3.069134541130919e-06,
+        "f64_abs_error": 2.516238051519314e-13,
+        "matched_us": {
+          "packed": 25.2175,
+          "f32": 25.035,
+          "f64": 42.59
+        },
+        "matched_speed": {
+          "f32": 0.99276,
+          "f64": 1.68891
+        }
+      },
+      {
+        "n": 256,
+        "w": 2000,
+        "sha": "96280342e9eedc21f6d1923013622222bb412079f9e0f95591ae7ea6a4619232",
+        "exact": "67999900161433239481031871/102758694667243479850024960",
+        "f32": 0.661750853061676,
+        "f64": 0.6617435184594841,
+        "predicted": 4,
+        "auth": {},
+        "tuple_us": 8195.189,
+        "previous_tuple_us": 534725.763,
+        "tuple_ratio": 65.249,
+        "first_us": {
+          "prefix": 955.11,
+          "packed": 2577.35,
+          "f64": 415.76,
+          "f32": 123.73,
+          "read": 116.081
+        },
+        "hot_us": {
+          "prefix": 755.2886,
+          "packed": 70.3462,
+          "f64": 216.5,
+          "f32": 126.1475,
+          "old": 67.8874
+        },
+        "first_GBps": 2.144255635476542,
+        "packed_GBps": 29.11315749820175,
+        "crossover_estimate": 4,
+        "speed_over_f64_prepared": 3.078,
+        "speed_over_f32_prepared": 1.793,
+        "f32_abs_error": 7.334601922231169e-06,
+        "f64_abs_error": 2.6970176826648124e-13,
+        "matched_us": {
+          "packed": 45.28012,
+          "f32": 48.05112,
+          "f64": 80.2
+        },
+        "matched_speed": {
+          "f32": 1.0612,
+          "f64": 1.7712
+        }
+      },
+      {
+        "n": 512,
+        "w": 2000,
+        "sha": "97fb5624aa3463969c926522ff80fef8bd4ed5bfc36acac0090394495d8ec5b8",
+        "exact": "21847534025807347750673732893/316293680037414660236726239232",
+        "f32": 0.06908367574214935,
+        "f64": 0.06907357119235114,
+        "predicted": 4,
+        "auth": {},
+        "tuple_us": 15784.319,
+        "previous_tuple_us": 1357018.056,
+        "tuple_ratio": 85.973,
+        "first_us": {
+          "prefix": 1969.23,
+          "packed": 5518.069,
+          "f64": 1139.7,
+          "f32": 397.74,
+          "read": 326.47
+        },
+        "hot_us": {
+          "prefix": 1504.8474,
+          "packed": 160.915,
+          "f64": 503.0888,
+          "f32": 266.5487,
+          "old": 137.84
+        },
+        "first_GBps": 2.0800008125003173,
+        "packed_GBps": 25.45443246434453,
+        "crossover_estimate": 4,
+        "speed_over_f64_prepared": 3.126,
+        "speed_over_f32_prepared": 1.656,
+        "f32_abs_error": 1.0104549633006975e-05,
+        "f64_abs_error": 1.652107577359224e-13,
+        "matched_us": {
+          "packed": 114.54125,
+          "f32": 118.365,
+          "f64": 245.72612
+        },
+        "matched_speed": {
+          "f32": 1.03338,
+          "f64": 2.14531
+        }
+      }
+    ],
+    "before_ms": {
+      "direct": {
+        "verify_projection": 226.6953,
+        "authenticate": 498.0835,
+        "_intern": 696.9278,
+        "_match": 1214.9894,
+        "_words": 0.6729,
+        "total": 1216.0688,
+        "after_match": 1.0832,
+        "other_auth": 271.0195
+      },
+      "panel": {
+        "verify_projection": 233.7202,
+        "authenticate": 502.0635,
+        "_intern": 700.8822,
+        "_match": 1207.6693,
+        "_full": 37.1368,
+        "total": 1245.1189,
+        "after_match": 37.4496,
+        "other_auth": 267.6376
+      }
+    },
+    "after_ms": {
+      "direct": {
+        "verify_projection": 219.4524,
+        "authenticate": 356.0993,
+        "_intern": 1.9564,
+        "_match": 358.4496,
+        "_words": 0.6329,
+        "total": 359.3907,
+        "after_match": 0.9711,
+        "other_auth": 134.5293
+      },
+      "panel": {
+        "verify_projection": 224.3149,
+        "authenticate": 361.4926,
+        "_intern": 1.9841,
+        "_match": 363.7952,
+        "_full": 36.7609,
+        "total": 400.3274,
+        "after_match": 36.8403,
+        "other_auth": 137.1777
+      }
+    },
+    "full_ratio": 3.464527323606315
+  }
+}
