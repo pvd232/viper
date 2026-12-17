@@ -78,10 +78,10 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_batch.Call': ('application', (('arguments', 'ordinal'), ('definition', 'plan'), ('source', 'artifact'))),  # noqa: E501
     'viper._portable_batch.ProjectedCall': ('application', (('arguments', 'ordinal'), ('arguments', 'pin'), ('source', 'artifact'), ('arguments', 'fields'), ('arguments', 'bindings'), ('arguments', 'projection'))),  # noqa: E501
     'viper._portable_energy._Job': ('application', (('arguments', 'owners'),)),  # noqa: E501
-    'viper._portable_energy.Energy': ('implementation', (('behavior', 'mode'), ('behavior', 'count'), ('behavior', 'batch'), ('behavior', 'digit'), ('behavior', 'bound'), ('behavior', 'costs'), ('producer', 'run'))),  # noqa: E501
-    'viper._portable_energy.PairMean': ('implementation', (('behavior', 'mode'), ('behavior', 'costs'), ('producer', 'run'))),  # noqa: E501
+    'viper._portable_energy.Energy': ('implementation', (('behavior', 'count'), ('behavior', 'batch'), ('behavior', 'digit'), ('behavior', 'bound'), ('behavior', 'costs'), ('producer', 'run'))),  # noqa: E501
+    'viper._portable_energy.PairMean': ('implementation', (('behavior', 'costs'), ('producer', 'run'))),  # noqa: E501
     'viper._portable_execution._Job': ('application', (('definition', 'plan'), ('source', 'artifact'), ('evidence', 'checker'), ('evidence', 'authorization'), ('arguments', 'purpose'))),  # noqa: E501
-    'viper._portable_execution._Execution': ('execution', (('producer', 'execution'), ('context', 'purpose'), ('producer', 'origin'), ('definition', 'plan'), ('context', 'uses'), ('fields', 'result'), ('context', 'exact'), ('evidence', 'trace'), ('context', 'trace_sha256'))),  # noqa: E501
+    'viper._portable_execution._Execution': ('execution', (('fields', 'result'), ('context', 'exact'), ('evidence', 'trace'), ('context', 'trace_sha256'))),  # noqa: E501
     'viper._portable_execution.Record': ('evidence', (('definition', 'plan'), ('evidence', 'measurement'), ('evidence', 'verification'))),  # noqa: E501
     'viper._portable_expression.Input': ('definition', (('definition', 'op'), ('definition', 'role'), ('definition', 'axis'))),  # noqa: E501
     'viper._portable_expression.Mean': ('definition', (('definition', 'op'), ('definition', 'collection_name'), ('definition', 'axis'), ('definition', 'expected_positions'))),  # noqa: E501
@@ -96,13 +96,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_gram.Gram': ('implementation', (('behavior', 'addresses'), ('behavior', 'denominator'), ('behavior', 'shift'), ('behavior', 'norm_bound'), ('behavior', 'numerators'))),  # noqa: E501
     'viper._portable_gram.Ordered': ('implementation', (('behavior', 'addresses'), ('behavior', 'weights'), ('behavior', 'batch'))),  # noqa: E501
     'viper._portable_plan.Formula': ('definition', (('definition', 'name'), ('definition', 'expression'))),  # noqa: E501
-    'viper._portable_plan.Argument': ('application', (('arguments', 'role'), ('arguments', 'position'), ('arguments', 'key'))),  # noqa: E501
     'viper._portable_plan.InputUse': ('selector', (('selector', 'field'), ('selector', 'role'), ('selector', 'key'), ('selector', 'row'))),  # noqa: E501
-    'viper._portable_plan.Plan': ('definition', (('context', 'version'), ('definition', 'rounding'), ('source', 'source'), ('source', 'inventory'), ('evidence', 'checker'), ('definition', 'fields'), ('arguments', 'arguments'))),  # noqa: E501
-    'viper._portable_planning.Factor': ('implementation', (('behavior', 'node'), ('behavior', 'left'), ('behavior', 'right'), ('behavior', 'multiplier'), ('behavior', 'checks'))),  # noqa: E501
-    'viper._portable_planning.Guard': ('policy', (('constraints', 'children'),)),  # noqa: E501
-    'viper._portable_planning.Program': ('definition', (('definition', 'nodes'), ('definition', 'roots'))),  # noqa: E501
-    'viper._portable_planning.Candidate': ('implementation', (('behavior', 'factors'), ('behavior', 'program'))),  # noqa: E501
+    'viper._portable_plan.Plan': ('definition', (('context', 'version'), ('definition', 'rounding'), ('source', 'source'), ('source', 'inventory'), ('evidence', 'checker'), ('definition', 'fields'), ('arguments', 'keys'))),  # noqa: E501
+    'viper._portable_planning.Program': ('definition', (('definition', 'nodes'), ('definition', 'roots'), ('behavior', 'factors'))),  # noqa: E501
     'viper._portable_planning.Prices': ('implementation', (('behavior', 'dot'), ('behavior', 'vsub'), ('behavior', 'scalar'))),  # noqa: E501
     'viper._portable_planning.Decision': ('implementation', (('behavior', 'options'), ('behavior', 'costs'), ('behavior', 'winner'))),  # noqa: E501
     'viper._portable_prepared.Prepared': ('implementation', (('behavior', 'decision'), ('behavior', 'denominator'), ('behavior', 'int64'), ('behavior', 'evaluate'), ('behavior', 'dots'))),  # noqa: E501
@@ -112,7 +108,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_projection.Member': ('selector', (('selector', 'restart'), ('selector', 'column'), ('selector', 'label'), ('selector', 'words'))),  # noqa: E501
     'viper._portable_projection.Projection': ('evidence', (('source', 'identity'), ('evidence', 'axis'), ('evidence', 'selection'), ('evidence', 'groups'))),  # noqa: E501
     'viper._portable_projection._Source': ('implementation', (('source', 'identity'), ('behavior', 'tensor'), ('behavior', 'axis'), ('behavior', 'width'), ('behavior', 'labels'), ('behavior', 'words'))),  # noqa: E501
-    'viper._portable_radix.Layout': ('representation', (('value', 'mode'), ('value', 'shift'), ('value', 'bulk'), ('value', 'bits'), ('value', 'digits'), ('value', 'planes'), ('value', 'bound'), ('storage', 'workspace'), ('value', 'nnz'), ('value', 'visits'))),  # noqa: E501
+    'viper._portable_radix.Layout': ('representation', (('value', 'mode'), ('value', 'shift'), ('value', 'bulk'), ('value', 'bits'), ('value', 'digits'), ('value', 'bound'), ('storage', 'workspace'), ('value', 'nnz'), ('value', 'visits'))),  # noqa: E501
     'viper._portable_radix.Batch': ('implementation', (('behavior', 'decision'), ('behavior', 'denominator'), ('producer', 'run'))),  # noqa: E501
     'viper._portable_resident.Dot': ('implementation', (('behavior', 'name'), ('behavior', 'left'), ('behavior', 'right'))),  # noqa: E501
     'viper._portable_resident.Shared': ('implementation', (('behavior', 'numerators'), ('behavior', 'denominator'))),  # noqa: E501
@@ -121,7 +117,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_run.MetricEvidence': ('evidence', (('context', 'schema_version'), ('storage', 'path'), ('evidence', 'authorization'), ('evidence', 'calculation'), ('source', 'source'), ('evidence', 'checker'))),  # noqa: E501
     'viper._portable_scalar_inputs.Binding': ('application', (('source', 'sources'), ('definition', 'expression'))),  # noqa: E501
     'viper._portable_scalar_inputs.ExpressionPlan': ('definition', (('context', 'version'), ('arguments', 'bindings'), ('source', 'source'), ('evidence', 'checker'), ('definition', 'expression'))),  # noqa: E501
-    'viper._portable_scheduling.Slot': ('selector', (('selector', 'call'), ('selector', 'ordinal'))),  # noqa: E501
     'viper._portable_scheduling.Schedule': ('implementation', (('behavior', 'graph'), ('behavior', 'tiles'), ('behavior', 'factors'), ('behavior', 'prices'))),  # noqa: E501
     'viper._portable_scheduling.Attempt': ('execution', (('context', 'tile'), ('context', 'slot'), ('context', 'node'), ('context', 'error'))),  # noqa: E501
     'viper._portable_scheduling.Result': ('result', (('fields', 'fields'), ('fields', 'failed'), ('evidence', 'attempts'), ('fields', 'evictions'), ('fields', 'decision'))),  # noqa: E501
@@ -542,13 +537,10 @@ PRODUCTS = frozenset((
     'viper._portable_expression.Mean',
     'viper._portable_expression.Scale',
     'viper._portable_gram.Block',
-    'viper._portable_plan.Argument',
     'viper._portable_plan.Formula',
     'viper._portable_plan.InputUse',
-    'viper._portable_planning.Candidate',
+    'viper._portable_plan.Plan',
     'viper._portable_planning.Decision',
-    'viper._portable_planning.Factor',
-    'viper._portable_planning.Guard',
     'viper._portable_planning.Program',
     'viper._portable_prepared.Prepared',
     'viper._portable_projection.BoundPin',
@@ -563,7 +555,6 @@ PRODUCTS = frozenset((
     'viper._portable_scheduling.Attempt',
     'viper._portable_scheduling.Result',
     'viper._portable_scheduling.Schedule',
-    'viper._portable_scheduling.Slot',
     'viper._portable_sharing.Address',
     'viper._portable_sharing.Graph',
     'viper._portable_sharing.Node',

@@ -58,64 +58,59 @@ _ontology.py,Result,result,Result,wire distinction witnessed,Authenticate the re
 _ontology.py,History,representation,History,wire distinction witnessed,Follow a previously published owner
 _packed_diagnostics.py,Grouping,selector,,open,Test deletion against callers of __init__
 _packed_diagnostics.py,Source,value,,open,Test deletion against callers of run
-_portable_bank.py,Demand,authorization,Demand,open,"Test deletion against callers of ordinal, pin, root, fields, bindings"
-_portable_batch.py,Call,application,Call,open,"Test deletion against callers of ordinal, plan, artifact"
-_portable_batch.py,ProjectedCall,application,ProjectedCall,open,"Test deletion against callers of ordinal, pin, artifact, fields, bindings, projection"
+_portable_bank.py,Demand,authorization,Demand,independent observation,Verify a disclosure against the independently retained bank root via root
+_portable_batch.py,Call,application,Call,independent observation,Deliver a result to its original caller across a physical reorder via ordinal
+_portable_batch.py,ProjectedCall,application,ProjectedCall,independent observation,Match the first-use order of authenticated role assignments via bindings
 _portable_energy.py,_Job,application,,open,Test deletion against callers of owners
-_portable_energy.py,Energy,implementation,Energy,open,"Test deletion against callers of mode, count, batch, digit, bound, costs, run"
-_portable_energy.py,PairMean,implementation,PairMean,open,"Test deletion against callers of mode, costs, run"
-_portable_execution.py,_Job,application,_Job,open,"Test deletion against callers of plan, artifact, checker, authorization, purpose"
-_portable_execution.py,_Execution,execution,_Execution,open,"Test deletion against callers of execution, purpose, origin, plan, uses, result, exact, trace, trace_sha256"
-_portable_execution.py,Record,evidence,Record,open,"Test deletion against callers of plan, measurement, verification"
-_portable_expression.py,Input,definition,Input,open,"Test deletion against callers of op, role, axis"
-_portable_expression.py,Mean,definition,Mean,open,"Test deletion against callers of op, collection_name, axis, expected_positions"
+_portable_energy.py,Energy,implementation,Energy,independent observation,Check the accumulation bound for a fixed batch of two squares via digit
+_portable_energy.py,PairMean,implementation,PairMean,independent observation,Choose prefix accumulation or packed evaluation at the requested reuse count via costs
+_portable_execution.py,_Job,application,_Job,independent observation,Dispatch the invocation reserved for this worker via purpose
+_portable_execution.py,_Execution,execution,_Execution,independent observation,Distinguish exact rational values that round to the same binary64 via exact
+_portable_execution.py,Record,evidence,Record,independent observation,Require an independent reply agreeing with the measured exact fields via verification
+_portable_expression.py,Input,definition,Input,independent observation,Resolve a single vector in the current assignment via role
+_portable_expression.py,Mean,definition,Mean,independent observation,Match the original source columns before averaging via expected_positions
 _portable_expression.py,VectorSub,definition,,open,"Test deletion against callers of _aligned, axis"
 _portable_expression.py,Dot,definition,,open,Test deletion against callers of _aligned
-_portable_expression.py,Binary,definition,Binary,open,"Test deletion against callers of op, left, right"
-_portable_expression.py,Scale,definition,Scale,open,"Test deletion against callers of op, factor, operand"
+_portable_expression.py,Binary,definition,Binary,independent observation,Distinguish the sum of equal scores from their difference via op
+_portable_expression.py,Scale,definition,Scale,independent observation,Apply the requested multiplier to the exact score via factor
 _portable_gram.py,Prices,implementation,,open,Test deletion against callers of __post_init__
-_portable_gram.py,Block,implementation,Block,open,"Test deletion against callers of width, removed, shift, planes, bound, wide_total"
+_portable_gram.py,Block,implementation,Block,independent observation,Include the wide column sum in the cost of this group via wide_total
 _portable_gram.py,Moments,implementation,,open,"Test deletion against callers of total, mean, population_variance"
 _portable_gram.py,_Kernel,implementation,,open,Test deletion against callers of __call__
 _portable_gram.py,Gram,implementation,,open,"Test deletion against callers of total, mean, moments, population_variance, evaluate"
 _portable_gram.py,Ordered,implementation,,open,Test deletion against callers of evaluate
-_portable_plan.py,Formula,definition,Formula,open,"Test deletion against callers of name, expression"
-_portable_plan.py,Argument,application,Argument,open,"Test deletion against callers of role, position, key"
-_portable_plan.py,InputUse,selector,InputUse,open,"Test deletion against callers of field, role, key, row"
-_portable_plan.py,Plan,definition,,open,"Test deletion against callers of check_arguments, measure, to_bytes, restore"
-_portable_planning.py,Factor,implementation,Factor,open,"Test deletion against callers of node, left, right, multiplier, checks"
-_portable_planning.py,Guard,policy,Guard,open,Test deletion against callers of children
-_portable_planning.py,Program,definition,Program,open,"Test deletion against callers of nodes, roots"
-_portable_planning.py,Candidate,implementation,Candidate,open,"Test deletion against callers of factors, program"
+_portable_plan.py,Formula,definition,Formula,independent observation,Preserve unique output names in a multi-field calculation via name
+_portable_plan.py,InputUse,selector,InputUse,independent observation,Verify the original row even when the adjacent row has equal bits via row
+_portable_plan.py,Plan,definition,Argument,independent observation,Cover every selection required by the formula via keys
+_portable_planning.py,Program,definition,Factor Program Candidate,independent observation,Reject a duplicate rewrite at the same original node via factors
 _portable_planning.py,Prices,implementation,,open,"Test deletion against callers of __post_init__, work"
-_portable_planning.py,Decision,implementation,Decision Decision,shared carrier,"One product used by Decision, Decision"
-_portable_prepared.py,Prepared,implementation,Prepared,open,"Test deletion against callers of decision, denominator, int64, evaluate, dots"
+_portable_planning.py,Decision,implementation,Decision Decision,independent observation,Check the submitted occurrence against the first minimum on ties via winner
+_portable_prepared.py,Prepared,implementation,Prepared,independent observation,Restore the squared unit after a scaled integer dot via denominator
 _portable_projection.py,Pin,authorization,,open,Test deletion against callers of from_producer
-_portable_projection.py,BoundPin,authorization,BoundPin,open,"Test deletion against callers of pin, checker"
+_portable_projection.py,BoundPin,authorization,BoundPin,independent observation,Require the located binary to match the pinned checker via checker
 _portable_projection.py,Selection,selector,,open,Test deletion against callers of tensor
-_portable_projection.py,Member,selector,Member,open,"Test deletion against callers of restart, column, label, words"
+_portable_projection.py,Member,selector,Member,independent observation,Recover the requested occurrence among identical labels via column
 _portable_projection.py,Projection,evidence,,open,"Test deletion against callers of to_bytes, read"
-_portable_projection.py,_Source,implementation,_Source,open,"Test deletion against callers of identity, tensor, axis, width, labels, words"
-_portable_radix.py,Layout,representation,Layout,open,"Test deletion against callers of mode, shift, bulk, bits, digits, planes, bound, workspace, nnz, visits"
+_portable_projection.py,_Source,implementation,_Source,independent observation,Check whether a repeated label is allowed within a restart via tensor
+_portable_radix.py,Layout,representation,Layout,independent observation,Size the product workspace before packing via digits
 _portable_radix.py,Batch,implementation,,open,"Test deletion against callers of numerators, values"
-_portable_resident.py,Dot,implementation,Dot,open,"Test deletion against callers of name, left, right"
-_portable_resident.py,Shared,implementation,Shared,open,"Test deletion against callers of numerators, denominator"
-_portable_resident.py,Program,definition,Program,open,"Test deletion against callers of values, evaluate, shared, project"
+_portable_resident.py,Dot,implementation,Dot,independent observation,Select the second vector from the resident role table via right
+_portable_resident.py,Shared,implementation,Shared,independent observation,Decode an ordered numerator stream in a common unit via denominator
+_portable_resident.py,Program,definition,Program,independent observation,Deliver fields only in the worker scope that admitted the panel via evaluate
 _portable_results.py,_Session,implementation,,open,"Test deletion against callers of __init__, binary, read, check, operands"
 _portable_run.py,MetricEvidence,evidence,,open,"Test deletion against callers of check_evidence, fields, exact, scalar, __getitem__"
 _portable_scalar_inputs.py,Binding,application,Binding IndexedBinding VectorReduction GeometryBinding ReducedBinding,independent observation,Match the supplied assignments against distinct names in first-use order via sources
 _portable_scalar_inputs.py,ExpressionPlan,definition,SourceBinding,independent observation,Accept only the checker pinned by the run via checker
-_portable_scheduling.py,Slot,selector,Slot,open,"Test deletion against callers of call, ordinal"
-_portable_scheduling.py,Schedule,implementation,Schedule,open,"Test deletion against callers of graph, tiles, factors, prices"
-_portable_scheduling.py,Attempt,execution,Attempt,open,"Test deletion against callers of tile, slot, node, error"
-_portable_scheduling.py,Result,result,Result,open,"Test deletion against callers of fields, failed, attempts, evictions, decision"
+_portable_scheduling.py,Schedule,implementation,Slot Schedule,independent observation,Account for repeated physical work after eviction via tiles
+_portable_scheduling.py,Attempt,execution,Attempt,independent observation,Propagate a failed shared operation to all consuming batches via error
+_portable_scheduling.py,Result,result,Result,independent observation,Withhold the entire failed batch even if some fields succeeded via failed
 _portable_sharing.py,Scope,authorization,Scope,independent observation,Prevent sharing across distinct worker executions via execution
 _portable_sharing.py,Request,application,Request,independent observation,Require exactly one failure boundary for each call via batches
 _portable_sharing.py,Source,implementation,Source KeyedSource,independent observation,Reject a different authenticated selection even for identical rows via origin
 _portable_sharing.py,Op,implementation,Op,independent observation,Align original positions and members without truncation via positions
 _portable_sharing.py,Address,selector,Address,independent observation,Route equal results to the original call occurrence via call
 _portable_sharing.py,Use,provenance,Use,independent observation,Emit roots only at empty paths via path
-_portable_sharing.py,Node,implementation,Node,independent observation,Keep operand order in a shared subtraction via children
+_portable_sharing.py,Node,implementation,Guard Node,independent observation,Keep operand order in a shared subtraction via children
 _portable_sharing.py,Graph,implementation,Graph,independent observation,Reject links outside a two-node graph via links
 _portable_trace.py,Operation,implementation,,open,"Test deletion against callers of tag, children, axis, rows, factor"
 _portable_trace.py,Trace,evidence,,open,"Test deletion against callers of route, authorization, purpose, execution, nodes, uses, roots, visits"

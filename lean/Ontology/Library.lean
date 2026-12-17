@@ -445,20 +445,18 @@ private def m__portable_energy : Module :=
       ⟨"owners", .arguments, (.specialize "tuple" [(.name "ct.c_void_p"), (.name "...")]), none⟩
     ], []⟩,
     ⟨"Energy", .implementation, [], [
-      ⟨"mode", .behavior, (.name "str"), none⟩,
       ⟨"count", .behavior, (.name "int"), none⟩,
       ⟨"batch", .behavior, (.name "int"), none⟩,
       ⟨"digit", .behavior, (.name "int"), none⟩,
       ⟨"bound", .behavior, (.name "int"), none⟩,
       ⟨"costs", .behavior, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "int")]), (.name "...")]), none⟩,
       ⟨"run", .producer, (.specialize "Callable" [(.name "[]"), (.name "int")]), none⟩
-    ], []⟩,
+    ], ["mode"]⟩,
     ⟨"PairMean", .implementation, [], [
-      ⟨"mode", .behavior, (.name "str"), none⟩,
       ⟨"costs", .behavior, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "int")]), (.name "...")]), none⟩,
       ⟨"run", .producer, (.specialize "Callable" [(.name "[]"), (.name "Fraction")]), none⟩
-    ], []⟩
-  ], ["_target", "_build", "_load", "_ptr", "prepare", "_plan", "difference", "_difference", "_work", "prepare32", "prepare_products"]⟩
+    ], ["mode"]⟩
+  ], ["_target", "_build", "_load", "_mode", "_ptr", "prepare", "_plan", "difference", "_difference", "_work", "prepare32", "prepare_products"]⟩
 
 private def m__portable_execution : Module :=
   ⟨"_portable_execution.py", [
@@ -470,16 +468,11 @@ private def m__portable_execution : Module :=
       ⟨"purpose", .arguments, (.name "Purpose"), (some "Field(description='Calculation assigned to this worker.')")⟩
     ], []⟩,
     ⟨"_Execution", .execution, ["ProtocolModel"], [
-      ⟨"execution", .producer, (.name "Token"), (some "Field(description='Invocation ID reserved for this worker.')")⟩,
-      ⟨"purpose", .context, (.name "Purpose"), (some "Field(description='Calculation assigned to this worker.')")⟩,
-      ⟨"origin", .producer, (.name "Origin"), (some "Field(description='Run, attempt, stage and output file that own this calculation.')")⟩,
-      ⟨"plan", .definition, (.name "SHA256"), (some "Field(description='Identity of the authorized formula, inputs and checker.')")⟩,
-      ⟨"uses", .context, (.specialize "tuple" [(.name "InputUse"), (.name "...")]), (some "Field(min_length=1, description='Each input occurrence in formula order.')")⟩,
       ⟨"result", .fields, (.name "FieldBits"), (some "Field(min_length=1, description='Binary64 bits for each requested field in order.')")⟩,
       ⟨"exact", .context, (.name "ExactFields"), (some "Field(min_length=1, description='Ordered values before rounding.')")⟩,
       ⟨"trace", .evidence, (.name "tracing.Trace"), (some "Field(description=\"This worker's executed graph and ordered visits.\")")⟩,
       ⟨"trace_sha256", .context, (.name "SHA256"), (some "Field(description='Identity of the trace and its ordered result.')")⟩
-    ], []⟩,
+    ], ["input_uses"]⟩,
     ⟨"Record", .evidence, ["ProtocolModel"], [
       ⟨"plan", .definition, (.name "Plan"), (some "Field(description='Original metric definition and input identities.')")⟩,
       ⟨"measurement", .evidence, (.name "_Execution"), (some "Field(description='Ordered uses and result from the measurement calculation.')")⟩,
@@ -573,11 +566,6 @@ private def m__portable_plan : Module :=
       ⟨"name", .definition, (.name "NonEmptyStr"), (some "Field(description='Unique name in the Lean metric result.')")⟩,
       ⟨"expression", .definition, (.name "expr.ScalarExpr"), (some "Field(description='Full formula before optimization.')")⟩
     ], []⟩,
-    ⟨"Argument", .application, ["ProtocolModel"], [
-      ⟨"role", .arguments, (.name "NonEmptyStr"), (some "Field(description='Input or collection name in the formula.')")⟩,
-      ⟨"position", .arguments, (.either (.name "Natural") (.name "None")), (some "Field(description='Required row for a mean, otherwise null.')")⟩,
-      ⟨"key", .arguments, (.name "Natural"), (some "Field(description=\"ID to look up in the producer's key column.\")")⟩
-    ], []⟩,
     ⟨"InputUse", .selector, ["ProtocolModel"], [
       ⟨"field", .selector, (.name "NonEmptyStr"), (some "Field(description='Result that uses the vector.')")⟩,
       ⟨"role", .selector, (.name "NonEmptyStr"), (some "Field(description='Input name or collection name.')")⟩,
@@ -591,29 +579,16 @@ private def m__portable_plan : Module :=
       ⟨"inventory", .source, (.name "FileIdentity"), (some "Field(description='Inventory approved for this producer.')")⟩,
       ⟨"checker", .evidence, (.name "FileIdentity"), (some "Field(description='Exact verifyPortableOutput executable.')")⟩,
       ⟨"fields", .definition, (.specialize "tuple" [(.name "Formula"), (.name "...")]), (some "Field(min_length=1, description='Ordered named results.')")⟩,
-      ⟨"arguments", .arguments, (.specialize "tuple" [(.name "Argument"), (.name "...")]), (some "Field(min_length=1, description='Source keys in order of first use.')")⟩
-    ], ["check_arguments", "measure", "to_bytes", "restore"]⟩
+      ⟨"keys", .arguments, (.specialize "tuple" [(.name "Natural"), (.name "...")]), (some "Field(min_length=1, description='Source keys in first-use order, one per required position.')")⟩
+    ], ["selections", "check_arguments", "measure", "to_bytes", "restore"]⟩
   ], ["_leaves", "_requirements", "plan", "_request", "resolve", "verify", "_run_checker"]⟩
 
 private def m__portable_planning : Module :=
   ⟨"_portable_planning.py", [
-    ⟨"Factor", .implementation, [], [
-      ⟨"node", .behavior, (.name "int"), none⟩,
-      ⟨"left", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
-      ⟨"right", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
-      ⟨"multiplier", .behavior, (.name "Fraction"), none⟩,
-      ⟨"checks", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩
-    ], []⟩,
-    ⟨"Guard", .policy, [], [
-      ⟨"children", .constraints, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩
-    ], []⟩,
     ⟨"Program", .definition, [], [
-      ⟨"nodes", .definition, (.specialize "tuple" [(.either (.name "Node") (.name "Guard")), (.name "...")]), none⟩,
-      ⟨"roots", .definition, (.specialize "tuple" [(.specialize "tuple" [(.name "Address"), (.name "int")]), (.name "...")]), none⟩
-    ], []⟩,
-    ⟨"Candidate", .implementation, [], [
-      ⟨"factors", .behavior, (.specialize "tuple" [(.name "Factor"), (.name "...")]), none⟩,
-      ⟨"program", .behavior, (.name "Program"), none⟩
+      ⟨"nodes", .definition, (.specialize "tuple" [(.name "Node"), (.name "...")]), none⟩,
+      ⟨"roots", .definition, (.specialize "tuple" [(.specialize "tuple" [(.name "Address"), (.name "int")]), (.name "...")]), none⟩,
+      ⟨"factors", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), (some "()")⟩
     ], []⟩,
     ⟨"Prices", .implementation, [], [
       ⟨"dot", .behavior, (.name "int"), (some "2")⟩,
@@ -624,13 +599,13 @@ private def m__portable_planning : Module :=
       ⟨"options", .behavior, (.specialize "tuple" [(.name "_Option"), (.name "...")]), none⟩,
       ⟨"costs", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
       ⟨"winner", .behavior, (.name "int"), none⟩
-     ], ["choose", "selected"]⟩
-  ], ["_terms", "_factor", "discover_factors", "lower", "_build", "candidates", "_cost", "choose"]⟩
+    ], ["choose", "selected"]⟩
+  ], ["_terms", "operands", "_factorable", "discover_factors", "lower", "_build", "candidates", "_cost", "choose"]⟩
 
 private def m__portable_prepared : Module :=
   ⟨"_portable_prepared.py", [
     ⟨"Prepared", .implementation, [], [
-      ⟨"decision", .behavior, (.specialize "Decision" [(.name "Candidate")]), none⟩,
+      ⟨"decision", .behavior, (.specialize "Decision" [(.name "Program")]), none⟩,
       ⟨"denominator", .behavior, (.name "int"), none⟩,
       ⟨"int64", .behavior, (.name "bool"), none⟩,
       ⟨"evaluate", .behavior, (.specialize "Callable" [(.name "[]"), (.name "Fraction")]), none⟩,
@@ -697,18 +672,17 @@ private def m__portable_radix : Module :=
       ⟨"bulk", .value, (.name "int"), (some "0")⟩,
       ⟨"bits", .value, (.name "int"), (some "1")⟩,
       ⟨"digits", .value, (.name "int"), (some "1")⟩,
-      ⟨"planes", .value, (.name "int"), (some "1")⟩,
       ⟨"bound", .value, (.name "int"), (some "0")⟩,
       ⟨"workspace", .storage, (.name "int"), (some "0")⟩,
       ⟨"nnz", .value, (.name "int"), (some "0")⟩,
       ⟨"visits", .value, (.name "int"), (some "0")⟩
-    ], []⟩,
+    ], ["planes"]⟩,
     ⟨"Batch", .implementation, [], [
       ⟨"decision", .behavior, (.specialize "Decision" [(.name "Layout")]), none⟩,
       ⟨"denominator", .behavior, (.name "int"), none⟩,
       ⟨"run", .producer, (.specialize "Callable" [(.name "[]"), (.name "Results")]), none⟩
     ], ["numerators", "values"]⟩
-  ], ["_target", "_build", "_load", "_digits", "_layouts", "_sparse_shift", "_price", "_choose", "_validate", "_reference", "_native", "prepared_panel", "prepare32"]⟩
+  ], ["_target", "_build", "_load", "_digits", "_planes", "_layouts", "_sparse_shift", "_price", "_choose", "_validate", "_reference", "_native", "prepared_panel", "prepare32"]⟩
 
 private def m__portable_resident : Module :=
   ⟨"_portable_resident.py", [
@@ -768,14 +742,10 @@ private def m__portable_scalar_inputs : Module :=
 
 private def m__portable_scheduling : Module :=
   ⟨"_portable_scheduling.py", [
-    ⟨"Slot", .selector, [], [
-      ⟨"call", .selector, (.name "int"), none⟩,
-      ⟨"ordinal", .selector, (.name "int"), none⟩
-    ], []⟩,
     ⟨"Schedule", .implementation, [], [
       ⟨"graph", .behavior, (.name "cs.Graph"), none⟩,
       ⟨"tiles", .behavior, (.specialize "tuple" [(.name "Tile"), (.name "...")]), none⟩,
-      ⟨"factors", .behavior, (.either (.specialize "tuple" [(.name "Factor"), (.name "...")]) (.name "None")), (some "None")⟩,
+      ⟨"factors", .behavior, (.either (.specialize "tuple" [(.name "int"), (.name "...")]) (.name "None")), (some "None")⟩,
       ⟨"prices", .behavior, (.name "Prices"), (some "Prices()")⟩
     ], []⟩,
     ⟨"Attempt", .execution, [], [
@@ -789,7 +759,7 @@ private def m__portable_scheduling : Module :=
       ⟨"failed", .fields, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
       ⟨"attempts", .evidence, (.specialize "tuple" [(.name "Attempt"), (.name "...")]), none⟩,
       ⟨"evictions", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "int"), (.specialize "tuple" [(.name "int"), (.name "...")])]), (.name "...")]), none⟩,
-      ⟨"decision", .fields, (.either (.specialize "Decision" [(.name "Candidate")]) (.name "None")), (some "None")⟩
+      ⟨"decision", .fields, (.either (.specialize "Decision" [(.name "Program")]) (.name "None")), (some "None")⟩
     ], []⟩
   ], ["_compatible", "schedule", "_check", "execute", "execute_single", "_execute_checked", "check_replies"]⟩
 

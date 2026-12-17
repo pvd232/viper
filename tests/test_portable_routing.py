@@ -279,6 +279,19 @@ def test_expression_sources_have_one_authority() -> None:
             assert f"viper.{name}.{old}" not in PRODUCTS
 
 
+def test_computation_projections() -> None:
+    """A removed class cannot return through a producer or the generated catalog."""
+    for module, retired in (
+        ("_portable_plan", ("Argument",)),
+        ("_portable_planning", ("Candidate", "Factor", "Guard")),
+        ("_portable_scheduling", ("Slot",)),
+    ):
+        implementation = importlib.import_module("viper." + module)
+        for old in retired:
+            assert not hasattr(implementation, old)
+            assert f"viper.{module}.{old}" not in PRODUCTS
+
+
 def test_projection_keeps_the_interpretation() -> None:
     """An empty output tuple still has a precise type."""
     ref = o.ArtifactRef(digest="b" * 64)

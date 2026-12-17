@@ -161,3 +161,32 @@ expression,Address,call,Route equal results to the original call occurrence,0 / 
 expression,Use,path,Emit roots only at empty paths,[] / [0],True,False
 expression,Node,children,Keep operand order in a shared subtraction,"[1,2] / [2,1]",True,False
 expression,Graph,links,Reject links outside a two-node graph,"[0,1] / [0,2]",True,False
+computation,_portable_bank.Demand,root,Verify a disclosure against the independently retained bank root,"""a"" / ""b""",True,False
+computation,_portable_batch.Call,ordinal,Deliver a result to its original caller across a physical reorder,7 / 4,True,False
+computation,_portable_batch.ProjectedCall,bindings,Match the first-use order of authenticated role assignments,"[""a"",""b""] / [""b"",""a""]",True,False
+computation,_portable_energy.Energy,digit,Check the accumulation bound for a fixed batch of two squares,3 / 4,True,False
+computation,_portable_energy.PairMean,costs,Choose prefix accumulation or packed evaluation at the requested reuse count,"[[""prefix"",1],[""packed"",2]] / [[""prefix"",3],[""packed"",2]]",True,False
+computation,_portable_execution._Job,purpose,Dispatch the invocation reserved for this worker,"""measurement"" / ""verification""",True,False
+computation,_portable_execution._Execution,exact,Distinguish exact rational values that round to the same binary64,9007199254740992 / 9007199254740993,True,False
+computation,_portable_execution.Record,verification,Require an independent reply agreeing with the measured exact fields,"[[""gap"",7]] / [[""gap"",8]]",True,False
+computation,_portable_expression.Input,role,Resolve a single vector in the current assignment,"""a"" / ""b""",True,False
+computation,_portable_expression.Mean,expected_positions,Match the original source columns before averaging,"[2,0] / [0,2]",True,False
+computation,_portable_expression.Binary,op,Distinguish the sum of equal scores from their difference,"""add"" / ""sub""",True,False
+computation,_portable_expression.Scale,factor,Apply the requested multiplier to the exact score,2 / 3,True,False
+computation,_portable_gram.Block,wide_total,Include the wide column sum in the cost of this group,true / false,True,False
+computation,_portable_plan.Plan,keys,Cover every selection required by the formula,"[13,15] / [13]",True,False
+computation,_portable_plan.Formula,name,Preserve unique output names in a multi-field calculation,"""second"" / ""first""",True,False
+computation,_portable_plan.InputUse,row,Verify the original row even when the adjacent row has equal bits,1 / 0,True,False
+computation,_portable_planning.Program,factors,Reject a duplicate rewrite at the same original node,"[1,2] / [1,1]",True,False
+computation,_portable_planning.Decision,winner,Check the submitted occurrence against the first minimum on ties,0 / 1,True,False
+computation,_portable_prepared.Prepared,denominator,Restore the squared unit after a scaled integer dot,2 / 4,True,False
+computation,_portable_projection.BoundPin,checker,Require the located binary to match the pinned checker,"""local"" / ""other""",True,False
+computation,_portable_projection.Member,column,Recover the requested occurrence among identical labels,2 / 3,True,False
+computation,_portable_projection._Source,tensor,Check whether a repeated label is allowed within a restart,true / false,True,False
+computation,_portable_radix.Layout,digits,Size the product workspace before packing,2 / 3,True,False
+computation,_portable_resident.Dot,right,Select the second vector from the resident role table,"""x"" / ""y""",True,False
+computation,_portable_resident.Shared,denominator,Decode an ordered numerator stream in a common unit,2 / 3,True,False
+computation,_portable_resident.Program,evaluate,Deliver fields only in the worker scope that admitted the panel,"""current"" / ""stale""",True,False
+computation,_portable_scheduling.Schedule,tiles,Account for repeated physical work after eviction,"[0,0] / [0,1]",True,False
+computation,_portable_scheduling.Attempt,error,Propagate a failed shared operation to all consuming batches,false / true,True,False
+computation,_portable_scheduling.Result,failed,Withhold the entire failed batch even if some fields succeeded,"[""b""] / [""a"",""b""]",True,False

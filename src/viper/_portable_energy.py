@@ -95,17 +95,26 @@ def _load() -> ct.CDLL | None:
 _LIB = _load() if __name__ != "__main__" else None
 
 
+def _mode(costs: tuple[tuple[str, int], ...]) -> str:
+    """Preserve first-minimum order. The panel fallback has no native estimates."""
+    return min(costs, key=lambda item: item[1])[0] if costs else "panel"
+
+
 @dataclass(frozen=True, slots=True)
 class Energy:
     """Keep the selected layout, safety bounds and immutable operands."""
 
-    mode: str
     count: int
     batch: int
     digit: int
     bound: int
     costs: tuple[tuple[str, int], ...]
     run: Callable[[], int]
+
+    @property
+    def mode(self) -> str:
+        """Read the route selected by the same ordering used at preparation."""
+        return _mode(self.costs)
 
 
 def _ptr(values: NDArray) -> ct.c_void_p:
@@ -158,8 +167,8 @@ def _plan(
         compact = limit, lengths, groups
         costs.append(("compact", 2 * n * native + fold * chunks))
 
-    mode = min(costs, key=lambda t: t[1])[0]
-    if mode == "compact":
+    estimates = tuple(costs)
+    if _mode(estimates) == "compact":
         assert compact is not None
         limit, lengths, groups = compact
         digit, batch = top, limit
@@ -186,7 +195,7 @@ def _plan(
         evaluate(job, None, out)
         return (out[1] << 64) + out[0]
 
-    return Energy(mode, n, batch, digit, bound, tuple(costs), run), job
+    return Energy(n, batch, digit, bound, estimates, run), job
 
 
 def difference(
@@ -219,9 +228,13 @@ def _difference(a: _Job, b: _Job) -> Callable[[], int]:
 class PairMean:
     """A scalar reduction with its predicted work over the expected uses."""
 
-    mode: str
     costs: tuple[tuple[str, int], ...]
     run: Callable[[], Fraction]
+
+    @property
+    def mode(self) -> str:
+        """Read the route selected by the same ordering used at preparation."""
+        return _mode(self.costs)
 
 
 @lru_cache(maxsize=128)
@@ -264,9 +277,7 @@ def prepare32(values: NDArray[np.uint32], uses: int = 1) -> PairMean | None:
     divisor = (rows * (rows - 1) // 2) << max(0, -exponent)
     shift = max(0, exponent)
     costs = _work(rows, width, uses)
-    mode = min(costs, key=lambda item: item[1])[0]
-
-    if mode == "prefix":
+    if _mode(costs) == "prefix":
         execute = lib.prefix32
         scratch = ct.c_int64 * width
 
@@ -277,7 +288,7 @@ def prepare32(values: NDArray[np.uint32], uses: int = 1) -> PairMean | None:
             value = (ct.c_int64(out[1]).value << 64) + out[0]
             return Fraction(value << shift, divisor)
 
-        return PairMean(mode, costs, direct)
+        return PairMean(costs, direct)
 
     # Bounded counting sort. Coefficients are at most 24 bits by construction.
     digits = np.empty(values.size, dtype=np.uint32)
@@ -300,7 +311,7 @@ def prepare32(values: NDArray[np.uint32], uses: int = 1) -> PairMean | None:
         # Each unordered pair occurs twice after diagonal subtraction.
         return Fraction((delta() // 2) << shift, divisor)
 
-    return PairMean(mode, costs, packed)
+    return PairMean(costs, packed)
 
 
 _Edges = tuple[tuple[int, int], ...]

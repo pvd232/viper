@@ -117,6 +117,30 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("_portable_plan.py", "Plan"): (
+                    "derived",
+                    "Keep only keys in the order dictated by the formula",
+                ),
+                ("_portable_planning.py", "Program"): (
+                    "derived",
+                    "Retain the original nodes selected for rewriting",
+                ),
+                ("_portable_execution.py", "_Execution"): (
+                    "derived",
+                    "Recover worker identity and ordered uses from the checked trace",
+                ),
+                ("_portable_energy.py", "Energy"): (
+                    "derived",
+                    "Derive the kernel from its ordered cost estimates",
+                ),
+                ("_portable_energy.py", "PairMean"): (
+                    "derived",
+                    "Use the panel when the native cost table is empty",
+                ),
+                ("_portable_radix.py", "Layout"): (
+                    "derived",
+                    "Count products by mode and digit count",
+                ),
                 ("_portable_scalar_inputs.py", "Binding"): (
                     "derived",
                     "Pair ordered source assignments with one exact scalar expression",
@@ -227,6 +251,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             "Ontology.Runtime",
             "Ontology.Storage",
             "Ontology.Expressions",
+            "Ontology.Computation",
             "Portable.Certification.Scientific",
         ],
         cwd=cwd,
@@ -259,6 +284,10 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         witnesses,
         *modules,
     ) = stream.splitlines()
+    changes = [
+        (x, y, rule, detail) for x, (y, (rule, detail)) in json.loads(reductions)
+    ]
+    targets = {tuple(source): target for source, target, _, _ in changes}
     for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
         projected = {
             ("runtime.py", "PythonDistributionSpec"): "PythonEnvSpec",
@@ -277,55 +306,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             and row["source"] == "ReuseStageResult"
         ):
             row["module"], row["owner"] = "stages.py", "ComputationResult"
-        replacement = {
-            ("_portable_scalar_inputs.py", "SourceBinding"): (
-                "_portable_scalar_inputs.py",
-                "ExpressionPlan",
-            ),
-            ("_portable_scalar_inputs.py", "IndexedBinding"): (
-                "_portable_scalar_inputs.py",
-                "Binding",
-            ),
-            ("_portable_scalar_inputs.py", "VectorReduction"): (
-                "_portable_scalar_inputs.py",
-                "Binding",
-            ),
-            ("_portable_scalar_inputs.py", "GeometryBinding"): (
-                "_portable_scalar_inputs.py",
-                "Binding",
-            ),
-            ("_portable_scalar_inputs.py", "ReducedBinding"): (
-                "_portable_scalar_inputs.py",
-                "Binding",
-            ),
-            ("_portable_sharing.py", "KeyedSource"): ("_portable_sharing.py", "Source"),
-            ("references.py", "LocalFileRef"): ("references.py", "StoredFile"),
-            ("references.py", "HuggingFaceFileRef"): ("references.py", "StoredFile"),
-            ("references.py", "GcsFileRef"): ("references.py", "StoredFile"),
-            ("storage.py", "RunPromotionPolicy"): (
-                "execution/_promotion.py",
-                "CopyRequest",
-            ),
-            ("references.py", "ResolvedGitFileRef"): (
-                "references.py",
-                "ResolvedFileRef",
-            ),
-            ("artifact_values.py", "ResolvedBundleMember"): (
-                "artifact_values.py",
-                "ResolvedSingleFileArtifact",
-            ),
-            ("inputs.py", "LocalSource"): ("inputs.py", "ExternalInputRef"),
-            ("inputs.py", "FutureInputRef"): ("artifact_values.py", "StageArtifactRef"),
-            ("storage.py", "LocalStorageDestination"): (
-                "storage.py",
-                "StorageSettings",
-            ),
-            ("_offload.py", "_Location"): ("_offload.py", "Operation"),
-            ("_storage_registry.py", "_ArtifactVersion"): (
-                "_storage_registry.py",
-                "StorageRegistry",
-            ),
-        }.get((row["module"], row["source"]))
+        replacement = targets.get((row["module"], row["source"]))
         if replacement:
             row["module"], row["owner"] = replacement
         if row["module"] == "api.py":
@@ -372,7 +353,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         [json.loads(line) for line in modules],
         schema,
         bindings,
-        [(x, y, rule, detail) for x, (y, (rule, detail)) in json.loads(reductions)],
+        changes,
         (
             json.loads(trials),
             json.loads(tests),
@@ -722,7 +703,16 @@ def review(
         if a == b or first == second or (path, name) in decisions:
             raise ValueError(f"invalid consumer counterexample for {path}.{name}")
         decisions[path, name] = f"{consumer} via {slot}"
-        family = "expression" if path.startswith("_portable_") else "storage"
+        family = "storage"
+        if path in {
+            "_portable_tree.py",
+            "_portable_sharing.py",
+            "_portable_scalar_inputs.py",
+        }:
+            family = "expression"
+        elif path.startswith("_portable_"):
+            family = "computation"
+            name = f"{Path(path).stem}.{name}"
         rows.writerow((family, name, slot, consumer, f"{first} / {second}", a, b))
     questions = {name: question for name, _, question, *_ in tests}
     for path, _, declarations in modules:

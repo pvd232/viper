@@ -327,3 +327,13 @@ def test_sparse_capacity_boundaries():
     assert rd._sparse_shift(8192, 1, 1 << 115, 2**25, ()) == 0
     assert rd._sparse_shift(129, 1, 1 << 116, 2**25, ()) == 0
     assert rd._sparse_shift(129, 1, 1 << 68, 1, ()) == 0
+
+
+def test_plane_counts_follow_the_product():
+    """Three digits require six symmetric pairs or five interpolation points."""
+    for d in (1, 2, 3, 4):
+        pairs = [(i, j) for i in range(d) for j in range(i, d)]
+        assert rd.Layout("matrix", digits=d).planes == len(pairs)
+    for mode, d in (("direct", 1), ("wide", 2), ("two", 2), ("toom", 3)):
+        powers = {i + j for i in range(d) for j in range(d)}
+        assert rd.Layout(mode, digits=d).planes == len(powers)

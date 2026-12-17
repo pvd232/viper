@@ -105,11 +105,15 @@ class Layout:
     bulk: int = 0
     bits: int = 1
     digits: int = 1
-    planes: int = 1
     bound: int = 0
     workspace: int = 0
     nnz: int = 0
     visits: int = 0
+
+    @property
+    def planes(self) -> int:
+        """Count symmetric matrix products or polynomial evaluation points."""
+        return _planes(self.mode, self.digits)
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +155,11 @@ def _digits(peak: int, bits: int, digits: int, toom: bool) -> int:
     return sum(sorted(bounds, reverse=True)[:2])
 
 
+def _planes(mode: str, digits: int) -> int:
+    """Matrix products use the upper triangle. Other products have degree 2d−2."""
+    return digits * (digits + 1) // 2 if mode == "matrix" else 2 * digits - 1
+
+
 def _layouts(
     width: int, count: int, jobs: int, peak: int, orders: NDArray[np.int64], budget: int
 ) -> Iterator[Layout]:
@@ -188,10 +197,11 @@ def _layouts(
             and bound <= _I128
             and mem <= budget
         ):
-            yield Layout("wide", 0, width, bits, 2, 3, bound, mem)
+            yield Layout("wide", 0, width, bits, 2, bound, mem)
     # Choose a radix from the reduction length, not a fixture-specific exponent.
     base = min(29, math.isqrt(_I64 // width).bit_length() - 1)
-    for mode, d, t in (("two", 2, 3), ("toom", 3, 5)):
+    for mode, d in (("two", 2), ("toom", 3)):
+        t = _planes(mode, d)
         bits = base - int(mode == "toom")
         if bits < 1:
             continue
@@ -212,7 +222,7 @@ def _layouts(
             and (width - u) * residual <= _I128
             and mem <= budget
         ):
-            yield Layout(mode, shift, u, bits, d, t, width * m * m, mem)
+            yield Layout(mode, shift, u, bits, d, width * m * m, mem)
 
     # Dense Gram candidate only. Require an exact product envelope for each
     # plane before converting a single value to double. Cap allocation upfront.
@@ -220,11 +230,11 @@ def _layouts(
     if bits < 1 or count * count > 4 * jobs:
         return
     for d in range(1, 5):
-        t = d * (d + 1) // 2
+        t = _planes("matrix", d)
         m = _digits(peak, bits, d, False)
         mem = 8 * t * (count * width + count * count + 3 * jobs)
         if m < 1 << 31 and width * m * m < 1 << 53 and mem <= budget:
-            yield Layout("matrix", 0, width, bits, d, t, width * m * m, mem)
+            yield Layout("matrix", 0, width, bits, d, width * m * m, mem)
             break
 
 

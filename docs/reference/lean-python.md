@@ -333,3 +333,53 @@ reconstructs each use against the authenticated request.
 The layout bound assumes fixed named fields. The consumer examples
 identify information the implementation must preserve. They leave the
 choice of Python class representation open.
+
+## From a plan to a verified computation
+
+A single calculation can have several execution strategies. The
+[computation proofs](../../lean/Ontology/Computation.lean) identify which
+information each step needs to preserve.
+
+| Step | Decision that remains observable |
+| --- | --- |
+| Plan | Which source, keys, formulas, output order and checker did the owner authorize? |
+| Program | Which reachable graph nodes were rewritten, and in what order must the resulting instructions visit their operands? |
+| Schedule | Which calls share a physical tile and a cache lifetime? |
+| Prepared evaluation | Which exact scale and arithmetic bounds apply to the frozen operands? |
+| Replay | Did the two authorized workers return matching exact values, rounded bits and ordered input uses? |
+
+A plan stores keys in first-use order. For a mean over positions 2 and 0
+followed by an input, the three keys bind to those two positions and the
+single input in that order. The formula supplies their roles. Plan validation
+checks the key count, and resolution checks each required position against
+the original file. Repeating the mean in a formula repeats its input uses.
+
+The planner accepts a sequence of graph node indices. It reconstructs the
+coefficients and operand visits from the original graph. Each reachable
+rewrite emits a guard instruction that checks operands in original order
+before returning its last child. The [bilinear proof](../../lean/Portable/Certification/Bilinear.lean)
+shows why order matters when two operands can fail. Selection retains the
+reported winner so replay can reject a different choice on a tie.
+
+The [planner](../../src/viper/_portable_planning.py) produces an instruction
+table and roots. The [resident compiler](../../src/viper/_portable_resident.py)
+binds executable functions to one worker. Both modules use the local name
+`Program`. The [consumer examples](counterexamples.csv) use qualified names
+to distinguish them.
+
+The scheduler stores call positions with explicit padding. Each position
+selects an authenticated caller ordinal and failure boundary. A cache
+flush between two demands for a shared node can double the work while
+preserving the answer. The [scheduling proof](../../lean/Portable/Certification/Scheduling.lean)
+covers caller order and failure propagation.
+
+The worker trace retains the execution, purpose and authorization digest.
+A leaf visit selects its field, role and ordered key and row pairs. The
+parent checks these observations against the original source and verifies
+each trace independently. This allows consistent local renumbering while
+rejecting reordered occurrences, even for equal values.
+
+The proofs apply to the stated representations and admission conditions.
+Python tests exercise decoding, worker processes, file identity checks,
+native kernels and the correspondence between these implementations and
+the Lean definitions.

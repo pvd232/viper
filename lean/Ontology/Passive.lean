@@ -21,6 +21,17 @@ def owner (key : Qualified) : Qualified :=
 fixed, named operation can supply the interpretation of its payload. -/
 def direct (source : Layout) : List String :=
   match source.1 with
+  | ("_portable_plan.py", "Argument") => ["version", "rounding", "source", "inventory", "checker", "fields", "keys"]
+  | ("_portable_planning.py", "Factor") => ["nodes", "roots", "factors"]
+  | ("_portable_planning.py", "Candidate") => ["nodes", "roots", "factors"]
+  | ("_portable_planning.py", "Guard") => ["op", "children"]
+  | ("_portable_scheduling.py", "Slot") => ["graph", "tiles", "factors", "prices"]
+  | ("_portable_plan.py", "Plan") => ["version", "rounding", "source", "inventory", "checker", "fields", "keys"]
+  | ("_portable_planning.py", "Program") => ["nodes", "roots", "factors"]
+  | ("_portable_execution.py", "_Execution") => ["result", "exact", "trace", "trace_sha256"]
+  | ("_portable_energy.py", "Energy") => ["count", "batch", "digit", "bound", "costs", "run"]
+  | ("_portable_energy.py", "PairMean") => ["costs", "run"]
+  | ("_portable_radix.py", "Layout") => ["mode", "shift", "bulk", "bits", "digits", "bound", "workspace", "nnz", "visits"]
   | ("_portable_scalar_inputs.py", "SourceBinding") => ["version", "bindings", "source", "checker", "expression"]
   | ("_portable_scalar_inputs.py", "IndexedBinding") => ["sources", "expression"]
   | ("_portable_scalar_inputs.py", "VectorReduction") => ["sources", "expression"]

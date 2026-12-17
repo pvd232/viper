@@ -17,6 +17,11 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("_portable_plan.py", "Argument"), ("_portable_plan.py", "Plan"), .derived, "Zip first-use formula requirements with the ordered keys"),
+  (("_portable_planning.py", "Factor"), ("_portable_planning.py", "Program"), .derived, "Reconstruct permitted coefficients and operand order at the original graph node"),
+  (("_portable_planning.py", "Candidate"), ("_portable_planning.py", "Program"), .derived, "Record the reachable source nodes on the lowered program"),
+  (("_portable_planning.py", "Guard"), ("_portable_sharing.py", "Node"), .derived, "Use an ordered guard instruction with the result as the last child"),
+  (("_portable_scheduling.py", "Slot"), ("_portable_scheduling.py", "Schedule"), .derived, "Index the authenticated caller table and preserve padding separately"),
   (("_portable_scalar_inputs.py", "SourceBinding"), ("_portable_scalar_inputs.py", "ExpressionPlan"), .derived, "Assign the raw selection directly to the outer name"),
   (("_portable_scalar_inputs.py", "IndexedBinding"), ("_portable_scalar_inputs.py", "Binding"), .derived, "Index in the selected order before reading the coordinate"),
   (("_portable_scalar_inputs.py", "VectorReduction"), ("_portable_scalar_inputs.py", "Binding"), .derived, "Reduce rows selected from the named authenticated group"),

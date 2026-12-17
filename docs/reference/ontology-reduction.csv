@@ -65,10 +65,10 @@ _portable_bank.py,Demand,ordinal pin root fields bindings,_portable_bank.py,Dema
 _portable_batch.py,Call,ordinal plan artifact,_portable_batch.py,Call,application,ordinal=arguments plan=definition artifact=source,identity,
 _portable_batch.py,ProjectedCall,ordinal pin artifact fields bindings projection,_portable_batch.py,ProjectedCall,application,ordinal=arguments pin=arguments artifact=source fields=arguments bindings=arguments projection=arguments,identity,
 _portable_energy.py,_Job,owners,_portable_energy.py,_Job,application,owners=arguments,identity,
-_portable_energy.py,Energy,mode count batch digit bound costs run,_portable_energy.py,Energy,implementation,mode=behavior count=behavior batch=behavior digit=behavior bound=behavior costs=behavior run=producer,identity,
-_portable_energy.py,PairMean,mode costs run,_portable_energy.py,PairMean,implementation,mode=behavior costs=behavior run=producer,identity,
+_portable_energy.py,Energy,mode count batch digit bound costs run,_portable_energy.py,Energy,implementation,count=behavior batch=behavior digit=behavior bound=behavior costs=behavior run=producer,derived,Derive the kernel from its ordered cost estimates
+_portable_energy.py,PairMean,mode costs run,_portable_energy.py,PairMean,implementation,costs=behavior run=producer,derived,Use the panel when the native cost table is empty
 _portable_execution.py,_Job,plan artifact checker authorization purpose,_portable_execution.py,_Job,application,plan=definition artifact=source checker=evidence authorization=evidence purpose=arguments,identity,
-_portable_execution.py,_Execution,execution purpose origin plan uses result exact trace trace_sha256,_portable_execution.py,_Execution,execution,execution=producer purpose=context origin=producer plan=definition uses=context result=fields exact=context trace=evidence trace_sha256=context,identity,
+_portable_execution.py,_Execution,execution purpose origin plan uses result exact trace trace_sha256,_portable_execution.py,_Execution,execution,result=fields exact=context trace=evidence trace_sha256=context,derived,Recover worker identity and ordered uses from the checked trace
 _portable_execution.py,Record,plan measurement verification,_portable_execution.py,Record,evidence,plan=definition measurement=evidence verification=evidence,identity,
 _portable_expression.py,Input,op role axis,_portable_expression.py,Input,definition,op=definition role=definition axis=definition,identity,
 _portable_expression.py,Mean,op collection_name axis expected_positions,_portable_expression.py,Mean,definition,op=definition collection_name=definition axis=definition expected_positions=definition,identity,
@@ -85,13 +85,13 @@ _portable_gram.py,_Kernel,stream total decision energies reduction_costs,_portab
 _portable_gram.py,Gram,addresses denominator shift norm_bound numerators,_portable_gram.py,Gram,implementation,addresses=behavior denominator=behavior shift=behavior norm_bound=behavior numerators=behavior,identity,
 _portable_gram.py,Ordered,addresses weights batch,_portable_gram.py,Ordered,implementation,addresses=behavior weights=behavior batch=behavior,identity,
 _portable_plan.py,Formula,name expression,_portable_plan.py,Formula,definition,name=definition expression=definition,identity,
-_portable_plan.py,Argument,role position key,_portable_plan.py,Argument,application,role=arguments position=arguments key=arguments,identity,
+_portable_plan.py,Argument,role position key,_portable_plan.py,Plan,definition,version=context rounding=definition source=source inventory=source checker=evidence fields=definition keys=arguments,derived,Zip first-use formula requirements with the ordered keys
 _portable_plan.py,InputUse,field role key row,_portable_plan.py,InputUse,selector,field=selector role=selector key=selector row=selector,identity,
-_portable_plan.py,Plan,version rounding source inventory checker fields arguments,_portable_plan.py,Plan,definition,version=context rounding=definition source=source inventory=source checker=evidence fields=definition arguments=arguments,identity,
-_portable_planning.py,Factor,node left right multiplier checks,_portable_planning.py,Factor,implementation,node=behavior left=behavior right=behavior multiplier=behavior checks=behavior,identity,
-_portable_planning.py,Guard,children,_portable_planning.py,Guard,policy,children=constraints,identity,
-_portable_planning.py,Program,nodes roots,_portable_planning.py,Program,definition,nodes=definition roots=definition,identity,
-_portable_planning.py,Candidate,factors program,_portable_planning.py,Candidate,implementation,factors=behavior program=behavior,identity,
+_portable_plan.py,Plan,version rounding source inventory checker fields arguments,_portable_plan.py,Plan,definition,version=context rounding=definition source=source inventory=source checker=evidence fields=definition keys=arguments,derived,Keep only keys in the order dictated by the formula
+_portable_planning.py,Factor,node left right multiplier checks,_portable_planning.py,Program,definition,nodes=definition roots=definition factors=behavior,derived,Reconstruct permitted coefficients and operand order at the original graph node
+_portable_planning.py,Guard,children,_portable_sharing.py,Node,implementation,op=behavior children=behavior,derived,Use an ordered guard instruction with the result as the last child
+_portable_planning.py,Program,nodes roots,_portable_planning.py,Program,definition,nodes=definition roots=definition factors=behavior,derived,Retain the original nodes selected for rewriting
+_portable_planning.py,Candidate,factors program,_portable_planning.py,Program,definition,nodes=definition roots=definition factors=behavior,derived,Record the reachable source nodes on the lowered program
 _portable_planning.py,Prices,dot vsub scalar,_portable_planning.py,Prices,implementation,dot=behavior vsub=behavior scalar=behavior,identity,
 _portable_planning.py,Decision,options costs winner,_portable_planning.py,Decision,implementation,options=behavior costs=behavior winner=behavior,identity,
 _portable_prepared.py,Prepared,decision denominator int64 evaluate dots,_portable_prepared.py,Prepared,implementation,decision=behavior denominator=behavior int64=behavior evaluate=behavior dots=behavior,identity,
@@ -101,13 +101,13 @@ _portable_projection.py,Selection,restart keys,_portable_projection.py,Selection
 _portable_projection.py,Member,restart column label words,_portable_projection.py,Member,selector,restart=selector column=selector label=selector words=selector,identity,
 _portable_projection.py,Projection,identity axis selection groups,_portable_projection.py,Projection,evidence,identity=source axis=evidence selection=evidence groups=evidence,identity,
 _portable_projection.py,_Source,identity tensor axis width labels words,_portable_projection.py,_Source,implementation,identity=source tensor=behavior axis=behavior width=behavior labels=behavior words=behavior,identity,
-_portable_radix.py,Layout,mode shift bulk bits digits planes bound workspace nnz visits,_portable_radix.py,Layout,representation,mode=value shift=value bulk=value bits=value digits=value planes=value bound=value workspace=storage nnz=value visits=value,identity,
+_portable_radix.py,Layout,mode shift bulk bits digits planes bound workspace nnz visits,_portable_radix.py,Layout,representation,mode=value shift=value bulk=value bits=value digits=value bound=value workspace=storage nnz=value visits=value,derived,Count products by mode and digit count
 _portable_radix.py,Decision,layouts costs winner,_portable_planning.py,Decision,implementation,options=behavior costs=behavior winner=behavior,shared_input,Ordered alternatives with radix layouts
 _portable_radix.py,Batch,decision denominator run,_portable_radix.py,Batch,implementation,decision=behavior denominator=behavior run=producer,identity,
 _portable_resident.py,Dot,name left right,_portable_resident.py,Dot,implementation,name=behavior left=behavior right=behavior,identity,
 _portable_resident.py,Shared,numerators denominator,_portable_resident.py,Shared,implementation,numerators=behavior denominator=behavior,identity,
 _portable_resident.py,Program,values evaluate shared project,_portable_resident.py,Program,definition,values=definition evaluate=definition shared=definition project=definition,identity,
-_portable_results.py,Metric,plan,_portable_plan.py,Plan,definition,version=context rounding=definition source=source inventory=source checker=evidence fields=definition arguments=arguments,derived,Plan.measure
+_portable_results.py,Metric,plan,_portable_plan.py,Plan,definition,version=context rounding=definition source=source inventory=source checker=evidence fields=definition keys=arguments,derived,Plan.measure
 _portable_results.py,Finding,selection summary_id statistics,_ontology.py,ArtifactRef,reference,digest=source selector=selector,registered_context,An ordered summary reference resolves the issued plan and exact statistics
 _portable_results.py,DiagnosticResult,findings,_ontology.py,Result,result,producer=producer fields=fields,diagnostic_erasure,A producer and ordered group references recover the authorized selections
 _portable_results.py,Cell,diagnostic_id group summary_id field value,_ontology.py,ArtifactRef,reference,digest=source selector=selector,group_address_derived,Select the field at the original diagnostic and group positions
@@ -129,7 +129,7 @@ _portable_scalar_inputs.py,ReducedBinding,positions reduction,_portable_scalar_i
 _portable_scalar_inputs.py,_Plan,version bindings source checker,_portable_scalar_inputs.py,ExpressionPlan,definition,version=context bindings=arguments source=source checker=evidence expression=definition,derived,One tree with scalar result checked by Lean
 _portable_scalar_inputs.py,ScalarPlan,expression,_portable_scalar_inputs.py,ExpressionPlan,definition,version=context bindings=arguments source=source checker=evidence expression=definition,derived,One tree with scalar result checked by Lean
 _portable_scalar_inputs.py,ExpressionPlan,expression,_portable_scalar_inputs.py,ExpressionPlan,definition,version=context bindings=arguments source=source checker=evidence expression=definition,derived,Inline inherited plan fields
-_portable_scheduling.py,Slot,call ordinal,_portable_scheduling.py,Slot,selector,call=selector ordinal=selector,identity,
+_portable_scheduling.py,Slot,call ordinal,_portable_scheduling.py,Schedule,implementation,graph=behavior tiles=behavior factors=behavior prices=behavior,derived,Index the authenticated caller table and preserve padding separately
 _portable_scheduling.py,Schedule,graph tiles factors prices,_portable_scheduling.py,Schedule,implementation,graph=behavior tiles=behavior factors=behavior prices=behavior,identity,
 _portable_scheduling.py,Attempt,tile slot node error,_portable_scheduling.py,Attempt,execution,tile=context slot=context node=context error=context,identity,
 _portable_scheduling.py,Result,fields failed attempts evictions decision,_portable_scheduling.py,Result,result,fields=fields failed=fields attempts=evidence evictions=fields decision=fields,identity,

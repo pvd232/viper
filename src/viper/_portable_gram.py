@@ -638,7 +638,7 @@ def prepare_mean(request: cs.Request, *, uses: int = 1) -> energy.PairMean | Non
             if selected is not None:
                 return selected
     # No second authentication. Preserve the same graph, roots and full evaluator.
-    return energy.PairMean("panel", (), _full(graph, Prices()).mean)
+    return energy.PairMean((), _full(graph, Prices()).mean)
 
 
 def prepare_dots(
