@@ -66,6 +66,13 @@ def _target() -> tuple[Path, list[str]] | None:
     )
 
 
+def column_lanes(rows: int, width: int, grain: int) -> int:
+    """Keep short jobs serial on hosts that spawn fresh pthreads per call."""
+    if sys.platform != "darwin":
+        grain = max(grain, 1 << 19)
+    return min(8, rows, 1 + (rows * width) // grain)
+
+
 def _build() -> None:
     """Explicit, atomic installation. The next Python process loads this build."""
     target = _target()
@@ -98,11 +105,23 @@ def _load() -> ct.CDLL | None:
         lib.pack32.restype = None
         lib.execute.argtypes = [p] * 6
         lib.execute.restype = None
+        lib.moments32.argtypes = [ct.c_size_t] * 3 + [p] * 4
+        lib.moments32.restype = None
         lib.round_columns.argtypes = (
-            [ct.c_size_t] * 3 + [ct.c_int, ct.c_int, ct.c_double] + [p] * 5
+            [ct.c_size_t] * 3 + [ct.c_int] * 2 + [ct.c_double] * 2 + [p] * 5
         )
         lib.round_columns.restype = None
-        lib.run_columns.argtypes = [p, p, p, ct.c_double, ct.c_double, ct.c_int, p, p]
+        lib.run_columns.argtypes = [
+            p,
+            p,
+            p,
+            ct.c_double,
+            ct.c_double,
+            ct.c_double,
+            ct.c_int,
+            p,
+            p,
+        ]
         lib.run_columns.restype = None
         return lib
     except (AttributeError, OSError):

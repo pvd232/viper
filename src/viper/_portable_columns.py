@@ -479,11 +479,11 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
         action = 1
     elif (
         isinstance(t, tree.Reduce)
-        and t.op == "sum"
+        and (t.op == "sum" or single and t.op == "product")
         and isinstance(t.source, tree.Coordinates)
     ):
         leaves = (t.source.vector,)
-        action = 0
+        action = 3 if t.op == "product" else 0
     else:
         return None
     arrays: list[_Array] = []
@@ -509,6 +509,12 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
             return None
         mag = np.abs(x)
         peak = float(mag.max(initial=0))
+        if action == 3:
+            width = x.shape[1]
+            if not 1 <= width <= 64:
+                return None
+            # Every nonzero partial product lies in [2^-900, 2^900].
+            limit = min(100, 900 // width)
         if peak > 2.0**limit or np.any((mag != 0) & (mag < 2.0**-limit)):
             return None
         exponent += math.frexp(peak)[1]
@@ -517,12 +523,20 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
     if not 0 < width <= 1 << 20:
         return None
     rows = len(arrays[0])
-    lanes = min(8, rows, 1 + (rows * width) // 16384)
+    lanes = (
+        radix.column_lanes(rows, width, 16384)
+        if single
+        else min(8, rows, 1 + (rows * width) // 16384)
+    )
     # Eight independent partial sums. The total number of errors is linear
     # in width, but their amplitude and accumulation depth use the shorter
     # lane length. Include all eight merges and one last residual.
     path = (width + 7) // 8 + 16
     err = math.ldexp(float(64 * (width + 16) * path * path), exponent - 106)
+    # Exact binary32 products. Each lane has at most ceil(width/8)
+    # additions, then seven merges. Four units of roundoff per level
+    # cover the reduction and the outward margin for the final endpoints.
+    coarse = math.ldexp(float(width * path), exponent - 51) if single else 0.0
     pointers = [a.ctypes.data for a in arrays] + [None] * (3 - len(arrays))
 
     def refine(at: _Array) -> _Array:
@@ -538,11 +552,13 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
             )
             parts.append((nums, den))
         n, d = parts[0]
-        if action:
+        if action in (1, 2):
             n, d = n * parts[1][0], d * parts[1][1]
         if action == 2:
             z, scale = parts[2]
             n, d = n * scale + z * d, d * scale
+        elif action == 3:
+            n, d = np.prod(n, axis=1, dtype=object), d**width
         else:
             n = np.sum(n, axis=1, dtype=object)
         return _rounded(Exact(np.asarray(n), d), kind)
@@ -557,6 +573,7 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
             int(single),
             action,
             err,
+            coarse,
             *pointers,
             out.ctypes.data,
             retry.ctypes.data,
@@ -567,7 +584,11 @@ def _native(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
         return out
 
     return Program(
-        output, ("fma-" if action == 2 else "screen-") + output, (t.op,), 0, evaluate
+        output,
+        {2: "fma-", 3: "product-"}.get(action, "screen-") + output,
+        (t.op,),
+        0,
+        evaluate,
     )
 
 
@@ -719,25 +740,43 @@ def _circuit(b: _Builder, q: _Ratio, rows: int, output: str) -> Program | None:
         math.ldexp(float(_bound(v)) * weights[v], -53 if single else -106)
         for v in roots
     )
+    # An integer subgraph is exact when every intermediate fits in 53 bits.
+    # A product-only graph also admits a relative bound, even near zero.
+    relative = 0.0
+    if single:
+        if _limit((q.n,)) <= 1 << 53:
+            en = 0.0
+        elif all(x.op in ("read", "mul") for x in _order((q.n,))):
+            relative = math.ldexp(float(weights[q.n]), -53)
+        if _limit((q.d,)) <= 1 << 53:
+            ed = 0.0
     meta = np.array(
-        [rows, min(8, 1 + rows // 2048), len(operands), len(steps), ids[q.n], ids[q.d]],
+        [
+            rows,
+            radix.column_lanes(rows, 1, 2048) if single else min(8, 1 + rows // 2048),
+            len(operands),
+            len(steps),
+            ids[q.n],
+            ids[q.d],
+        ],
         np.uintp,
     )
     program = np.array(ops, np.int32)
+    fields = (np.array([a.ctypes.data for a in operands], np.uintp), tuple(operands))
     kind = np.float32 if output == "binary32" else np.float64
 
+    # Retain the immutable operand buffers alongside their prepared pointers.
     def run() -> _Array:
-        # Keep the original buffers alive while the native call releases the GIL.
-        fields = np.array([a.ctypes.data for a in operands], np.uintp)
         result = np.empty(rows, kind)
         retry = np.empty(rows, np.uint8)
         lib.run_columns(
             meta.ctypes.data,
             program.ctypes.data,
-            fields.ctypes.data,
+            fields[0].ctypes.data,
             en,
             ed,
-            int(kind == np.float32),
+            relative,
+            int(single),
             result.ctypes.data,
             retry.ctypes.data,
         )

@@ -73,6 +73,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
 | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
 | [Portable/Certification/ColumnPlans.lean](../../lean/Portable/Certification/ColumnPlans.lean) | Prove scoped column identities, bounded digit products and the interval selection rule. |
+| [Portable/Certification/ColumnAudit.lean](../../lean/Portable/Certification/ColumnAudit.lean) | Verify signed binary32 results against exact source expressions in audit packets. |
 | [Portable/Certification/Screen.lean](../../lean/Portable/Certification/Screen.lean) | Check binary32 moment packets and prove enclosure, global nearest-even rounding and stability. |
 | [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
 | [Portable/Certification/Scheduling.lean](../../lean/Portable/Certification/Scheduling.lean) | Prove global discovery, exact schedule coverage and atomic failure. |
@@ -96,6 +97,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [GenerateSchema.lean](../../lean/GenerateSchema.lean) | Read the observation fields and the arguments of each expression operation and write their descriptions as JSON. |
 | [VerifyAxioms.lean](../../lean/VerifyAxioms.lean) | Fail the build if a listed theorem depends on an unapproved axiom, even through another theorem. |
 | [VerifyPortableOutput.lean](../../lean/VerifyPortableOutput.lean) | Run the fixed example, evaluate a worker’s request or verify a separate report. |
+| [VerifyColumns32.lean](../../lean/VerifyColumns32.lean) | Audit complete signed binary32 column packets offline. |
 | [VerifyScreen.lean](../../lean/VerifyScreen.lean) | Accept only a complete certified moment packet on standard input. |
 
 ## Python package

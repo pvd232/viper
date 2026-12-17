@@ -1,3 +1,4 @@
+import Portable.Certification.ColumnAudit
 import Portable.Certification.Screen
 import Portable.Certification.ColumnPlans
 import Portable.Certification.Scientific
@@ -61,6 +62,8 @@ run_cmd do
     ``Portable.Certification.Screen.variance_value,
     ``Portable.Certification.Screen.distance_value,
     ``Portable.Certification.Screen.source_decode,
+    ``Portable.Certification.ColumnAudit.accept_sound,
+    ``Portable.Certification.ColumnAudit.packet_correct,
     ``Portable.Certification.Screen.width_eq,
     ``Portable.Certification.Screen.packet_sound,
     ``Portable.Certification.Screen.stable,
@@ -419,6 +422,8 @@ run_cmd do
     ``Portable.Certification.Screen.variance_value,
     ``Portable.Certification.Screen.distance_value,
     ``Portable.Certification.Screen.source_decode,
+    ``Portable.Certification.ColumnAudit.accept_sound,
+    ``Portable.Certification.ColumnAudit.packet_correct,
     ``Portable.Certification.Screen.width_eq,
     ``Portable.Certification.Screen.packet_sound,
     ``Portable.Certification.Screen.stable,

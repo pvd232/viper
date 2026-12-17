@@ -12,6 +12,7 @@ from typing import TypeAlias
 
 import numpy as np
 
+from . import _portable_radix as radix
 from . import _portable_screen as screen
 
 _Array: TypeAlias = np.ndarray
@@ -130,10 +131,30 @@ def _screen(op: str, raw: list[_Array], finish: _Round) -> _Plan:
     # This radius is a heuristic for finding cheap certificates. An invalid
     # interval cannot authorize release even if the two casts agree.
     radius_scale = 32 * (width + 8) * 2.0**-53
-    x = raw[0].astype(np.float64) if op == "populationVariance" else raw[0]
+    rows = len(raw[0])
+    lib = radix._LIB if rows and rows * width >= 4096 else None
+    lanes = radix.column_lanes(rows, width, 32768)
+    x = (
+        raw[0].astype(np.float64)
+        if lib is None and op == "populationVariance"
+        else raw[0]
+    )
+    y = raw[1].ctypes.data if op == "squaredDistance" else None
 
     def evaluate() -> _Array:
-        if op == "squaredDistance":
+        if lib is not None:
+            moment = np.empty(rows, np.float64)
+            estimate = np.empty_like(moment)
+            lib.moments32(
+                rows,
+                width,
+                lanes,
+                x.ctypes.data,
+                y,
+                moment.ctypes.data,
+                estimate.ctypes.data,
+            )
+        elif op == "squaredDistance":
             delta = np.subtract(x, raw[1], dtype=np.float64)
             moment = estimate = np.einsum("ij,ij->i", delta, delta)
         else:

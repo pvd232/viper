@@ -1,6 +1,8 @@
 """Compare prepared v2 arithmetic with exact row-by-row Python references."""
 
+import ctypes
 import struct
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction as Q
 
@@ -519,3 +521,154 @@ def test_binary_snapshot_zero_and_subnormal_bits():
     bits = np.asarray([0, 0x80000000, 1, 0x80000001], np.uint32)
     saved = cc._snapshot(cc.Column(bits.view(np.float32)))
     assert saved.values.view(np.uint32).tolist() == [0, 0, 1, 0x80000001]
+
+
+@pytest.mark.parametrize("width", [3, 8, 31, 32, 33, 64, 65])
+def test_product_refinement_and_range(width):
+    """Exercise exact zero, negative underflow, scale cancellation and tails."""
+    rng = np.random.default_rng(width)
+    x = rng.uniform(0.875, 1.125, (65, width)).astype(np.float32)
+    x[0, :2] = [-3, 0]
+    x[1, :] = 1
+    x[1, :2] = [2**-9, -(2**9)]
+    axis = tuple(map(str, range(width)))
+    expr = t.Reduce(
+        op="product", source=t.Coordinates(vector=t.VectorInput(binding="x", axis=axis))
+    )
+
+    def build():
+        return cc.prepare(expr, {"x": cc.Column(x, axis=axis)}, "binary32")
+
+    plan = build()
+    if radix._LIB is not None:
+        assert (plan.route == "product-binary32") == (width <= 64)
+    exact = _ref(cc.prepare(expr, {"x": cc.Column(x, axis=axis)}))
+    got = plan.run()
+    assert isinstance(got, np.ndarray)
+    assert (
+        got.tobytes()
+        == np.array(
+            [cc._round32(q.numerator, q.denominator) for q in exact], np.float32
+        ).tobytes()
+    )
+    x[0] = 1
+    x[0, :3] = [-(2**-50), 2**-50, 2**-50]
+    y = build().run()
+    assert isinstance(y, np.ndarray) and y[0] == 0 and np.signbit(y[0])
+    x[0, :3] = [2**50, 2**50, 2**50]
+    with pytest.raises(OverflowError):
+        build().run()
+
+
+@pytest.mark.parametrize(
+    "op", ["dot", "sum", "mean", "populationVariance", "squaredDistance"]
+)
+def test_long_binary32_reductions(op):
+    """Cross the native size guard, including tail lanes and severe cancellation."""
+    width = 257 if op != "mean" else 256
+    rng = np.random.default_rng(8134)
+    a, b = [rng.standard_normal((19, width)).astype(np.float32) for _ in range(2)]
+    a[0] = 0
+    a[0, :3] = [2**65, 1, -(2**65)]
+    b[0] = 1
+    if op in ("populationVariance", "squaredDistance"):
+        a[0, :3] = [2**28, 1, -(2**28)]
+    a[1] = b[1]
+    a[2] = 1
+    a[3] = 0
+    a[3, :2] = [1, 2**-24]
+    b[3] = 1
+    axis = tuple(map(str, range(width)))
+    u, v = (t.VectorInput(binding=k, axis=axis) for k in ("x", "y"))
+    expr = (
+        _op(op, u, v)
+        if op in ("dot", "squaredDistance")
+        else t.Reduce(op=op, source=t.Coordinates(vector=u))
+    )
+    cols = dict(x=cc.Column(a, axis=axis), y=cc.Column(b, axis=axis))
+    expected = _ref(cc.prepare(expr, cols))
+    bits = np.array(
+        [cc._round32(q.numerator, q.denominator) for q in expected], np.float32
+    ).tobytes()
+    plan = cc.prepare(expr, cols, "binary32")
+    a[:] = 0
+    b[:] = 1
+    with ThreadPoolExecutor(3) as pool:
+        assert all(
+            isinstance(z, np.ndarray) and z.tobytes() == bits
+            for z in pool.map(lambda _: plan.run(), range(5))
+        )
+
+
+def test_machine_moment_fault(monkeypatch):
+    """A damaged native estimate must fail the unchanged executable check."""
+    if radix._LIB is None:
+        pytest.skip("requires compiled radix")
+    x = np.ones((32, 128), np.float32)
+
+    class Bad:
+        @staticmethod
+        def moments32(*args):
+            for ptr in args[-2:]:
+                np.ctypeslib.as_array((ctypes.c_double * 32).from_address(ptr))[:] = 257
+
+    monkeypatch.setattr(radix, "_LIB", Bad())
+    plan = cc.moments.plan(
+        "squaredDistance",
+        [x, np.zeros_like(x)],
+        lambda *_: pytest.fail("unexpected refinement"),
+    )
+    assert plan is not None
+    with pytest.raises(ArithmeticError, match="Lean rejected"):
+        plan[1]()
+
+
+@pytest.mark.parametrize("op", ["cube", "ratio", "literal", "factor"])
+def test_signed_circuit_tails(op):
+    """Compare circuit tails and signed zero with exact rational evaluation."""
+    rng = np.random.default_rng(19)
+    a, b, d = [rng.normal(size=1037).astype(np.float32) for _ in range(3)]
+    a[:6] = [0, 2**-51, -(2**-51), -1, 1, 2**-25]
+    b[:6] = [1, 1, 1, np.nextafter(np.float32(1), np.float32(0)), 2, 1]
+    d[:6] = [1, 0, 1, -1, -2, -1]
+    expr = {
+        "cube": t.Power(base=_X, exponent=3),
+        "ratio": _op("div", _op("add", _op("mul", _X, _Y), _Z), _op("add", _X, _Y)),
+        "literal": _op("add", _X, _literal(Q(1, 3))),
+        "factor": _op("mul", _X, _op("add", _Y, _Z)),
+    }[op]
+    cols = {k: cc.Column(x) for k, x in zip("xyz", [a, b, d], strict=True)}
+    want = _ref(cc.prepare(expr, cols))
+    out = cc.prepare(expr, cols, "binary32").run()
+    assert isinstance(out, np.ndarray)
+    assert (
+        out.tobytes()
+        == np.array(
+            [cc._round32(q.numerator, q.denominator) for q in want], np.float32
+        ).tobytes()
+    )
+
+
+def test_signed_audit_packets():
+    """Exercise the audit binary on midpoint parity, underflow, sign and framing."""
+    checker = screen._CHECKER.with_name("verifyColumns32")
+
+    def audit(code, values, result, ok, suffix=b""):
+        packet = struct.pack("<4sIII", b"VCA1", code, 1, len(values))
+        packet += np.asarray(values, "<f4").tobytes() + struct.pack("<I", result)
+        r = subprocess.run([str(checker)], input=packet + suffix, capture_output=True)
+        assert (r.returncode, r.stdout, r.stderr) == (
+            (0, b"VCA1\n", b"") if ok else (1, b"", b"")
+        )
+
+    audit(0, [1, 2**-24], 0x3F800000, True)
+    audit(0, [1, 2**-24], 0x3F800001, False)
+    audit(4, [-2], 0xC1000000, True)
+    audit(4, [-2], 0x41000000, False)
+    audit(3, [-(2**-75), 2**-75], 0x80000000, True)
+    audit(3, [-(2**-75), 2**-75], 0, False)
+    audit(5, [1, -1, 1], 0, False)
+    audit(7, [np.inf], 0, False)
+    audit(2, [1, 2, 3], 0, False)
+    audit(9, [0], 0, False)
+    audit(0, [0], 0, False, b"x")

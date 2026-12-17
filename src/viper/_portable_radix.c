@@ -528,7 +528,7 @@ void execute(const I *meta, const I *ij, const I *tail, const void *data, const 
 typedef struct {
     size_t rows, width, lanes;
     int single, kind;
-    double error;
+    double error, coarse;
     const void *x, *y, *z;
     void *out;
     unsigned char *retry;
@@ -544,11 +544,95 @@ static inline double item(const void *p, size_t i, int single) {
     return single ? ((const float *)p)[i] : ((const double *)p)[i];
 }
 
+/* Eight independent sums allow SIMD without reassociating a single lane.
+ * Widen before subtraction, multiplication and accumulation.
+ * The first moment is needed only for variance. */
+enum { SUM32, DOT32, DISTANCE32, VARIANCE32 };
+static inline double reduce32(const float *x, const float *y, size_t width,
+                              int op, double *first) {
+    double q[8] = {0}, a[8] = {0};
+    size_t k = 0;
+    for (; k + 8 <= width; k += 8) {
+        for (size_t j = 0; j < 8; j++) {
+            double v = x[k+j];
+            if (op == DISTANCE32) v -= (double)y[k+j];
+            if (op == VARIANCE32) a[j] += v;
+            q[j] += op == SUM32 ? v : v * (op == DOT32 ? (double)y[k+j] : v);
+        }
+    }
+    for (; k < width; k++) {
+        double v = x[k];
+        if (op == DISTANCE32) v -= (double)y[k];
+        if (op == VARIANCE32) a[k%8] += v;
+        q[k%8] += op == SUM32 ? v : v * (op == DOT32 ? (double)y[k] : v);
+    }
+    for (size_t j = 1; j < 8; j++) {
+        q[0] += q[j];
+        if (op == VARIANCE32) a[0] += a[j];
+    }
+    if (op == VARIANCE32) *first = a[0];
+    return q[0];
+}
+
+typedef struct {
+    size_t rows, width, lanes;
+    const float *x, *y;
+    double *moment, *estimate;
+} MomentJob;
+
+static void moment_rows(void *opaque, size_t lane) {
+    const MomentJob *m = opaque;
+    size_t end = (lane+1)*m->rows/m->lanes;
+    for (size_t i = lane*m->rows/m->lanes; i < end; i++) {
+        const float *x = m->x + i*m->width;
+        if (m->y) {
+            m->moment[i] = m->estimate[i] =
+                reduce32(x, m->y + i*m->width, m->width, DISTANCE32, NULL);
+        } else {
+            double total;
+            double q = reduce32(x, NULL, m->width, VARIANCE32, &total) / m->width;
+            double mean = total / m->width;
+            m->moment[i] = q;
+            m->estimate[i] = q - mean*mean;
+        }
+    }
+}
+
+/* These estimates never authorize release. Python submits the trace to Lean. */
+void moments32(size_t rows, size_t width, size_t lanes, const float *x, const float *y,
+               double *moment, double *estimate) {
+    MomentJob m = {rows, width, lanes, x, y, moment, estimate};
+    each(lanes, moment_rows, &m);
+}
+
 static void rounded_rows(void *opaque, size_t lane) {
     const RoundJob *r = opaque;
     size_t start = lane * r->rows / r->lanes, stop = (lane + 1) * r->rows / r->lanes;
     if (fegetround() != FE_TONEAREST) {
         memset(r->retry + start, 1, stop - start);
+        return;
+    }
+    if (r->kind == 3) {
+        const float *x = r->x;
+        float *out = r->out;
+        for (size_t i=start; i<stop; i++) {
+            double p = 1.0;
+            for (size_t j=0; j<r->width; j++) p *= x[i*r->width+j];
+            if (p == 0.0) {
+                out[i] = 0.0f;
+                r->retry[i] = 0;
+                continue;
+            }
+            double radius = fabs(p) * (r->width * 0x1p-50);
+            double lower = p-radius, upper = p+radius;
+            if (fabs(p) >= 0x1p-125 && lower >= -0x1.fffffep127 &&
+                upper <= 0x1.fffffep127 && (float)lower == (float)upper) {
+                out[i] = (float)lower;
+                r->retry[i] = 0;
+            } else {
+                r->retry[i] = 1;
+            }
+        }
         return;
     }
     if (r->kind == 2) {
@@ -566,6 +650,21 @@ static void rounded_rows(void *opaque, size_t lane) {
         return;
     }
     for (size_t i = start; i < stop; i++) {
+        if (r->single && r->width >= 32) {
+            const float *x = (const float *)r->x + i*r->width;
+            const float *y = r->y ? (const float *)r->y + i*r->width : NULL;
+            double s = y ? reduce32(x, y, r->width, DOT32, NULL)
+                         : reduce32(x, NULL, r->width, SUM32, NULL);
+            /* The binary64 error budget has slack for rounding both bounds.
+             * Zero and subnormal results take the compensated path. */
+            double lower = s - r->coarse, upper = s + r->coarse;
+            if (fabs(s) >= 0x1p-125 && lower >= -0x1.fffffep127 &&
+                upper <= 0x1.fffffep127 && (float)lower == (float)upper) {
+                ((float *)r->out)[i] = (float)lower;
+                r->retry[i] = 0;
+                continue;
+            }
+        }
         double hi[8] = {0}, lo[8] = {0};
         size_t k=0;
         for (; k+8<=r->width; k+=8) {
@@ -616,9 +715,9 @@ static void rounded_rows(void *opaque, size_t lane) {
 }
 
 void round_columns(size_t rows, size_t width, size_t lanes, int single, int kind,
-                   double error, const void *x, const void *y, const void *z,
+                   double error, double coarse, const void *x, const void *y, const void *z,
                    void *out, unsigned char *retry) {
-    RoundJob r = {rows, width, lanes, single, kind, error, x, y, z, out, retry};
+    RoundJob r = {rows, width, lanes, single, kind, error, coarse, x, y, z, out, retry};
     each(lanes, rounded_rows, &r);
 }
 
@@ -631,7 +730,7 @@ typedef struct {
     size_t rows, lanes, inputs, steps, num, den;
     const int32_t *code;
     const double *const *columns;
-    double en, ed;
+    double en, ed, relative;
     int single;
     void *out;
     unsigned char *retry;
@@ -675,8 +774,8 @@ static inline int project64(const Circuit *c, size_t i, Pair64 a, Pair64 b) {
 }
 
 /* For a binary32 destination a single binary64 estimate often determines
- * the unique rounding bin. Compare the residual in numerator units to the
- * smaller distance to either bin edge. Ambiguous rows use exact integers. */
+ * the unique rounding bin. Compare both interval endpoints
+ * at the requested width. Ambiguous rows use exact integers. */
 static void single_rows(const Circuit *c, size_t start, size_t stop) {
     enum { TILE=128 };
     double r[64][TILE];
@@ -696,25 +795,25 @@ static void single_rows(const Circuit *c, size_t start, size_t stop) {
                 for (size_t v=0;v<n;v++) dst[v]=a[v]+b[v];
             }
         }
+        const double *a=r[c->num], *b=r[c->den];
+        float *restrict out=(float *)c->out+i;
+        unsigned char *restrict retry=c->retry+i;
+        const double relative=c->relative, en=c->en, ed=c->ed;
         for (size_t v=0;v<n;v++) {
-            double a=r[c->num][v], b=r[c->den][v];
-            if (fabs(b)<=2*c->ed || fabs(a)>0x1.fffffep127*fabs(b)) {
-                c->retry[i+v]=1;
-                continue;
-            }
-            float z=(float)(a/b);
-            ((float *)c->out)[i+v]=z;
-            /* Positive normal encodings are ordered by their unsigned bits. */
-            float mag=fabsf(z), prev;
-            uint32_t bits;
-            memcpy(&bits,&mag,sizeof(bits));
-            if (!bits) {c->retry[i+v]=1;continue;}
-            bits--;
-            memcpy(&prev,&bits,sizeof(bits));
-            double residual=fabs(fma(-(double)z,b,a));
-            double uncertainty=2*(c->en+fabs(z)*c->ed);
-            double radius=((double)mag-prev)*(fabs(b)-c->ed)*(0.5-0x1p-46);
-            c->retry[i+v]=!(residual+uncertainty<radius);
+            /* For valid rows |b_exact| >= |b|/2. The radius covers the
+             * quotient error, the binary64 divide and rounding both ends.
+             * Clamp before narrowing, even on rejected rows. */
+            double d=fabs(b[v]);
+            int valid=d>2*ed;
+            double inv=1.0/(valid ? d : 1.0);
+            double q=(b[v]<0 ? -a[v] : a[v])*inv;
+            double delta=relative ? relative*fabs(a[v]) : en;
+            double radius=4*(delta*inv+fabs(q)*(ed*inv+0x1p-51));
+            int safe=(fabs(q)+radius < 0x1p127) & (fabs(q)>=0x1p-125);
+            float lo=(float)(safe ? q-radius : 0.0);
+            float hi=(float)(safe ? q+radius : 0.0);
+            out[v]=lo;
+            retry[v]=!(valid & safe & (lo==hi) & (lo!=0.0f));
         }
     }
 }
@@ -754,7 +853,7 @@ static void circuit_rows(void *opaque,size_t lane) {
 }
 
 void run_columns(const size_t *dims,const int32_t *code,const double *const *columns,
-                 double en,double ed,int single,void *out,unsigned char *retry) {
-    Circuit c={dims[0],dims[1],dims[2],dims[3],dims[4],dims[5],code,columns,en,ed,single,out,retry};
+                 double en,double ed,double relative,int single,void *out,unsigned char *retry) {
+    Circuit c={dims[0],dims[1],dims[2],dims[3],dims[4],dims[5],code,columns,en,ed,relative,single,out,retry};
     each(c.lanes,circuit_rows,&c);
 }
