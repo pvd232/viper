@@ -1,4 +1,4 @@
-"""Run checked NumPy expressions over authenticated groups on the exact CPU path."""
+"""Run checked array expressions over authenticated groups on the exact CPU path."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from ._file_identity import identify_path
 from ._metric_call import Arithmetic, Group, PortableObservation, Result
 from ._portable_projection import Member, Projection, Selection
 from ._portable_run import installed_checker
+from ._portable_sharing import units
 from ._portable_types import Binary64, ExactFields
 from ._schema import SHA256, ProtocolModel
 from .evidence import VerificationError
@@ -40,6 +41,7 @@ class _Request(ProtocolModel):
     """Keep the original expression trees, selected positions and exact source words."""
 
     names: tuple[str, ...]
+    scalars: tuple[str, ...] = ()
     inputs: Projection
     fields: tuple[tuple[str, tree.Node], ...]
     checker: FileIdentity
@@ -59,12 +61,19 @@ def admit(
     groups: dict[str, Group],
     snapshots: dict[str, tuple[str, np.ndarray]],
     sources: tuple[str, ...],
+    frontend: Literal["NumPy", "PyTorch", "JAX"],
 ) -> Admission:
     """Reconstruct the request from authenticated bytes."""
     arrays = {name: item[1] for name, item in snapshots.items()}
     axis = next(iter(groups.values())).columns
     positions = {k: g.rows for k, g in groups.items() if arrays[k].ndim == 2}
-    trace = numpy.capture(fn, arrays, axis=axis, positions=positions)
+    if frontend == "JAX" and any(
+        getattr(g.value, "weak_type", True) for g in groups.values()
+    ):
+        raise numpy.Unsupported("unsupported_dtype")
+    trace = numpy.capture(
+        fn, arrays, axis=axis, positions=positions, framework=frontend
+    )
     # A raw matrix has one table. Row numbers identify members within that table.
     projection = Projection(
         identity=hashlib.sha256(repr(sources).encode()).hexdigest(),
@@ -85,7 +94,11 @@ def admit(
     if pin is None:
         raise VerificationError("VR-STOP exact CPU checker missing")
     request = _Request(
-        names=tuple(groups), inputs=projection, fields=trace.fields, checker=pin
+        names=tuple(groups),
+        scalars=tuple(k for k, a in arrays.items() if not a.ndim),
+        inputs=projection,
+        fields=trace.fields,
+        checker=pin,
     )
     digest = hashlib.sha256(canonical_json_bytes(request))
     digest.update(
@@ -93,6 +106,9 @@ def admit(
             (
                 trace.source_sha256,
                 trace.numpy_version,
+                trace.framework,
+                trace.frontend_version,
+                trace.specialization,
                 trace.inputs,
                 trace.operations,
                 trace.outputs,
@@ -125,8 +141,18 @@ def run_worker(raw: bytes) -> bytes:
     job = _Job.model_validate_json(raw)
     request = job.request
     groups = dict(zip(request.names, request.inputs.groups, strict=True))
+    constants = {}
+    for key in request.scalars:
+        (member,) = groups.pop(key)
+        (bits,) = member.words
+        constants[key] = Fraction(units(bits), 1 << 149)
     exact = tuple(
-        (k, graph.compute_bound(node, request.inputs.axis, groups, {}, job.mode)[0])
+        (
+            k,
+            graph.compute_bound(node, request.inputs.axis, groups, constants, job.mode)[
+                0
+            ],
+        )
         for k, node in request.fields
     )
     return canonical_json_bytes(
@@ -146,7 +172,7 @@ def _dispatch(job: _Job) -> ExactFields:
 
 
 def _uses(node: tree.Node) -> Iterator[str]:
-    if isinstance(node, (tree.Select, tree.VectorInput)):
+    if isinstance(node, (tree.Select, tree.VectorInput, tree.ScalarInput)):
         yield node.binding
     for child in graph.expression_children(node):
         yield from _uses(child)
@@ -165,7 +191,7 @@ def _verify(request: _Request, node: tree.Node, value: Fraction) -> int:
     )
     wire = [
         dict(version=2, expression=node.model_dump(mode="json")),
-        [(k,) for k in names],
+        [(k, source.axis[0]) if k in request.scalars else (k,) for k in names],
         selected.model_dump(mode="json"),
     ]
     raw = checker.evaluate_exact(installed_checker(), request.checker, wire)
@@ -185,6 +211,8 @@ class _Call(ProtocolModel):
     sources: tuple[str, ...]
     source_sha256: SHA256
     numpy_version: str
+    framework: Literal["NumPy", "PyTorch", "JAX"]
+    frontend_version: str
 
 
 def _checker_pin() -> FileIdentity | None:
@@ -205,6 +233,9 @@ _service: ContextVar[tuple[FileIdentity | None, subprocess.Popen[bytes]] | None]
 @contextmanager
 def stage_service() -> Iterator[None]:
     """Start the fixed evaluator before the stage enters its declared file scope."""
+    from . import _portable_tensors  # noqa: PLC0415
+
+    _portable_tensors.preload()
     pin = _checker_pin()
     with subprocess.Popen(
         [sys.executable, "-m", "viper._workers.diagnostic", "--serve-numpy"],
@@ -246,6 +277,8 @@ def execute(
         sources=sources,
         source_sha256=admission.trace.source_sha256,
         numpy_version=admission.trace.numpy_version,
+        framework=admission.trace.framework,
+        frontend_version=admission.trace.frontend_version,
     )
     active = _service.get()
     if active is None:
@@ -265,6 +298,8 @@ def execute(
             or evidence.sources != sources
             or evidence.source_sha256 != call.source_sha256
             or evidence.numpy_version != call.numpy_version
+            or evidence.framework != call.framework
+            or evidence.frontend_version != call.frontend_version
             or evidence.checker != call.request.checker
             or evidence.fields != tuple(k for k, _ in call.request.fields)
         ):
@@ -296,7 +331,8 @@ def _calculate(call: _Call) -> PortableObservation:
     evidence = Arithmetic(
         route="portable",
         status="certified",
-        framework="NumPy",
+        framework=call.framework,
+        frontend_version=call.frontend_version,
         backend="exact-cpu",
         guarantee="exact-expression-v2",
         owner=owner,

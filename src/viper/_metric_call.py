@@ -79,7 +79,8 @@ class Arithmetic(ProtocolModel):
 
     route: Literal["portable"]
     status: Literal["certified"]
-    framework: Literal["NumPy"]
+    framework: Literal["NumPy", "PyTorch", "JAX"]
+    frontend_version: str | None = Field(default=None, exclude_if=lambda x: x is None)
     backend: Literal["exact-cpu"]
     guarantee: Literal["exact-expression-v2"]
     reason: None = None
@@ -173,11 +174,9 @@ class Group:
         if not np.isfinite(selected).all():
             raise _failure("VR-ENTRY: nonfinite source coordinate")
         value = _array(self.value)
-        if (
-            type(self.value) is np.ndarray
-            and self.value.ndim == 1
-            and len(self.rows) == 1
-        ):
+        if value is not None and value.ndim == 0 and selected.shape == (1, 1):
+            selected = selected.reshape(())
+        elif value is not None and value.ndim == 1 and len(self.rows) == 1:
             selected = selected[0]
         if (
             value is None
@@ -741,7 +740,7 @@ def prepare(
     expression = None
     if (
         limit is None
-        and frontend == "NumPy"
+        and frontend in ("NumPy", "PyTorch", "JAX")
         and groups
         and len(groups) == len(bindings)
     ):
@@ -749,7 +748,9 @@ def prepare(
         from ._portable_numpy import Unsupported  # noqa: PLC0415
 
         try:
-            expression = _metric_numpy.admit(fn, dict(groups), snapshots, sources)
+            expression = _metric_numpy.admit(
+                fn, dict(groups), snapshots, sources, frontend
+            )
         except Unsupported as exc:
             limit = (cast(Reason, str(exc)), fn.__name__, line)
     if limit is None and expression is None:
@@ -766,7 +767,10 @@ def prepare(
     )
     key = (
         os.getpid(),
-        _guard(fn, reusable=reusable),
+        # Re-admission reconstructs the closed expression and checks library
+        # member identities. Only a native plan can enter the original Python
+        # body and therefore needs replayable internals of opaque helpers.
+        _guard(fn, reusable=reusable and expression is None),
         source,
         file_digest,
         frontend,

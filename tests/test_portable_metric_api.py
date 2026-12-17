@@ -134,10 +134,12 @@ def test_ordinary_stage_and_direct_calls(tmp_path: Path, workspace: bool) -> Non
         2.0,
         3,
         8,
-        "native",
+        "certified",
     )
     assert result.observation and len(result.observation.sources) == 4
-    assert result.observation.reason == "unavailable_adapter"
+    assert (
+        result.observation.framework == "PyTorch" and result.observation.reason is None
+    )
 
 
 def _stage_source() -> str:
@@ -185,9 +187,9 @@ ref,=result.latest_attempt.measurement_files
 raw=Path(ref.stored_at.path).read_bytes()
 assert __import__("hashlib").sha256(raw).hexdigest()==ref.sha256
 row=Measurement.model_validate_json(raw)
-assert (row.value,row.epoch,row.step,row.status)==(2.,3,8,"native")
-assert row.observation.route=="native" and len(row.observation.sources)==4
-assert row.observation.reason=="unavailable_adapter"
+assert (row.value,row.epoch,row.step,row.status)==(2.,3,8,"certified")
+assert row.observation.route=="portable" and len(row.observation.sources)==4
+assert row.observation.reason is None and row.observation.framework=="PyTorch"
 """
     run_documented_script(
         tmp_path,
@@ -273,8 +275,8 @@ def test_standalone_and_managed_agree(tmp_path: Path) -> None:
     fn, spec = _registration(tmp_path)
     groups = _groups()
     preview = portable.compile(fn, **groups)
-    assert preview.route == "native" and preview.frontend == "PyTorch"
-    assert preview.expression is None and preview.reason == "unavailable_adapter"
+    assert preview.route == "portable" and preview.frontend == "PyTorch"
+    assert preview.expression is not None and preview.reason is None
     direct = portable.evaluate(fn, **groups)
     compiled = portable.evaluate(preview)
     stage = bind_stage_metric(
@@ -286,7 +288,7 @@ def test_standalone_and_managed_agree(tmp_path: Path) -> None:
     observations = (direct.evidence, compiled.evidence, row.observation)
     assert len({o.owner for o in observations}) == 3
     assert all(
-        o.sources == preview.sources and o.status == "native" for o in observations
+        o.sources == preview.sources and o.status == "certified" for o in observations
     )
 
     def plain(x):
@@ -942,7 +944,8 @@ def test_numpy_bound_execution(tmp_path: Path, checker: Path) -> None:
             Measurement.model_validate_json(json.dumps(raw))
 
 
-def test_numpy_execution_run(tmp_path: Path, checker: Path) -> None:
+@pytest.mark.parametrize("framework", ["NumPy", "JAX"])
+def test_numpy_execution_run(tmp_path: Path, checker: Path, framework: str) -> None:
     """Reach the common entry through a real declared stage and reopen the sink."""
     declarations = (
         _stage_source()
@@ -964,6 +967,13 @@ def restart_separation(a_r,b_r,a_s,b_s):
             'np.frombuffer(file.read_bytes(),dtype="<f4")',
         )
     )
+    if framework == "JAX":
+        declarations = declarations.replace(
+            "import numpy as np", "import numpy as np\nimport jax.numpy as jnp"
+        ).replace(
+            'np.frombuffer(file.read_bytes(),dtype="<f4")',
+            'jnp.asarray(np.frombuffer(file.read_bytes(),dtype="<f4"))',
+        )
     run_documented_script(
         tmp_path,
         "numpy_stage",
@@ -977,7 +987,8 @@ assert __import__("hashlib").sha256(raw).hexdigest()==ref.sha256
 row=Measurement.model_validate_json(raw)
 assert (row.value,row.epoch,row.step,row.status)==(2.,3,8,"certified")
 assert row.observation.backend=="exact-cpu" and len(row.observation.sources)==4
-""",
+assert row.observation.framework=="FRAMEWORK"
+""".replace("FRAMEWORK", framework),
         files={"groups.bin": "\x00\x00\x00@\x00\x00\x00\x00" * 2},
     )
 

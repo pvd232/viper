@@ -246,11 +246,11 @@ as [stage recording](../../src/viper/metrics.py). A preview is process-local.
 Evaluation rechecks the callable, supplied arguments and selected rows.
 The original Python body runs once for a native observation. The scalar
 sink rejects dictionaries. Standalone reports preserve dictionary order.
-For authenticated NumPy groups, the [CPU evaluator](../../src/viper/_metric_numpy.py)
+For authenticated NumPy, PyTorch and JAX groups, the [CPU evaluator](../../src/viper/_metric_numpy.py)
 compares two isolated calculations with Lean. See the
-[NumPy guide](../engineering/numpy-capture.md) for the scope of the guarantee.
+[array metric guide](../engineering/numpy-capture.md) for the scope of the guarantee.
 A live array without a source reports `unbound_inputs` when no earlier limitation
-applies. Other frameworks retain their native call and report the capability
+applies. Unsupported calls retain native execution and report the capability
 limit. Explicit typed plans retain the [verified execution path](../../src/viper/_portable_execution.py).
 
 The [entry model](../../lean/Portable/Certification/Interface.lean) takes
@@ -277,6 +277,7 @@ that the runtime observer saw every event.
 | [portable.py](../../src/viper/portable.py) | Inspect and evaluate ordinary functions or build explicit formulas for the verified evaluator. |
 | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
 | [_portable_columns.py](../../src/viper/_portable_columns.py) | Prepare immutable typed columns, preserve domain checks and select a numerical route. |
+| [_portable_tensors.py](../../src/viper/_portable_tensors.py) | Verify FX nodes and closed JAX expressions against the admitted source before sharing the exact CPU evaluator. |
 | [_portable_numpy.py](../../src/viper/_portable_numpy.py) | Check NumPy dispatch against admitted source and lower ordered fields to the existing expression language. |
 | [_portable_moments.py](../../src/viper/_portable_moments.py) | Evaluate digit reductions and refine ambiguous binary32 distances and variances. |
 | [_portable_screen.py](../../src/viper/_portable_screen.py) | Bind screened and refined words to immutable sources and replay their exact trace through Lean. |
@@ -457,6 +458,9 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_expression.py](../../tests/test_portable_expression.py) | Check the formulas that Python builds, saves and reads. Reject reversed columns, unknown operations, repeated positions and invalid fractions. |
 | [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
 | [test_portable_columns.py](../../tests/test_portable_columns.py) | Compare prepared arithmetic with exact answers and test strict domains, axes and reuse. |
+| [test_portable_torch_frontend.py](../../tests/test_portable_torch_frontend.py) | Test symbolic FX capture, eager execution detection, variance and operator order. |
+| [test_portable_jax_frontend.py](../../tests/test_portable_jax_frontend.py) | Check closed JAX graphs, reductions, specialization and returned field order. |
+| [test_portable_frontend_parity.py](../../tests/test_portable_frontend_parity.py) | Compare exact fractions, field order, source references and reloaded observations across all three libraries. |
 | [test_portable_numpy_frontend.py](../../tests/test_portable_numpy_frontend.py) | Check dispatch, exact worker plans, rounding boundaries and rejection of changed NumPy operations. |
 | [test_portable_batch.py](../../tests/test_portable_batch.py) | Check ordered batch replies, incompatible calls and atomic rejection. |
 | [test_portable_uses.py](../../tests/test_portable_uses.py) | Rebuild use paths and exercise rejection of missing or moved occurrences. |

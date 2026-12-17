@@ -1,0 +1,370 @@
+"""Compare source occurrences with PyTorch FX nodes or a closed, abstract JAX trace."""
+
+from __future__ import annotations
+
+import operator
+import sys
+from types import FunctionType, ModuleType
+from typing import Any
+
+import numpy as np
+
+from ._portable_numpy import Call, Ref, Unsupported, same
+from .evidence import VerificationError
+
+Shapes = tuple[tuple[str, tuple[int, ...]], ...]
+Outputs = tuple[tuple[str, Ref], ...]
+_OPS = {
+    operator.add: "add",
+    operator.sub: "subtract",
+    operator.mul: "multiply",
+    operator.truediv: "divide",
+    operator.matmul: "matmul",
+    operator.pow: "power",
+    operator.getitem: "index",
+}
+_NAMES = (
+    "sum",
+    "mean",
+    "var",
+    "dot",
+    "square",
+    "add",
+    "subtract",
+    "multiply",
+    "divide",
+)
+_PINNED: dict[str, dict[str, Any]] = {}
+
+
+def preload() -> None:
+    """Resolve only libraries the stage has already imported."""
+    for framework, module in (("PyTorch", "torch"), ("JAX", "jax.numpy")):
+        if module in sys.modules:
+            profile(framework)
+            if framework == "JAX":
+                # Device discovery may read host metadata. Complete it during
+                # worker startup, before the declared stage starts recording I/O.
+                sys.modules["jax"].default_backend()
+
+
+def profile(framework: str) -> tuple[ModuleType, dict[str, Any], str, str]:
+    """Keep the numerical specialization and implementation identities in the plan."""
+    if framework == "PyTorch":
+        import torch  # noqa: PLC0415
+        import torch.fx  # noqa: PLC0415
+        from torch.utils import _python_dispatch  # noqa: PLC0415
+
+        module: Any = torch
+        version = str(torch.__version__)
+        config = repr(
+            (
+                torch.get_default_dtype(),
+                torch.is_grad_enabled(),
+                _python_dispatch.TorchDispatchMode.__name__,
+            )
+        )
+    elif framework == "JAX":
+        import jax  # noqa: PLC0415
+        import jax.numpy as jnp  # noqa: PLC0415
+
+        module = jnp
+        version = jax.__version__
+        config = repr(
+            (
+                jax.config.x64_enabled,
+                jax.config.jax_default_matmul_precision,
+                jax.config.jax_numpy_dtype_promotion,
+                jax.config.jax_disable_jit,
+            )
+        )
+    else:
+        raise Unsupported("unavailable_adapter")
+    if framework not in _PINNED:
+        _PINNED[framework] = {k: vars(module)[k] for k in _NAMES if k in vars(module)}
+    return module, _PINNED[framework], version, config
+
+
+def normalize(framework: str, call: Call) -> Call:
+    """Translate only the options whose semantics agree across the three libraries."""
+    op = call.op.lstrip("@.")
+    options = dict(call.options)
+    if framework == "PyTorch":
+        if op == "var" and "correction" not in options:
+            # torch.var defaults to sample variance, including the method spelling.
+            raise Unsupported("unsupported_option")
+        keys = {"dim": "axis", "keepdim": "keepdims", "correction": "ddof"}
+        if any(k not in keys for k in options):
+            raise Unsupported("unsupported_option")
+        options = {keys[k]: v for k, v in options.items()}
+    elif op == "var" and "correction" in options:
+        if "ddof" in options:
+            raise Unsupported("unsupported_option")
+        options["ddof"] = options.pop("correction")
+    return Call(op, call.args, tuple(options.items()))
+
+
+def check(
+    framework: str,
+    body: FunctionType,
+    shapes: Shapes,
+    expected: list[Call],
+    outputs: Outputs,
+    named: bool,
+    functions: dict[str, Any],
+) -> None:
+    """Trace only after static admission. A contradiction must stop the invocation."""
+    if framework == "PyTorch":
+        _fx(body, shapes, expected, outputs, named, functions)
+    else:
+        _jax(body, shapes, expected, outputs, named)
+
+
+def _fx(
+    body: FunctionType,
+    shapes: Shapes,
+    expected: list[Call],
+    outputs: Outputs,
+    named: bool,
+    functions: dict[str, Any],
+) -> None:
+    import torch  # noqa: PLC0415
+    from torch.utils._python_dispatch import TorchDispatchMode  # noqa: PLC0415
+
+    class SymbolicOnly(TorchDispatchMode):
+        """An FX graph must never consume eager tensors during capture."""
+
+        def __torch_dispatch__(
+            self, func: Any, types: Any, args: Any = (), kwargs: Any = None
+        ) -> Any:
+            """Stop even if the result of a numerical probe would be discarded."""
+            raise VerificationError("VR-TORCH eager tensor operation during capture")
+
+    with SymbolicOnly():
+        traced = torch.fx.symbolic_trace(body)
+    refs: dict[Any, Ref] = {}
+    calls: list[Call] = []
+    inputs = []
+    roots = None
+    targets: dict[Any, str] = {**_OPS, **{v: "@" + k for k, v in functions.items()}}
+    for node in traced.graph.nodes:
+        if roots is not None:
+            raise VerificationError("VR-TORCH trailing operation")
+        if node.op == "placeholder" and not calls and not node.args and not node.kwargs:
+            inputs.append(node.target)
+        elif node.op in ("call_method", "call_function"):
+            if node.op == "call_method":
+                op = "." + str(node.target)
+            else:
+                op = targets.get(node.target, "")
+            args = tuple(refs.get(x, x) for x in node.args)
+            calls.append(Call(op, args, tuple(node.kwargs.items())))
+        elif node.op == "output" and len(node.args) == 1 and not node.kwargs:
+            result = node.args[0]
+            if isinstance(result, dict) != named:
+                raise VerificationError("VR-TORCH changed output structure")
+            fields = result if named else {"value": result}
+            roots = tuple((k, refs.get(v)) for k, v in fields.items())
+            continue
+        else:
+            raise VerificationError("VR-TORCH unsupported graph node")
+        refs[node] = Ref(len(refs))
+    if (
+        tuple(inputs) != tuple(k for k, _ in shapes)
+        or not same(calls, expected)
+        or not same(roots, outputs)
+    ):
+        raise VerificationError("VR-TORCH graph differs from source")
+
+
+def _jax(
+    body: FunctionType,
+    shapes: Shapes,
+    expected: list[Call],
+    outputs: Outputs,
+    named: bool,
+) -> None:
+    import jax  # noqa: PLC0415
+
+    if jax.config.jax_disable_jit or jax.config.jax_default_matmul_precision not in (
+        None,
+        "highest",
+        "float32",
+    ):
+        raise Unsupported("unsupported_option")
+    args = tuple(
+        jax.ShapeDtypeStruct(shape, np.float32, weak_type=False) for _, shape in shapes
+    )
+    closed, result = jax.make_jaxpr(body, return_shape=True)(*args)
+    _check_jaxpr(closed, result, shapes, expected, outputs, named)
+
+
+def _precision() -> Any:
+    import jax  # noqa: PLC0415
+
+    if jax.config.jax_default_matmul_precision is None:
+        return None
+    return (jax.lax.Precision.HIGHEST,) * 2
+
+
+def _require(test: Any) -> None:
+    if not test:
+        raise VerificationError("VR-JAX closed graph differs from source")
+
+
+def _check_jaxpr(
+    closed: Any,
+    result: Any,
+    shapes: Shapes,
+    expected: list[Call],
+    outputs: Outputs,
+    named: bool,
+) -> None:
+    """Consume every primitive and operand, with exact group sizes and literal bits."""
+    g = closed.jaxpr
+    _require(
+        not closed.consts
+        and not g.constvars
+        and not g.effects
+        and len(g.invars) == len(shapes)
+    )
+    refs = list(g.invars)
+    for arg, (_, shape) in zip(refs, shapes, strict=True):
+        _require(
+            arg.aval.shape == shape
+            and arg.aval.dtype == np.float32
+            and not arg.aval.weak_type
+        )
+    stream = iter(g.eqns)
+
+    def consume(op: str, *operands: Any) -> tuple[Any, Any]:
+        eq = next(stream, None)
+        if eq is None:
+            raise VerificationError("VR-JAX missing primitive")
+        _require(
+            eq is not None
+            and eq.primitive.name == op
+            and not eq.effects
+            and len(eq.outvars) == 1
+            and len(eq.invars) == len(operands)
+        )
+        for arg, x in zip(eq.invars, operands, strict=True):
+            if type(x) in (int, float):
+                _require(
+                    hasattr(arg, "val")
+                    and arg.aval.dtype == np.float32
+                    and np.float32(arg.val).tobytes() == np.float32(x).tobytes()
+                )
+            else:
+                _require(arg is x)
+        out = eq.outvars[0]
+        _require(out.aval.dtype == np.float32 and not out.aval.weak_type)
+        return out, eq.params
+
+    for call in expected:
+        op = call.op.lstrip("@.")
+        args: list[Any] = [refs[x.slot] if isinstance(x, Ref) else x for x in call.args]
+        a = args[0]
+        if op in ("sum", "mean"):
+            out, p = consume("reduce_sum", a)
+            _require(
+                p.get("axes") == (0,)
+                and p.get("out_sharding") is None
+                and out.aval.shape == a.aval.shape[1:]
+            )
+            if op == "mean":
+                out, p = consume("div", out, a.aval.shape[0])
+                _require(not p and out.aval.shape == a.aval.shape[1:])
+        elif op in ("dot", "matmul"):
+            out, p = consume("dot_general", *args)
+            _require(
+                p.get("dimension_numbers") == (((0,), (0,)), ((), ()))
+                and p.get("preferred_element_type") == np.float32
+                and p.get("precision") == _precision()
+                and p.get("out_sharding") is None
+                and out.aval.shape == ()
+            )
+        elif op == "index":
+            i = args[1]
+            item, p = consume("slice", a)
+            _require(
+                p == dict(start_indices=(i,), limit_indices=(i + 1,), strides=None)
+                and item.aval.shape == (1,)
+            )
+            out, p = consume("squeeze", item)
+            _require(p == dict(dimensions=(0,)) and out.aval.shape == ())
+        elif op in ("square", "power"):
+            out, p = consume("square" if op == "square" else "integer_pow", a)
+            _require(
+                p == ({} if op == "square" else {"y": args[1]})
+                and out.aval.shape == a.aval.shape
+            )
+        elif op == "var":
+            eq = next(stream, None)
+            if eq is None:
+                raise VerificationError("VR-JAX missing primitive")
+            _variance(eq, a)
+            out = eq.outvars[0]
+        else:
+            out, p = consume(
+                {"add": "add", "subtract": "sub", "multiply": "mul", "divide": "div"}[
+                    op
+                ],
+                *args,
+            )
+            _require(
+                not p
+                and out.aval.shape
+                == next(x.aval.shape for x in args if hasattr(x, "aval"))
+            )
+        refs.append(out)
+    _require(next(stream, None) is None)
+    # JAX flattens dict outputs by key. Preserve source order in the returned tree.
+    ordered = sorted(outputs) if named else list(outputs)
+    _require(isinstance(result, dict) == named)
+    leaves = result if named else {"value": result}
+    _require(
+        tuple(leaves) == tuple(k for k, _ in ordered) and len(g.outvars) == len(ordered)
+    )
+    for (k, ref), var in zip(ordered, g.outvars, strict=True):
+        leaf = leaves[k]
+        _require(
+            var is refs[ref.slot]
+            and leaf.shape == ()
+            and leaf.dtype == np.float32
+            and not leaf.weak_type
+        )
+
+
+def _variance(eq: Any, a: Any) -> None:
+    """Allow the single library-owned variance expansion with correction zero."""
+    import jax  # noqa: PLC0415
+    import jax.numpy as jnp  # noqa: PLC0415
+
+    _require(
+        eq is not None
+        and not eq.effects
+        and eq.primitive.name == "jit"
+        and eq.params.get("name") == "_var"
+        and len(eq.invars) == 2
+        and eq.invars[0] is a
+        and len(eq.outvars) == 1
+    )
+    correction = eq.invars[1]
+    _require(
+        hasattr(correction, "val")
+        and int(correction.val) == 0
+        and correction.aval.dtype in (np.int32, np.int64)
+    )
+    reference = jax.make_jaxpr(lambda x: jnp.var(x, ddof=0))(
+        jax.ShapeDtypeStruct(a.aval.shape, np.float32)
+    )
+    standard = reference.jaxpr.eqns[0]
+    _require(
+        str(eq.params["jaxpr"]) == str(standard.params["jaxpr"])
+        and not eq.params["jaxpr"].consts
+        and not eq.params["jaxpr"].effects
+        and eq.outvars[0].aval.shape == ()
+        and eq.outvars[0].aval.dtype == np.float32
+        and not eq.outvars[0].aval.weak_type
+    )

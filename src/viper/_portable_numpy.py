@@ -1,4 +1,4 @@
-"""Check straight-line NumPy source against symbolic array dispatch before lowering.
+"""Admit straight-line array metrics and check the original operation order.
 
 Capture returns a private expression tree. The plan adapter binds the bilinear
 subset to existing producer rows. Only the worker workflow verifies results.
@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
-from types import CodeType, FunctionType
+from types import CodeType, FunctionType, ModuleType
 from typing import Any, Literal, NamedTuple
 
 import numpy as np
@@ -35,17 +35,17 @@ class Unsupported(Exception):
     """Signal a capability miss during admission, before executing a metric."""
 
 
-class _Ref(NamedTuple):
+class Ref(NamedTuple):
     """Identify a parameter or the result of one operation by occurrence."""
 
     slot: int
 
 
 _Literal = int | float | bool
-_Operand = _Ref | _Literal
+_Operand = Ref | _Literal
 
 
-class _Call(NamedTuple):
+class Call(NamedTuple):
     """Preserve argument positions and explicit options even when redundant."""
 
     op: str
@@ -60,10 +60,13 @@ class Capture:
     source_sha256: str
     named: bool
     numpy_version: str
+    framework: Literal["NumPy", "PyTorch", "JAX"]
+    frontend_version: str
+    specialization: str
     inputs: tuple[tuple[str, tuple[int, ...]], ...]
     axis: Axis
-    operations: tuple[_Call, ...]
-    outputs: tuple[tuple[str, _Ref], ...]
+    operations: tuple[Call, ...]
+    outputs: tuple[tuple[str, Ref], ...]
     fields: tuple[tuple[str, tree.Node], ...]
 
 
@@ -95,20 +98,23 @@ def _literal(node: ast.expr) -> _Literal:
     raise Unsupported("unsupported_option")
 
 
-def _same(a: object, b: object) -> bool:
+def same(a: object, b: object) -> bool:
     """Compare traces and code constants with exact literal types and zero signs."""
     if type(a) is not type(b):
         return False
     if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
-        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b, strict=True))
     if isinstance(a, float) and isinstance(b, float):
         return a.hex() == b.hex()
     return type(a) in (int, str, bool, bytes, type(None)) and a == b
 
 
 def _source(
-    fn: Callable[..., Any], names: tuple[str, ...]
-) -> tuple[str, FunctionType, list[_Call], tuple[tuple[str, _Ref], ...], bool]:
+    fn: Callable[..., Any],
+    names: tuple[str, ...],
+    module: ModuleType,
+    functions: dict[str, Any],
+) -> tuple[str, FunctionType, list[Call], tuple[tuple[str, Ref], ...], bool]:
     """Read a closed subset of the original function without running Python helpers."""
     if (
         type(fn) is not FunctionType
@@ -119,12 +125,12 @@ def _source(
         raise Unsupported("unavailable_source")
     try:
         source = textwrap.dedent(inspect.getsource(fn))
-        module = ast.parse(source)
+        parsed = ast.parse(source)
     except (OSError, TypeError, SyntaxError) as exc:
         raise Unsupported("unavailable_source") from exc
-    if len(module.body) != 1 or not isinstance(module.body[0], ast.FunctionDef):
+    if len(parsed.body) != 1 or not isinstance(parsed.body[0], ast.FunctionDef):
         raise Unsupported("unavailable_source")
-    definition = module.body[0]
+    definition = parsed.body[0]
     args = definition.args
     if (
         args.posonlyargs
@@ -137,8 +143,8 @@ def _source(
         raise Unsupported("unbound_inputs")
     if not isinstance(definition.body[-1], ast.Return):
         raise Unsupported("unsupported_control_flow")
-    scope: dict[str, _Operand] = {name: _Ref(i) for i, name in enumerate(names)}
-    calls: list[_Call] = []
+    scope: dict[str, _Operand] = {name: Ref(i) for i, name in enumerate(names)}
+    calls: list[Call] = []
     libraries: dict[str, Any] = {}
 
     def visit(node: ast.expr) -> _Operand:
@@ -163,13 +169,13 @@ def _source(
             )
             if isinstance(receiver, ast.Name) and receiver.id not in scope:
                 if (
-                    fn.__globals__.get(receiver.id) is not np
-                    or member not in _FUNCTIONS
-                    or getattr(np, member, None) is not _FUNCTIONS[member]
+                    fn.__globals__.get(receiver.id) is not module
+                    or member not in functions
+                    or vars(module).get(member) is not functions[member]
                 ):
                     raise Unsupported("unsupported_operation")
-                libraries[receiver.id] = np
-                op = member
+                libraries[receiver.id] = module
+                op = member if module is np else "@" + member
                 operands = tuple(visit(a) for a in node.args)
             elif member in _REDUCTIONS:
                 op = "." + member
@@ -178,11 +184,11 @@ def _source(
                 raise Unsupported("unsupported_operation")
         else:
             raise Unsupported("unsupported_operation")
-        if not any(isinstance(a, _Ref) for a in operands):
+        if not any(isinstance(a, Ref) for a in operands):
             # Host-only arithmetic can round before a symbolic argument exists.
             raise Unsupported("unsupported_operation")
-        calls.append(_Call(op, operands, options))
-        return _Ref(len(names) + len(calls) - 1)
+        calls.append(Call(op, operands, options))
+        return Ref(len(names) + len(calls) - 1)
 
     body = definition.body
     for i, statement in enumerate(body[:-1]):
@@ -228,7 +234,7 @@ def _source(
         fields = (("value", visit(result)),)
     else:
         raise Unsupported("unsupported_operation")
-    outputs = tuple((k, v) for k, v in fields if isinstance(v, _Ref))
+    outputs = tuple((k, v) for k, v in fields if isinstance(v, Ref))
     if len(outputs) != len(fields):
         raise Unsupported("unsupported_operation")
 
@@ -238,7 +244,7 @@ def _source(
     for pos in reversed(range(len(calls))):
         if len(names) + pos not in live:
             raise Unsupported("unsupported_operation")
-        live.update(x.slot for x in calls[pos].args if isinstance(x, _Ref))
+        live.update(x.slot for x in calls[pos].args if isinstance(x, Ref))
     if not set(range(len(names))) <= live:
         raise Unsupported("unbound_inputs")
 
@@ -251,14 +257,14 @@ def _source(
     # CPython can specialize module attribute calls when it sees the imports.
     # Compile these declarations only. Capture uses the resolved module objects.
     if libraries:
-        module.body[:0] = [
-            ast.Import(names=[ast.alias(name="numpy", asname=name)])
+        parsed.body[:0] = [
+            ast.Import(names=[ast.alias(name=module.__name__, asname=name)])
             for name in libraries
         ]
-        ast.fix_missing_locations(module)
+        ast.fix_missing_locations(parsed)
     codes = [
         c
-        for c in compile(module, "<numpy capture>", "exec", dont_inherit=True).co_consts
+        for c in compile(parsed, "<array capture>", "exec", dont_inherit=True).co_consts
         if isinstance(c, CodeType)
     ]
     original = fn.__code__
@@ -277,12 +283,14 @@ def _source(
                 "co_posonlyargcount",
             )
         )
-        or not _same(codes[0].co_consts, original.co_consts)
+        or not same(codes[0].co_consts, original.co_consts)
     ):
-        raise VerificationError("VR-NUMPY callable differs from source")
+        raise VerificationError("VR-TOOLS callable differs from source")
     return (
         source,
-        FunctionType(codes[0], {"__builtins__": {}, **libraries}),
+        FunctionType(
+            codes[0], {"__builtins__": {}, "__name__": fn.__module__, **libraries}
+        ),
         calls,
         outputs,
         isinstance(result, ast.Dict),
@@ -292,7 +300,7 @@ def _source(
 class _Array(NDArrayOperatorsMixin):
     """Report real NumPy dispatch without materializing an array."""
 
-    def __init__(self, ref: _Ref, calls: list[_Call], offset: int) -> None:
+    def __init__(self, ref: Ref, calls: list[Call], offset: int) -> None:
         """Share the ordered event log across all proxy arguments."""
         self.ref = ref
         self.calls = calls
@@ -303,8 +311,8 @@ class _Array(NDArrayOperatorsMixin):
     ) -> _Array:
         """Keep ordered uses separate even when their arguments coincide."""
         values = tuple(x.ref if isinstance(x, _Array) else x for x in args)
-        self.calls.append(_Call(name, values, tuple(options.items())))
-        return _Array(_Ref(self.offset + len(self.calls) - 1), self.calls, self.offset)
+        self.calls.append(Call(name, values, tuple(options.items())))
+        return _Array(Ref(self.offset + len(self.calls) - 1), self.calls, self.offset)
 
     def __array_ufunc__(
         self, ufunc: Any, method: str, *args: Any, **options: Any
@@ -370,18 +378,18 @@ _Value = tree.Node | _Difference | _Squares
 
 
 def _lower(
-    call: _Call, values: list[tuple[int, _Value]], axis: Axis
+    call: Call, values: list[tuple[int, _Value]], axis: Axis
 ) -> tuple[int, _Value]:
     """Type one occurrence and lower its exact mathematical interpretation."""
     name = call.op.removeprefix(".")
     args = call.args
     options = dict(call.options)
     if name in _REDUCTIONS:
-        if len(args) not in (1, 2) or not isinstance(args[0], _Ref):
+        if len(args) not in (1, 2) or not isinstance(args[0], Ref):
             raise Unsupported("unsupported_option")
         rank, x = values[args[0].slot]
         if len(args) == 2:
-            if "axis" in options or isinstance(args[1], _Ref):
+            if "axis" in options or isinstance(args[1], Ref):
                 raise Unsupported("unsupported_option")
             options["axis"] = args[1]
         if options.pop("keepdims", False) is not False:
@@ -413,7 +421,7 @@ def _lower(
     if options or len(args) != (1 if name == "square" else 2):
         raise Unsupported("unsupported_option")
     left, right = args[0], (2 if name == "square" else args[1])
-    a_rank, a = values[left.slot] if isinstance(left, _Ref) else (0, _constant(left))
+    a_rank, a = values[left.slot] if isinstance(left, Ref) else (0, _constant(left))
     if name == "index":
         if (
             a_rank != 1
@@ -429,7 +437,7 @@ def _lower(
         if a_rank == 0 and not isinstance(a, (_Difference, _Squares)):
             return 0, tree.Power(base=a, exponent=right)
         raise Unsupported("unsupported_operation")
-    b_rank, b = values[right.slot] if isinstance(right, _Ref) else (0, _constant(right))
+    b_rank, b = values[right.slot] if isinstance(right, Ref) else (0, _constant(right))
     if isinstance(a, (_Difference, _Squares)) or isinstance(b, (_Difference, _Squares)):
         raise Unsupported("unsupported_operation")
     if a_rank == b_rank == 1:
@@ -456,6 +464,7 @@ def capture(
     *,
     axis: Axis,
     positions: Mapping[str, tuple[int, ...]] | None = None,
+    framework: Literal["NumPy", "PyTorch", "JAX"] = "NumPy",
 ) -> Capture:
     """Extract ordered scalar expressions for finite float32 inputs sharing one axis.
 
@@ -471,7 +480,15 @@ def capture(
         or len(set(axis)) != len(axis)
     ):
         raise VerificationError("VR-NUMPY invalid coordinate axis")
-    source, body, expected, outputs, named = _source(fn, names)
+    module: ModuleType = np
+    functions = _FUNCTIONS
+    version = np.__version__
+    specialization = ""
+    from . import _portable_tensors as tensors  # noqa: PLC0415
+
+    if framework != "NumPy":
+        module, functions, version, specialization = tensors.profile(framework)
+    source, body, expected, outputs, named = _source(fn, names, module, functions)
     values: list[tuple[int, _Value]] = []
     shapes = []
     selections = dict(positions or {})
@@ -500,7 +517,10 @@ def capture(
     if selections:
         raise VerificationError("VR-NUMPY unused source rows")
     for call in expected:
-        values.append(_lower(call, values, axis))
+        normalized = (
+            call if framework == "NumPy" else tensors.normalize(framework, call)
+        )
+        values.append(_lower(normalized, values, axis))
     fields: list[tuple[str, tree.Node]] = []
     for label, ref in outputs:
         rank, node = values[ref.slot]
@@ -508,27 +528,44 @@ def capture(
             raise Unsupported("unsupported_shape")
         fields.append((label, node))
 
-    actual: list[_Call] = []
-    proxies = [_Array(_Ref(i), actual, len(names)) for i in range(len(names))]
-    result = body(*proxies)
-    observed = result if type(result) is dict else {"value": result}
-    # Compare typed literals too. Python equality alone equates False, 0 and 0.0.
-    if (
-        not _same(actual, expected)
-        or not all(isinstance(x, _Array) for x in observed.values())
-        or tuple((k, x.ref) for k, x in observed.items()) != outputs
-    ):
-        raise VerificationError("VR-NUMPY dispatch differs from source")
+    if framework != "NumPy":
+        tensors.check(
+            framework, body, tuple(shapes), expected, outputs, named, functions
+        )
+    else:
+        _check_numpy(body, names, expected, outputs)
     return Capture(
         hashlib.sha256(source.encode()).hexdigest(),
         named,
         np.__version__,
+        framework,
+        version,
+        specialization,
         tuple(shapes),
         axis,
-        tuple(actual),
+        tuple(expected),
         outputs,
         tuple(fields),
     )
+
+
+def _check_numpy(
+    body: FunctionType,
+    names: tuple[str, ...],
+    expected: list[Call],
+    outputs: tuple[tuple[str, Ref], ...],
+) -> None:
+    actual: list[Call] = []
+    proxies = [_Array(Ref(i), actual, len(names)) for i in range(len(names))]
+    result = body(*proxies)
+    observed = result if type(result) is dict else {"value": result}
+    # Compare typed literals too. Python equality alone equates False, 0 and 0.0.
+    if (
+        not same(actual, expected)
+        or not all(isinstance(x, _Array) for x in observed.values())
+        or tuple((k, x.ref) for k, x in observed.items()) != outputs
+    ):
+        raise VerificationError("VR-NUMPY dispatch differs from source")
 
 
 def _vector(node: tree.Node, axis: Axis) -> expr.VectorExpr:
