@@ -1865,11 +1865,6 @@ private def m_execution___restore : Module :=
 
 private def m_execution___reuse : Module :=
   ⟨"execution/_reuse.py", [
-    ⟨"ReuseStageResult", .provenance, [], [
-      ⟨"resolved", .evidence, (.name "ComputationResult"), none⟩,
-      ⟨"snapshot", .source, (.name "StageResultSnapshotRef"), none⟩,
-      ⟨"files", .storage, (.specialize "dict" [(.name "RelPath"), (.name "SnapshotFileRef")]), none⟩
-    ], []⟩
   ], ["_remap_artifacts", "reuse_stage"]⟩
 
 private def m_execution___stage : Module :=
@@ -1907,8 +1902,7 @@ private def m_execution___stage : Module :=
       ⟨"startup", .fields, (.name "ProcessStartupReceipt"), none⟩,
       ⟨"invocation", .producer, (.name "StageInvocationReceipt"), none⟩,
       ⟨"stdout", .fields, (.name "bytes"), none⟩,
-      ⟨"stderr", .fields, (.name "bytes"), none⟩,
-      ⟨"output_paths", .fields, (.specialize "dict" [(.name "ArtifactName"), (.name "Path")]), none⟩
+      ⟨"stderr", .fields, (.name "bytes"), none⟩
     ], []⟩
   ], ["_stop_process_group", "_snapshot_file", "_resolve_artifact", "_resolved_output_paths", "_artifact_publication_sources", "execute_stage_process"]⟩
 
@@ -2762,7 +2756,6 @@ private def m_reuse : Module :=
     ], []⟩,
     ⟨"StageReuseReceipt", .provenance, ["ProtocolModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "1")]), (some "1")⟩,
-      ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"key", .selector, (.name "StageReuseKey"), none⟩,
       ⟨"source_run", .evidence, (.name "RunFile"), none⟩,
       ⟨"source_attempt", .evidence, (.name "AttemptFile"), none⟩,

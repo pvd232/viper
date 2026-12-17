@@ -88,3 +88,20 @@ runtime,VerifiedRunPlan,stages,Resolve a planned stage before any attempt,"[""tr
 runtime,VerifiedProducerRun,resolved_stages,Resolve a completed producer in a run with two planned stages,"[""train"",""evaluate""] / [""evaluate""]",True,False
 runtime,VerifiedRunResult,measurements,Locate the measured loss after payload verification,"[""loss""] / []",True,False
 runtime,VerifiedBenchmarkResult,confirmation_measurements,Compare the independent confirmation with a primary value of seven,[7] / [8],True,False
+runtime,ReuseFileIdentity,relative_path,Distinguish bundle membership from a single unnamed blob,"""weights.bin"" / null",True,False
+runtime,ReuseInputIdentity,input_name,Match an artifact to the correct argument of a computation,"""training"" / ""validation""",True,False
+runtime,StageReuseKey,seed,Permit reuse only for the requested seed,7 / 8,True,False
+runtime,ReusedStageFile,target,Match the destination path after verifying equal byte identities,"""outputs/model"" / ""outputs/resume_state""",True,False
+runtime,ReusedMetricEvidence,verification,Check whether a recomputed metric has its independent verification file,"""check.json"" / null",True,False
+runtime,StageReuseReceipt,metrics,Require complete ordered coverage of the two planned metrics,"[""loss"",""score""] / [""score"",""loss""]",True,False
+runtime,ExecutedStageCompletion,invocation,Locate this worker invocation for a fresh completion,"""attempt/1"" / ""attempt/2""",True,False
+runtime,ReusedStageCompletion,receipt,Follow the verified remapping for a reused completion,"""stage/reuse.yaml"" / ""other/reuse.yaml""",True,False
+runtime,StageReuseCandidate,attempt_id,Resolve a candidate against the selected source attempt before publication,1 / 2,True,False
+runtime,StageExecutionError,__init__,Preserve available invocation evidence on failure,"""failed"" / null",True,False
+runtime,StageProcessInterrupted,__init__,Distinguish preemption from explicit cancellation,"""preempted"" / ""cancelled""",True,False
+runtime,StageWorkerContext,input_identities,Verify the materialized input set at worker admission,"[""dataset""] / []",True,False
+runtime,StageWorkerResult,error,Decide whether the worker returned a failure,"""missing output"" / null",True,False
+runtime,StageProcessResult,stderr,Retain diagnostics emitted independently of the worker result,"""warning"" / """"",True,False
+runtime,StageResultRef,snapshot,Authenticate the snapshot of the published computation,"""commit-a"" / ""commit-b""",True,False
+runtime,StageInvocationReceipt,outcome,Admit only a successful invocation as evidence of execution,"""succeeded"" / ""failed""",True,False
+runtime,ComputationResult,completion,Select the execution or reuse verification procedure,"""executed"" / ""reused""",True,False

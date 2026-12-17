@@ -21,6 +21,12 @@ def owner (key : Qualified) : Qualified :=
 fixed, named operation can supply the interpretation of its payload. -/
 def direct (source : Layout) : List String :=
   match source.1 with
+  | ("execution/_reuse.py", "ReuseStageResult") =>
+    ["kind", "completion", "inputs", "download_source_closure"]
+  | ("execution/_stage.py", "StageProcessResult") =>
+    ["command", "artifacts", "publication_sources", "execution_context", "python_env", "startup", "invocation", "stdout", "stderr"]
+  | ("reuse.py", "StageReuseReceipt") =>
+    ["schema_version", "key", "source_run", "source_attempt", "source_stage", "files", "metrics", "completed_at"]
   | ("evidence.py", "VerifiedInput") =>
     ["artifact", "files", "data_role", "references"]
   | ("evidence.py", "VerifiedRunResult") =>

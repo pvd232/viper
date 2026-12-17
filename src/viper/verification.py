@@ -427,7 +427,7 @@ def verify_download_source_closure(
                 )
                 source_ref, _, source_result = source.stage(producer_stage_id)
                 if (
-                    receipt.stage_id != producer_stage_id
+                    receipt.key.stage_id != producer_stage_id
                     or receipt.source_stage != source_ref
                 ):
                     raise VerificationError(
@@ -707,7 +707,7 @@ def verify_stage_reuse(
     target_inputs: Sequence[ReuseInputIdentity],
 ) -> StageReuseReceipt:
     """Verify one reuse receipt across its source, key, files, and metrics."""
-    if receipt.stage_id != target_stage.stage_id:
+    if receipt.key.stage_id != target_stage.stage_id:
         raise VerificationError("reuse receipt and target stage IDs differ")
     if receipt.source_run != source_reference:
         raise VerificationError("reuse receipt selects a different source run")
@@ -725,7 +725,7 @@ def verify_stage_reuse(
         (
             stage
             for stage in source_attempt.resolved_stages
-            if stage.stage_id == receipt.stage_id
+            if stage.stage_id == receipt.key.stage_id
         ),
         None,
     )
@@ -737,12 +737,12 @@ def verify_stage_reuse(
     ):
         source_results = source.resolved_stages
     source_result = (
-        None if source_results is None else source_results.get(receipt.stage_id)
+        None if source_results is None else source_results.get(receipt.key.stage_id)
     )
     if source_result is None:
         raise VerificationError("reused source stage has no verified result")
     source_reuse = source.attempt_reuse.get(source_attempt.attempt_id, {}).get(
-        receipt.stage_id
+        receipt.key.stage_id
     )
     if not isinstance(source_result, ComputationResult):
         raise VerificationError("reuse source must be a computation result")
@@ -753,7 +753,7 @@ def verify_stage_reuse(
     else:
         source_key = _rebuilt_reuse_key(
             source.plan,
-            receipt.stage_id,
+            receipt.key.stage_id,
             source_inputs,
             source_result.completion.env.lockfile,
         )
@@ -762,11 +762,14 @@ def verify_stage_reuse(
     ):
         raise VerificationError("reuse target must contain a reuse completion")
     target_key = _rebuilt_reuse_key(
-        target_plan, receipt.stage_id, target_inputs, target_result.completion.lockfile
+        target_plan,
+        receipt.key.stage_id,
+        target_inputs,
+        target_result.completion.lockfile,
     )
-    target_spec = target_plan.stages[receipt.stage_id]
+    target_spec = target_plan.stages[receipt.key.stage_id]
     target_application = next(
-        item for item in target_plan.run.stages if item.stage_id == receipt.stage_id
+        item for item in target_plan.run.stages if item.stage_id == receipt.key.stage_id
     ).resolve(target_plan.reference.stored_at)
     if target_result.application != target_application:
         raise VerificationError("reuse target result differs from its plan")
@@ -794,7 +797,7 @@ def verify_stage_reuse(
         return receipt
 
     expected_metrics = executed_reuse_metric_evidence(
-        source, source_attempt, receipt.stage_id, expected_metric_ids
+        source, source_attempt, receipt.key.stage_id, expected_metric_ids
     )
     for received, expected in zip(receipt.metrics, expected_metrics, strict=True):
         if received.measurement != expected.measurement:

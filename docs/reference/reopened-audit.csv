@@ -272,12 +272,11 @@ execution/_promotion_transfer.py,TransferSpace,value,,open,"Test deletion agains
 execution/_recovery.py,AbandonedAttempt,execution,AbandonedAttempt,open,"Test deletion against callers of attempt_id, path, raw, entries, purpose, plan, attempt"
 execution/_restore.py,_PlannedFile,value,,open,"Test deletion against callers of selector, reference, destination"
 execution/_restore.py,_IndexedFile,value,,open,"Test deletion against callers of reference, declared_path"
-execution/_reuse.py,ReuseStageResult,provenance,ReuseStageResult,open,"Test deletion against callers of resolved, snapshot, files"
-execution/_stage.py,StageExecutionError,failure,,open,Test deletion against callers of __init__
-execution/_stage.py,StageProcessInterrupted,failure,,open,Test deletion against callers of __init__
-execution/_stage.py,StageWorkerContext,execution,,open,"Test deletion against callers of schema_version, repository_root, run_spec_path, binding, implementation, plan_identity, experiment_identity, result_path, physical_inputs, input_identities, producer_inputs, targets, reader_store"
-execution/_stage.py,StageWorkerResult,result,,open,"Test deletion against callers of execution_context, python_env, startup, invocation, error"
-execution/_stage.py,StageProcessResult,result,StageProcessResult,open,"Test deletion against callers of command, artifacts, publication_sources, execution_context, python_env, startup, invocation, stdout, stderr, output_paths"
+execution/_stage.py,StageExecutionError,failure,,independent observation,Preserve available invocation evidence on failure via __init__
+execution/_stage.py,StageProcessInterrupted,failure,,independent observation,Distinguish preemption from explicit cancellation via __init__
+execution/_stage.py,StageWorkerContext,execution,,independent observation,Verify the materialized input set at worker admission via input_identities
+execution/_stage.py,StageWorkerResult,result,,independent observation,Decide whether the worker returned a failure via error
+execution/_stage.py,StageProcessResult,result,StageProcessResult,independent observation,Retain diagnostics emitted independently of the worker result via stderr
 execution/errors.py,RunError,failure,,open,Test deletion against callers of __init__
 execution/errors.py,RunAdmissionError,failure,,open,Test deletion against callers of __init__
 execution/errors.py,RunPromotionError,failure,,open,Test deletion against callers of RunPromotionError
@@ -405,7 +404,7 @@ references.py,CallableRef,reference,CallableRef,open,"Test deletion against call
 references.py,ResolvedFileRef,locator,,open,Test deletion against callers of snapshot_member
 references.py,SnapshotFileRef,locator,SnapshotFileRef,open,Test deletion against callers of path
 references.py,ResolvedGitFileRef,locator,ResolvedGitFileRef,open,Test deletion against callers of stored_at
-references.py,StageResultRef,reference,StageResultRef,open,"Test deletion against callers of stage_id, snapshot, resolved_spec"
+references.py,StageResultRef,reference,StageResultRef,independent observation,Authenticate the snapshot of the published computation via snapshot
 references.py,Document,locator,,open,"Test deletion against callers of at, bind_role, check_path"
 repository.py,InitError,failure,,open,Test deletion against callers of InitError
 repository.py,InitConflict,failure,,open,Test deletion against callers of InitConflict
@@ -419,15 +418,15 @@ resume.py,DataLoaderConfiguration,value,,open,Test deletion against callers of v
 resume.py,DataLoaderResumeState,value,DataLoaderResumeState,open,"Test deletion against callers of configuration, state_dict"
 resume.py,ResumeState,value,,open,Test deletion against callers of validate_resume_state
 retention.py,RunFileEvictionError,failure,,open,Test deletion against callers of RunFileEvictionError
-reuse.py,ReuseFileIdentity,representation,ReuseFileIdentity,open,Test deletion against callers of relative_path
-reuse.py,ReuseInputIdentity,value,,open,Test deletion against callers of validate_members
-reuse.py,StageReuseKey,value,StageReuseKey,open,"Test deletion against callers of schema_version, stage_id, stage_sha256, inputs, seed, env_sha256, reproducibility_sha256, metric_sha256s"
-reuse.py,ReusedStageFile,locator,,open,Test deletion against callers of validate_identity
-reuse.py,ReusedMetricEvidence,provenance,ReusedMetricEvidence,open,"Test deletion against callers of metric_id, measurement, verification"
-reuse.py,StageReuseReceipt,provenance,StageReuseReceipt,open,"Test deletion against callers of schema_version, stage_id, key, source_run, source_attempt, source_stage, files, metrics, completed_at"
-reuse.py,ExecutedStageCompletion,execution,ExecutedStageCompletion,open,"Test deletion against callers of kind, source, env, execution_context, startup, invocation, command"
-reuse.py,ReusedStageCompletion,provenance,ReusedStageCompletion,open,"Test deletion against callers of kind, receipt, lockfile"
-reuse.py,StageReuseCandidate,provenance,StageReuseCandidate,open,"Test deletion against callers of key, source_run, source_attempt, attempt_id, source_stage, completed_at"
+reuse.py,ReuseFileIdentity,representation,ReuseFileIdentity,independent observation,Distinguish bundle membership from a single unnamed blob via relative_path
+reuse.py,ReuseInputIdentity,value,,independent observation,Match an artifact to the correct argument of a computation via input_name
+reuse.py,StageReuseKey,value,StageReuseKey,independent observation,Permit reuse only for the requested seed via seed
+reuse.py,ReusedStageFile,locator,,independent observation,Match the destination path after verifying equal byte identities via target
+reuse.py,ReusedMetricEvidence,provenance,ReusedMetricEvidence,independent observation,Check whether a recomputed metric has its independent verification file via verification
+reuse.py,StageReuseReceipt,provenance,StageReuseReceipt,independent observation,Require complete ordered coverage of the two planned metrics via metrics
+reuse.py,ExecutedStageCompletion,execution,ExecutedStageCompletion,independent observation,Locate this worker invocation for a fresh completion via invocation
+reuse.py,ReusedStageCompletion,provenance,ReusedStageCompletion,independent observation,Follow the verified remapping for a reused completion via receipt
+reuse.py,StageReuseCandidate,provenance,StageReuseCandidate,independent observation,Resolve a candidate against the selected source attempt before publication via attempt_id
 roles.py,DataRole,value,,open,Test deletion against callers of DataRole
 runs.py,AttemptFailure,failure,AttemptFailure,open,"Test deletion against callers of code, stage_id, message, occurred_at"
 runs.py,RunAttempt,execution,,open,Test deletion against callers of validate_common_invariants
@@ -471,7 +470,7 @@ stages.py,StageDependencyRef,reference,StageDependencyRef,open,"Test deletion ag
 stages.py,StageImplementationRef,reference,StageImplementationRef,open,Test deletion against callers of dependencies
 stages.py,StageContextBinding,evidence,StageContextBinding,open,"Test deletion against callers of schema_version, run_id, attempt_id, stage_id, config_type, config_digest, inputs, outputs, metric_ids, numpy_generator_names, jax_key_names"
 stages.py,StageFileAccessReceipt,evidence,,open,Test deletion against callers of validate_paths
-stages.py,StageInvocationReceipt,evidence,,open,Test deletion against callers of validate_timing
+stages.py,StageInvocationReceipt,evidence,,independent observation,Admit only a successful invocation as evidence of execution via outcome
 stages.py,StageApplication,application,,open,Test deletion against callers of validate_output_paths
 stages.py,DownloadApplication,application,,open,Test deletion against callers of validate_download_outputs
 stages.py,ComputationApplication,application,,open,Test deletion against callers of validate_local_path_collisions
@@ -482,7 +481,7 @@ stages.py,TrainApplication,application,,open,Test deletion against callers of va
 stages.py,EvalApplication,application,,open,Test deletion against callers of validate_eval_contract
 stages.py,StageResult,result,StageResult,open,"Test deletion against callers of schema_version, kind, application, artifacts, completed_at"
 stages.py,DownloadResult,result,,open,"Test deletion against callers of validate_execution_environment, validate_download_retrievals"
-stages.py,ComputationResult,result,,open,Test deletion against callers of validate_closure_coverage
+stages.py,ComputationResult,result,ReuseStageResult,independent observation,Select the execution or reuse verification procedure via completion
 stages.py,StageDefinition,definition,StageDefinition,open,"Test deletion against callers of kind, config_type"
 stages.py,StageDefinitionError,failure,,open,Test deletion against callers of StageDefinitionError
 storage.py,LocalStoreError,failure,,open,Test deletion against callers of LocalStoreError

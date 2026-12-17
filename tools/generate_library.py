@@ -114,6 +114,14 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("reuse.py", "StageReuseReceipt"): (
+                    "derived",
+                    "Select stage_id from the reuse key",
+                ),
+                ("execution/_stage.py", "StageProcessResult"): (
+                    "derived",
+                    "Keep physical output paths local to artifact resolution",
+                ),
                 ("runtime.py", "PythonEnvironmentDiagnosis"): (
                     "derived",
                     "Derive health and conflicts from installations",
@@ -233,6 +241,11 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         }.get((row["module"], row["source"]))
         if projected:
             row["owner"] = projected
+        if (
+            row["module"] == "execution/_reuse.py"
+            and row["source"] == "ReuseStageResult"
+        ):
+            row["module"], row["owner"] = "stages.py", "ComputationResult"
         if row["module"] == "api.py":
             if row["source"].endswith("Request") or row["source"] in (
                 "_OptionalSourceTrust",

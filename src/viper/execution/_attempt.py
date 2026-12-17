@@ -791,7 +791,6 @@ def execute_attempt(
                             policy=policy,
                             store=store,
                             destination=destination,
-                            metrics=metric_specs,
                             lockfile=resolved_lockfile,
                             download_source_closure=download_source_closure,
                             candidate=retry_candidates.get(stage_reference.stage_id),
@@ -810,22 +809,15 @@ def execute_attempt(
                                 recorded_at=datetime.now(UTC),
                                 details={"stage_id": stage_reference.stage_id},
                             )
-                            resolved_raw = serialize_document(reused.resolved)
-                            resolved_stage_ref = StageResultRef(
-                                stage_id=stage_reference.stage_id,
-                                snapshot=reused.snapshot,
-                                resolved_spec=snapshot_file(
-                                    resolved_path, resolved_raw
-                                ),
-                            )
+                            resolved_stage_ref, reused_result = reused
                             register_stage_artifacts(
                                 store,
                                 stage_reference.stage_id,
-                                reused.snapshot,
-                                reused.resolved.artifacts,
+                                resolved_stage_ref.snapshot,
+                                reused_result.artifacts,
                                 captured_inputs,
                             )
-                            record_completion(resolved_stage_ref, reused.resolved)
+                            record_completion(resolved_stage_ref, reused_result)
                             active_stage_id = None
                             continue
                     reader_files = tuple(

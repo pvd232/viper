@@ -288,12 +288,11 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.execution._recovery.AbandonedAttempt': ('execution', (('producer', 'attempt_id'), ('storage', 'path'), ('context', 'raw'), ('context', 'entries'), ('context', 'purpose'), ('definition', 'plan'), ('producer', 'attempt'))),  # noqa: E501
     'viper.execution._restore._PlannedFile': ('value', (('value', 'selector'), ('value', 'reference'), ('storage', 'destination'))),  # noqa: E501
     'viper.execution._restore._IndexedFile': ('value', (('value', 'reference'), ('value', 'declared_path'))),  # noqa: E501
-    'viper.execution._reuse.ReuseStageResult': ('provenance', (('evidence', 'resolved'), ('source', 'snapshot'), ('storage', 'files'))),  # noqa: E501
     'viper.execution._stage.StageExecutionError': ('failure', ()),  # noqa: E501
     'viper.execution._stage.StageProcessInterrupted': ('failure', ()),  # noqa: E501
     'viper.execution._stage.StageWorkerContext': ('execution', (('context', 'schema_version'), ('context', 'repository_root'), ('context', 'run_spec_path'), ('context', 'binding'), ('context', 'implementation'), ('context', 'plan_identity'), ('context', 'experiment_identity'), ('context', 'result_path'), ('context', 'physical_inputs'), ('context', 'input_identities'), ('context', 'producer_inputs'), ('context', 'targets'), ('context', 'reader_store'))),  # noqa: E501
     'viper.execution._stage.StageWorkerResult': ('result', (('fields', 'execution_context'), ('fields', 'python_env'), ('fields', 'startup'), ('producer', 'invocation'), ('fields', 'error'))),  # noqa: E501
-    'viper.execution._stage.StageProcessResult': ('result', (('fields', 'command'), ('fields', 'artifacts'), ('fields', 'publication_sources'), ('fields', 'execution_context'), ('fields', 'python_env'), ('fields', 'startup'), ('producer', 'invocation'), ('fields', 'stdout'), ('fields', 'stderr'), ('fields', 'output_paths'))),  # noqa: E501
+    'viper.execution._stage.StageProcessResult': ('result', (('fields', 'command'), ('fields', 'artifacts'), ('fields', 'publication_sources'), ('fields', 'execution_context'), ('fields', 'python_env'), ('fields', 'startup'), ('producer', 'invocation'), ('fields', 'stdout'), ('fields', 'stderr'))),  # noqa: E501
     'viper.execution.errors.RunError': ('failure', ()),  # noqa: E501
     'viper.execution.errors.RunAdmissionError': ('failure', ()),  # noqa: E501
     'viper.execution.errors.RunPromotionError': ('failure', ()),  # noqa: E501
@@ -440,7 +439,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.reuse.StageReuseKey': ('value', (('context', 'schema_version'), ('producer', 'stage_id'), ('value', 'stage_sha256'), ('arguments', 'inputs'), ('value', 'seed'), ('value', 'env_sha256'), ('value', 'reproducibility_sha256'), ('value', 'metric_sha256s'))),  # noqa: E501
     'viper.reuse.ReusedStageFile': ('locator', (('selector', 'artifact_name'), ('source', 'source'), ('storage', 'target'))),  # noqa: E501
     'viper.reuse.ReusedMetricEvidence': ('provenance', (('definition', 'metric_id'), ('evidence', 'measurement'), ('evidence', 'verification'))),  # noqa: E501
-    'viper.reuse.StageReuseReceipt': ('provenance', (('context', 'schema_version'), ('producer', 'stage_id'), ('selector', 'key'), ('evidence', 'source_run'), ('evidence', 'source_attempt'), ('evidence', 'source_stage'), ('storage', 'files'), ('evidence', 'metrics'), ('producer', 'completed_at'))),  # noqa: E501
+    'viper.reuse.StageReuseReceipt': ('provenance', (('context', 'schema_version'), ('selector', 'key'), ('evidence', 'source_run'), ('evidence', 'source_attempt'), ('evidence', 'source_stage'), ('storage', 'files'), ('evidence', 'metrics'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.reuse.ExecutedStageCompletion': ('execution', (('context', 'kind'), ('source', 'source'), ('context', 'env'), ('context', 'execution_context'), ('context', 'startup'), ('producer', 'invocation'), ('context', 'command'))),  # noqa: E501
     'viper.reuse.ReusedStageCompletion': ('provenance', (('context', 'kind'), ('evidence', 'receipt'), ('evidence', 'lockfile'))),  # noqa: E501
     'viper.reuse.StageReuseCandidate': ('provenance', (('selector', 'key'), ('evidence', 'source_run'), ('evidence', 'source_attempt'), ('producer', 'attempt_id'), ('evidence', 'source_stage'), ('producer', 'completed_at'))),  # noqa: E501
@@ -647,7 +646,6 @@ PRODUCTS = frozenset((
     'viper.execution._promotion.CopyRequest',
     'viper.execution._promotion_journal._Progress',
     'viper.execution._recovery.AbandonedAttempt',
-    'viper.execution._reuse.ReuseStageResult',
     'viper.execution._stage.StageProcessResult',
     'viper.execution.results.EnrolledRun',
     'viper.experiments.ReplicateSpec',
@@ -731,6 +729,7 @@ PRODUCTS = frozenset((
     'viper.runtime.TorchCUDAControls',
     'viper.runtime.TorchDeterminismSpec',
     'viper.stages.BuildApplication',
+    'viper.stages.ComputationResult',
     'viper.stages.DiagnosticApplication',
     'viper.stages.StageContextBinding',
     'viper.stages.StageDefinition',

@@ -135,7 +135,6 @@ class StageProcessResult:
     invocation: StageInvocationReceipt
     stdout: bytes
     stderr: bytes
-    output_paths: dict[ArtifactName, Path]
 
 
 def _stop_process_group(
@@ -464,7 +463,6 @@ def execute_stage_process(
             _artifact_publication_sources(artifact, physical_output_paths[name])
         )
     return StageProcessResult(
-        output_paths=physical_output_paths,
         command=command,
         artifacts=artifacts,
         publication_sources=publication_sources,

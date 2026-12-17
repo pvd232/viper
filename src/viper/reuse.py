@@ -112,7 +112,6 @@ class StageReuseReceipt(ProtocolModel):
     """Record the verified source and remapping for one reused stage."""
 
     schema_version: Literal[1] = 1
-    stage_id: StageId
     key: StageReuseKey
     source_run: RunFile
     source_attempt: AttemptFile

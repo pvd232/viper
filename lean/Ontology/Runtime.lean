@@ -95,6 +95,19 @@ theorem structure_projection {Structure Payload : Type} (s : Structure)
     (s, a).1 = (s, b).1 ∧ (s, a) ≠ (s, b) :=
   ⟨rfl, fun h => different (congrArg Prod.snd h)⟩
 
+/-- Reuse has a single stage selector, checked against the target. -/
+theorem reuse_stage_id {Key Stage : Type} (select : Key → Stage)
+    (key : Key) (stage : Stage) (consistent : stage = select key) :
+    (select key, key) = (stage, key) := by rw [consistent]
+
+/-- The caller can authenticate the exact bytes captured by the publisher
+without serializing the same result a second time. -/
+theorem reuse_reference {Value Bytes Snapshot Ref : Type} (serialize : Value → Bytes)
+    (capture : Bytes → Snapshot) (cite : Snapshot → Bytes → Ref) (value : Value) :
+    (let bytes := serialize value
+     (cite (capture bytes) bytes, value)) =
+    (cite (capture (serialize value)) (serialize value), value) := rfl
+
 structure Boundary where
   path : String
   record : String
@@ -194,7 +207,41 @@ def boundaries : List Boundary := [
   ⟨"evidence.py", "VerifiedRunResult", "measurements", "Locate the measured loss after payload verification",
     test ["loss"] [] (·.contains "loss")⟩,
   ⟨"evidence.py", "VerifiedBenchmarkResult", "confirmation_measurements", "Compare the independent confirmation with a primary value of seven",
-    test [7] [8] (· == [7])⟩
+    test [7] [8] (· == [7])⟩,
+  ⟨"reuse.py", "ReuseFileIdentity", "relative_path", "Distinguish bundle membership from a single unnamed blob",
+    test (some "weights.bin") none Option.isSome⟩,
+  ⟨"reuse.py", "ReuseInputIdentity", "input_name", "Match an artifact to the correct argument of a computation",
+    test "training" "validation" (· == "training")⟩,
+  ⟨"reuse.py", "StageReuseKey", "seed", "Permit reuse only for the requested seed",
+    test 7 8 (· == 7)⟩,
+  ⟨"reuse.py", "ReusedStageFile", "target", "Match the destination path after verifying equal byte identities",
+    test "outputs/model" "outputs/resume_state" (· == "outputs/model")⟩,
+  ⟨"reuse.py", "ReusedMetricEvidence", "verification", "Check whether a recomputed metric has its independent verification file",
+    test (some "check.json") none Option.isSome⟩,
+  ⟨"reuse.py", "StageReuseReceipt", "metrics", "Require complete ordered coverage of the two planned metrics",
+    test ["loss", "score"] ["score", "loss"] (· == ["loss", "score"])⟩,
+  ⟨"reuse.py", "ExecutedStageCompletion", "invocation", "Locate this worker invocation for a fresh completion",
+    test "attempt/1" "attempt/2" (· == "attempt/1")⟩,
+  ⟨"reuse.py", "ReusedStageCompletion", "receipt", "Follow the verified remapping for a reused completion",
+    test "stage/reuse.yaml" "other/reuse.yaml" (· == "stage/reuse.yaml")⟩,
+  ⟨"reuse.py", "StageReuseCandidate", "attempt_id", "Resolve a candidate against the selected source attempt before publication",
+    test 1 2 (· == 1)⟩,
+  ⟨"execution/_stage.py", "StageExecutionError", "__init__", "Preserve available invocation evidence on failure",
+    test (some "failed") none Option.isSome⟩,
+  ⟨"execution/_stage.py", "StageProcessInterrupted", "__init__", "Distinguish preemption from explicit cancellation",
+    test "preempted" "cancelled" (· == "preempted")⟩,
+  ⟨"execution/_stage.py", "StageWorkerContext", "input_identities", "Verify the materialized input set at worker admission",
+    test ["dataset"] [] (·.contains "dataset")⟩,
+  ⟨"execution/_stage.py", "StageWorkerResult", "error", "Decide whether the worker returned a failure",
+    test (some "missing output") none Option.isSome⟩,
+  ⟨"execution/_stage.py", "StageProcessResult", "stderr", "Retain diagnostics emitted independently of the worker result",
+    test "warning" "" (fun s => !s.isEmpty)⟩,
+  ⟨"references.py", "StageResultRef", "snapshot", "Authenticate the snapshot of the published computation",
+    test "commit-a" "commit-b" (· == "commit-a")⟩,
+  ⟨"stages.py", "StageInvocationReceipt", "outcome", "Admit only a successful invocation as evidence of execution",
+    test "succeeded" "failed" (· == "succeeded")⟩,
+  ⟨"stages.py", "ComputationResult", "completion", "Select the execution or reuse verification procedure",
+    test "executed" "reused" (· == "executed")⟩
 ]
 
 def key (b : Boundary) := (b.path, b.record)
@@ -208,8 +255,13 @@ def matchesDecl (b : Boundary) (m : String) (d : Declaration) : Bool :=
      (b.slot == "raise" && d.bases == ["ValueError"] && d.concept == .failure))
 
 def scope (lib : List Mapping.Module) : List (String × Declaration) :=
-  (lib.filter fun m => ["runtime.py", "randomness.py", "evidence.py"].contains m.path).flatMap
-    fun m => m.declarations.map fun d => (m.path, d)
+  lib.flatMap fun m =>
+    let whole := ["runtime.py", "randomness.py", "evidence.py", "reuse.py",
+                  "execution/_stage.py", "execution/_reuse.py"].contains m.path
+    (m.declarations.filter fun d =>
+      whole || (m.path == "references.py" && d.name == "StageResultRef") ||
+      (m.path == "stages.py" && ["StageInvocationReceipt", "ComputationResult"].contains d.name)
+    ).map fun d => (m.path, d)
 
 def accepts (lib : List Mapping.Module) : Bool :=
   let ds := scope lib

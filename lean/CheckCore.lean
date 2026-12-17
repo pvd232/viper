@@ -52,6 +52,8 @@ run_cmd do
     ``Ontology.Runtime.checkpoint_roundtrip,
     ``Ontology.Runtime.binding_erasure,
     ``Ontology.Runtime.structure_projection,
+    ``Ontology.Runtime.reuse_stage_id,
+    ``Ontology.Runtime.reuse_reference,
     ``Ontology.Runtime.unique,
     ``Ontology.Runtime.coverage,
     ``Ontology.Operations.request_erasure,

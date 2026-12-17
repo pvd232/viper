@@ -724,7 +724,6 @@ def _reuse_receipt() -> StageReuseReceipt:
         bytes=1,
     )
     return StageReuseReceipt(
-        stage_id="download",
         key=StageReuseKey(
             stage_id="download",
             stage_sha256="d" * 64,
@@ -781,7 +780,7 @@ def test_reuse_identity_appears_in_inspection_surfaces(tmp_path: Path) -> None:
     run_path = _write_plan(tmp_path, seed=42)
     verified = _verified_result(tmp_path, run_path)
     receipt = _reuse_receipt()
-    reused = replace(verified, reuse={receipt.stage_id: receipt})
+    reused = replace(verified, reuse={receipt.key.stage_id: receipt})
 
     result = lineage(reused)
     key_sha256 = stage_reuse_key_sha256(receipt.key)

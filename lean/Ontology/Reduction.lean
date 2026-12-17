@@ -17,6 +17,8 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("execution/_reuse.py", "ReuseStageResult"), ("stages.py", "ComputationResult"), .derived,
+    "Return the existing resolved result and its authenticated StageResultRef after capture"),
   (("runtime.py", "PythonDistributionSpec"), ("runtime.py", "PythonEnvSpec"), .derived, "Store the sorted unique name and version pairs directly"),
   (("runtime.py", "PythonDistributionConflict"), ("runtime.py", "PythonEnvironmentDiagnosis"), .derived, "Group observed roots by name and filter for unequal versions"),
   (("runtime.py", "CPUComputeSpec"), ("runtime.py", "LocalEnvironment"), .derived, "The cpu alternative of ComputeSpec in both local and GCE requests"),
@@ -178,7 +180,9 @@ theorem retired (baseline emitted : List Qualified) (ok : covers baseline emitte
 /-- A native measurement factors into a producer context and the common
 result. Other declarations each contribute one primary layout. -/
 def layouts (source : Qualified) : List Qualified :=
-  if source == ("runtime.py", "CPUComputeSpec") then
+  if source == ("execution/_reuse.py", "ReuseStageResult") then
+    [destination source, ("references.py", "StageResultRef")]
+  else if source == ("runtime.py", "CPUComputeSpec") then
     [destination source, ("runtime.py", "GCEEnvironment")]
   else if source == ("evidence.py", "VerifiedRunResult") then
     [destination source, ("evidence.py", "VerifiedProducerRun")]

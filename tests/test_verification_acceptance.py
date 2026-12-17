@@ -2413,7 +2413,6 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
     assert isinstance(source_model, ResolvedSingleFileArtifact)
     assert isinstance(source_state, ResolvedSingleFileArtifact)
     reuse_receipt = StageReuseReceipt(
-        stage_id="train",
         key=StageReuseKey(
             stage_id="train",
             stage_sha256="1" * 64,
@@ -3833,7 +3832,6 @@ def _policy_reused_evaluation(
     artifact = source_result.artifacts["predictions"]
     assert isinstance(artifact, ResolvedSingleFileArtifact)
     reuse = StageReuseReceipt(
-        stage_id="evaluate",
         key=build_stage_reuse_key(
             stage_id="evaluate",
             stage=cast(EvaluateSpec, verified.plan.stages["evaluate"]),
