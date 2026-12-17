@@ -61,7 +61,41 @@ structure Result (Fields : Type) where
   producer : ArtifactRef
   fields : Fields
 
-abbrev Observations := List (Result Words)
+/-- A row published before sealing keeps its independent owner. -/
+abbrev Observation := Sum (Result Words) ArtifactRef
+abbrev Observations := List Observation
+
+def retain (issued : Option ArtifactRef) (row : Result Words) : Observation :=
+  match issued with
+  | none => .inl row
+  | some ref => .inr ref
+
+def follow (lookup : ArtifactRef → Option (Result Words)) :
+    Observation → Option (Result Words)
+  | .inl row => some row
+  | .inr ref => lookup ref
+
+theorem retain_iff (lookup : ArtifactRef → Option (Result Words))
+    (issued : Option ArtifactRef) (row : Result Words) :
+    follow lookup (retain issued row) = some row ↔
+    ∀ ref, issued = some ref → lookup ref = some row := by
+  cases issued <;> simp [follow, retain]
+
+theorem retain_order (lookup : ArtifactRef → Option (Result Words))
+    (rows : List (Option ArtifactRef × Result Words))
+    (valid : ∀ p ∈ rows, ∀ ref, p.1 = some ref → lookup ref = some p.2) :
+    (rows.map (fun p => retain p.1 p.2)).map (follow lookup) =
+      rows.map (fun p => some p.2) := by
+  rw [List.map_map]
+  apply List.map_congr_left
+  intro p hp
+  exact (retain_iff lookup p.1 p.2).mpr (valid p hp)
+
+theorem published_unique (lookup : ArtifactRef → Option (Result Words))
+    (ref : ArtifactRef) (a b : Result Words)
+    (first : follow lookup (retain (some ref) a) = some a)
+    (second : follow lookup (retain (some ref) b) = some b) : a = b :=
+  Option.some.inj (first.symm.trans second)
 structure History where
   scope : String
   observations : Observations

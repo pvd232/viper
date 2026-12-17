@@ -70,6 +70,9 @@ run_cmd do
     ``Ontology.Mapping.projection_injective,
     ``Ontology.Mapping.same_definition,
 
+    ``Ontology.Wire.retain_iff,
+    ``Ontology.Wire.retain_order,
+    ``Ontology.Wire.published_unique,
     ``Ontology.Wire.admit_iff,
     ``Ontology.Wire.field_order,
     ``Ontology.Wire.field_unique,

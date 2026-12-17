@@ -203,7 +203,12 @@ class Records:
             "SELECT digest FROM bindings WHERE relation=? AND owner=? AND position=?",
             (relation, owner, position),
         ).fetchone()
-        return ArtifactRef(digest=row[0]) if row else None
+        if row is None:
+            return None
+        ref = ArtifactRef(digest=row[0])
+        if relation == "result" and isinstance(self._owner(ref.digest), History):
+            return ref.select(position)
+        return ref
 
     def _register(
         self, record: ProtocolModel, *keys: tuple[str, str, int]
@@ -214,7 +219,11 @@ class Records:
         _check(decoded == record, "record changed during encoding")
         for relation, owner, position in keys:
             bound = self.lookup(relation, owner, position)
-            _check(bound is None or bound == ref, f"conflicting {relation} binding")
+            selected = relation == "result" and isinstance(record, History)
+            expected = ref.select(position) if selected else ref
+            _check(
+                bound is None or bound == expected, f"conflicting {relation} binding"
+            )
         current = self._db.execute(
             "SELECT document FROM records WHERE digest=?", (ref.digest,)
         ).fetchone()
@@ -434,17 +443,23 @@ class Records:
         return self._register(record, ("result", owner, i))
 
     def _seal(self, history: History, *, archived: bool) -> ArtifactRef:
-        positions = [
-            self._validate(row, archived=archived) for row in history.observations
-        ]
-        _check(
-            positions == [(history.scope, i) for i in range(len(positions))],
-            "history position or scope changed",
-        )
         request = self.read(ArtifactRef(digest=history.scope), Assignment)
-        _check(len(request.calls) == len(positions), "partial history")
-        return self._register(
-            history,
-            ("history", history.scope, 0),
-            *(("result", owner, i) for owner, i in positions),
-        )
+        _check(len(request.calls) == len(history.observations), "partial history")
+        pending: list[tuple[str, str, int]] = []
+        for i, entry in enumerate(history.observations):
+            key = ("result", history.scope, i)
+            if isinstance(entry, ArtifactRef):
+                # Only a previously published whole metric can own its position.
+                _check(
+                    not entry.selector and self.lookup(*key) == entry,
+                    "unbound observation",
+                )
+                row = self.read(entry, MetricResult)
+            else:
+                row = entry
+                pending.append(key)
+            _check(
+                self._validate(row, archived=archived) == (history.scope, i),
+                "history position or scope changed",
+            )
+        return self._register(history, ("history", history.scope, 0), *pending)

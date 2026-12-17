@@ -161,3 +161,35 @@ def test_inherited_fields() -> None:
             ):
                 _, fields = o._layout(obj)
                 assert [key for _, key in fields] == list(obj.model_fields)
+
+
+def test_independent_observation(tmp_path: Path) -> None:
+    """Seal a mixed stream without rebinding an earlier publication."""
+    c = o.Catalog(StorageRegistry(tmp_path))
+    a = _issue(c)
+    e = _start(c, a)
+    with c.transaction(write=True) as r:
+        early = r.complete(_row(e, 0))
+    with c.transaction(write=True) as r:
+        late = _row(e, 1)
+        for bad in (
+            (early, early),
+            (late, early),
+            (early.select("x"), late),
+            (o.reference(late), late),
+            (_row(e, 0), late),
+            (_row(e, 0, 7), late),
+        ):
+            with pytest.raises(o.PublicationError):
+                r.seal(o.History(scope=a.digest, observations=bad))
+        history = o.History(scope=a.digest, observations=(early, late))
+        sealed = r.seal(history)
+        assert sealed == r.seal(history)
+    with o.Catalog(StorageRegistry(tmp_path)).transaction() as r:
+        assert r.read(sealed, o.History) == history
+        assert r.lookup("result", a.digest, 0) == early
+        assert r.lookup("result", a.digest, 1) == sealed.select(1)
+        assert r.resolve(sealed.select(0)) == early
+        assert r.read(early, o.MetricResult, producer=e.select(0)) == _row(e, 0)
+        assert r.read(sealed.select(1), o.MetricResult, producer=e.select(1)) == late
+        assert r.resolve(early.select("x")) == r.resolve(sealed.select(1).select("x"))

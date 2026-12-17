@@ -333,7 +333,7 @@ def _ontology(
         "Calls": "tuple[Application, ...]",
         "Binary": "bytes",
         "Bindings": "tuple[tuple[NonEmptyStr, ArtifactRef], ...]",
-        "Observations": "tuple[MetricResult, ...]",
+        "Observations": "tuple[MetricResult | ArtifactRef, ...]",
         "Fields": "Fields",
     }
     args = {"ArtifactRef": ", Generic[S, T]", "Result": ", Generic[Producer, Fields]"}

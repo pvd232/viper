@@ -99,4 +99,4 @@ class History(ProtocolModel):
     """Seal a stream once, retaining original observation positions."""
 
     scope: NonEmptyStr
-    observations: tuple[MetricResult, ...]
+    observations: tuple[MetricResult | ArtifactRef, ...]

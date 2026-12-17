@@ -404,7 +404,7 @@ private def m__ontology : Module :=
     ], []⟩,
     ⟨"History", .representation, ["ProtocolModel"], [
       ⟨"scope", .producer, (.name "NonEmptyStr"), none⟩,
-      ⟨"observations", .value, (.specialize "tuple" [(.name "MetricResult"), (.name "...")]), none⟩
+      ⟨"observations", .value, (.specialize "tuple" [(.either (.name "MetricResult") (.name "ArtifactRef")), (.name "...")]), none⟩
     ], []⟩
   ], []⟩
 
