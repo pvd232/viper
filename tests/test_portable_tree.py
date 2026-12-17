@@ -9,6 +9,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from tests import test_portable_projection as sources
+from tests.test_portable_verification import run_lean_reader
 from viper import _portable_scalar_inputs as inputs
 from viper import _portable_tree as tree
 from viper import _subprocess as subprocess
@@ -196,16 +197,8 @@ def test_tree_schema(checker: Path) -> None:
         with pytest.raises(ValidationError):
             model.validate_json(json.dumps(record))
     # Bypass Python validation so Lean must independently reject every mutation.
-    reply = subprocess.run(
-        ["lake", "env", "lean", "--run", "CheckTreeSchema.lean"],
-        cwd=sources.ROOT / "lean",
-        input=json.dumps(good + bad),
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=30,
-    )
-    assert json.loads(reply.stdout) == good + [None] * len(bad)
+    answers = run_lean_reader("CheckTreeSchema.lean", good + bad)
+    assert answers == good + [None] * len(bad)
 
 
 def test_tree_wire(checker: Path) -> None:
@@ -273,16 +266,7 @@ def test_collection_expansions(checker: Path) -> None:
         cwd=sources.ROOT / "lean",
         check=True,
     )
-    raw = subprocess.run(
-        ["lake", "env", "lean", "--run", "CheckExpansions.lean"],
-        cwd=sources.ROOT / "lean",
-        input=json.dumps(docs),
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=30,
-    )
-    answers = json.loads(raw.stdout)
+    answers = run_lean_reader("CheckExpansions.lean", docs)
     assert answers.pop() == ["rejected", "rejected"]
     for (node, expected), pair in zip(cases, answers, strict=True):
         if isinstance(expected, Fraction):

@@ -1,6 +1,5 @@
 """Check exact reductions, mapping and statistics against Python fractions."""
 
-import json
 from fractions import Fraction
 from math import prod
 from typing import Any
@@ -8,6 +7,7 @@ from typing import Any
 import pytest
 
 from tests import test_portable_rational as examples
+from tests.test_portable_verification import run_lean_reader
 from viper import _portable_scalar as scalar
 from viper import _subprocess as subprocess
 
@@ -33,18 +33,7 @@ def _build() -> None:
 
 def _run(*fixtures: dict[str, Any], driver: str = "CheckReductions.lean") -> list[Any]:
     """Require one Lean verdict per fixture, including deliberate failures."""
-    run = subprocess.run(
-        ["lake", "env", "lean", "--run", driver],
-        cwd=examples.legacy.LEAN,
-        input=json.dumps(fixtures),
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=30,
-    )
-    answers = json.loads(run.stdout)
-    assert len(answers) == len(fixtures)
-    return answers
+    return run_lean_reader(driver, fixtures)
 
 
 def _literal(value: Fraction) -> dict[str, Any]:

@@ -42,18 +42,7 @@ def _build() -> None:
 def _run(formulas: list[dict[str, Any]], **inputs: int) -> list[Any]:
     """Keep test bindings outside the formula and require a verdict per case."""
     fixtures = [{"formula": f, "inputs": inputs} for f in formulas]
-    run = subprocess.run(
-        ["lake", "env", "lean", "--run", "CheckRational.lean"],
-        cwd=legacy.LEAN,
-        input=json.dumps(fixtures),
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=30,
-    )
-    results = json.loads(run.stdout)
-    assert len(results) == len(fixtures)
-    return results
+    return legacy.run_lean_reader("CheckRational.lean", fixtures)
 
 
 def _answer(value: Fraction) -> dict[str, Any]:

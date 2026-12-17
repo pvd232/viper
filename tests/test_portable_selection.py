@@ -1,6 +1,5 @@
 """Compare ordered selection and local reads with exact Python observations."""
 
-import json
 from fractions import Fraction
 from itertools import product
 from typing import Any
@@ -8,7 +7,7 @@ from typing import Any
 import pytest
 
 from tests import test_portable_reductions as reductions
-from tests.test_portable_verification import LEAN
+from tests.test_portable_verification import LEAN, run_lean_reader
 from viper import _subprocess as subprocess
 
 
@@ -28,16 +27,7 @@ def _run(
     """Send every use of the same sparse source through one Lean invocation."""
     slots = [None if x is None else reductions._literal(x) for x in source]
     fixture = dict(source=slots, uses=uses, indices=indices)
-    run = subprocess.run(
-        ["lake", "env", "lean", "--run", "CheckSelection.lean"],
-        cwd=LEAN,
-        input=json.dumps([fixture]),
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=True,
-    )
-    (answers,) = json.loads(run.stdout)
+    (answers,) = run_lean_reader("CheckSelection.lean", [fixture])
     assert len(answers) == len(uses)
     return answers
 

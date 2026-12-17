@@ -1,12 +1,11 @@
 """Check strict named tabulation and exact coordinate reads."""
 
-import json
 from fractions import Fraction
 from typing import Any
 
 from tests import test_portable_rational as examples
 from tests.test_portable_reductions import _literal
-from tests.test_portable_verification import LEAN
+from tests.test_portable_verification import LEAN, run_lean_reader
 from viper import _portable_scalar as scalar
 from viper import _subprocess as subprocess
 
@@ -37,17 +36,9 @@ def test_named_coordinates() -> None:
         row(axis, west, east, east),
         dict(names=axis, cells=[west, examples._formula(bad)], queries=["west"]),
     ]
-    run = subprocess.run(
-        ["lake", "env", "lean", "--run", "CheckCoordinates.lean"],
-        cwd=LEAN,
-        input=json.dumps(fixtures),
-        text=True,
-        capture_output=True,
-        timeout=30,
-        check=True,
-    )
+    answers = run_lean_reader("CheckCoordinates.lean", fixtures)
     a, b = [2, 3], [-5, 7]
-    assert json.loads(run.stdout) == [
+    assert answers == [
         [b, a, b, None],
         [a, b, a, None],
         [a, a, a, None],
