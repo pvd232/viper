@@ -86,6 +86,19 @@ Close phase 5 only after checking the actual binary and the independent verifier
 
 Follow each linked requirement to its target and verifier IDs in the [contract table](../contracts/portable-compiler.md#1-status). Apply the [proof, production and replay checks](../contracts/portable-compiler.md#lean-certification) to every row. Use the existing receipt for each linked rule. All certification targets start open. A missing proof, unresolved premise, incomplete correspondence, stale dependency or missing runtime result blocks closure. Identify affected downstream rows and revalidate them through the same checks. Keep prior approvals bound to their original revision.
 
+### W1-PB-15 · FE-06 review progress
+
+The [CPU path](../docs/engineering/numpy-capture.md#how-viper-checks-the-translation)
+now checks reconstructed V2 expressions before worker dispatch.
+The [Lean proofs](../lean/Portable/Certification/Translation.lean) cover
+output reachability, rejection of changed ordered trees and agreement with
+expanded arithmetic. The [VR-SOURCE tests](../tests/test_portable_source_validation.py)
+exercise the three real adapters and altered translations.
+
+FE-06 remains open. The proof begins with resolved calls. It still needs
+independent restricted source semantics, the general correspondence theorem
+and acceptance evidence for the pinned implementation and its dependencies.
+
 ## Evidence-derived checklist
 
 The declaration workspace is bound to the Mac review worktree. The generated

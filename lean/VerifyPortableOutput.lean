@@ -1,3 +1,4 @@
+import Portable.Certification.Translation
 import Portable.Certification.Scientific
 import Portable.Certification.ScalarInputs
 import Portable.Certification.Batch
@@ -82,6 +83,12 @@ private def summarize (text : String) : Except String Lean.Json := do
 /-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do
   match args with
+  | ["--check-source"] =>
+    let text ← (← IO.getStdin).readToEnd
+    match Lean.Json.parse text >>= Portable.Certification.Translation.check with
+    | .ok true => IO.println "true"; return 0
+    | .ok false => IO.println "false"; return 1
+    | .error reason => IO.eprintln reason; return 2
   | ["--evaluate-scalar"] | ["--evaluate-exact"] =>
     let text ← (← IO.getStdin).readToEnd
     let .ok document := Lean.Json.parse text | return 2

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import struct
 import sys
@@ -202,10 +203,66 @@ def _verify(request: _Request, node: tree.Node, value: Fraction) -> int:
     return bits
 
 
+def _operand(x: numpy.Ref | bool | int | float) -> dict[str, dict[str, int | bool]]:
+    """Keep references and literal types distinct, including integer exponents."""
+    if isinstance(x, numpy.Ref):
+        return {"ref": {"slot": x.slot}}
+    if type(x) is bool:
+        return {"flag": {"value": x}}
+    if type(x) is int:
+        return {"integer": {"value": x}}
+    if type(x) is float:
+        n, d = x.as_integer_ratio()
+        return {"fraction": {"num": n, "den": d}}
+    raise VerificationError("VR-SOURCE invalid source operand")
+
+
+def _program(trace: numpy.Capture) -> str:
+    """Send original calls and edges, without consulting the lowered trees."""
+    return json.dumps(
+        dict(
+            framework=trace.framework,
+            axis=trace.axis,
+            inputs=trace.inputs,
+            calls=[
+                dict(
+                    op=c.op,
+                    args=[_operand(x) for x in c.args],
+                    options=[(k, _operand(v)) for k, v in c.options],
+                )
+                for c in trace.operations
+            ],
+            outputs=[(k, ref.slot) for k, ref in trace.outputs],
+        ),
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+
+def _validate_source(program: str, framework: str, request: _Request) -> None:
+    """Bind the independently captured calls to the actual request before dispatch."""
+    groups = request.inputs.groups
+    rows = tuple(tuple(m.column for m in g) for g in groups)
+    if rows != tuple(s.keys for s in request.inputs.selection):
+        raise VerificationError("VR-SOURCE inconsistent row selection")
+    bindings = dict(
+        framework=framework,
+        names=request.names,
+        scalars=request.scalars,
+        axis=request.inputs.axis,
+        rows=rows,
+    )
+    roots = [(k, v.model_dump(mode="json")) for k, v in request.fields]
+    checker.check_source(
+        installed_checker(), request.checker, [program, bindings, roots]
+    )
+
+
 class _Call(ProtocolModel):
     """Bind expressions and request identities from one declared stage."""
 
     request: _Request
+    program: str
     owner: str
     plan: SHA256
     sources: tuple[str, ...]
@@ -272,6 +329,7 @@ def execute(
     """Verify a whole call before exposing any scalar or named field."""
     call = _Call(
         request=admission.request,
+        program=_program(admission.trace),
         owner=owner,
         plan=plan,
         sources=sources,
@@ -310,6 +368,7 @@ def execute(
 def _calculate(call: _Call) -> PortableObservation:
     """Check both CPU runs against Lean before exposing any field."""
     request = call.request
+    _validate_source(call.program, call.framework, request)
     plan, owner, sources = call.plan, call.owner, call.sources
     ids = (uuid.uuid4().hex, uuid.uuid4().hex)
 

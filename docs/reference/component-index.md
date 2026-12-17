@@ -79,6 +79,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [Portable/Certification/Screen.lean](../../lean/Portable/Certification/Screen.lean) | Check binary32 moment packets and prove enclosure, global nearest-even rounding and stability. |
 | [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
 | [Portable/Certification/Scheduling.lean](../../lean/Portable/Certification/Scheduling.lean) | Prove global discovery, exact schedule coverage and atomic failure. |
+| [Portable/Certification/Translation.lean](../../lean/Portable/Certification/Translation.lean) | Reconstruct expressions from resolved array calls and prove that every accepted operation reaches an output. |
 | [Portable/Certification/Replay.lean](../../lean/Portable/Certification/Replay.lean) | Check worker graph reconstruction and the original ordered computations. |
 | [Portable/Certification/Scientific.lean](../../lean/Portable/Certification/Scientific.lean) | Prove exact selection, exclusions, summary semantics and report provenance. |
 | [Portable/Certification/Sharing.lean](../../lean/Portable/Certification/Sharing.lean) | Prove ordered use preservation, scoped interning and expansion of shared computations. |
@@ -460,6 +461,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_portable_columns.py](../../tests/test_portable_columns.py) | Compare prepared arithmetic with exact answers and test strict domains, axes and reuse. |
 | [test_portable_torch_frontend.py](../../tests/test_portable_torch_frontend.py) | Test symbolic FX capture, eager execution detection, variance and operator order. |
 | [test_portable_jax_frontend.py](../../tests/test_portable_jax_frontend.py) | Check closed JAX graphs, reductions, specialization and returned field order. |
+| [test_portable_source_validation.py](../../tests/test_portable_source_validation.py) | Check exact cancellation and reject altered operands, options, constants and outputs before dispatch. |
 | [test_portable_frontend_parity.py](../../tests/test_portable_frontend_parity.py) | Compare exact fractions, field order, source references and reloaded observations across all three libraries. |
 | [test_portable_numpy_frontend.py](../../tests/test_portable_numpy_frontend.py) | Check dispatch, exact worker plans, rounding boundaries and rejection of changed NumPy operations. |
 | [test_portable_batch.py](../../tests/test_portable_batch.py) | Check ordered batch replies, incompatible calls and atomic rejection. |

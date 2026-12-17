@@ -67,6 +67,30 @@ sample variance stays native. The exact path accepts finite binary32 operands.
 Ordinary backward, differentiation and JIT remain available through direct calls.
 Managed evaluation returns CPU measurements. It supplies no training gradient.
 
+## How VIPER checks the translation
+
+On evaluation, VIPER captures the callable again and checks the original
+plan. Before either arithmetic worker starts, the
+[Lean checker](../../lean/Portable/Certification/Translation.lean)
+reconstructs the ordered expressions from the resolved source calls. It
+reads the original argument slots and options, the shapes and the selected
+rows. It checks the resulting trees against the actual request. A changed
+axis, literal, operand or field order can fail even if the numerical answer
+would stay the same. This check runs once per invocation, including in a
+declared stage. It adds a checker process and leaves saved records unchanged.
+
+The theorem `all_occurrences` proves that every parameter and intermediate
+in an accepted program reaches an output through strictly later operations.
+For example, an unused quotient could mask a division by zero. A source
+with unused arithmetic stays native. A contradictory program presented for
+verification fails before worker dispatch.
+
+The theorem `checked_lowering` compares the reconstructed expressions under
+the [expanded arithmetic](../../lean/Portable/Certification/Expansions.lean)
+with the accepted V2 fields under the production operations. The two
+interpretations agree in order for the same binding documents, including
+domain failures, exact values, signs and binary64 encodings.
+
 ## Scope of certification
 
 The [CPU evaluator](../../src/viper/_metric_numpy.py) runs the checked tree
@@ -75,8 +99,11 @@ subexpressions. The other retains each occurrence. The parent compares both
 sets of rational values. Lean independently checks each original field, its
 exact fraction, sign and binary64 encoding. The guarantee
 `exact-expression-v2` covers this arithmetic on the selected source bits.
-Source translation is checked at runtime. The general translation and parity proofs for FE-02 through FE-05
-remain open.
+Python still owns callable resolution, the match between framework traces
+and source occurrences, and the connection between bindings and file bytes.
+The Lean proofs start with that resolved program. Proving the reconstruction
+rules against independent source semantics and completing the frontend
+correspondence proofs remain open under FE-01 through FE-06.
 
 A [declared stage](../../src/viper/_workers/stages.py) starts a fixed evaluator
 before the file observer activates. It accepts typed requests over a pipe.
@@ -96,7 +123,9 @@ denotes its stored binary fraction, so `0.1` differs from the rational 1/10.
 The exact evaluator keeps intermediates rational. A native framework calculation
 can round after each operation. The [restart test](../../tests/test_portable_numpy_frontend.py)
 shows a native tie where the exact difference is 1/2.
-
+The [translation tests](../../tests/test_portable_source_validation.py)
+evaluate `(x + 1) - x` at 16,777,216. Eager binary32 gives zero in all three
+libraries. VIPER retains the exact unit until final encoding.
 
 ## Other operations
 
@@ -113,5 +142,6 @@ Run the [entry tests](../../tests/test_portable_metric_api.py) and dispatch
 tests in the activated checkout with Lean 4.37.0.
 
 ```sh
-python -m pytest -q tests/test_portable_{metric_api,numpy_frontend,torch_frontend,jax_frontend,frontend_parity,routing}.py
+(cd lean && lake build verifyPortableOutput && lake env leanchecker -v Portable.Certification.Translation VerifyPortableOutput)
+python -m pytest -q tests/test_portable_{metric_api,numpy_frontend,torch_frontend,jax_frontend,frontend_parity,routing,source_validation}.py
 ```

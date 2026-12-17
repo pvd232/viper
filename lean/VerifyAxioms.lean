@@ -1,3 +1,4 @@
+import Portable.Certification.Translation
 import Portable.Certification.Routing
 import Portable.Certification.ColumnAudit
 import Portable.Certification.Screen
@@ -52,6 +53,10 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Translation.accepted_iff,
+    ``Portable.Certification.Translation.all_occurrences,
+    ``Portable.Certification.Translation.reject_changed,
+    ``Portable.Certification.Translation.checked_lowering,
     ``Portable.Certification.Interface.select_iff,
     ``Portable.Certification.Interface.ordinary_entry_preserved,
     ``Portable.Certification.Interface.standalone_matches_managed,
