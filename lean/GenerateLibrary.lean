@@ -1,3 +1,4 @@
+import Portable.Certification.Scientific
 import Ontology.Erasure
 import Ontology.Publication
 import Ontology.Correspondence
@@ -34,6 +35,7 @@ def main : IO UInt32 := do
   IO.println (Lean.toJson Ontology.Publication.exportCore).compress
   IO.println (Lean.toJson Ontology.Publication.routes).compress
   IO.println (Lean.toJson (Ontology.Erasure.adapters observations)).compress
+  IO.println (Lean.toJson Portable.Certification.Scientific.summarySchema).compress
   for m in library do
     IO.println (exportModule m).compress
   return 0

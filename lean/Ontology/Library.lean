@@ -749,7 +749,7 @@ private def m__portable_run : Module :=
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "3")]), (some "Field(description='Portable verification format.')")⟩,
       ⟨"path", .storage, (.name "RelPath"), (some "Field(description=\"Owning attempt's registered verification file.\")")⟩,
       ⟨"authorization", .evidence, (.name "Authorization"), (some "Field(description='Producing run, approved formula and two execution IDs.')")⟩,
-      ⟨"calculation", .evidence, (.either (.name "execution.Record") (.name "Statistics")), (some "Field(description='Worker evidence or independently checked grouped statistics.')")⟩,
+      ⟨"calculation", .evidence, (.either (.name "execution.Record") (.name "summary.Fields")), (some "Field(description='Worker evidence or independently checked grouped statistics.')")⟩,
       ⟨"source", .source, (.either (.name "ResolvedFileRef") (.name "o.Application")), (some "Field(description='Original file or ordered field selection for an audit.')")⟩,
       ⟨"checker", .evidence, (.name "ResolvedFileRef"), (some "Field(description='Pinned Lean checker for an audit.')")⟩
     ], ["check_evidence", "fields", "exact", "scalar", "__getitem__"]⟩
@@ -883,19 +883,7 @@ private def m__portable_sharing : Module :=
 
 private def m__portable_summary : Module :=
   ⟨"_portable_summary.py", [
-    ⟨"Observation", .observation, ["ProtocolModel"], [
-      ⟨"subject", .fields, (.name "NonEmptyStr"), none⟩,
-      ⟨"group", .fields, (.name "NonEmptyStr"), none⟩,
-      ⟨"metric_id", .definition, (.either (.name "ArtifactRef") (.name "None")), none⟩,
-      ⟨"exclusion", .fields, (.either (.name "NonEmptyStr") (.name "None")), (some "None")⟩
-    ], ["require_evidence"]⟩,
-    ⟨"Statistics", .evidence, ["ProtocolModel"], [
-      ⟨"denominator", .evidence, (.name "int"), (some "Field(ge=0, strict=True)")⟩,
-      ⟨"ties", .evidence, (.name "int"), (some "Field(ge=0, strict=True)")⟩,
-      ⟨"mean", .evidence, (.either (.name "Fraction") (.name "None")), none⟩,
-      ⟨"reversal_fraction", .evidence, (.either (.name "Fraction") (.name "None")), none⟩
-    ], ["check_defined", "exact"]⟩
-  ], ["classify", "partition", "_definition", "bind", "unbind", "statistics", "summarize"]⟩
+  ], ["classify", "validate", "_definition", "bind", "unbind", "statistics", "summarize"]⟩
 
 private def m__portable_trace : Module :=
   ⟨"_portable_trace.py", [

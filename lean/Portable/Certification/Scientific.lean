@@ -56,6 +56,54 @@ theorem exact_summary (rows : List (Bool × Rat)) (mean rate : Rat) :
       (((eligible rows).filter (· < 0)).length : Rat) / (eligible rows).length = rate := by
   cases eligible rows <;> simp [summary]
 
+/-- One metric signature for every partition, including an empty eligible set.
+Only the two ratios can be undefined. -/
+def summaryFields (rows : List (Bool × Rat)) : List (String × Option Rat) :=
+  let xs := eligible rows
+  let values := summary xs
+  [("denominator", some (xs.length : Rat)),
+   ("ties", some ((xs.filter (· == 0)).length : Rat)),
+   ("mean", values.map Prod.fst),
+   ("reversal_fraction", values.map Prod.snd)]
+
+def summarySchema := (summaryFields []).map fun (name, q) => (name, q.isNone)
+
+theorem summary_signature (rows : List (Bool × Rat)) :
+    (summaryFields rows).map Prod.fst = summarySchema.map Prod.fst := rfl
+
+theorem summary_empty (rows : List (Bool × Rat)) :
+    summaryFields rows = [("denominator", some 0), ("ties", some 0),
+      ("mean", none), ("reversal_fraction", none)] ↔
+      ∀ r ∈ rows, r.1 = false := by
+  rw [← undefined_iff]
+  unfold summaryFields
+  cases eligible rows <;> simp [summary]
+
+/-- Equality of ordered numeric fields recovers every previously observable
+statistic. The two counts stay exact in the certified rational evidence. -/
+theorem statistics_erasure (a b : List (Bool × Rat)) :
+    summaryFields a = summaryFields b ↔
+    ((eligible a).length = (eligible b).length ∧
+     ((eligible a).filter (· == 0)).length = ((eligible b).filter (· == 0)).length ∧
+     summary (eligible a) = summary (eligible b)) := by
+  cases ha : summary (eligible a) <;> cases hb : summary (eligible b) <;>
+    simp [summaryFields, ha, hb, Prod.ext_iff]
+
+/-- For each output, two groups agree on every other field. A consumer
+given only those other fields cannot reconstruct the omitted output. -/
+theorem summary_minimal (field : String) (h : field ∈ summarySchema.map Prod.fst) :
+    ∃ a b : List (Bool × Rat), summaryFields a ≠ summaryFields b ∧
+      (summaryFields a).filter (·.1 != field) = (summaryFields b).filter (·.1 != field) := by
+  have names : summarySchema.map Prod.fst =
+      ["denominator", "ties", "mean", "reversal_fraction"] := rfl
+  rw [names] at h
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl
+  · exact ⟨[(true,1)], [(true,1), (true,1)], by decide +kernel⟩
+  · exact ⟨[(true,0), (true,2)], [(true,1), (true,1)], by decide +kernel⟩
+  · exact ⟨[(true,1)], [(true,2)], by decide +kernel⟩
+  · exact ⟨[(true,-1), (true,3)], [(true,1), (true,1)], by decide +kernel⟩
+
 /-- A view preserves every ordered address even when all displayed values coincide. -/
 def project {ι α β : Type} (view : α → β) (saved : List (ι × α)) : List (ι × β) :=
   saved.map fun (id, value) => (id, view value)

@@ -165,12 +165,11 @@ The [two-question regression](../../tests/test_portable_metric_reuse.py) exercis
 
 ### Save a diagnostic and a report
 
-Use `plan.measure(artifact=path, checker=checker)` to obtain a fresh standalone measurement ID. The example below uses an existing `separation` field. Each subject names one comparison within a group. Supplying `exclusion` preserves the reason while removing that observation from both denominators.
+Use `plan.measure(artifact=path, checker=checker)` to obtain a fresh standalone measurement ID. The example below uses an existing `separation` field. Each group supplies ordered pairs of `(subject, measurement)`. Add a third element for an exclusion reason. Use `(subject, None, reason)` for a failed measurement. Each exclusion applies only to its occurrence within that group.
 
 ```python
-row = portable.Observation(subject="2/3", group="13/15", metric_id=result_id)
 diagnostic_id = portable.diagnose(
-    (row,),
+    {"13/15": (("2/3", result_id),)},
     field="separation",
     metadata={
         "question": "How often does the ordering reverse?",
@@ -193,7 +192,7 @@ The caller constructs the observations and exclusion reasons. The metadata descr
 
 `load` authenticates one artifact. A saved report is an `Application` with title, kind, field and ordered diagnostic references. Repeating the request returns the same reference. Only a renderer producing new artifacts needs an execution and result. Use `portable.selections(diagnostic_id, verify=True)` for a checked inventory of the original observations and exclusions. The first index in `project()` selects a diagnostic occurrence and the second selects a group. Repeated uses retain their original positions. `portable.exact` reads a rational value or `None` for an undefined statistic from the local catalog. Rendering belongs to the application. Use `audit` to follow every saved dependency, including excluded measurements, and replay the numerical checks. Each invocation checks shared inputs once. The caller supplies the authorized subject-to-ID map and the scientific grouping rule. The BAMI adapter independently compares that inventory against each saved selection.
 
-Use `portable.evidence(result_id).scalar(name)` for exact comparisons. For empty groups, `summary.fields` retains two `None` values and scalar access raises an error. When all attempted measurements failed, retain a reason for every missing input. VIPER pins the installed checker for that diagnostic.
+Use `portable.evidence(result_id).scalar(name)` for exact comparisons. Lean defines four selectable metric fields. A group with zero eligible measurements has `denominator=0`, `ties=0`, `mean=None` and `reversal_fraction=None`. Scalar access to either undefined ratio raises an error. When all attempted measurements failed, retain a reason for every missing input. VIPER pins the installed checker for that diagnostic.
 
 ### Keeping all seven fields
 

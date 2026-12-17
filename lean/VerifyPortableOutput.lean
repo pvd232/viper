@@ -71,13 +71,11 @@ private def summarize (text : String) : Except String Lean.Json := do
     let some den := d.toNat? | throw "invalid denominator"
     if den == 0 then throw "zero denominator"
     return (keep, (num : Rat) / (den : Rat))
-  let xs := eligible rows
-  let some (mean, rate) := summary xs | return .null
-  let fields ← [mean, rate].mapM fun q => do
+  let fields ← (summaryFields rows).mapM fun (name, value) => do
+    let some q := value | return Lean.toJson (name, Lean.Json.null)
     let some bits := Portable.Binary64.encode q | throw "summary overflow"
-    return Lean.toJson (fraction q, bits)
-  return Lean.Json.arr #[Lean.toJson xs.length, Lean.toJson (xs.filter (· == 0)).length,
-    Lean.toJson fields]
+    return Lean.toJson (name, (fraction q, bits))
+  return Lean.toJson fields
 
 /-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do

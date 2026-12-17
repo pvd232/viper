@@ -7,35 +7,26 @@ import struct
 from collections.abc import Mapping
 from fractions import Fraction
 from pathlib import Path
-from typing import Literal, Self
+from typing import Literal
 
-from pydantic import Field, TypeAdapter, model_validator
+from pydantic import TypeAdapter
 
 from . import _subprocess as subprocess
 from . import ontology as o
-from ._schema import NonEmptyStr, ProtocolModel
+from ._projections import SUMMARY_FIELDS, SUMMARY_NULLABLE
+from ._schema import NonEmptyStr
 from .evidence import VerificationError
 from .references import ArtifactRef, FileIdentity
 
-SummaryField = Literal["mean", "reversal_fraction"]
-
-
-class Observation(ProtocolModel):
-    """Assign an identified comparison to one group under a declared policy."""
-
-    subject: NonEmptyStr
-    group: NonEmptyStr
-    metric_id: ArtifactRef | None
-    exclusion: NonEmptyStr | None = None
-
-    @model_validator(mode="after")
-    def require_evidence(self) -> Self:
-        """Keep a failed comparison only with a recorded reason."""
-        if self.metric_id is None and self.exclusion is None:
-            raise ValueError("an included observation requires a measurement")
-        return self
-
-
+# The group is bound once. A reason distinguishes an exclusion from an
+# included measurement. Only the excluded form permits a missing source.
+Members = tuple[
+    tuple[NonEmptyStr, ArtifactRef]
+    | tuple[NonEmptyStr, ArtifactRef | None, NonEmptyStr],
+    ...,
+]
+Fields = tuple[tuple[NonEmptyStr, Fraction | None], ...]
+_groups = TypeAdapter(dict[NonEmptyStr, Members])
 Classification = Literal["excluded", "reversal", "tie", "positive"]
 _metadata = TypeAdapter(dict[NonEmptyStr, NonEmptyStr])
 _TEXT = "text/plain;charset=utf-8"
@@ -50,49 +41,54 @@ def classify(value: Fraction | None, *, excluded: bool) -> Classification:
     return "reversal" if value < 0 else "tie" if value == 0 else "positive"
 
 
-def partition(
-    observations: tuple[Observation, ...],
-) -> tuple[tuple[Observation, ...], ...]:
-    """Partition stably and enforce uniqueness within each group."""
-    groups: dict[str, list[Observation]] = {}
-    subjects: set[tuple[str, str]] = set()
-    measurements: set[tuple[str, ArtifactRef]] = set()
-    for row in observations:
-        if (row.group, row.subject) in subjects:
-            raise VerificationError("duplicate subject")
-        subjects.add((row.group, row.subject))
-        if row.metric_id is not None:
-            if row.metric_id.selector or (row.group, row.metric_id) in measurements:
-                raise VerificationError("expected a whole, nonduplicate measurement")
-            measurements.add((row.group, row.metric_id))
-        groups.setdefault(row.group, []).append(row)
-    if not groups:
-        raise VerificationError("specify at least one comparison group")
-    return tuple(tuple(group) for group in groups.values())
+def validate(groups: Mapping[str, Members]) -> dict[str, Members]:
+    """Keep ordered, nonempty groups and reject duplicate sources within each."""
+    try:
+        checked = _groups.validate_python(dict(groups), strict=True)
+    except (TypeError, ValueError) as exc:
+        raise VerificationError(
+            "inclusion requires a measurement and exclusion requires a reason"
+        ) from exc
+    if not checked or not all(checked.values()):
+        raise VerificationError("specify nonempty comparison groups")
+    for members in checked.values():
+        subjects: set[str] = set()
+        measurements: set[ArtifactRef] = set()
+        for subject, ref, *_ in members:
+            if subject in subjects:
+                raise VerificationError("duplicate subject")
+            subjects.add(subject)
+            if ref is not None:
+                if ref.selector:
+                    raise VerificationError("expected a whole measurement")
+                if ref in measurements:
+                    raise VerificationError("duplicate measurement")
+                measurements.add(ref)
+    return checked
 
 
 def _definition(names: tuple[str, ...]) -> o.Definition:
-    outputs = ("mean", "reversal_fraction")
     return o.Definition(
         purpose="metric",
         implementation=FileIdentity.from_bytes(
-            b"viper/exact-mean-negative-fraction/1"
+            b"viper/exact-mean-negative-fraction/2"
         ).sha256,
         inputs=names,
-        outputs=outputs,
-        nullable=outputs,
+        outputs=SUMMARY_FIELDS,
+        nullable=SUMMARY_NULLABLE,
     )
 
 
 def bind(
     field: str,
     metadata: Mapping[str, str],
-    rows: tuple[Observation, ...],
+    group: str,
+    members: Members,
     *,
     publish: o.Records | None = None,
 ) -> o.Application:
     """Compile one group into ordered, independently resolvable arguments."""
-    if not isinstance(field, str) or not field or not rows:
+    if not isinstance(field, str) or not field or not group or not members:
         raise VerificationError("expected a named field and members")
     checked = _metadata.validate_python(metadata, strict=True)
 
@@ -114,17 +110,17 @@ def bind(
                 )
             ),
         ),
-        ("group", text(rows[0].group)),
+        ("group", text(group)),
     ]
     # A completely failed group has no selected operand to carry its field.
-    if all(row.metric_id is None for row in rows):
+    if all(ref is None for _, ref, *_ in members):
         args.append(("field", text(field)))
-    for i, row in enumerate(rows):
-        args.append((f"subject_{i}", text(row.subject)))
-        if row.metric_id is not None:
-            args.append((f"value_{i}", row.metric_id.select(field)))
-        if row.exclusion is not None:
-            args.append((f"exclusion_{i}", text(row.exclusion)))
+    for i, (subject, ref, *reason) in enumerate(members):
+        args.append((f"subject_{i}", text(subject)))
+        if ref is not None:
+            args.append((f"value_{i}", ref.select(field)))
+        if reason:
+            args.append((f"exclusion_{i}", text(reason[0])))
     return o.Application(
         definition=store(_definition(tuple(k for k, _ in args))),
         arguments=tuple(args),
@@ -133,7 +129,7 @@ def bind(
 
 def unbind(
     records: o.Records, app: o.Application
-) -> tuple[str, dict[str, str], tuple[Observation, ...]]:
+) -> tuple[str, dict[str, str], str, Members]:
     """Invert a canonical binding and reject missing, reordered or extra roles."""
     args = dict(app.arguments)
 
@@ -145,7 +141,7 @@ def unbind(
     metadata = _metadata.validate_json(data("metadata"), strict=True)
     group = data("group").decode()
     field = data("field").decode() if "field" in args else None
-    rows = []
+    rows: list[tuple[str, ArtifactRef] | tuple[str, ArtifactRef | None, str]] = []
     for i in range(sum(k.startswith("subject_") for k in args)):
         selected = args.get(f"value_{i}")
         owner = None
@@ -155,68 +151,41 @@ def unbind(
             field = selected.selector[0] if field is None else field
             owner = ArtifactRef(digest=selected.digest)
         reason = f"exclusion_{i}"
-        rows.append(
-            Observation(
-                subject=data(f"subject_{i}").decode(),
-                group=group,
-                metric_id=owner,
-                exclusion=data(reason).decode() if reason in args else None,
-            )
-        )
-    members = tuple(rows)
+        subject = data(f"subject_{i}").decode()
+        if reason in args:
+            rows.append((subject, owner, data(reason).decode()))
+        elif owner is not None:
+            rows.append((subject, owner))
+        else:
+            raise VerificationError("missing measurement or exclusion reason")
+    members = validate({group: tuple(rows)})[group]
     if (
         field is None
-        or bind(field, metadata, members) != app
+        or bind(field, metadata, group, members) != app
         or records.read(app.definition, o.Definition) != _definition(tuple(args))
     ):
         raise VerificationError("invalid summary application")
-    partition(members)
-    return field, metadata, members
+    return field, metadata, group, members
 
 
-class Statistics(ProtocolModel):
-    """The two summary fields share one eligible denominator, including ties."""
-
-    denominator: int = Field(ge=0, strict=True)
-    ties: int = Field(ge=0, strict=True)
-    mean: Fraction | None
-    reversal_fraction: Fraction | None
-
-    @model_validator(mode="after")
-    def check_defined(self) -> Self:
-        """Represent a wholly excluded group with two undefined values."""
-        if self.ties > self.denominator or any(
-            (q is None) != (self.denominator == 0) for q in self.exact.values()
-        ):
-            raise VerificationError("inconsistent summary denominator")
-        return self
-
-    @property
-    def exact(self) -> dict[str, Fraction | None]:
-        """Preserve field order for both defined and undefined summaries."""
-        return {"mean": self.mean, "reversal_fraction": self.reversal_fraction}
-
-
-def statistics(rows: list[tuple[bool, Fraction]]) -> Statistics:
-    """Compute the exact statistics shared by publication and offline validation."""
+def statistics(rows: list[tuple[bool, Fraction]]) -> Fields:
+    """Return exact metric fields in the order prescribed by Lean."""
     xs = [q for keep, q in rows if keep]
     n = len(xs)
-    decisions = [classify(q, excluded=False) for q in xs]
-    return Statistics(
-        denominator=n,
-        ties=decisions.count("tie"),
-        mean=sum(xs, Fraction()) / n if n else None,
-        reversal_fraction=Fraction(decisions.count("reversal"), n) if n else None,
+    values = (
+        Fraction(n),
+        Fraction(xs.count(Fraction())),
+        sum(xs, Fraction()) / n if n else None,
+        Fraction(sum(q < 0 for q in xs), n) if n else None,
     )
+    return tuple(zip(SUMMARY_FIELDS, values, strict=True))
 
 
-def summarize(rows: list[tuple[bool, Fraction]], checker: Path) -> Statistics:
-    """Check exact means, negative counts, ties and both final encodings in Lean."""
-    stats = statistics(rows)
-    n = stats.denominator
+def summarize(rows: list[tuple[bool, Fraction]], checker: Path) -> Fields:
+    """Check all four named outputs, exact operands and binary64 encodings."""
+    fields = statistics(rows)
 
     def pair(q: Fraction) -> list[str]:
-        """Avoid machine-integer limits at the checker boundary."""
         return [str(q.numerator), str(q.denominator)]
 
     request = [[keep, pair(q)] for keep, q in rows]
@@ -226,15 +195,18 @@ def summarize(rows: list[tuple[bool, Fraction]], checker: Path) -> Statistics:
         capture_output=True,
         timeout=30,
     )
-    fields = [
-        [pair(q), int.from_bytes(struct.pack(">d", float(q)), "big")]
-        for q in stats.exact.values()
-        if q is not None
+    expected = [
+        [
+            name,
+            None
+            if q is None
+            else [pair(q), int.from_bytes(struct.pack(">d", float(q)), "big")],
+        ]
+        for name, q in fields
     ]
-    expected = [n, stats.ties, fields] if n else None
     if (
         result.returncode
         or result.stdout.strip() != json.dumps(expected, separators=(",", ":")).encode()
     ):
         raise VerificationError("Lean rejected grouped metric")
-    return stats
+    return fields

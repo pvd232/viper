@@ -14,7 +14,8 @@ from . import _portable_summary as summary
 from . import diagnostics
 from . import ontology as o
 from ._portable_run import MetricEvidence
-from ._portable_summary import Observation, SummaryField, summarize
+from ._portable_summary import Members, summarize
+from ._projections import SUMMARY_FIELDS, SummaryField
 from ._storage_registry import StorageRegistryError
 from .evidence import VerificationError
 from .references import FileIdentity, ResolvedFileRef
@@ -28,10 +29,10 @@ Summaries = dict[
     tuple[
         MetricEvidence,
         o.ArtifactRef,
-        tuple[str, dict[str, str], tuple[Observation, ...]],
+        tuple[str, dict[str, str], str, Members],
     ],
 ]
-Selections = tuple[str, dict[str, str], tuple[tuple[Observation, ...], ...]]
+Selections = tuple[str, dict[str, str], dict[str, Members]]
 Subject = o.MetricResult | o.ReferenceResult | o.Application
 
 
@@ -52,13 +53,12 @@ def _groups(
 ) -> tuple[Selections, Bindings]:
     """Bind exact evidence and require one interpretation across distinct groups."""
     common = None
-    groups: dict[str, tuple[Observation, ...]] = {}
+    groups: dict[str, Members] = {}
     arguments: list[tuple[str, o.ArtifactRef]] = []
     for i, ref in enumerate(summaries):
         if ref not in cache:
             cache[ref] = run.summary_evidence(records, ref)
-        _, evidence, (field, metadata, members) = cache[ref]
-        group = members[0].group
+        _, evidence, (field, metadata, group, members) = cache[ref]
         if group in groups or (common is not None and common != (field, metadata)):
             raise VerificationError("mixed or repeated diagnostic groups")
         common = field, metadata
@@ -67,7 +67,7 @@ def _groups(
         arguments.append((f"evidence_{i}", evidence))
     if common is None:
         raise VerificationError("empty diagnostic result")
-    return (*common, tuple(groups.values())), tuple(arguments)
+    return (*common, groups), tuple(arguments)
 
 
 def _definition(arguments: Bindings, count: int) -> o.Definition:
@@ -151,7 +151,7 @@ def _project(records: o.Records, app: o.Application, cache: Summaries) -> Projec
     _, kind, field = (text(ref) for _, ref in args[:3])
     if kind not in ("table", "figure"):
         raise VerificationError("expected a table or figure")
-    if field not in ("mean", "reversal_fraction"):
+    if field not in SUMMARY_FIELDS:
         raise VerificationError("expected a verified summary field")
     rows: dict[o.ArtifactRef, tuple[o.ArtifactRef, ...]] = {}
     for _, ref in args[3:]:
@@ -230,7 +230,7 @@ class _Session:
         """Rebuild each claim from its sources, including exclusions."""
         if isinstance(result.source, o.Application):
             with _catalog() as records:
-                field, _, members = summary.unbind(records, result.source)
+                field, _, _, members = summary.unbind(records, result.source)
             rows = self.operands(field, members, result.checker)
             if summarize(rows, self.binary(result.checker)) != result.calculation:
                 raise VerificationError("different summary or measurement address")
@@ -241,31 +241,37 @@ class _Session:
     def operands(
         self,
         field: str,
-        observations: tuple[Observation, ...],
+        members: Members,
         checker: ResolvedFileRef,
     ) -> list[tuple[bool, Fraction]]:
         """Authenticate every measurement, including the excluded ones."""
         rows = []
-        for row in observations:
-            if row.metric_id is not None:
-                saved = self.read(row.metric_id)
+        for _, ref, *reason in members:
+            if ref is not None:
+                saved = self.read(ref)
                 if not run._matches(saved.checker, checker):
                     raise VerificationError("different measurement checker")
-                rows.append((row.exclusion is None, saved.scalar(field)))
+                rows.append((not reason, saved.scalar(field)))
         return rows
 
 
 def diagnose(
-    observations: tuple[Observation, ...],
+    groups: Mapping[str, Members],
     *,
     field: str,
     metadata: Mapping[str, str] | None = None,
 ) -> o.ArtifactRef[o.ReferenceResult]:
     """Apply the exact mean and reversal fraction to each observed partition."""
-    groups = summary.partition(observations)
+    checked = summary.validate(groups)
     description = dict(metadata) if metadata is not None else {}
     first = next(
-        (row.metric_id for row in observations if row.metric_id is not None), None
+        (
+            ref
+            for members in checked.values()
+            for _, ref, *_ in members
+            if ref is not None
+        ),
+        None,
     )
     with ExitStack() as stack:
         session = _Session(stack, verify=False)
@@ -279,11 +285,13 @@ def diagnose(
         else:
             checker = session.read(first).checker
         binary = session.binary(checker)
-        operands = [session.operands(field, members, checker) for members in groups]
+        operands = [
+            session.operands(field, members, checker) for members in checked.values()
+        ]
         authorized = []
         with _catalog(write=True) as records:
-            for members in groups:
-                app = summary.bind(field, description, members, publish=records)
+            for group, members in checked.items():
+                app = summary.bind(field, description, group, members, publish=records)
                 owner = diagnostics.new_origin("summary")
                 auth = diagnostics._authorize(owner, run.fingerprint(app, checker))
                 run.issue(records, app, auth)
@@ -305,7 +313,9 @@ def diagnose(
         with _catalog(write=True) as records:
             refs = tuple(run.publish_summary(records, saved) for saved in verified)
             plans, arguments = _groups(records, refs, {})
-            if plans != (field, description, groups):
+            if plans[:2] != (field, description) or tuple(plans[2].items()) != tuple(
+                checked.items()
+            ):
                 raise VerificationError("different diagnostic selection")
             return _publish(records, arguments, refs)
 

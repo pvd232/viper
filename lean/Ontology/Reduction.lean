@@ -11,6 +11,7 @@ inductive Rule where
   | derived | shared_input | role_required | citation_minimal
   | registered_context | group_address_derived | diagnostic_erasure | report_erasure
   | summary_plan_erasure | classification_erasure | question_erasure
+  | observation_erasure | statistics_erasure
   deriving Lean.ToJson
 
 abbrev Reduction := Qualified × Qualified × Rule × String
@@ -49,7 +50,9 @@ def changes : List Reduction := [
   (("_portable_scalar_inputs.py", "_Plan"), ("_portable_scalar_inputs.py", "ExpressionPlan"), .derived, "One tree with scalar result checked by Lean"),
   (("_portable_scalar_inputs.py", "ScalarPlan"), ("_portable_scalar_inputs.py", "ExpressionPlan"), .derived, "One tree with scalar result checked by Lean"),
   (("_portable_summary.py", "Diagnostic"), ("_ontology.py", "Definition"), .question_erasure, "Exact aggregate behavior with metadata and selected fields bound by the application"),
-  (("_portable_summary.py", "Member"), ("_portable_summary.py", "Observation"), .classification_erasure, "Derive the decision from exclusion and the exact selected operand"),
+  (("_portable_summary.py", "Observation"), ("_ontology.py", "Application"), .observation_erasure, "The group and ordered subject bindings retain the original value and local exclusion"),
+  (("_portable_summary.py", "Statistics"), ("_ontology.py", "Result"), .statistics_erasure, "Four selectable metric fields with exact evidence and two nullable ratios"),
+  (("_portable_summary.py", "Member"), ("_ontology.py", "Application"), .classification_erasure, "Derive the decision from exclusion and the exact selected operand"),
   (("_portable_summary.py", "SummaryPlan"), ("_ontology.py", "Application"), .summary_plan_erasure, "Bind metadata, partition key and ordered occurrences to the metric definition"),
   (("api.py", "ValidateStageRequest"), ("api.py", "PathRequest"), .shared_input, "PathRequest"),
   (("api.py", "ValidateStageSuccess"), ("api.py", "StageValidation"), .role_required, "StageValidation[Literal['validate_stage']]"),

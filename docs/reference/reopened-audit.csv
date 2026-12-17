@@ -124,8 +124,6 @@ _portable_sharing.py,Address,selector,Address,open,"Test deletion against caller
 _portable_sharing.py,Use,provenance,Use,open,"Test deletion against callers of address, path, role, op, reads"
 _portable_sharing.py,Node,implementation,Node,open,"Test deletion against callers of op, children"
 _portable_sharing.py,Graph,implementation,Graph,open,"Test deletion against callers of uses, links, nodes, roots, sharing"
-_portable_summary.py,Observation,observation,,open,Test deletion against callers of require_evidence
-_portable_summary.py,Statistics,evidence,,open,"Test deletion against callers of check_defined, exact"
 _portable_trace.py,Operation,implementation,,open,"Test deletion against callers of tag, children, axis, rows, factor"
 _portable_trace.py,Trace,evidence,,open,"Test deletion against callers of route, authorization, purpose, execution, nodes, uses, roots, visits"
 _portable_tree.py,Constant,definition,Constant,open,"Test deletion against callers of op, value"

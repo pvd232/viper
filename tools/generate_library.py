@@ -44,7 +44,9 @@ CROSSWALK = REFERENCE / "ontology-reduction.csv"
 
 Trials = list[tuple[str, tuple[dict[str, str], tuple[int, int]]]]
 Tests = list[tuple[str, str, str, str, int, int]]
-Evidence = tuple[Trials, Tests, list[tuple[str, str]], list[Qualified]]
+Evidence = tuple[
+    Trials, Tests, list[tuple[str, str]], list[Qualified], list[tuple[str, bool]]
+]
 GATE = REFERENCE / "counterexamples.csv"
 REVIEW = REFERENCE / "reopened-audit.csv"
 AUDIT = REFERENCE / "passive-audit.csv"
@@ -154,6 +156,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             "Ontology.Passive",
             "Ontology.Correspondence",
             "Ontology.Erasure",
+            "Portable.Certification.Scientific",
         ],
         cwd=cwd,
         check=True,
@@ -177,6 +180,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         tests,
         routes,
         products,
+        summary_schema,
         *modules,
     ) = stream.splitlines()
     for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
@@ -221,6 +225,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             json.loads(tests),
             json.loads(routes),
             json.loads(products),
+            json.loads(summary_schema),
         ),
     )
 
@@ -408,7 +413,7 @@ def review(
     modules: list[Module], evidence: Evidence, changes: list[Reduction]
 ) -> tuple[str, str]:
     """Separate supported distinctions from host types still awaiting a decision."""
-    trials, tests, routes, products = evidence
+    trials, tests, routes, products, _ = evidence
     roles = {role for role, _ in trials}
     if len(roles) != 19 or len(trials) != len(roles):
         raise ValueError("missing or repeated core concept")
@@ -490,10 +495,19 @@ def review(
 def index(modules: list[Module], schema: Schema, evidence: Evidence) -> str:
     """Generate the runtime projection vocabulary without importing host modules."""
     products = {tuple(p) for p in evidence[3]}
+    names = tuple(k for k, _ in evidence[4])
+    nullable = tuple(k for k, optional in evidence[4] if optional)
+    if not names or len(set(names)) != len(names):
+        raise ValueError("invalid Lean aggregate signature")
     lines = [
         '"""Generated from the Lean library and relation declarations."""',
         "",
+        "from typing import Literal",
+        "",
         "# fmt: off",
+        f"SummaryField = Literal[{', '.join(map(repr, names))}]  # noqa: E501",
+        f"SUMMARY_FIELDS = {names!r}  # noqa: E501",
+        f"SUMMARY_NULLABLE = {nullable!r}  # noqa: E501",
         f"OUTPUT_KIND: dict[str, str] = {dict(evidence[2])!r}  # noqa: E501",
         "WIRE_SHAPES: dict[str, str] = "
         f"{ {t[0]: t[1] for t in evidence[1]}!r}  # noqa: E501",

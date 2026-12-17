@@ -24,7 +24,7 @@ from ._cloud import canonical_json_bytes
 from ._diagnostic import Authorization, Origin
 from ._file_identity import identify_path, open_file
 from ._portable_plan import Plan
-from ._portable_summary import Statistics
+from ._projections import SUMMARY_FIELDS
 from ._schema import ProtocolModel, RelPath
 from ._storage_registry import StorageRegistryError
 from ._verification.paths import run_root
@@ -61,7 +61,7 @@ class MetricEvidence(ProtocolModel):
     authorization: Authorization = Field(
         description="Producing run, approved formula and two execution IDs."
     )
-    calculation: execution.Record | Statistics = Field(
+    calculation: execution.Record | summary.Fields = Field(
         description="Worker evidence or independently checked grouped statistics."
     )
     source: ResolvedFileRef | o.Application = Field(
@@ -79,7 +79,7 @@ class MetricEvidence(ProtocolModel):
         ):
             raise VerificationError("result path differs from its producing run")
         record = self.calculation
-        if isinstance(record, Statistics):
+        if isinstance(record, tuple):
             if not isinstance(self.source, o.Application) or (
                 self.authorization.plan != fingerprint(self.source, self.checker)
             ):
@@ -87,8 +87,23 @@ class MetricEvidence(ProtocolModel):
             names = [key for key, _ in self.source.arguments]
             count = sum(k.startswith("subject_") for k in names)
             excluded = sum(k.startswith("exclusion_") for k in names)
-            if record.denominator != count - excluded:
+            if tuple(k for k, _ in record) != SUMMARY_FIELDS:
+                raise VerificationError("different aggregate fields")
+            n, ties, mean, rate = (q for _, q in record)
+            if n is None or n != count - excluded or n < 0:
                 raise VerificationError("summary differs from retained membership")
+            if (
+                ties is None
+                or ties.denominator != 1
+                or not 0 <= ties <= n
+                or (mean is None) != (n == 0)
+                or (rate is None) != (n == 0)
+                or (
+                    rate is not None
+                    and ((rate * n).denominator != 1 or not 0 <= rate * n <= n - ties)
+                )
+            ):
+                raise VerificationError("inconsistent aggregate fields")
             return self
         if not isinstance(self.source, ResolvedFileRef):
             raise VerificationError("expected original metric input")
@@ -120,7 +135,7 @@ class MetricEvidence(ProtocolModel):
     @property
     def fields(self) -> dict[str, float | None]:
         """Read the original binary64 values in the order requested."""
-        if isinstance(self.calculation, Statistics):
+        if isinstance(self.calculation, tuple):
             return {k: None if q is None else float(q) for k, q in self.exact.items()}
         return {
             name: struct.unpack(">d", bits.to_bytes(8, "big"))[0]
@@ -130,8 +145,8 @@ class MetricEvidence(ProtocolModel):
     @property
     def exact(self) -> dict[str, Fraction | None]:
         """Retain the sign of gaps too small to survive binary64 rounding."""
-        if isinstance(self.calculation, Statistics):
-            return self.calculation.exact
+        if isinstance(self.calculation, tuple):
+            return dict(self.calculation)
         return dict(self.calculation.measurement.exact)
 
     def scalar(self, field: str | None = None) -> Fraction:
@@ -465,7 +480,7 @@ def _result(saved: MetricEvidence) -> tuple[o.Execution, o.MetricResult]:
     )
 
 
-_summary_payload = TypeAdapter(tuple[ResolvedFileRef, Statistics])
+_summary_payload = TypeAdapter(tuple[ResolvedFileRef, summary.Fields])
 
 
 def _operands(
@@ -490,7 +505,7 @@ def _operands(
 
 def publish_summary(records: o.Records, saved: MetricEvidence) -> o.ArtifactRef:
     """Retain exact fields locally. The issued call holds the selection."""
-    if not isinstance(saved.calculation, Statistics):
+    if not isinstance(saved.calculation, tuple):
         raise VerificationError("expected a summary")
     producer, logical = _result(saved)
     records.start(producer)
@@ -499,7 +514,7 @@ def publish_summary(records: o.Records, saved: MetricEvidence) -> o.ArtifactRef:
         "portable",
         ref,
         o.Data(
-            format="viper/summary-evidence/1",
+            format="viper/summary-evidence/2",
             content=_summary_payload.dump_json((saved.checker, saved.calculation)),
         ),
     )
@@ -511,7 +526,7 @@ def summary_evidence(
 ) -> tuple[
     MetricEvidence,
     o.ArtifactRef,
-    tuple[str, dict[str, str], tuple[summary.Observation, ...]],
+    tuple[str, dict[str, str], str, summary.Members],
 ]:
     """Recover a group and check exact statistics against its selected sources."""
     if ref.selector:
@@ -519,16 +534,16 @@ def summary_evidence(
     logical = records.read(ref, o.MetricResult)
     producer = records.read(o.ArtifactRef(digest=logical.producer.digest), o.Execution)
     app = records.read(logical.producer, o.Application)
-    field, metadata, members = summary.unbind(records, app)
+    field, metadata, group, members = summary.unbind(records, app)
     rows = []
-    for row in members:
-        if row.metric_id is None:
+    for _, source, *reason in members:
+        if source is None:
             continue
-        _, fields = _operands(records, row.metric_id)
+        _, fields = _operands(records, source)
         values = dict(fields)
         if field not in values:
             raise VerificationError("unknown metric field")
-        rows.append((row.exclusion is None, values[field]))
+        rows.append((not reason, values[field]))
     approval = records.lookup("authorization", producer.assignment.digest)
     target = records.lookup("portable", ref.digest)
     if approval is None or target is None:
@@ -537,7 +552,7 @@ def summary_evidence(
     data = records.read(target, o.Data)
     if (
         auth.format != "viper/portable-authorization/1"
-        or data.format != "viper/summary-evidence/1"
+        or data.format != "viper/summary-evidence/2"
     ):
         raise VerificationError("expected summary evidence")
     authorization = Authorization.model_validate_json(auth.content)
@@ -560,7 +575,7 @@ def summary_evidence(
         or _summary_payload.dump_json((checker, stats)) != data.content
     ):
         raise VerificationError("substituted summary or producer")
-    return saved, target, (field, metadata, members)
+    return saved, target, (field, metadata, group, members)
 
 
 def _publish(
@@ -615,7 +630,7 @@ def evidence(ref: o.ArtifactRef) -> MetricEvidence:
         if target is None:
             raise VerificationError("missing metric evidence")
         location = records.read(target, o.Data)
-        if location.format == "viper/summary-evidence/1":
+        if location.format == "viper/summary-evidence/2":
             return summary_evidence(records, ref)[0]
         locator, exact_fields = _operands(records, ref)
     saved = load(locator)
@@ -635,7 +650,7 @@ def exact(ref: o.ArtifactRef) -> Fraction | None:
         target = records.lookup("portable", ref.digest)
         if target is None:
             raise VerificationError("missing metric evidence")
-        if records.read(target, o.Data).format == "viper/summary-evidence/1":
+        if records.read(target, o.Data).format == "viper/summary-evidence/2":
             fields = summary_evidence(records, owner)[0].exact
         else:
             fields = dict(_operands(records, owner)[1])

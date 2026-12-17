@@ -1,6 +1,11 @@
 """Generated from the Lean library and relation declarations."""
 
+from typing import Literal
+
 # fmt: off
+SummaryField = Literal['denominator', 'ties', 'mean', 'reversal_fraction']  # noqa: E501
+SUMMARY_FIELDS = ('denominator', 'ties', 'mean', 'reversal_fraction')  # noqa: E501
+SUMMARY_NULLABLE = ('mean', 'reversal_fraction')  # noqa: E501
 OUTPUT_KIND: dict[str, str] = {'metric': 'metric', 'stage': 'references', 'verification': 'verification', 'diagnostic': 'references', 'report': 'references'}  # noqa: E501
 WIRE_SHAPES: dict[str, str] = {'ArtifactRef': 'reference', 'Definition': 'definition', 'Application': 'application', 'Assignment': 'authorization', 'Execution': 'execution', 'Data': 'representation', 'Verdict': 'verification', 'Recording': 'provenance', 'Result': 'result', 'History': 'representation'}  # noqa: E501
 STORAGE = ('CREATE TABLE payloads ( sha256 TEXT NOT NULL, bytes INTEGER NOT NULL CHECK (bytes >= 0), PRIMARY KEY (sha256, bytes) )', 'CREATE TABLE snapshots ( key TEXT PRIMARY KEY NOT NULL, inventory BLOB NOT NULL )', 'CREATE TABLE snapshot_members ( snapshot_key TEXT NOT NULL REFERENCES snapshots(key), path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (snapshot_key, path), FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes) )', "CREATE TABLE local_bindings ( path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, custody TEXT NOT NULL CHECK (custody IN ('output', 'cache', 'external')), retired INTEGER NOT NULL CHECK (retired IN (0, 1)), PRIMARY KEY (path, sha256, bytes), FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes) )", 'CREATE INDEX members_by_payload ON snapshot_members(sha256, bytes)', 'CREATE INDEX bindings_by_payload ON local_bindings(sha256, bytes)', 'CREATE UNIQUE INDEX active_binding_by_path ON local_bindings(path) WHERE retired = 0')  # noqa: E501
@@ -135,8 +140,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_sharing.Use': ('provenance', (('evidence', 'address'), ('storage', 'path'), ('evidence', 'role'), ('evidence', 'op'), ('evidence', 'reads'))),  # noqa: E501
     'viper._portable_sharing.Node': ('implementation', (('behavior', 'op'), ('behavior', 'children'))),  # noqa: E501
     'viper._portable_sharing.Graph': ('implementation', (('behavior', 'uses'), ('behavior', 'links'), ('behavior', 'nodes'), ('behavior', 'roots'), ('behavior', 'sharing'))),  # noqa: E501
-    'viper._portable_summary.Observation': ('observation', (('fields', 'subject'), ('fields', 'group'), ('definition', 'metric_id'), ('fields', 'exclusion'))),  # noqa: E501
-    'viper._portable_summary.Statistics': ('evidence', (('evidence', 'denominator'), ('evidence', 'ties'), ('evidence', 'mean'), ('evidence', 'reversal_fraction'))),  # noqa: E501
     'viper._portable_trace.Operation': ('implementation', (('behavior', 'tag'), ('behavior', 'children'), ('behavior', 'axis'), ('behavior', 'rows'), ('behavior', 'factor'))),  # noqa: E501
     'viper._portable_trace.Trace': ('evidence', (('evidence', 'route'), ('evidence', 'authorization'), ('evidence', 'purpose'), ('producer', 'execution'), ('evidence', 'nodes'), ('evidence', 'uses'), ('evidence', 'roots'), ('evidence', 'visits'))),  # noqa: E501
     'viper._portable_tree.Constant': ('definition', (('definition', 'op'), ('definition', 'value'))),  # noqa: E501

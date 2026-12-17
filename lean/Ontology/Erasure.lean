@@ -259,4 +259,26 @@ theorem missing_field_required (a b : String) (diff : a ≠ b) :
       (fun f => ([] : List Wire.ArtifactRef).map (fun r => Ontology.Minimal.select r f)) :=
   fun h => diff (h a b rfl)
 
+/-- A use is determined by its group and an ordered subject binding.
+Exclusion travels with that use, leaving the referenced measurement unchanged. -/
+theorem observation_erasure (i : Nat) :
+    Minimal (id : Wire.ArtifactRef × Wire.ArtifactRef × Member → _)
+      (fun x => (x.1, memberBindings i x.2.1 x.2.2)) := by
+  constructor
+  · rintro ⟨g,s,m⟩ ⟨h,t,n⟩ eq
+    have parts := membership_injective i s t m n (congrArg Prod.snd eq)
+    have key : g = h := congrArg Prod.fst eq
+    exact Prod.ext key (Prod.ext parts.1 parts.2)
+  · intro x y eq
+    exact congrArg (fun p => (p.1, memberBindings i p.2.1 p.2.2)) eq
+
+theorem reason_required (v r s : Wire.ArtifactRef) (diff : r ≠ s) :
+    classification (fun _ => 0) (.excluded v r) =
+      classification (fun _ => 0) (.excluded v s) ∧
+    memberBindings 0 v (.excluded v r) ≠ memberBindings 0 v (.excluded v s) := by
+  refine ⟨rfl, fun eq => ?_⟩
+  have same := (membership_injective 0 v v _ _ eq).2
+  cases same
+  exact diff rfl
+
 end Ontology.Erasure

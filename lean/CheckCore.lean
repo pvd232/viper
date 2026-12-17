@@ -40,6 +40,8 @@ run_cmd do
     ``Ontology.Erasure.operand_selector_faithful,
     ``Ontology.Erasure.classification_erasure,
     ``Ontology.Erasure.exclusion_required,
+    ``Ontology.Erasure.observation_erasure,
+    ``Ontology.Erasure.reason_required,
     ``Ontology.Erasure.missing_field_required,
     ``Ontology.Erasure.anonymous_product,
     ``Ontology.Erasure.adapter_coverage,

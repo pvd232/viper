@@ -7,12 +7,11 @@ from ._ontology import MetricResult
 from ._portable_plan import InputUse, Plan, plan, verify
 from ._portable_results import audit, diagnose, load, project, report, selections
 from ._portable_run import MetricEvidence, cite, evidence, exact, value
-from ._portable_summary import Observation, classify
+from ._portable_summary import classify
 from ._portable_types import Axis, Positions, Rational
 
 __all__ = [
     "InputUse",
-    "Observation",
     "MetricResult",
     "MetricEvidence",
     "cite",
