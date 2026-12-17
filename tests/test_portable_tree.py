@@ -38,9 +38,7 @@ def _run(binary: Path, root: tree.Node, *names: str) -> tuple[int, bool]:
         expression=root,
         source=pin,
         checker=identify_path(binary)[0],
-        bindings=tuple(
-            inputs.SourceBinding(name=n, selection=selection) for n in names
-        ),
+        bindings=tuple((n, selection) for n in names),
     )
     wire = canonical_json_bytes(plan)
     return inputs.evaluate(

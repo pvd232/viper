@@ -136,25 +136,6 @@ theorem projected_reduction_iff
     cases out
     simp [columns, Reduction.apply, Vector.ext_iff, Fin.forall_iff]
 
-/-- The original pair requires a singleton group. An indexed binding adds
-the ordered source columns and the requested local index. -/
-private def readBinding (raw : Lean.Json) (group : List Member) :
-    Except String ((String × String) × List Member) := do
-  match (← raw.getArr?).toList with
-  | [name, coord] => return ((← name.getStr?, ← coord.getStr?), group)
-  | [name, coord, positions, i] =>
-    let some member := indexedMember group (← Lean.fromJson? positions) (← Lean.fromJson? i)
-      | throw "invalid indexed binding"
-    return ((← name.getStr?, ← coord.getStr?), [member])
-  | _ => throw "invalid scalar bindings"
-
-/-- Use the same reduction tags for an observed coordinate and a whole vector. -/
-private def readRowOp : String → Except String RowOp
-  | "sum" => pure .sum
-  | "product" => pure .product
-  | "mean" => pure .mean
-  | _ => throw "unknown vector reduction"
-
 /-- Each operand selects its own columns. Both rows share the authenticated axis. -/
 def sourceGeometry (axis : Axis) (op : GeometryOp)
     (left : List Member) (lp : List Nat) (lo : RowOp)
@@ -193,55 +174,44 @@ theorem projected_geometry_iff
   · exact dot_iff _ _ _
   · exact squaredDistance_iff _ _ _
 
-/-- A reduction supplies an exact coordinate. Raw inputs still use the checked
-singleton resolver, including the original indexed form. -/
-private def readValue (axis : Axis) (raw : Lean.Json) (group : List Member) :
-    Except String (String × Rat) := do
-  match (← raw.getArr?).toList with
-  | [name, coord, positions, .str tag] =>
-    let op ← readRowOp tag
-    let some row := reduceSource axis group (← Lean.fromJson? positions) op
-      | throw "invalid vector reduction"
-    let some value := coordinate row (← coord.getStr?)
-      | throw "unknown vector coordinate"
-    return (← name.getStr?, value)
-  | _ =>
-    let (pair, selected) ← readBinding raw group
-    let input := Scalar.scalarInput pair.1
-    let some bits := resolveInputs input [pair] axis.names [selected]
-      | throw "invalid scalar bindings"
-    let some value := evaluate bits input | throw "invalid scalar input"
-    return (pair.1, value)
+/-- Assign source names in the same order as the authenticated projection.
+No expression or client can provide a scalar value. -/
+def sourceInputs (names : List String) (groups : List (List Member)) :
+    List (String × Tree.Input) :=
+  names.zip (groups.map Sum.inr)
 
-/-- A geometric binding consumes two groups in order. Every other binding
-consumes one. Reject a missing operand or an unused trailing group. -/
-private def readValues (axis : Axis) :
+/-- Exact evaluation precedes the enclosing expression. In particular an
+empty map or multiplication by zero cannot suppress a failed definition. -/
+def scalarValue (ops : Tree.Operations) (axis : Axis) (formula : Lean.Json)
+    (names : List String) (groups : List (List Member)) : Except String Rat := do
+  unless !names.isEmpty && names.length == groups.length do
+    throw "invalid scalar sources"
+  let some q ← Tree.runWith ops formula axis (sourceInputs names groups)
+    | throw "undefined scalar binding"
+  return q
+
+/-- A group consumes one projection. An eager scalar consumes exactly its
+declared nonempty prefix. Both arms preserve order and repeated groups. -/
+private def readValues (ops : Tree.Operations) (axis : Axis) :
     List Lean.Json → List (List Member) → Except String (List (String × Tree.Input))
   | [], [] => return []
-  | raw :: rest, left :: groups => do
+  | raw :: rest, groups => do
     match (← raw.getArr?).toList with
-    | [name] => return (← name.getStr?, .inr left) :: (← readValues axis rest groups)
-    | [name, tag, lp, lo, rp, ro] =>
-      let right :: tail := groups | throw "missing right vector"
-      let op ← match ← tag.getStr? with
-        | "dot" => pure GeometryOp.dot
-        | "squaredDistance" => pure GeometryOp.squaredDistance
-        | _ => throw "unknown geometry operation"
-      let some value := sourceGeometry axis op
-          left (← Lean.fromJson? lp) (← readRowOp (← lo.getStr?))
-          right (← Lean.fromJson? rp) (← readRowOp (← ro.getStr?))
-        | throw "invalid vector geometry"
-      return (← name.getStr?, .inl value) :: (← readValues axis rest tail)
-    | _ =>
-      let (name, q) ← readValue axis raw left
-      return (name, .inl q) :: (← readValues axis rest groups)
-  | _, _ => throw "invalid scalar bindings"
+    | [name] =>
+      let group :: tail := groups | throw "missing source group"
+      return (← name.getStr?, .inr group) :: (← readValues ops axis rest tail)
+    | [name, sources, formula] =>
+      let names : List String ← Lean.fromJson? sources
+      let q ← scalarValue ops axis formula names (groups.take names.length)
+      return (← name.getStr?, .inl q) :: (← readValues ops axis rest (groups.drop names.length))
+    | _ => throw "invalid scalar definition"
+  | [], _ :: _ => throw "surplus source groups"
 
 /-- Check every binding before evaluating the formula, including on empty input. -/
 def calculateWith (ops : Tree.Operations) (formula : Lean.Json) (bindings : List Lean.Json)
     (axis : List String) (groups : List (List Member)) : Except String (Option Observation) := do
   let some labels := Axis.fromNames axis | throw "invalid scalar bindings"
-  let values ← readValues labels bindings groups
+  let values ← readValues ops labels bindings groups
   return (← Tree.runWith ops formula labels values).bind observe
 
 /-- Python supplies the checked projection separately from the formula.

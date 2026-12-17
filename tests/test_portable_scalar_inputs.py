@@ -18,17 +18,61 @@ from viper.references import FileIdentity
 checker = sources.checker
 
 
+def _single(selection: Selection, coordinate: str) -> inputs.Binding:
+    return inputs.Binding(
+        sources=(("rows", selection),),
+        expression=tree.Coordinate(
+            vector=tree.VectorInput(axis=sources.AXIS, binding="rows"), name=coordinate
+        ),
+    )
+
+
+def _indexed(
+    selection: Selection, positions=(2, 0), index=0, coordinate="a"
+) -> inputs.Binding:
+    return inputs.Binding(
+        sources=(("rows", selection),),
+        expression=tree.Coordinate(
+            vector=tree.Index(
+                source=tree.Select(binding="rows", positions=positions), index=index
+            ),
+            name=coordinate,
+        ),
+    )
+
+
+def _reduce(
+    role, positions, op: Literal["mean", "sum", "product"] = "mean"
+) -> tree.Reduce:
+    return tree.Reduce(op=op, source=tree.Select(binding=role, positions=positions))
+
+
+def _coordinate(
+    selection, positions, coordinate, op: Literal["mean", "sum", "product"] = "mean"
+) -> inputs.Binding:
+    return inputs.Binding(
+        sources=(("rows", selection),),
+        expression=tree.Coordinate(
+            vector=_reduce("rows", positions, op), name=coordinate
+        ),
+    )
+
+
+def _first(plan: inputs.ExpressionPlan) -> inputs.Binding:
+    binding = plan.bindings[0][1]
+    assert isinstance(binding, inputs.Binding)
+    return binding
+
+
 def _ratio(binary: Path, key: int = 4, coordinate: str = "b", *, tensor: bool = False):
     """Request x/x from a matrix key or a restart label."""
     pin, data = sources._fixture(binary, tensor=tensor)
     x = tree.ScalarInput(binding="x")
-    binding = inputs.Binding(
-        name="x", selection=Selection(restart=0, keys=(key,)), coordinate=coordinate
-    )
+    binding = _single(Selection(restart=0, keys=(key,)), coordinate)
     plan = inputs.ExpressionPlan(
         version=2,
         expression=tree.Binary(op="div", left=x, right=x),
-        bindings=(binding,),
+        bindings=(("x", binding),),
         source=pin,
         checker=pin.checker,
     )
@@ -63,28 +107,17 @@ def test_asymmetric_scalar_inputs(checker: Path) -> None:
     pin, data = sources._fixture(checker, tensor=False)
 
     # Key 4, coordinate b contains the smallest positive binary32 value.
-    x = inputs.Binding(
-        name="x",
-        selection=Selection(restart=0, keys=(4,)),
-        coordinate="b",
-    )
-
-    # Key 12, coordinate a contains exactly one.
-    y = inputs.Binding(
-        name="y",
-        selection=Selection(restart=0, keys=(12,)),
-        coordinate="a",
-    )
+    x = ("x", _single(Selection(restart=0, keys=(4,)), "b"))
+    y = ("y", _single(Selection(restart=0, keys=(12,)), "a"))
 
     def divide(
-        numerator: inputs.Binding,
-        denominator: inputs.Binding,
+        numerator: tuple[str, inputs.Binding], denominator: tuple[str, inputs.Binding]
     ) -> tuple[int, bool]:
         """Evaluate one quotient using the authenticated source artifact."""
         expression = tree.Binary(
             op="div",
-            left=tree.ScalarInput(binding=numerator.name),
-            right=tree.ScalarInput(binding=denominator.name),
+            left=tree.ScalarInput(binding=numerator[0]),
+            right=tree.ScalarInput(binding=denominator[0]),
         )
 
         # Bind each name exactly once, in first-use order.
@@ -108,7 +141,7 @@ def test_equal_values_different_keys(checker: Path) -> None:
     approved, data = _ratio(checker)
     original = inputs.ExpressionPlan.model_validate_json(approved)
     other = Selection(restart=0, keys=(9,))
-    binding = original.bindings[0].model_copy(update={"selection": other})
+    binding = ("x", _single(other, "b"))
     changed = canonical_json_bytes(original.model_copy(update={"bindings": (binding,)}))
     with pytest.raises(VerificationError, match="plan identity"):
         inputs.evaluate(
@@ -133,8 +166,8 @@ def test_source_substitution(checker: Path) -> None:
     ("key", "coordinate", "tensor", "reason"),
     [
         (4, "a", False, "rejected by Lean"),  # negative zero divided by itself
-        (4, "unknown", False, "invalid scalar bindings"),
-        (13, "b", True, "invalid scalar bindings"),  # two members at restart zero
+        (4, "unknown", False, "unknown coordinate"),
+        (13, "b", True, "expected singleton"),  # two members at restart zero
     ],
 )
 def test_undefined_or_ambiguous(checker: Path, key, coordinate, tensor, reason):
@@ -165,7 +198,7 @@ def test_binding_names(checker: Path, names: tuple[str, ...]) -> None:
     """Require exactly one binding for x even when x occurs twice."""
     wire, data = _ratio(checker)
     plan = inputs.ExpressionPlan.model_validate_json(wire)
-    bindings = tuple(plan.bindings[0].model_copy(update={"name": n}) for n in names)
+    bindings = tuple((n, _first(plan)) for n in names)
     invalid = plan.model_copy(update={"bindings": bindings})
     with pytest.raises(VerificationError, match="invalid scalar bindings"):
         _evaluate(checker, canonical_json_bytes(invalid), data)
@@ -177,13 +210,11 @@ def _indexed_plan(
     """Authorize columns zero and two, then read column two first."""
     pin, data = sources._fixture(binary, tensor=tensor)
     group = sources.GROUP if tensor else Selection(restart=0, keys=(4, 12))
-    binding = inputs.IndexedBinding(
-        name="x", selection=group, coordinate="a", positions=(2, 0), index=0
-    )
+    binding = _indexed(group)
     return inputs.ExpressionPlan(
         version=2,
         expression=tree.ScalarInput(binding="x"),
-        bindings=(binding,),
+        bindings=(("x", binding),),
         source=pin,
         checker=pin.checker,
     ), data
@@ -193,19 +224,20 @@ def _indexed_plan(
 def test_indexed_source(checker: Path, tensor: bool) -> None:
     """Distinguish original columns, selection order and local indices in NPZ data."""
     plan, data = _indexed_plan(checker, tensor=tensor)
-    x = plan.bindings[0]
-    assert isinstance(x, inputs.IndexedBinding)
+    x = _first(plan)
     assert _evaluate(checker, canonical_json_bytes(plan), data) == (
         0x3FF0000000000000,
         False,
     )
 
     # At local index one, column zero supplies the least positive binary32 value.
-    y = x.model_copy(update={"name": "y", "coordinate": "b", "index": 1})
+    y = _indexed(x.sources[0][1], index=1, coordinate="b")
     quotient = tree.Binary(
         op="div", left=plan.expression, right=tree.ScalarInput(binding="y")
     )
-    ratio = plan.model_copy(update={"bindings": (x, y), "expression": quotient})
+    ratio = plan.model_copy(
+        update={"bindings": (("x", x), ("y", y)), "expression": quotient}
+    )
     assert _evaluate(checker, canonical_json_bytes(ratio), data) == (
         0x4940000000000000,
         False,
@@ -221,9 +253,12 @@ def test_invalid_indexed_source(
 ) -> None:
     """Reject a hidden unauthorized column, duplicate, missing column or bad offset."""
     plan, data = _indexed_plan(checker)
-    bad = plan.bindings[0].model_copy(update={"positions": positions, "index": index})
+    bad = ("x", _indexed(_first(plan).sources[0][1], positions, index))
     wire = canonical_json_bytes(plan.model_copy(update={"bindings": (bad,)}))
-    with pytest.raises(VerificationError, match="invalid indexed binding"):
+    with pytest.raises(
+        VerificationError,
+        match="invalid index" if positions in ((), (2, 0)) else "invalid selection",
+    ):
         _evaluate(checker, wire, data)
 
 
@@ -231,7 +266,7 @@ def test_indexed_plan_identity(checker: Path) -> None:
     """A permutation and compensating index still change the approved request."""
     plan, data = _indexed_plan(checker)
     approved = FileIdentity.from_bytes(canonical_json_bytes(plan))
-    changed = plan.bindings[0].model_copy(update={"positions": (0, 2), "index": 1})
+    changed = ("x", _indexed(_first(plan).sources[0][1], (0, 2), 1))
     wire = canonical_json_bytes(plan.model_copy(update={"bindings": (changed,)}))
     with pytest.raises(VerificationError, match="plan identity"):
         inputs.evaluate(
@@ -259,14 +294,7 @@ def test_indexed_plan_identity(checker: Path) -> None:
 def test_vector_reduction(checker: Path, tensor, op, positions, coordinate, bits):
     """Preserve both coordinates and the declared axis, even for empty inputs."""
     plan, data = _indexed_plan(checker, tensor=tensor)
-    assert isinstance(plan.bindings[0], inputs.IndexedBinding)
-    binding = inputs.ReducedBinding(
-        name="x",
-        selection=plan.bindings[0].selection,
-        coordinate=coordinate,
-        positions=positions,
-        reduction=op,
-    )
+    binding = ("x", _coordinate(_first(plan).sources[0][1], positions, coordinate, op))
     wire = canonical_json_bytes(plan.model_copy(update={"bindings": (binding,)}))
     assert _evaluate(checker, wire, data) == (bits, False)
 
@@ -274,13 +302,7 @@ def test_vector_reduction(checker: Path, tensor, op, positions, coordinate, bits
 def test_exact_vector_intermediate(checker: Path) -> None:
     """Count both equal rows. Keep 1/3 exact until 3 times the mean minus 1."""
     plan, data = _indexed_plan(checker, tensor=False)
-    center = inputs.ReducedBinding(
-        name="m",
-        selection=Selection(restart=0, keys=(4, 9, 12)),
-        coordinate="a",
-        positions=(2, 0, 1),
-        reduction="mean",
-    )
+    center = ("m", _coordinate(Selection(restart=0, keys=(4, 9, 12)), (2, 0, 1), "a"))
     triple = tree.Binary(
         op="mul",
         left=tree.Constant(value=Rational(numerator=3, denominator=1)),
@@ -297,23 +319,19 @@ def test_exact_vector_intermediate(checker: Path) -> None:
 @pytest.mark.parametrize(
     ("positions", "coordinate", "reason"),
     [
-        ((), "a", "invalid vector reduction"),
-        ((2, 1), "a", "invalid vector reduction"),
-        ((2, 2), "a", "invalid vector reduction"),
-        ((2, 99), "a", "invalid vector reduction"),
-        ((2, 0), "missing", "unknown vector coordinate"),
+        ((), "a", "undefined scalar binding"),
+        ((2, 1), "a", "invalid selection"),
+        ((2, 2), "a", "invalid selection"),
+        ((2, 99), "a", "invalid selection"),
+        ((2, 0), "missing", "unknown coordinate"),
     ],
 )
 def test_invalid_vector_mean(checker: Path, positions, coordinate, reason):
     """A zero multiplier cannot hide a failed selection, mean or coordinate."""
     plan, data = _indexed_plan(checker)
-    assert isinstance(plan.bindings[0], inputs.IndexedBinding)
-    binding = inputs.ReducedBinding(
-        name="x",
-        selection=plan.bindings[0].selection,
-        coordinate=coordinate,
-        positions=positions,
-        reduction="mean",
+    binding = (
+        "x",
+        _coordinate(_first(plan).sources[0][1], positions, coordinate, "mean"),
     )
     zero = tree.Constant(value=Rational(numerator=0, denominator=1))
     term = tree.Binary(op="mul", left=zero, right=plan.expression)
@@ -327,18 +345,19 @@ def _geometry_plan(
 ) -> tuple[inputs.ExpressionPlan, bytes]:
     """Compare the mean of two columns with a separately authorized vector."""
     plan, data = _indexed_plan(binary, tensor=tensor)
-    x = plan.bindings[0]
-    assert isinstance(x, inputs.IndexedBinding)
-    left = inputs.VectorReduction(
-        selection=x.selection, positions=(2, 0), reduction="mean"
+    left = _first(plan).sources[0][1]
+    right = Selection(restart=0, keys=(15,) if tensor else (9,))
+    pair = (
+        "x",
+        inputs.Binding(
+            sources=(("left", left), ("right", right)),
+            expression=tree.Binary(
+                op=op,
+                left=_reduce("left", (2, 0)),
+                right=_reduce("right", (2,) if tensor else (1,)),
+            ),
+        ),
     )
-    # Tensor restart zero stores the second vector at original column two.
-    right = inputs.VectorReduction(
-        selection=Selection(restart=0, keys=(15,) if tensor else (9,)),
-        positions=(2,) if tensor else (1,),
-        reduction="mean",
-    )
-    pair = inputs.GeometryBinding(name="x", op=op, left=left, right=right)
     return plan.model_copy(update={"bindings": (pair,)}), data
 
 
@@ -366,15 +385,19 @@ def test_source_geometry(checker: Path, tensor: bool) -> None:
 def test_two_group_means(checker: Path) -> None:
     """Two overlapping groups of sizes two and three have distinct divisors."""
     plan, data = _geometry_plan(checker, tensor=False, op="squaredDistance")
-    pair = plan.bindings[0]
-    assert isinstance(pair, inputs.GeometryBinding)
-    all_rows = inputs.VectorReduction(
-        selection=Selection(restart=0, keys=(4, 9, 12)),
-        positions=(2, 1, 0),
-        reduction="mean",
+    pair = _first(plan)
+    both = (
+        "x",
+        inputs.Binding(
+            sources=(pair.sources[0], ("right", Selection(restart=0, keys=(4, 9, 12)))),
+            expression=tree.Binary(
+                op="squaredDistance",
+                left=_reduce("left", (2, 0)),
+                right=_reduce("right", (2, 1, 0)),
+            ),
+        ),
     )
     # The difference is (1/6, -2^-149 / 6). Recover its small squared component.
-    both = pair.model_copy(update={"right": all_rows})
     scale = tree.Constant(value=Rational(numerator=36, denominator=1))
     one = tree.Constant(value=Rational(numerator=1, denominator=1))
     term = tree.Binary(
@@ -392,11 +415,19 @@ def test_two_group_means(checker: Path) -> None:
 def test_geometry_group_order(checker: Path) -> None:
     """Repeated groups can select different columns before a scalar read."""
     plan, data = _geometry_plan(checker, tensor=True, op="dot")
-    pair = plan.bindings[0]
-    assert isinstance(pair, inputs.GeometryBinding)
-    row = pair.left.model_copy(update={"positions": (2,), "reduction": "sum"})
-    geometry = pair.model_copy(update={"right": row})
-    y = inputs.Binding(name="y", selection=pair.right.selection, coordinate="b")
+    pair = _first(plan)
+    geometry = (
+        "x",
+        inputs.Binding(
+            sources=(pair.sources[0], ("right", pair.sources[0][1])),
+            expression=tree.Binary(
+                op="dot",
+                left=_reduce("left", (2, 0)),
+                right=_reduce("right", (2,), "sum"),
+            ),
+        ),
+    )
+    y = ("y", _single(pair.sources[1][1], "b"))
     term = tree.Binary(
         op="mul", left=plan.expression, right=tree.ScalarInput(binding="y")
     )
@@ -413,22 +444,38 @@ def test_geometry_group_order(checker: Path) -> None:
 def test_invalid_geometry_operand(checker: Path, side, positions):
     """A zero vector cannot hide an empty mean, duplicate or missing column."""
     plan, data = _geometry_plan(checker, tensor=True, op="dot")
-    pair = plan.bindings[0]
-    assert isinstance(pair, inputs.GeometryBinding)
-    zero = pair.left.model_copy(update={"positions": (), "reduction": "sum"})
-    bad = pair.left.model_copy(update={"positions": positions})
-    operands = {"left": zero, "right": zero, side: bad}
-    invalid = plan.model_copy(update={"bindings": (pair.model_copy(update=operands),)})
-    with pytest.raises(VerificationError, match="invalid vector geometry"):
+    group = _first(plan).sources[0][1]
+
+    def operand(role):
+        return _reduce(role, positions) if role == side else _reduce(role, (), "sum")
+
+    geometry = inputs.Binding(
+        sources=(("left", group), ("right", group)),
+        expression=tree.Binary(op="dot", left=operand("left"), right=operand("right")),
+    )
+    invalid = plan.model_copy(update={"bindings": (("x", geometry),)})
+    with pytest.raises(
+        VerificationError,
+        match="invalid selection" if positions else "undefined scalar binding",
+    ):
         _evaluate(checker, canonical_json_bytes(invalid), data)
 
 
 def test_geometry_plan_identity(checker: Path) -> None:
     """Swapping operands preserves the distance but changes the approved plan."""
     plan, data = _geometry_plan(checker, tensor=True, op="squaredDistance")
-    pair = plan.bindings[0]
-    assert isinstance(pair, inputs.GeometryBinding)
-    swapped = pair.model_copy(update={"left": pair.right, "right": pair.left})
+    pair = _first(plan)
+    swapped = (
+        "x",
+        inputs.Binding(
+            sources=(("left", pair.sources[1][1]), ("right", pair.sources[0][1])),
+            expression=tree.Binary(
+                op="squaredDistance",
+                left=_reduce("left", (2,)),
+                right=_reduce("right", (2, 0)),
+            ),
+        ),
+    )
     wire = canonical_json_bytes(plan.model_copy(update={"bindings": (swapped,)}))
     with pytest.raises(VerificationError, match="plan identity"):
         inputs.evaluate(
@@ -438,3 +485,39 @@ def test_geometry_plan_identity(checker: Path) -> None:
             artifact=data,
             inventory=sources.INVENTORY,
         )
+
+
+def test_unused_scalar_must_still_be_defined(checker: Path) -> None:
+    """An empty map skips its body but cannot excuse a failed source definition."""
+    plan, data = _indexed_plan(checker)
+    group = _first(plan).sources[0][1]
+    invalid = _coordinate(group, (), "a")
+    term = tree.Reduce(
+        op="count",
+        source=tree.Map(
+            source=tree.Select(binding="group", positions=()),
+            body=tree.ScalarInput(binding="bad"),
+        ),
+    )
+    wire = canonical_json_bytes(
+        plan.model_copy(
+            update={
+                "bindings": (("group", group), ("bad", invalid)),
+                "expression": term,
+            }
+        )
+    )
+    with pytest.raises(VerificationError, match="undefined scalar binding"):
+        _evaluate(checker, wire, data)
+
+
+def test_definition_consumes_exactly_its_sources(checker: Path) -> None:
+    """A second identical selection still requires its own use."""
+    plan, data = _indexed_plan(checker)
+    original = _first(plan)
+    binding = original.model_copy(
+        update={"sources": (*original.sources, ("extra", original.sources[0][1]))}
+    )
+    changed = plan.model_copy(update={"bindings": (("x", binding),)})
+    with pytest.raises(VerificationError, match="invalid scalar bindings"):
+        _evaluate(checker, canonical_json_bytes(changed), data)

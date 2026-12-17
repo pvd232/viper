@@ -7,7 +7,6 @@ from pydantic import ConfigDict, Field, StrictBool, TypeAdapter
 
 from . import _portable_checker as checker
 from ._cloud import canonical_json_bytes
-from ._occurrence import Natural
 from ._portable_projection import Pin, Selection, project
 from ._portable_tree import Node
 from ._portable_types import Binary64
@@ -16,91 +15,13 @@ from .evidence import VerificationError
 from .references import FileIdentity
 
 
-class SourceBinding(ProtocolModel):
-    """Authorize a named source group independently of its expression uses."""
-
-    name: NonEmptyStr
-    selection: Selection
-
-
 class Binding(ProtocolModel):
-    """Choose one named coordinate of the unique member of a source selection."""
+    """Evaluate one exact scalar from named source groups before its consumer."""
 
-    name: NonEmptyStr = Field(description="Scalar name used in the formula.")
-    selection: Selection = Field(description="Authorized source restart and keys.")
-    coordinate: NonEmptyStr = Field(description="Column name on the original axis.")
-
-
-class IndexedBinding(Binding):
-    """Read one coordinate after selecting original columns in an explicit order."""
-
-    positions: tuple[Natural, ...] = Field(
-        description="Distinct authorized source columns in request order."
+    sources: tuple[tuple[NonEmptyStr, Selection], ...] = Field(
+        min_length=1, description="Authenticated groups in first-use order."
     )
-    index: Natural = Field(description="Zero-based offset within the selected columns.")
-
-
-_Reduction = Literal["sum", "product", "mean"]
-
-
-class VectorReduction(ProtocolModel):
-    """Reduce selected original columns on the source's ordered axis."""
-
-    selection: Selection = Field(description="Authorized restart and keys.")
-    positions: tuple[Natural, ...] = Field(description="Ordered source columns.")
-    reduction: _Reduction = Field(description="Coordinatewise operation.")
-
-
-class GeometryBinding(ProtocolModel):
-    """Bind one exact scalar to a comparison of two complete reduced vectors."""
-
-    name: NonEmptyStr = Field(description="Scalar name used in the formula.")
-    op: Literal["dot", "squaredDistance"] = Field(description="Vector operation.")
-    left: VectorReduction = Field(description="First vector operand.")
-    right: VectorReduction = Field(description="Second vector operand.")
-
-
-class ReducedBinding(Binding):
-    """Read one named coordinate after reducing whole authenticated vectors."""
-
-    positions: tuple[Natural, ...] = Field(
-        description="Distinct authorized source columns in request order."
-    )
-    reduction: _Reduction = Field(
-        description="Exact coordinatewise operation on the selected rows."
-    )
-
-
-def _selections(
-    binding: GeometryBinding | SourceBinding | Binding,
-) -> tuple[Selection, ...]:
-    """Preserve both uses even when they request the same source group."""
-    if isinstance(binding, GeometryBinding):
-        return binding.left.selection, binding.right.selection
-    return (binding.selection,)
-
-
-def _binding_fields(
-    binding: GeometryBinding | SourceBinding | Binding,
-) -> tuple[object, ...]:
-    """Keep the operand order identical to the order of the projected groups."""
-    if isinstance(binding, GeometryBinding):
-        return (
-            binding.name,
-            binding.op,
-            binding.left.positions,
-            binding.left.reduction,
-            binding.right.positions,
-            binding.right.reduction,
-        )
-    if isinstance(binding, SourceBinding):
-        return (binding.name,)
-    pair = (binding.name, binding.coordinate)
-    if isinstance(binding, ReducedBinding):
-        return (*pair, binding.positions, binding.reduction)
-    if isinstance(binding, IndexedBinding):
-        return (*pair, binding.positions, binding.index)
-    return pair
+    expression: Node
 
 
 class ExpressionPlan(ProtocolModel):
@@ -108,9 +29,9 @@ class ExpressionPlan(ProtocolModel):
 
     model_config = ConfigDict(strict=True)
     version: Literal[2] = Field(description="Scalar language version.")
-    bindings: tuple[
-        GeometryBinding | ReducedBinding | IndexedBinding | SourceBinding | Binding, ...
-    ] = Field(description="One entry per name in first-use order.")
+    bindings: tuple[tuple[NonEmptyStr, Selection | Binding], ...] = Field(
+        description="Name each source group or eager scalar once in first-use order."
+    )
     source: Pin | None = Field(description="Producer identity, absent for constants.")
     checker: FileIdentity = Field(description="Executable approved for this plan.")
 
@@ -137,6 +58,7 @@ def evaluate(
         raise VerificationError("VR-SCALAR noncanonical plan")
 
     projection = None
+    names: list[tuple[object, ...]] = []
     if plan.source is None:
         if plan.bindings or artifact is not None or inventory is not None:
             raise VerificationError("VR-SCALAR unexpected source data")
@@ -148,15 +70,31 @@ def evaluate(
 
         # The existing projection checker authenticates the file and reconstructs
         # the original members. The expression supplies no numerical input bits.
+        selections = []
+        for name, value in plan.bindings:
+            if isinstance(value, Selection):
+                selections.append(value)
+                names.append((name,))
+            else:
+                selections.extend(source for _, source in value.sources)
+                names.append(
+                    (
+                        name,
+                        tuple(role for role, _ in value.sources),
+                        {
+                            "version": plan.version,
+                            "expression": value.expression.model_dump(mode="json"),
+                        },
+                    )
+                )
         projection = project(
             plan.source,
             artifact,
-            tuple(q for b in plan.bindings for q in _selections(b)),
+            tuple(selections),
             inventory=inventory,
             checker=binary,
         ).model_dump(mode="json")
 
     formula = plan.model_dump(mode="json", include={"version", "expression"})
-    names = [_binding_fields(b) for b in plan.bindings]
     reply = checker.evaluate_scalar(binary, plan.checker, [formula, names, projection])
     return _answer.validate_json(reply, strict=True)
