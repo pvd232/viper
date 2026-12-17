@@ -14,6 +14,7 @@ from viper._verification import metrics
 from viper._verification.storage import RecordResolver
 from viper.artifact_values import ResolvedSingleFileArtifact
 from viper.evidence import VerificationError
+from viper.references import ResolvedFileRef
 from viper.runs import RunPlan
 from viper.serialization import load_stage_result_document, parse_yaml_bytes
 from viper.storage import ArtifactStore
@@ -89,6 +90,7 @@ def test_attempt_binds_result(tmp_path: Path, checker: Path, monkeypatch):
         fetcher=RunFetcher(tmp_path, ArtifactStore(), str(run.source.repository))
     )
     reader.discover_reference(result_id, _portable_run.decode_result)
+    assert isinstance(result.source, ResolvedFileRef)
     for dependency in (result.source, result.checker):
         assert reader.source_files[dependency.stored_at] == (
             dependency.bytes,

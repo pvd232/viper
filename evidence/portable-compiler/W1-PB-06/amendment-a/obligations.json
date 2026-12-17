@@ -1,0 +1,97 @@
+{
+  "packages": {
+    "portable-compiler": "8e9369f62940e1ec72b4701f063e619c7d37a2254538657bace24742351bb3a4",
+    "portable-acceptance": "ba69016685e3732a38fbf19ed7a0df4d24680cf5f9e8a72ec02435f8bdfb8c49"
+  },
+  "findings": {
+    "field-selection": {
+      "status": "covered",
+      "requirements": [
+        "MR-01"
+      ],
+      "reason": "Select a single named field with explicit ambiguity rejection."
+    },
+    "question": {
+      "status": "covered",
+      "requirements": [
+        "DIAG-01",
+        "REPORT-01"
+      ],
+      "reason": "Record two questions and separate grouping rules."
+    },
+    "diagnostic-result": {
+      "status": "covered",
+      "requirements": [
+        "DIAG-01"
+      ],
+      "reason": "Persist policy, ordered occurrences, addresses, decisions and summary references."
+    },
+    "two-diagnostics": {
+      "status": "covered",
+      "requirements": [
+        "DIAG-01",
+        "REPORT-01"
+      ],
+      "reason": "Reuse the authorized observations for the pair and omission analyses."
+    },
+    "policies": {
+      "status": "covered",
+      "requirements": [
+        "DIAG-01"
+      ],
+      "reason": "Check independently stored membership, including explicit exclusions."
+    },
+    "summary-identity": {
+      "status": "covered",
+      "requirements": [
+        "DIAG-02"
+      ],
+      "reason": "Open the two-field metric by its own verified ID and inspect ordered sources."
+    },
+    "empty": {
+      "status": "covered",
+      "requirements": [
+        "DIAG-02"
+      ],
+      "reason": "A zero eligible count requires both fields to be undefined."
+    },
+    "exact-sign-reload": {
+      "status": "covered",
+      "requirements": [
+        "MR-01",
+        "DIAG-02"
+      ],
+      "reason": "Lean checks pre-rounding operands and a negative exact gap rounded to zero remains a reversal."
+    },
+    "summary-rounding": {
+      "status": "covered",
+      "requirements": [
+        "DIAG-02"
+      ],
+      "reason": "Mean and reversal fraction use exact operands through the final encoding."
+    },
+    "compose": {
+      "status": "covered",
+      "requirements": [
+        "RPT-01",
+        "REPORT-01"
+      ],
+      "reason": "Retain a saved finding and field address for every cell."
+    },
+    "reuse-report": {
+      "status": "covered",
+      "requirements": [
+        "RPT-01"
+      ],
+      "reason": "Load one diagnostic in two views with numerical execution disabled."
+    },
+    "report-calculation": {
+      "status": "covered",
+      "requirements": [
+        "RPT-01",
+        "DIAG-02"
+      ],
+      "reason": "Project a stored summary field and reject undeclared metrics."
+    }
+  }
+}

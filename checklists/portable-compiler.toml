@@ -17,8 +17,8 @@ requirement_ids = ["CSE-01", "CSE-02", "CSE-03", "CSE-04", "GPU-02"]
 
 [[phases]]
 number = 3
-title = "Independent workers, authenticated loads and explicit audits"
-requirement_ids = ["CSE-05"]
+title = "Independent workers, verified scientific results and explicit audits"
+requirement_ids = ["CSE-05", "MR-01", "DIAG-01", "DIAG-02", "RPT-01"]
 
 [[phases]]
 number = 4

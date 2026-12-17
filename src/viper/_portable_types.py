@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
 from math import gcd
 from typing import Annotated, Self
 
@@ -11,6 +12,7 @@ from ._schema import NonEmptyStr, ProtocolModel
 
 # Keep every bit in transit, including the sign of a rounded zero.
 Binary64 = Annotated[int, Field(strict=True, ge=0, lt=2**64)]
+ExactFields = tuple[tuple[NonEmptyStr, Fraction], ...]
 FieldBits = tuple[tuple[NonEmptyStr, Binary64], ...]
 
 

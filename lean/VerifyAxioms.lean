@@ -1,3 +1,4 @@
+import Portable.Certification.Scientific
 import Portable.Certification.RationalReplay
 import Portable.Certification.Planning
 import Portable.Certification.Radix
@@ -47,6 +48,15 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Scientific.certified_iff,
+    ``Portable.Certification.Scientific.ambiguous,
+    ``Portable.Certification.Scientific.selected_member,
+    ``Portable.Certification.Scientific.undefined_iff,
+    ``Portable.Certification.Scientific.exact_summary,
+    ``Portable.Certification.Scientific.report_lineage,
+    ``Portable.Certification.Scientific.ordered_identity,
+    ``Portable.Certification.Scientific.group_spec,
+    ``Portable.Certification.Scientific.projection_iff,
     ``Portable.Certification.Rational.memo_occurrences,
     ``Portable.Certification.Rational.version_two_replay,
     ``Portable.Certification.SparseResidual.support_mono,

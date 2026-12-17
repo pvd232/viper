@@ -1,0 +1,365 @@
+"""Exercise exact observations, grouped summaries and saved views across processes."""
+
+import math
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import chdir
+from fractions import Fraction
+from pathlib import Path
+from typing import Any, cast
+from unittest.mock import patch
+
+import pytest
+
+from tests import test_portable_metric_reuse as examples
+from tests._documentation import ROOT, python_blocks
+from viper import _portable_execution, _portable_results, _portable_run, portable
+from viper._portable_summary import Statistics, SummaryPlan
+from viper.evidence import VerificationError
+from viper.storage import ArtifactStore
+
+checker = examples.checker
+
+
+def policy(field: str = "gap") -> portable.Diagnostic:
+    """Define the classification independently of any particular grouping."""
+    return portable.Diagnostic(
+        question="How often does the order reverse?",
+        field=field,
+        group_by="pair",
+        inclusion="Include all measured pairs except explicit holdouts.",
+        interpretation="A negative gap indicates a swap.",
+    )
+
+
+def row(ref, label, group="pair", reason=None):
+    """Keep the unique comparison key separate from its field value."""
+    return portable.Observation(
+        subject=label, group=group, metric_id=ref, exclusion=reason
+    )
+
+
+@pytest.fixture(scope="module")
+def published(tmp_path_factory: pytest.TempPathFactory, checker: Path):
+    """Retain independent measurements that exercise both kinds of rounding loss."""
+    root = tmp_path_factory.mktemp("science")
+    with chdir(root):
+        (root / "viper.toml").touch()
+        path = root / "inputs.npz"
+        plan = examples._comparison(checker, path)
+        multi = _portable_run.execute(plan, artifact=path, checker=checker)
+        unit = portable.input("a", ("x", "y"))
+        refs = []
+        for value in (
+            Fraction(-1, 2**1075),
+            Fraction(),
+            Fraction(2**53 + 1, 2**53),
+            Fraction(2**52 + 1, 2**52),
+            Fraction(),
+        ):
+            factor = portable.Rational(
+                numerator=value.numerator, denominator=value.denominator
+            )
+            scalar = portable.plan(
+                source=plan.source,
+                inventory=plan.inventory,
+                checker=plan.checker,
+                fields={"gap": portable.scale(factor, portable.dot(unit, unit))},
+                keys={"a": 100},
+            )
+            refs.append(_portable_run.execute(scalar, artifact=path, checker=checker))
+        path.unlink()
+    return root, plan, multi, refs
+
+
+@pytest.fixture
+def data(published, monkeypatch):
+    """Reopen the workspace after removing the source files."""
+    root, plan, multi, refs = published
+    monkeypatch.chdir(root)
+    return plan, multi, refs
+
+
+def test_order_and_decisions(data):
+    """Reject ambiguous fields and distinguish negative underflow from an exact tie."""
+    plan, multi, (tiny, zero, _, _, other) = data
+    result = portable.audit(multi)
+    assert isinstance(result, portable.MetricResult)
+    assert (
+        tuple(result.fields)
+        == tuple(field.name for field in plan.fields)
+        == (
+            "a_r_a_s",
+            "b_r_b_s",
+            "a_r_b_s",
+            "b_r_a_s",
+            "same",
+            "swapped",
+            "same_minus_swapped",
+        )
+    )
+    assert result.scalar("same_minus_swapped") == Fraction(3, 10)
+    with pytest.raises(VerificationError, match="named"):
+        result.scalar()
+    with pytest.raises(VerificationError, match="unknown"):
+        policy().save((row(multi, "x"),))
+    negative = portable.load(tiny)
+    assert isinstance(negative, portable.MetricResult)
+    assert negative["gap"] == 0 and math.copysign(1, negative["gap"]) == -1
+    assert negative.scalar() == Fraction(-1, 2**1075)
+    a, b = portable.load(zero), portable.load(other)
+    assert isinstance(a, portable.MetricResult) and isinstance(b, portable.MetricResult)
+    assert a.exact == b.exact and zero != other and a.address("gap") != b.address("gap")
+    saved = policy().save((row(tiny, "a"), row(zero, "b"), row(other, "c")))
+    finding = portable.audit(saved)
+    assert isinstance(finding, portable.DiagnosticResult)
+    group = finding.findings[0]
+    assert group.statistics.ties == 2
+    assert group.statistics.reversal_fraction == Fraction(1, 3)
+    assert [m.decision for m in group.selection.members] == ["reversal", "tie", "tie"]
+
+
+def test_summary_evidence(data):
+    """Round the exact mean once and retain exclusions from an undefined group."""
+    _, _, (tiny, _, left, right, _) = data
+    ref = policy().save(
+        (
+            row(left, "first"),
+            row(right, "second"),
+            row(tiny, "third", "empty", "held out"),
+            row(None, "fourth", "empty", "missing fit"),
+        )
+    )
+    saved = portable.load(ref)
+    assert isinstance(saved, portable.DiagnosticResult)
+    group, excluded = saved.findings
+    metric = portable.audit(group.summary_id)
+    assert isinstance(metric, portable.MetricResult)
+    assert isinstance(metric.source, SummaryPlan) and metric.source == group.selection
+    assert metric.exact["mean"] == 1 + Fraction(3, 2**54)
+    assert metric["mean"] == 1.0000000000000002
+    assert metric.address("reversal_fraction").ordinal == 1
+    assert group.statistics.denominator == 2
+    assert [m.observation.metric_id for m in metric.source.members] == [left, right]
+    empty = portable.audit(excluded.summary_id)
+    assert isinstance(empty, portable.MetricResult)
+    assert isinstance(empty.calculation, Statistics)
+    assert empty.calculation.denominator == 0
+    assert empty.fields == {"mean": None, "reversal_fraction": None}
+    assert [m.observation.exclusion for m in excluded.selection.members] == [
+        "held out",
+        "missing fit",
+    ]
+    with pytest.raises(VerificationError, match="undefined"):
+        empty.scalar("mean")
+
+
+def test_failed_group(tmp_path: Path, checker: Path, monkeypatch):
+    """Retain an explicit failure group even when no producer returned a number."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "viper.toml").touch()
+    ref = policy().save((row(None, "x", "all", "missing fit"),))
+    result = portable.audit(ref)
+    assert isinstance(result, portable.DiagnosticResult)
+    assert result.findings[0].statistics.mean is None
+    assert result.findings[0].statistics.reversal_fraction is None
+    with pytest.raises(ValueError, match="requires a measurement"):
+        row(None, "x")
+
+
+def _offline(root, diagnostic_id):
+    """A new interpreter can compose both reports with calculation disabled."""
+
+    def stop(*args, **kwargs):
+        """Fail on any attempt to recompute or consult the original input."""
+        raise AssertionError("unexpected execution")
+
+    with (
+        chdir(root),
+        patch.object(_portable_execution, "compute_verified", stop),
+        patch.object(_portable_execution, "check_original", stop),
+        patch.object(_portable_results, "diagnose", stop),
+        patch.object(_portable_results, "summarize", stop),
+        patch.object(ArtifactStore, "resolve", stop),
+    ):
+        ids = []
+        for kind in ("table", "figure"):
+            ref = portable.Report.save(
+                title="Reversals",
+                kind=kind,
+                field="reversal_fraction",
+                diagnostics=(diagnostic_id,),
+            )
+            report = portable.load(ref)
+            assert isinstance(report, portable.Report)
+            assert report.cells[0].diagnostic_id == diagnostic_id
+            ids.append(ref)
+        return ids
+
+
+def test_recursive_report(data, monkeypatch):
+    """Recheck shared leaves once per audit, including on the next call."""
+    _, _, (tiny, zero, *_) = data
+    obs = (row(tiny, "x"), row(zero, "y"))
+    first = policy().save(obs)
+    second = (
+        policy()
+        .model_copy(update={"group_by": "restart"})
+        .save(
+            (row(tiny, "x", "held out", "omitted restart"), row(zero, "y", "held out"))
+        )
+    )
+    with ProcessPoolExecutor(
+        max_workers=1, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        table, figure = pool.submit(_offline, Path.cwd(), first).result(timeout=90)
+    t, f = portable.load(table), portable.load(figure)
+    assert isinstance(t, portable.Report) and isinstance(f, portable.Report)
+    assert t.cells == f.cells and t.cells[0].value == Fraction(1, 2)
+    both = portable.Report.save(
+        title="Both",
+        kind="table",
+        field="reversal_fraction",
+        diagnostics=(first, second),
+    )
+    with patch.object(
+        _portable_execution, "check_original", wraps=_portable_execution.check_original
+    ) as check:
+        report = portable.audit(both)
+        assert isinstance(report, portable.Report)
+        assert [c.value for c in report.cells] == [Fraction(1, 2), 0]
+        assert check.call_count == 2
+        assert portable.audit(both) == report
+        assert check.call_count == 4
+    monkeypatch.setenv("VIPER_CHECKER_SHA256", "0" * 64)
+    assert portable.load(both) == report
+    with pytest.raises(VerificationError, match="trusted"):
+        portable.audit(both)
+
+
+def test_reject_substitution(data):
+    """A second authorized zero and a new report statistic cannot replace a source."""
+    _, _, (_, zero, _, _, other) = data
+    first = policy().save((row(zero, "a"),))
+    second = policy().save((row(other, "a"),))
+    a, b = portable.load(first), portable.load(second)
+    assert isinstance(a, portable.DiagnosticResult) and isinstance(
+        b, portable.DiagnosticResult
+    )
+    one, two = a.findings[0], b.findings[0]
+    assert one.statistics == two.statistics
+    forged = one.model_copy(update={"summary_id": two.summary_id})
+    bad = _portable_results._publish(portable.DiagnosticResult(findings=(forged,)))
+    with pytest.raises(VerificationError, match="selection"):
+        portable.audit(bad)
+    ref = portable.Report.save(
+        title="View", kind="table", field="mean", diagnostics=(first,)
+    )
+    report = portable.load(ref)
+    assert isinstance(report, portable.Report)
+    for update in ({"summary_id": two.summary_id}, {"value": Fraction(1)}):
+        cell = report.cells[0].model_copy(update=update)
+        bad = _portable_results._publish(report.model_copy(update={"cells": (cell,)}))
+        with pytest.raises(VerificationError, match="lineage"):
+            portable.audit(bad)
+    with pytest.raises(VerificationError, match="type"):
+        portable.Report.save(
+            title="Bad", kind="figure", field="mean", diagnostics=(zero,)
+        )
+    with pytest.raises(VerificationError, match="verified summary"):
+        invalid_field = cast(Any, "median")
+        portable.Report.save(
+            title="Bad", kind="table", field=invalid_field, diagnostics=(first,)
+        )
+    with patch.object(ArtifactStore, "write") as write:
+        with pytest.raises(VerificationError, match="duplicate"):
+            policy().save((row(other, "first", "ok"), row(zero, "a"), row(zero, "b")))
+        write.assert_not_called()
+    with pytest.raises(VerificationError, match="original measurement"):
+        policy().save((row(one.summary_id, "a"),))
+    with pytest.raises(VerificationError, match="unregistered"):
+        portable.load(first.model_copy(update={"sha256": "f" * 64}))
+
+
+def test_wrong_exact_same_bits(data, monkeypatch):
+    """Even two consistent forged operands with the original bits fail Lean replay."""
+    _, _, (tiny, *_) = data
+    metric = portable.load(tiny)
+    assert isinstance(metric, portable.MetricResult)
+    saved = metric.calculation
+    assert isinstance(saved, _portable_execution.Record)
+    forged = {"exact": (("gap", Fraction(-1, 2**1076)),)}
+    wrong = saved.model_copy(
+        update={
+            key: getattr(saved, key).model_copy(update=forged)
+            for key in ("measurement", "verification")
+        }
+    )
+    tampered = metric.model_copy(update={"calculation": wrong})
+    monkeypatch.setattr(_portable_run, "load", lambda ref: tampered)
+    with pytest.raises(VerificationError, match="exact fields"):
+        portable.audit(tiny)
+
+
+@pytest.mark.documentation(
+    ("docs/explanation/portable-compiler-api.md", "python", (0, 1, 2, 3, 4))
+)
+def test_saved_workflow_in_guide(data):
+    """Exercise ordinary authoring and reuse a saved comparison without republishing."""
+    _, result_id, _ = data
+    document = ROOT / "docs/explanation/portable-compiler-api.md"
+    namespace: dict[str, Any] = {"result_id": result_id}
+    with patch.object(_portable_run, "execute", side_effect=AssertionError):
+        for snippet in python_blocks(document.read_text()):
+            exec(compile(snippet, str(document), "exec"), namespace)
+    assert namespace["separation"].implementation is namespace["restart_separation"]
+    tensor = namespace["torch"].tensor
+    groups = [
+        tensor([[x] for x in xs]) for xs in ([1.0, 1.0, 0.0], [0.0], [1.0], [0.0])
+    ]
+    fields = namespace["restart_separation_fields"](*groups)
+    assert tuple(fields) == tuple(namespace["result"].fields)
+    assert fields["same_minus_swapped"] == namespace["restart_separation"](*groups)
+    assert float(fields["same_minus_swapped"]) == 0.3333333432674408
+    assert namespace["score"] == 0.3
+    assert namespace["exact_gap"] == Fraction(3, 10)
+    assert namespace["address"].ordinal == 6
+    assert namespace["reproduced"] == namespace["result"]
+    assert namespace["replayed"] == namespace["table"]
+    (cell,) = namespace["table"].cells
+    assert cell.diagnostic_id == namespace["finding_id"]
+    assert cell.value == 0
+
+
+def test_bad_denominator(data):
+    """A summary cannot silently count excluded or missing comparisons."""
+    _, _, (tiny, zero, *_) = data
+    ref = policy().save((row(tiny, "x"), row(zero, "y", "pair", "held out")))
+    result = portable.load(ref)
+    assert isinstance(result, portable.DiagnosticResult)
+    group = result.findings[0]
+    saved = portable.load(group.summary_id)
+    assert isinstance(saved, portable.MetricResult)
+    document = saved.model_dump(mode="json")
+    document["calculation"]["denominator"] = 2
+    with pytest.raises(ValueError, match="retained decisions"):
+        portable.MetricResult.model_validate(document)
+
+
+def test_missing_dependency(data, monkeypatch):
+    """A saved projection can be read offline while replay requires the actual input."""
+    _, _, (tiny, *_) = data
+    finding = policy().save((row(tiny, "x"),))
+    ref = portable.Report.save(
+        title="View", kind="figure", field="mean", diagnostics=(finding,)
+    )
+    report = portable.load(ref)
+
+    def unavailable(*args, **kwargs):
+        """Simulate a missing original artifact."""
+        raise FileNotFoundError("missing original")
+
+    monkeypatch.setattr(ArtifactStore, "resolve", unavailable)
+    assert portable.load(ref) == report
+    with pytest.raises(FileNotFoundError, match="missing original"):
+        portable.audit(ref)

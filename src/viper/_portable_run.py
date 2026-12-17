@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import os
 import struct
+from collections.abc import Iterator
+from contextlib import contextmanager
+from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, Self
@@ -18,6 +21,7 @@ from ._cloud import canonical_json_bytes
 from ._diagnostic import Authorization, Origin
 from ._file_identity import identify_path, open_file
 from ._portable_plan import Plan
+from ._portable_summary import Statistics, SummaryPlan
 from ._schema import ProtocolModel, RelPath
 from ._storage_registry import StorageRegistryError
 from ._verification.paths import run_root
@@ -48,17 +52,19 @@ def _matches(reference: ResolvedFileRef, identity: FileIdentity) -> bool:
 
 
 class MetricResult(ProtocolModel):
-    """One multi-field artifact with both worker traces and all audit dependencies."""
+    """One ordered measurement or group summary with its audit dependencies."""
 
-    schema_version: Literal[2] = Field(description="Portable verification format.")
+    schema_version: Literal[3] = Field(description="Portable verification format.")
     path: RelPath = Field(description="Owning attempt's registered verification file.")
     authorization: Authorization = Field(
         description="Producing run, approved formula and two execution IDs."
     )
-    calculation: execution.Record = Field(
-        description="Plan, ordered field bits, input uses and execution traces."
+    calculation: execution.Record | Statistics = Field(
+        description="Worker evidence or independently checked grouped statistics."
     )
-    source: ResolvedFileRef = Field(description="Exact original input for an audit.")
+    source: ResolvedFileRef | SummaryPlan = Field(
+        description="Original file or ordered field selection for an audit."
+    )
     checker: ResolvedFileRef = Field(description="Pinned Lean checker for an audit.")
 
     @model_validator(mode="after")
@@ -71,6 +77,25 @@ class MetricResult(ProtocolModel):
         ):
             raise VerificationError("result path differs from its producing run")
         record = self.calculation
+        if isinstance(record, Statistics):
+            if not isinstance(
+                self.source, SummaryPlan
+            ) or self.authorization.plan != self.source.fingerprint(self.checker):
+                raise VerificationError("different summary selection or checker")
+            decisions = [m.decision for m in self.source.members]
+            if (
+                record.denominator != len(decisions) - decisions.count("excluded")
+                or record.ties != decisions.count("tie")
+                or (
+                    record.denominator
+                    and record.reversal_fraction
+                    != Fraction(decisions.count("reversal"), record.denominator)
+                )
+            ):
+                raise VerificationError("summary differs from retained decisions")
+            return self
+        if not isinstance(self.source, ResolvedFileRef):
+            raise VerificationError("expected original metric input")
         plan = record.plan
         execution.check_bindings(plan, self.authorization, record)
         if not _matches(self.source, plan.source.identity) or not _matches(
@@ -81,6 +106,10 @@ class MetricResult(ProtocolModel):
             f.name for f in plan.fields
         ):
             raise VerificationError("different portable result fields")
+        if tuple(name for name, _ in record.measurement.exact) != tuple(
+            f.name for f in plan.fields
+        ):
+            raise VerificationError("different exact result fields")
         for worker in (record.measurement, record.verification):
             scope = tracing.scope(self.authorization, worker.purpose)
             if (
@@ -93,20 +122,54 @@ class MetricResult(ProtocolModel):
         return self
 
     @property
-    def fields(self) -> dict[str, float]:
+    def fields(self) -> dict[str, float | None]:
         """Read the original binary64 values in the order requested."""
+        if isinstance(self.calculation, Statistics):
+            return {k: None if q is None else float(q) for k, q in self.exact.items()}
         return {
             name: struct.unpack(">d", bits.to_bytes(8, "big"))[0]
             for name, bits in self.calculation.measurement.result
         }
 
+    @property
+    def exact(self) -> dict[str, Fraction | None]:
+        """Retain the sign of gaps too small to survive binary64 rounding."""
+        if isinstance(self.calculation, Statistics):
+            return self.calculation.exact
+        return dict(self.calculation.measurement.exact)
+
+    def scalar(self, field: str | None = None) -> Fraction:
+        """Require an explicit name whenever a result contains multiple outputs."""
+        if field is None:
+            if len(self.exact) != 1:
+                raise VerificationError("select one named metric field")
+            field = next(iter(self.exact))
+        if field not in self.exact:
+            raise VerificationError("unknown metric field")
+        value = self.exact[field]
+        if value is None:
+            raise VerificationError("undefined summary field")
+        return value
+
     def __getitem__(self, field: str) -> float:
         """Select one named output for downstream use."""
-        return self.fields[field]
+        value = self.fields[field]
+        if value is None:
+            raise VerificationError("undefined summary field")
+        return value
 
     def address(self, field: str) -> MeasurementAddress:
         """Retain the producing run and field ordinal in the verification file."""
-        return self.calculation.address(field)._replace(file=self.path)
+        owner = self.authorization.origin
+        if field not in self.exact:
+            raise KeyError(field)
+        return MeasurementAddress(
+            owner.run,
+            owner.attempt,
+            owner.stage,
+            self.path,
+            tuple(self.exact).index(field),
+        )
 
 
 def decode_result(document: object) -> MetricResult:
@@ -152,7 +215,7 @@ def execute(
             }
         )
         result = MetricResult(
-            schema_version=2,
+            schema_version=3,
             path=key,
             authorization=auth,
             calculation=record,
@@ -256,6 +319,8 @@ def load(result_id: ResolvedFileRef | ArtifactPointer) -> MetricResult:
                 )
         raw = store.read(ref)
         result = MetricResult.model_validate_json(raw)
+        if canonical_json_bytes(result) != raw:
+            raise VerificationError("noncanonical metric result")
         if not managed and result.path != result_path(result.authorization.origin):
             raise VerificationError("invalid standalone metric path")
         if ref.stored_at.path != result.path:
@@ -267,34 +332,45 @@ def load(result_id: ResolvedFileRef | ArtifactPointer) -> MetricResult:
         raise VerificationError("invalid or missing metric result artifact") from exc
 
 
+def installed_checker() -> Path:
+    """Locate the verifier for a diagnostic containing only failed comparisons."""
+    return (
+        Path(__file__).resolve().parents[2]
+        / "lean/.lake/build/bin/verifyPortableOutput"
+    )
+
+
 def _trusted_checker(identity: FileIdentity) -> None:
     """Require independent approval before executing any stored program bytes."""
     approved = os.environ.get("VIPER_CHECKER_SHA256")
     if approved is None:
-        binary = (
-            Path(__file__).resolve().parents[2]
-            / "lean/.lake/build/bin/verifyPortableOutput"
-        )
+        binary = installed_checker()
         if binary.is_file():
             approved = identify_path(binary)[0].sha256
     if identity.sha256 != approved:
         raise VerificationError("audit checker differs from the trusted installation")
 
 
-def audit(result_id: ResolvedFileRef | ArtifactPointer) -> MetricResult:
-    """Recover both dependencies and reproduce the calculation from original bytes."""
-    saved = load(result_id)
-    plan = saved.calculation.plan
-    _trusted_checker(plan.checker)
-    store = ArtifactStore()
-    source = store.resolve(saved.source)
+@contextmanager
+def trusted_binary(checker: ResolvedFileRef) -> Iterator[Path]:
+    """Use a private copy of an independently trusted, content-verified checker."""
+    _trusted_checker(checker)
     with TemporaryDirectory() as folder:
-        # Execute only a private copy. Leave the shared artifact cache immutable.
         binary = Path(folder) / "verifyPortableOutput"
-        binary.write_bytes(store.read(saved.checker))
-        identify_path(binary, expected=plan.checker)
-        binary.chmod(0o700)
-        execution.check_original(
-            plan, saved.authorization, saved.calculation, source, binary
+        binary.write_bytes(ArtifactStore().read(checker))
+        identify_path(
+            binary, expected=FileIdentity(sha256=checker.sha256, bytes=checker.bytes)
         )
-    return saved
+        binary.chmod(0o700)
+        yield binary
+
+
+def replay(saved: MetricResult, source: Path, binary: Path) -> None:
+    """Recover original rows and independently verify both retained executions."""
+    if not isinstance(saved.calculation, execution.Record) or not isinstance(
+        saved.source, ResolvedFileRef
+    ):
+        raise VerificationError("expected original measurement")
+    execution.check_original(
+        saved.calculation.plan, saved.authorization, saved.calculation, source, binary
+    )

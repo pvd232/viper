@@ -1,3 +1,4 @@
+import Portable.Certification.Scientific
 import Portable.Certification.ScalarInputs
 import Portable.Certification.Batch
 import Portable.Certification.Projection
@@ -57,6 +58,27 @@ private def replay (mode : String) (text : String) : Except String Bool := do
     return Portable.Certification.Projection.replay
       (← Lean.fromJson? source) (← Lean.fromJson? selection) wire
 
+open Portable.Certification.Scientific
+
+private def fraction (q : Rat) : Lean.Json :=
+  Lean.toJson (toString q.num, toString q.den)
+
+/-- Independently fold included exact observations and encode each summary once. -/
+private def summarize (text : String) : Except String Lean.Json := do
+  let items : List (Bool × String × String) ← Lean.fromJson? (← Lean.Json.parse text)
+  let rows ← items.mapM fun (keep, n, d) => do
+    let some num := n.toInt? | throw "invalid numerator"
+    let some den := d.toNat? | throw "invalid denominator"
+    if den == 0 then throw "zero denominator"
+    return (keep, (num : Rat) / (den : Rat))
+  let xs := eligible rows
+  let some (mean, rate) := summary xs | return .null
+  let fields ← [mean, rate].mapM fun q => do
+    let some bits := Portable.Binary64.encode q | throw "summary overflow"
+    return Lean.toJson (fraction q, bits)
+  return Lean.Json.arr #[Lean.toJson xs.length, Lean.toJson (xs.filter (· == 0)).length,
+    Lean.toJson fields]
+
 /-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -79,6 +101,17 @@ def main (args : List String) : IO UInt32 := do
         else
           IO.println pair.compress
         return 0
+  | ["--summary"] =>
+    match summarize (← (← IO.getStdin).readToEnd) with
+    | .ok value => IO.println value.compress; return 0
+    | .error reason => IO.eprintln reason; return 2
+  | ["--verify-exact", requestPath, resultPath] =>
+    let .ok job := Portable.Decoder.readJob (← IO.FS.readFile requestPath) 64 | return 2
+    let .ok reply := Portable.Decoder.readMetricResult (← IO.FS.readFile resultPath) | return 2
+    let some values := expectedResults job.request job.inputs | return 1
+    let some checked := certified values reply | return 1
+    IO.println (Lean.toJson (checked.map fun (k, q) => (k, fraction q))).compress
+    return 0
   | ["--evaluate-batch"] =>
     let text ← (← IO.getStdin).readToEnd
     let .ok calls := (Lean.Json.parse text).bind Portable.Certification.Batch.readCalls

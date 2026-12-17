@@ -193,3 +193,14 @@ requires a separate candidate and verified records.
 | <nobr><code>PERF-02</code></nobr> | planned | [portable-compiler](../contracts/portable-compiler.md#perf-02) | <nobr><code>W1-PB-20</code></nobr> | <nobr><code>OPT-04</code></nobr> |
 | <nobr><code>PERF-03</code></nobr> | planned | [portable-compiler](../contracts/portable-compiler.md#perf-03) | <nobr><code>W2-PB-07</code></nobr> | <nobr><code>OPT-04</code></nobr> |
 <!-- contract-protocol:generated:end -->
+
+## Amendment A · W1-PB-21
+
+| Requirement | Branch checks | Remaining acceptance |
+|---|---|---|
+| MR-01 | Seven-field round trip, explicit selection, negative underflow, wrong exact operand | Replay the integrated compiler's ordered outputs |
+| DIAG-01 | Independent policies, excluded inputs, rejected substitutions | Check the producing run's authorized comparison map |
+| DIAG-02 | Exact mean and rate, ties, empty groups, wrong denominator | Compare all paper groups with the independent oracle |
+| RPT-01 | Offline table and figure, recursive replay, missing inputs | Reopen the paper panel and verify each displayed address |
+
+Keep this work on the feature branch until PB-06 catches up. Recheck the combined tree before deciding acceptance. PB-07 retains ownership of the callable interfaces.

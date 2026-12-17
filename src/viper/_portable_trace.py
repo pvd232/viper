@@ -14,7 +14,7 @@ from . import _portable_sharing as sharing
 from ._cloud import canonical_json_bytes
 from ._diagnostic import Authorization, Purpose, Token
 from ._portable_plan import Plan, Rows
-from ._portable_types import FieldBits
+from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, NonEmptyStr, ProtocolModel
 from .evidence import VerificationError
 
@@ -209,7 +209,7 @@ def _describe(
 
 def calculate(
     plan: Plan, rows: Rows, auth: Authorization, purpose: Purpose
-) -> tuple[FieldBits, Trace]:
+) -> tuple[FieldBits, ExactFields, Trace]:
     """Use the scheduler's actual fields and cache misses for this worker's reply."""
     owner = scope(auth, purpose)
     original = sharing.keyed_graph(owner, plan, rows)
@@ -230,7 +230,7 @@ def calculate(
         (address.name, int.from_bytes(struct.pack(">d", float(value)), "big"))
         for address, value in run.fields
     )
-    return result, trace
+    return result, tuple((a.name, q) for a, q in run.fields), trace
 
 
 def encode_result(result: FieldBits) -> bytes:

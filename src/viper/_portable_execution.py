@@ -11,7 +11,7 @@ from . import diagnostics
 from ._cloud import canonical_json_bytes
 from ._diagnostic import Authorization, DiagnosticRef, Origin, Purpose, Token
 from ._portable_plan import InputUse, Plan, _run_checker, resolve
-from ._portable_types import FieldBits
+from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
 from .evidence import VerificationError
 from .metrics import MeasurementAddress
@@ -50,6 +50,9 @@ class _Execution(ProtocolModel):
         min_length=1, description="Binary64 bits for each requested field in order."
     )
 
+    exact: ExactFields = Field(
+        min_length=1, description="Ordered values before rounding."
+    )
     trace: tracing.Trace = Field(
         description="This worker's executed graph and ordered visits."
     )
@@ -92,7 +95,7 @@ def run_worker(data: bytes) -> bytes:
     if auth.plan != fingerprint(job.plan):
         raise VerificationError("worker received a different portable plan")
     request, uses, rows = resolve(job.plan, job.artifact)
-    result, trace = tracing.calculate(job.plan, rows, auth, job.purpose)
+    result, exact, trace = tracing.calculate(job.plan, rows, auth, job.purpose)
     # Lean checks the graph's actual bits against the original unshared expression.
     _run_checker(job.plan, job.checker, request, tracing.encode_result(result))
     execution = _Execution(
@@ -102,6 +105,7 @@ def run_worker(data: bytes) -> bytes:
         plan=auth.plan,
         uses=uses,
         result=result,
+        exact=exact,
         trace=trace,
         trace_sha256=tracing.digest(trace, result),
     )
@@ -134,7 +138,11 @@ def check_bindings(plan: Plan, auth: Authorization, record: Record) -> None:
             raise VerificationError("wrong portable execution or owner")
 
     left, right = record.measurement, record.verification
-    if left.result != right.result or left.uses != right.uses:
+    if (
+        left.result != right.result
+        or left.uses != right.uses
+        or left.exact != right.exact
+    ):
         raise VerificationError("portable workers disagree")
 
 
@@ -144,7 +152,9 @@ def check_original(
     """Rebuild every source use and let Lean verify the agreed result against it."""
     left = record.measurement
     request, expected, rows = resolve(plan, artifact)
-    _run_checker(plan, checker, request, tracing.encode_result(left.result))
+    _run_checker(
+        plan, checker, request, tracing.encode_result(left.result), exact=left.exact
+    )
     if left.uses != expected:
         raise VerificationError("portable input uses differ from the original rows")
 

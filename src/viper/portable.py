@@ -1,14 +1,20 @@
-"""Build portable formulas and retrieve or audit a previously verified metric."""
+"""Build portable formulas and reuse verified measurements, findings and reports."""
 
 from __future__ import annotations
 
 from . import _portable_expression as _expr
 from ._portable_plan import InputUse, Plan, plan, verify
-from ._portable_run import MetricResult, audit, load
+from ._portable_results import DiagnosticResult, Report, audit, load
+from ._portable_run import MetricResult
+from ._portable_summary import Diagnostic, Observation
 from ._portable_types import Axis, Positions, Rational
 
 __all__ = [
+    "Diagnostic",
+    "DiagnosticResult",
     "InputUse",
+    "Observation",
+    "Report",
     "MetricResult",
     "Plan",
     "Rational",

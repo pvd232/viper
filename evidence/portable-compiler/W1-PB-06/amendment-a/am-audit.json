@@ -1,0 +1,10 @@
+{
+  "counts": {
+    "obligations": 67,
+    "requirements": 49,
+    "verifiers": 54,
+    "blocks": 36,
+    "test_references": 266
+  },
+  "issues": []
+}

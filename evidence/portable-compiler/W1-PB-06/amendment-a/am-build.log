@@ -1,0 +1,6 @@
+✔ [109/115] Built Portable.Certification.Scientific (1.4s)
+✔ [111/115] Built VerifyPortableOutput (514ms)
+✔ [113/115] Built Portable.Certification.Scientific:c.o (463ms)
+✔ [114/115] Built VerifyPortableOutput:c.o (371ms)
+✔ [115/115] Built verifyPortableOutput:exe (1.9s)
+Build completed successfully (115 jobs).
