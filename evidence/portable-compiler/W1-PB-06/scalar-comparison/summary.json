@@ -1,0 +1,162 @@
+{
+  "mac": {
+    "median_us": {
+      "reference": 23444.5625,
+      "auto": 21520.271,
+      "numpy4_cast": 17.6875,
+      "numpy1_cast": 20.1875,
+      "numpy4_prepared": 6.0835,
+      "numpy1_prepared": 11.604,
+      "fraction_prepared": 3360.2915000000003
+    },
+    "p95_us": {
+      "reference": 25748.792,
+      "auto": 23909.209,
+      "numpy4_cast": 34.041,
+      "numpy1_cast": 44.833,
+      "numpy4_prepared": 26.708,
+      "numpy1_prepared": 28.417,
+      "fraction_prepared": 4404.541
+    },
+    "auto_shares": {
+      "input": 0.7853717082137937,
+      "vsub": 0.12999573614317594,
+      "dot": 0.0730833647167588,
+      "scale": 5.380883779333247e-05
+    },
+    "reference/auto": {
+      "ratio_of_medians": 1.0894176239695121,
+      "paired_median": 1.0861439934590138,
+      "second_faster": 32
+    },
+    "auto/numpy4_cast": {
+      "ratio_of_medians": 1216.6937667844522,
+      "paired_median": 1201.5954555317185,
+      "second_faster": 32
+    },
+    "auto/numpy4_prepared": {
+      "ratio_of_medians": 3537.481877208844,
+      "paired_median": 3607.4776561347317,
+      "second_faster": 32
+    },
+    "auto/fraction_prepared": {
+      "ratio_of_medians": 6.404286949510183,
+      "paired_median": 6.343716913135088,
+      "second_faster": 32
+    },
+    "fraction_prepared/numpy1_prepared": {
+      "ratio_of_medians": 289.58044639779393,
+      "paired_median": 304.68196773021623,
+      "second_faster": 32
+    }
+  },
+  "mac-batch": {
+    "median_us": {
+      "scalar_four": 609.2080000000001,
+      "scalar_shared": 164.708,
+      "dense_four": 175.22899999999998,
+      "dense_shared": 84.5835
+    },
+    "p95_us": {
+      "scalar_four": 636.125,
+      "scalar_shared": 170.333,
+      "dense_four": 184.958,
+      "dense_shared": 89.167
+    },
+    "scalar_four/dense_shared": {
+      "ratio_of_medians": 7.202444921290796,
+      "paired_median": 7.183425511220716,
+      "second_faster": 32
+    },
+    "scalar_shared/dense_shared": {
+      "ratio_of_medians": 1.9472828624968226,
+      "paired_median": 1.9397121279828404,
+      "second_faster": 32
+    },
+    "dense_four/dense_shared": {
+      "ratio_of_medians": 2.071668824297883,
+      "paired_median": 2.075995153369568,
+      "second_faster": 32
+    }
+  },
+  "linux": {
+    "median_us": {
+      "reference": 37701.142,
+      "auto": 34788.6675,
+      "numpy4_cast": 50.69,
+      "numpy1_cast": 54.025499999999994,
+      "numpy4_prepared": 14.905000000000001,
+      "numpy1_prepared": 33.055,
+      "fraction_prepared": 5359.5599999999995
+    },
+    "p95_us": {
+      "reference": 40959.397,
+      "auto": 40018.896,
+      "numpy4_cast": 84.84,
+      "numpy1_cast": 93.41,
+      "numpy4_prepared": 57.11,
+      "numpy1_prepared": 75.72,
+      "fraction_prepared": 7254.359
+    },
+    "auto_shares": {
+      "input": 0.7824993099051325,
+      "vsub": 0.13571949368779218,
+      "dot": 0.06917596441326666,
+      "scale": 7.169346054475834e-05
+    },
+    "reference/auto": {
+      "ratio_of_medians": 1.083719058799823,
+      "paired_median": 1.083746130724121,
+      "second_faster": 30
+    },
+    "auto/numpy4_cast": {
+      "ratio_of_medians": 686.302377194713,
+      "paired_median": 680.986209265007,
+      "second_faster": 32
+    },
+    "auto/numpy4_prepared": {
+      "ratio_of_medians": 2334.0266689030527,
+      "paired_median": 2354.4142337895696,
+      "second_faster": 32
+    },
+    "auto/fraction_prepared": {
+      "ratio_of_medians": 6.490955880706626,
+      "paired_median": 6.4849083946386425,
+      "second_faster": 32
+    },
+    "fraction_prepared/numpy1_prepared": {
+      "ratio_of_medians": 162.1406746331871,
+      "paired_median": 164.97632002031963,
+      "second_faster": 32
+    }
+  },
+  "linux-batch": {
+    "median_us": {
+      "scalar_four": 1000.76,
+      "scalar_shared": 277.44,
+      "dense_four": 217.28,
+      "dense_shared": 90.9
+    },
+    "p95_us": {
+      "scalar_four": 1016.32,
+      "scalar_shared": 289.76,
+      "dense_four": 249.259,
+      "dense_shared": 105.061
+    },
+    "scalar_four/dense_shared": {
+      "ratio_of_medians": 11.009460946094608,
+      "paired_median": 11.108921083021048,
+      "second_faster": 32
+    },
+    "scalar_shared/dense_shared": {
+      "ratio_of_medians": 3.052145214521452,
+      "paired_median": 3.005553492209372,
+      "second_faster": 32
+    },
+    "dense_four/dense_shared": {
+      "ratio_of_medians": 2.39031903190319,
+      "paired_median": 2.3815755594435135,
+      "second_faster": 32
+    }
+  }
+}

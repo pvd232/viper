@@ -1,0 +1,72 @@
+"""Summarize paired process medians. Times are measured in microseconds."""
+
+import hashlib
+import json
+from pathlib import Path
+from statistics import median
+
+
+def summarize(host, kind):
+    """Keep one median of five calls per independent session and variant."""
+    meta, *runs = [
+        json.loads(line)
+        for line in Path(host + kind + ".jsonl").read_text().splitlines()
+    ]
+    script = "batch_gap.py" if kind else "compare.py"
+    assert (
+        hashlib.sha256(Path(script).read_bytes()).hexdigest() == meta["script_sha256"]
+    )
+    assert len(runs) == len(set(r["pid"] for r in runs)) == meta["sessions"] == 32
+    assert [r["session"] for r in runs] == list(range(32))
+    samples = {}
+    for name in runs[0]["samples_ns"]:
+        assert all(len(r["samples_ns"][name]) == 5 for r in runs)
+        samples[name] = [median(r["samples_ns"][name]) / 1000 for r in runs]
+    medians = {k: median(v) for k, v in samples.items()}
+    p95 = {k: sorted(v)[30] for k, v in samples.items()}
+    results = dict(median_us=medians, p95_us=p95)
+    if not kind:
+        results["auto_shares"] = {
+            k: median(r["profile_ns"][k] / r["total_ns"] for r in runs)
+            for k in runs[0]["profile_ns"]
+        }
+        assert all(
+            r["ops"] == {"input": 4, "dot": 1, "vsub": 2, "scale": 1} for r in runs
+        )
+        pairs = [
+            ("reference", "auto"),
+            ("auto", "numpy4_cast"),
+            ("auto", "numpy4_prepared"),
+            ("auto", "fraction_prepared"),
+            ("fraction_prepared", "numpy1_prepared"),
+        ]
+    else:
+        pairs = [
+            ("scalar_four", "dense_shared"),
+            ("scalar_shared", "dense_shared"),
+            ("dense_four", "dense_shared"),
+        ]
+    for a, b in pairs:
+        ratios = [x / y for x, y in zip(samples[a], samples[b], strict=True)]
+        results[a + "/" + b] = dict(
+            ratio_of_medians=medians[a] / medians[b],
+            paired_median=median(ratios),
+            second_faster=sum(x > 1 for x in ratios),
+        )
+    return results
+
+
+if __name__ == "__main__":
+    summary = {
+        host + kind: summarize(host, kind)
+        for host in ("mac", "linux")
+        for kind in ("", "-batch")
+    }
+    for kind in ("", "-batch"):
+        a, b = (
+            json.loads(Path(h + kind + ".jsonl").read_text().splitlines()[0])
+            for h in ("mac", "linux")
+        )
+        for k in ("input_sha256", "output_sha256" if kind else "gap", "script_sha256"):
+            assert a[k] == b[k]
+    print(json.dumps(summary, indent=2))
