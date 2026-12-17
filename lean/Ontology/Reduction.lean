@@ -17,6 +17,11 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("execution/_restore.py", "_IndexedFile"), ("execution/_restore.py", "_PlannedFile"), .derived, "Resolve each ordered pair of file reference and declared path once before destination checks"),
+  (("execution/_metric.py", "MetricWorkerResult"), ("worker.py", "WorkerOutcome"), .derived, "Decode the payload type selected by the channel and require exclusive success or failure"),
+  (("artifact_loaders.py", "ArtifactValidationResult"), ("worker.py", "WorkerOutcome"), .derived, "Decode the payload type selected by the channel and require exclusive success or failure"),
+  (("artifact_loaders.py", "ArtifactLoaderWorkerResult"), ("worker.py", "WorkerOutcome"), .derived, "Decode the payload type selected by the channel and require exclusive success or failure"),
+  (("worker.py", "ExecutionPolicy"), ("worker.py", "WorkerRequest"), .derived, "Store only the positive timeout on the trusted local request"),
   (("serialization.py", "_UniqueKeyCSafeLoader"), ("serialization.py", "UniqueKeySafeLoader"), .derived, "Select the safe parser backend before installing one unique-key constructor"),
   (("authoring.py", "_CompiledPlan"), ("authoring.py", "FrozenPlanFiles"), .derived, "Pass the run and serialized files together and reconstruct its canonical path"),
   (("authoring.py", "ReplicateDraft"), ("authoring.py", "ExperimentDraft"), .derived, "Validate sequence and mapping identifiers once and retain the seed by name"),
@@ -294,6 +299,8 @@ def specializations : List (Qualified × Term) :=
     else none
 
 def bindings : List (Qualified × Term) :=
+  [(("artifact_loaders.py","ArtifactGuarantee"), .specialize "Literal"
+    [.name "'artifact.loadability'", .name "'artifact.semantic.resume_state'"])] ++
   specializations ++
   (roles.map fun k =>
     (slot k, .specialize "Document" [.specialize "Literal" [.name (Lean.toJson k).compress]])) ++

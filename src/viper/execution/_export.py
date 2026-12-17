@@ -399,7 +399,6 @@ def export_run(
         raise
     return RunExportResult(
         bundle_path=destination,
-        manifest_path=destination / "manifest.json",
         manifest_sha256=hashlib.sha256(manifest_raw).hexdigest(),
         file_count=len(entries),
         total_bytes=sum(item.bytes for item in entries),
@@ -478,7 +477,6 @@ def verify_run_bundle(
         raise RunExportError("bundle evidence graph is invalid") from exc
     return RunExportResult(
         bundle_path=bundle,
-        manifest_path=bundle / "manifest.json",
         manifest_sha256=manifest_sha256,
         file_count=len(manifest.entries),
         total_bytes=sum(item.bytes for item in manifest.entries),

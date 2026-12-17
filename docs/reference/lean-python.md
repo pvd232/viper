@@ -448,3 +448,16 @@ pair, and the experiment stores the seed once under the checked name.
 Compilation returns the run and serialized files. The run determines the
 terminal plan path. Both safe YAML backends use the same mapping constructor.
 The duplicate-key proof assumes the parser supplies the same ordered keys.
+
+### Worker replies and restoration
+
+The [local worker protocol](../../src/viper/worker.py) accepts one success
+value or one error. A metric worker must supply a metric receipt on success.
+A loader worker returns the literal guarantee it established. Mixed and
+empty replies are rejected. The channel determines the payload type.
+The local backend is fixed, and the optional timeout belongs to the request.
+
+Restoration keeps the ordered pairs of verified references and declared
+member paths under the original selector. Planning resolves destinations
+and checks conflicts before retrieval. Each exported bundle has one
+manifest at `manifest.json`, so the bundle path determines its location.

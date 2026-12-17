@@ -119,6 +119,18 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("worker.py", "WorkerRequest"): (
+                    "derived",
+                    "Only a timeout varies on the local worker",
+                ),
+                ("worker.py", "WorkerResult"): (
+                    "derived",
+                    "The executor fixes the local backend",
+                ),
+                ("execution/results.py", "RunExportResult"): (
+                    "derived",
+                    "Resolve manifest.json under the bundle path",
+                ),
                 ("execution/_attempt.py", "_AttemptAllocation"): (
                     "derived",
                     "Use the previous terminal pin to decide replacement "
@@ -804,7 +816,7 @@ def review(
             audit.writerow((path, name, role, " ".join(prior), decision, reason))
     # The reviewed keys are frozen independently of regenerated CSVs.
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(extra))
-    expected = "c4d1121ef02937b4aaa81d00edbcf10fd77fd1d2df2d0ab4ed898d608f4a37a0"
+    expected = "6d00bf4340e10349e0fffac24406efb44ec8254b370607e6c3e3066a9e2e7b78"
     if hashlib.sha256(reviewed.encode()).hexdigest() != expected:
         raise ValueError("changed library decision coverage")
     if decisions:

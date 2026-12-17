@@ -11,10 +11,10 @@ from tests.fixtures import (
 )
 from viper._modules import verify_artifact_loader_bytes
 from viper.artifact_loaders import (
+    ArtifactGuarantee,
     ArtifactLoaderError,
-    ArtifactLoaderWorkerResult,
-    ArtifactValidationResult,
 )
+from viper.worker import WorkerOutcome
 
 
 def test_artifact_loader_reference_accepts_its_exact_source() -> None:
@@ -37,13 +37,23 @@ def test_artifact_loader_reference_rejects_same_length_tampering() -> None:
 def test_artifact_worker_result_requires_one_outcome() -> None:
     """Reject worker results that contain neither success nor failure."""
     with pytest.raises(ValidationError, match="requires one outcome"):
-        ArtifactLoaderWorkerResult()
+        WorkerOutcome[ArtifactGuarantee]()
 
 
 def test_artifact_validation_names_the_established_guarantee() -> None:
     """Represent generic loadability and reserved semantic validation distinctly."""
-    loadability = ArtifactValidationResult(guarantee="artifact.loadability")
-    semantic = ArtifactValidationResult(guarantee="artifact.semantic.resume_state")
+    for guarantee in ("artifact.loadability", "artifact.semantic.resume_state"):
+        reply = WorkerOutcome[ArtifactGuarantee].model_validate({"value": guarantee})
+        assert reply.value == guarantee
+    with pytest.raises(ValidationError, match="requires one outcome"):
+        WorkerOutcome[ArtifactGuarantee](value="artifact.loadability", error="aborted")
+    with pytest.raises(ValidationError):
+        WorkerOutcome[ArtifactGuarantee].model_validate({"value": "unknown"})
 
-    assert loadability.guarantee == "artifact.loadability"
-    assert semantic.guarantee == "artifact.semantic.resume_state"
+
+def test_metric_reply_is_exclusive() -> None:
+    """Reject missing metric receipts and prevent the artifact channel crossing over."""
+    for payload in ({}, {"value": "artifact.loadability"}, {"error": "e", "value": 0}):
+        with pytest.raises(ValidationError):
+            WorkerOutcome[int].model_validate(payload)
+    assert WorkerOutcome[int](value=0).value == 0

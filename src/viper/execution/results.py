@@ -159,10 +159,14 @@ class RunExportResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     bundle_path: Path
-    manifest_path: Path
     manifest_sha256: SHA256
     file_count: int = Field(ge=1)
     total_bytes: int = Field(ge=0)
+
+    @property
+    def manifest_path(self) -> Path:
+        """Use the one canonical manifest location of every exported bundle."""
+        return self.bundle_path / "manifest.json"
 
 
 class ConfirmationRunResult(BaseModel):

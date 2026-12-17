@@ -21,7 +21,8 @@ from viper._storage_locks import PayloadLocks
 from viper._verification.attempt import _verify_declared_file_access
 from viper._workers.file_access import StageFileAccessError, StageFileAccessObserver
 from viper.config import BuildConfig
-from viper.execution._metric import MetricWorkerContext, MetricWorkerResult
+from viper.evidence import MetricExecutionReceipt
+from viper.execution._metric import MetricWorkerContext
 from viper.execution._stage import (
     StageWorkerContext,
     StageWorkerResult,
@@ -38,6 +39,7 @@ from viper.references import (
 )
 from viper.reuse import ReuseFileIdentity, ReuseInputIdentity
 from viper.stages import StageApplication, StageContextBinding
+from viper.worker import WorkerOutcome
 from viper.workspace import attempt_output_paths
 
 _RUN = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
@@ -244,7 +246,9 @@ def test_metric_child_holds_dependency_files_before_validation(
         metric_worker, "validate_metric_definition", validation_boundary
     )
     assert metric_worker.main([]) == 1
-    result = MetricWorkerResult.model_validate_json(context.result_path.read_bytes())
+    result = WorkerOutcome[MetricExecutionReceipt].model_validate_json(
+        context.result_path.read_bytes()
+    )
     assert result.error is not None and "test validation stop" in result.error
     with locks.exclusive(identity) as acquired:
         assert acquired

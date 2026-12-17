@@ -43,7 +43,6 @@ from viper.cloud import ViperCloud
 from viper.evidence import VerificationError
 from viper.execution._publication import persist_terminal_reference
 from viper.execution._restore import (
-    _IndexedFile,
     _plan_files,
     _PlannedFile,
     _restore_files,
@@ -1391,21 +1390,21 @@ def test_multi_artifact_restore_uses_declared_paths(tmp_path: Path) -> None:
         root=tmp_path,
         indexed={
             prediction: (
-                _IndexedFile(
-                    reference=_restore_file(
+                (
+                    _restore_file(
                         "runs/example/artifacts/predict/raw_gene_predictions/"
                         "stored-predictions.npz"
                     ),
-                    declared_path="raw_gene_predictions.npz",
+                    "raw_gene_predictions.npz",
                 ),
             ),
             receipt: (
-                _IndexedFile(
-                    reference=_restore_file(
+                (
+                    _restore_file(
                         "runs/example/artifacts/evaluate/parity_receipt/"
                         "stored-receipt.json"
                     ),
-                    declared_path="hopfield_replay_receipt.json",
+                    "hopfield_replay_receipt.json",
                 ),
             ),
         },
@@ -1478,18 +1477,8 @@ def test_multi_artifact_restore_rejects_overlapping_declared_paths(
         _plan_files(
             root=tmp_path,
             indexed={
-                first: (
-                    _IndexedFile(
-                        reference=_restore_file("runs/first/result.json"),
-                        declared_path="result.json",
-                    ),
-                ),
-                second: (
-                    _IndexedFile(
-                        reference=_restore_file("runs/second/result.json"),
-                        declared_path="result.json",
-                    ),
-                ),
+                first: ((_restore_file("runs/first/result.json"), "result.json"),),
+                second: ((_restore_file("runs/second/result.json"), "result.json"),),
             },
             selectors=(first, second),
             output=Path("replay"),

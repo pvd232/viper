@@ -19,7 +19,7 @@ from .resume import ResumeState, resume_state_load_context
 from .reuse import ReuseFileIdentity
 from .runs import RunPlan
 from .runtime import ReproducibilitySpec, RuntimeSpec
-from .worker import ExecutionPolicy, WorkerRequest, execute_worker, worker_python_path
+from .worker import WorkerOutcome, WorkerRequest, execute_worker, worker_python_path
 
 
 class ArtifactLoaderError(RuntimeError):
@@ -49,28 +49,7 @@ class ArtifactLoaderWorkerContext(BaseModel):
         return self
 
 
-class ArtifactValidationResult(BaseModel):
-    """Name the strongest guarantee established for one loaded artifact."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    guarantee: Literal["artifact.loadability", "artifact.semantic.resume_state"]
-
-
-class ArtifactLoaderWorkerResult(BaseModel):
-    """Return either one artifact guarantee or one worker failure message."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    validation: ArtifactValidationResult | None = None
-    error: str | None = None
-
-    @model_validator(mode="after")
-    def validate_outcome(self) -> ArtifactLoaderWorkerResult:
-        """Require exactly one successful validation or failure message."""
-        if (self.validation is None) == (self.error is None):
-            raise ValueError("artifact loader result requires one outcome")
-        return self
+ArtifactGuarantee = Literal["artifact.loadability", "artifact.semantic.resume_state"]
 
 
 def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
@@ -156,7 +135,7 @@ def _validate_resume_state(value: object, settings: RuntimeSpec) -> None:
 
 def validate_artifact_context(
     context: ArtifactLoaderWorkerContext,
-) -> ArtifactValidationResult:
+) -> ArtifactGuarantee:
     """Invoke one loader and apply the reserved validator when applicable."""
     if context.artifact_name == keys.RESUME_STATE:
         settings = context.run.reproducibility
@@ -167,9 +146,9 @@ def validate_artifact_context(
         ):
             value = _load_artifact_value(context)
         _validate_resume_state(value, settings)
-        return ArtifactValidationResult(guarantee="artifact.semantic.resume_state")
+        return "artifact.semantic.resume_state"
     _load_artifact_value(context)
-    return ArtifactValidationResult(guarantee="artifact.loadability")
+    return "artifact.loadability"
 
 
 def execute_artifact_loader(
@@ -177,7 +156,7 @@ def execute_artifact_loader(
     context: ArtifactLoaderWorkerContext,
     *,
     timeout_seconds: float | None = None,
-) -> ArtifactValidationResult:
+) -> ArtifactGuarantee:
     """Invoke one artifact loader in a dedicated trusted-local worker."""
     root = workspace_root.resolve()
     python_path = worker_python_path(os.environ.get("PYTHONPATH"))
@@ -193,7 +172,7 @@ def execute_artifact_loader(
                 context_path=context_path,
                 command=(sys.executable, "-m", "viper._workers.artifacts"),
                 environment={"PYTHONPATH": python_path},
-                policy=ExecutionPolicy(timeout_seconds=timeout_seconds),
+                timeout_seconds=timeout_seconds,
             )
         )
     except Exception as exc:
@@ -201,7 +180,7 @@ def execute_artifact_loader(
     if not context.result_path.is_file():
         raise ArtifactLoaderError("artifact loader worker wrote no result")
     try:
-        result = ArtifactLoaderWorkerResult.model_validate_json(
+        result = WorkerOutcome[ArtifactGuarantee].model_validate_json(
             context.result_path.read_text(encoding="utf-8")
         )
     except (OSError, ValueError) as exc:
@@ -210,4 +189,4 @@ def execute_artifact_loader(
         ) from exc
     if result.error is not None:
         raise ArtifactLoaderError(result.error)
-    return cast(ArtifactValidationResult, result.validation)
+    return cast(ArtifactGuarantee, result.value)

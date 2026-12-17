@@ -350,3 +350,60 @@ behavior,storage.LocalStoreError,@exception,Map a local store inconsistency to i
 behavior,storage.StorageConfigurationError,@exception,Map invalid storage configuration before contacting the provider,"""invalid_document"" / ""publication_failed""",True,False
 behavior,worker.WorkerError,@exception,Distinguish a failed worker protocol from a successful result,"""worker failure"" / ""success""",True,False
 behavior,workspace.WorkspaceError,@exception,Reject an invalid attempt workspace at the API boundary,"""invalid_document"" / ""not_found""",True,False
+behavior,_cloud.RevisionManifest,require_revision_identity,Admit membership only under the digest of this sorted inventory,"""hash-a"" / ""hash-b""",True,False
+behavior,_cloud.SnapshotInventory,require_original_inventory,Reject duplicate snapshot paths,"[""a"",""b""] / [""a"",""a""]",True,False
+behavior,_cloud.LocalSource,observed_stat,Reject a replaced inode at an unchanged path,"[3,7] / [3,8]",True,False
+behavior,_cloud.SnapshotSources,require_known_members,Accept local sources only for members present in the inventory,"[""model""] / [""unknown""]",True,False
+behavior,_git_proof.GitFileProof,tree_objects,Require the next Git directory object on a two-component path,"[""root"",""sub""] / [""root""]",True,False
+behavior,_graph._ReadBudget,check,Fail discovery once the read budget is exceeded,10 / 11,True,False
+behavior,_verification.storage._FileReader,read,Choose a verified byte read for a caller which consumes bytes,"""bytes"" / ""path""",True,False
+behavior,_verification.storage._ExecutableSourceReader,read_executable_source,Reject code from an unapproved repository even with matching file bytes,"""trusted repository"" / ""other repository""",True,False
+behavior,_verification.storage._FilePathReader,path,Select the member accessible through a local filesystem path,"""model.bin"" / ""state.bin""",True,False
+behavior,artifact_loaders.ArtifactLoaderWorkerContext,validate_paths,Confine the result path to the disposable worker root,"[""work"",""out""] / [""else"",""out""]",True,False
+behavior,artifact_values.ResolvedBundleArtifact,validate_member_paths,Reject colliding bundle member names,"[""a"",""b""] / [""a"",""a""]",True,False
+behavior,artifact_values.FileObject,identity,Compare exact content independently of the occurrence that opened it,"""digest-a"" / ""digest-b""",True,False
+behavior,cloud.PublicationTarget,require_attached_identity_configuration,Require a matching service identity for the configured cloud target,"""account-a"" / ""account-b""",True,False
+behavior,execution._metric.MetricWorkerContext,purpose,Prevent a verifier reply from filling the measurement slot,"""measurement"" / ""verification""",True,False
+behavior,execution._restore._PlannedFile,destination,Check two selected artifacts for overlapping destinations before writes,"[""a"",""b""] / [""a"",""a""]",True,False
+behavior,execution.results.RunExecutionResult,failed_stage_id,Expose the stage responsible for a failed attempt,"""train"" / ""eval""",True,False
+behavior,execution.results.RunBundleEntry,source,Identify the root entry separately from an ordinary member,"""root_run"" / ""member""",True,False
+behavior,execution.results.RunBundleSnapshot,validate_members,Admit only unique members of the selected stage snapshot,"[""a"",""b""] / [""b"",""b""]",True,False
+behavior,execution.results.RunBundleManifest,validate_manifest,Require exactly one root entry,"[""root"",""member""] / [""root"",""root""]",True,False
+behavior,execution.results.RunExportResult,manifest_path,Open the canonical manifest under the selected bundle,"""bundle1"" / ""bundle2""",True,False
+behavior,execution.results.ConfirmationRunResult,attempt_reference,Resolve the independently executed confirmation attempt,"""attempt2"" / ""attempt1""",True,False
+behavior,execution.results.BenchmarkExecutionResult,status,Report an unsuccessful comparison separately from verification alone,"""verified"" / ""failed""",True,False
+behavior,execution.results.ExperimentRunResult,validate_status,Require a result for an entry that succeeded,"""ok"" / null",True,False
+behavior,execution.results.ExperimentExecutionResult,runs,Keep original experiment order even with identical results,"[""rep2"",""rep1""] / [""rep1"",""rep2""]",True,False
+behavior,http.HttpOrigin,validate_normalized_host,Match a canonical host without accepting uppercase spellings,"""example.org"" / ""EXAMPLE.ORG""",True,False
+behavior,http.EnvSecretRef,variable,Resolve only the requested environment variable,"""DATA_TOKEN"" / ""OTHER_TOKEN""",True,False
+behavior,http.HttpRequestSpec,validate_public_headers_and_credential_origin,Limit a credential to the authorized origin,"""a"" / ""b""",True,False
+behavior,http.HttpRetrievalPolicy,accepted_statuses,Apply the declared response code policy at 200,[200] / [201],True,False
+behavior,http.BuiltinHttpImplementationSpec,validate_executables,Require the frozen aria2c command for the aria2 backend,"[""aria2c""] / []",True,False
+behavior,http.WorkspaceHttpImplementationSpec,validate_unique_executables,Prevent two executables from shadowing the same ID,"[""x"",""y""] / [""x"",""x""]",True,False
+behavior,http.ObservedHttpResponse,validate_persisted_headers,Only retain response metadata approved for publication,"""etag"" / ""set-cookie""",True,False
+behavior,http.ResolvedHttpRetrieval,validate_timing_and_content,Require completion strictly after start at instant five,6 / 5,True,False
+behavior,http.HttpCallable,__call__,Require the selected implementation to return its assigned body,"""/work/body"" / ""/work/other""",True,False
+behavior,inputs.StoredInputRef,validate_materialization_path,Keep materialization separate from the pointer location,"""inputs/a"" / ""pointer/a""",True,False
+behavior,inputs.VerifiedDownloadSource,validate_stage_receipt,Bind receipt to the stage that produced this request,"""download-a"" / ""download-b""",True,False
+behavior,inputs.DownloadSourceClosureReceipt,roots,Check the terminal download root for the original input name,"[[""x"",1]] / [[""x"",2]]",True,False
+behavior,references.GitSource,normalize_ssh_repository,Identify the authenticated upstream repository for a workspace,"""owner/a"" / ""owner/b""",True,False
+behavior,references.GitFileRef,path,Select an exact member at a fixed commit,"""train.py"" / ""eval.py""",True,False
+behavior,references.FileIdentity,bytes,Reject a length mismatch against the expected identity,3 / 4,True,False
+behavior,references.Document,kind,Reject a substituted terminal role at the run slot,"""resolved_run"" / ""benchmark_result""",True,False
+behavior,resume.DataLoaderConfiguration,validate_worker_configuration,Require at least one worker when prefetch is requested,1 / 0,True,False
+behavior,resume.ResumeState,validate_resume_state,Accept exactly one of a loader position and application-owned data,"[true,false] / [true,true]",True,False
+behavior,runs.RunAttempt,attempt_id,Associate an invocation with the exact numbered attempt,2 / 3,True,False
+behavior,runs.RunStageRef,resolve,Resolve a stage under its frozen spec path,"""stages/a/spec.yaml"" / ""stages/b/spec.yaml""",True,False
+behavior,runs.RunPlan,stages,Keep the declared order of stage invocations,"[""train"",""eval""] / [""eval"",""train""]",True,False
+behavior,runs.RunResult,successful_attempt_id,Require a selected terminal attempt after success,2 / null,True,False
+behavior,stages.StageContext,input_file,Permit a file read for a single file rather than an artifact directory,"""file"" / ""bundle""",True,False
+behavior,stages.StageFileAccessReceipt,reads,Track whether the stage actually read a declared input,"[""file""] / []",True,False
+behavior,stages.StageApplication,validate_output_paths,Reject two outputs assigned to the same path,"[""a"",""b""] / [""a"",""a""]",True,False
+behavior,stages.DownloadApplication,validate_download_outputs,Require a single file named for the request,"[""raw""] / [""other""]",True,False
+behavior,stages.ComputationApplication,validate_local_path_collisions,Prevent an output from overwriting a materialized input,"""result"" / ""input""",True,False
+behavior,stages.EmbedApplication,validate_objective,Require the objective to occur among the declared embedding metrics,"[""loss""] / [""accuracy""]",True,False
+behavior,stages.DownloadResult,validate_download_retrievals,Bind the observed response to the original request name,"""raw"" / ""other""",True,False
+behavior,verification._VerifiedProducerCache,read_verified_producer,Reuse a producer only for the recorded verification key,"""key-a"" / ""key-b""",True,False
+behavior,worker.WorkerRequest,timeout_seconds,Reject a nonpositive timeout when a bound is supplied,3 / 0,True,False
+behavior,worker.WorkerResult,returncode,Admit a worker process that exited successfully,0 / 1,True,False
+behavior,worker.WorkerOutcome,validate_outcome,Reject a reply containing both a success and an error,"[true,false] / [true,true]",True,False

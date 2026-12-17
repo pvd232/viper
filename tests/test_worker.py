@@ -20,7 +20,6 @@ from viper.reuse import input_identity
 from viper.roles import DataRole
 from viper.storage import ArtifactStore
 from viper.worker import (
-    ExecutionPolicy,
     WorkerError,
     WorkerRequest,
     execute_worker,
@@ -183,7 +182,7 @@ def test_trusted_local_worker_enforces_timeout(tmp_path: Path) -> None:
         working_directory=tmp_path,
         context_path=context,
         command=(sys.executable, "-c", "import time; time.sleep(1)"),
-        policy=ExecutionPolicy(timeout_seconds=0.01),
+        timeout_seconds=0.01,
     )
 
     with pytest.raises(WorkerError, match="timeout"):

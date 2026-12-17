@@ -13,7 +13,7 @@ from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from ..artifact_values import ArtifactObject
 from ..evidence import MetricExecutionReceipt
-from ..execution._metric import MetricWorkerContext, MetricWorkerResult
+from ..execution._metric import MetricWorkerContext
 from ..metrics import (
     MetricContext,
     is_recomputed_metric,
@@ -30,10 +30,11 @@ from ..runtime import (
     observe_python_env,
 )
 from ..storage import ArtifactStore
+from ..worker import WorkerOutcome
 from .objects import reference_object
 
 
-def _write_result(path: Path, result: MetricWorkerResult) -> None:
+def _write_result(path: Path, result: WorkerOutcome[MetricExecutionReceipt]) -> None:
     """Write the complete metric-worker result as one JSON document."""
     path.write_text(result.model_dump_json(), encoding="utf-8")
 
@@ -155,11 +156,13 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         _write_result(
             context.result_path,
-            MetricWorkerResult(error=f"{type(exc).__name__}: {exc}"),
+            WorkerOutcome[MetricExecutionReceipt](error=f"{type(exc).__name__}: {exc}"),
         )
         return 1
     else:
-        _write_result(context.result_path, MetricWorkerResult(receipt=receipt))
+        _write_result(
+            context.result_path, WorkerOutcome[MetricExecutionReceipt](value=receipt)
+        )
         return 0
     finally:
         if fetcher is not None:

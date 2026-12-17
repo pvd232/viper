@@ -4,10 +4,10 @@ _cloud.py,CloudRateLimitError,failure,,independent observation,Permit the first 
 _cloud.py,ViperCloudDestination,locator,ViperCloudDestination,independent observation,Route the run to the requested logical workspace via workspace
 _cloud.py,GcsRepository,locator,GcsRepository,independent observation,Select the configured bucket before constructing a cloud key via bucket
 _cloud.py,HuggingFaceRepository,locator,HuggingFaceRepository,independent observation,Select the destination repository for a new commit via repository
-_cloud.py,RevisionManifest,representation,,open,Test deletion against callers of require_revision_identity
-_cloud.py,SnapshotInventory,representation,,open,Test deletion against callers of require_original_inventory
-_cloud.py,LocalSource,locator,,open,Test deletion against callers of observation
-_cloud.py,SnapshotSources,locator,,open,Test deletion against callers of require_known_members
+_cloud.py,RevisionManifest,representation,,independent observation,Admit membership only under the digest of this sorted inventory via require_revision_identity
+_cloud.py,SnapshotInventory,representation,,independent observation,Reject duplicate snapshot paths via require_original_inventory
+_cloud.py,LocalSource,locator,,independent observation,Reject a replaced inode at an unchanged path via observed_stat
+_cloud.py,SnapshotSources,locator,,independent observation,Accept local sources only for members present in the inventory via require_known_members
 _cloud.py,SnapshotCopy,locator,SnapshotCopy,independent observation,Require every manifest member before accepting publication via expected
 _cloud.py,ViperCloudProvider,implementation,,open,"Test deletion against callers of __init__, publish, configure_fetch, configure_offload, configure_transfer, publication_head, recover_publication, write_discovery, read_discovery, iter_discovery, publish_revision, fetch, fetch_to_path, read_manifest, list_files, file_version, verify_file"
 _config/validation.py,ConfigValidationError,failure,,independent observation,Reject a malformed workspace config before admitting training via @exception
@@ -33,8 +33,8 @@ _entity_resolution.py,_Table,implementation,,open,"Test deletion against callers
 _entity_resolution.py,_Index,implementation,,open,Test deletion against callers of read_metric_input
 _entity_resolution.py,EntityWorker,implementation,,open,"Test deletion against callers of __init__, _index, resolve, prepare, certify, collect"
 _gcs_progress.py,GcsProgressEvent,observation,GcsProgressEvent,independent observation,Count a transfer once when its upload finishes via phase
-_git_proof.py,GitFileProof,evidence,,open,Test deletion against callers of _check_objects
-_graph.py,_ReadBudget,implementation,,open,"Test deletion against callers of prepare_reader, check"
+_git_proof.py,GitFileProof,evidence,,independent observation,Require the next Git directory object on a two-component path via tree_objects
+_graph.py,_ReadBudget,implementation,,independent observation,Fail discovery once the read budget is exceeded via check
 _graph.py,PromotionInventory,evidence,PromotionInventory,independent observation,Ensure all dependencies are present at publication via required_files
 _graph.py,RunGraphReader,implementation,,open,"Test deletion against callers of __init__, _record_file, discover_snapshot, discover_inventory, read_document, document_decoder, discover_reference, discover_snapshot_document, discover_plan_document, discover_plan_members, discover_stage_reference, discover_typed"
 _metric_signature.py,MetricSignature,signature,,open,"Test deletion against callers of validate_roles, wire"
@@ -141,9 +141,9 @@ _subprocess.py,Popen,implementation,,open,Test deletion against callers of __ini
 _terminal.py,RestoreError,failure,,independent observation,Map restoration verification failure before reporting success via @exception
 _torch_runtime.py,TorchRuntime,implementation,,open,"Test deletion against callers of version, thread_counts, thread_pools, capture_rng, restore_rng, save_checkpoint, load_checkpoint, observe_controls, initialize, observe_cuda, select_cuda_device, autocast, checkpoint_load_context"
 _verification/storage.py,RecordResolver,implementation,,open,"Test deletion against callers of __init__, resolve"
-_verification/storage.py,_FileReader,implementation,,open,Test deletion against callers of read
-_verification/storage.py,_ExecutableSourceReader,implementation,,open,Test deletion against callers of read_executable_source
-_verification/storage.py,_FilePathReader,implementation,,open,Test deletion against callers of path
+_verification/storage.py,_FileReader,implementation,,independent observation,Choose a verified byte read for a caller which consumes bytes via read
+_verification/storage.py,_ExecutableSourceReader,implementation,,independent observation,Reject code from an unapproved repository even with matching file bytes via read_executable_source
+_verification/storage.py,_FilePathReader,implementation,,independent observation,Select the member accessible through a local filesystem path via path
 _verified_cache.py,VerifiedObjectCache,implementation,,open,"Test deletion against callers of read_path, observe_path, verify_path, read, verified_path, adopt_verified_path, temporary_path, path, write, _path"
 _workers/diagnostic.py,_Call,application,,open,Test deletion against callers of invoke
 _workers/file_access.py,StageFileAccessError,failure,,independent observation,Abort a worker for access outside the authorized stage files via @exception
@@ -169,14 +169,12 @@ api.py,LocalRunPath,locator,LocalRunPath,projection witnessed,Confine a local ru
 api.py,ViperCloudRunReference,locator,ViperCloudRunReference,projection witnessed,Resolve a sealed remote document via uri
 api.py,ArtifactPolicySuccess,result,ArtifactPolicySuccess,projection witnessed,Recover the chosen policy for an exact artifact via preference
 artifact_loaders.py,ArtifactLoaderError,failure,,independent observation,Report loader failure separately from a source lookup miss via @exception
-artifact_loaders.py,ArtifactLoaderWorkerContext,execution,,open,Test deletion against callers of validate_paths
-artifact_loaders.py,ArtifactValidationResult,verification,,open,Test deletion against callers of guarantee
-artifact_loaders.py,ArtifactLoaderWorkerResult,result,,open,Test deletion against callers of validate_outcome
+artifact_loaders.py,ArtifactLoaderWorkerContext,execution,,independent observation,Confine the result path to the disposable worker root via validate_paths
 artifact_values.py,StageArtifactRef,reference,StageArtifactRef FutureInputRef,independent observation,Check the checkpoint output within its producing stage via artifact_name
 artifact_values.py,ArtifactPointer,reference,ArtifactPointer,independent observation,Require both checkpoint components to belong to one immutable run via run
 artifact_values.py,ResolvedSingleFileArtifact,evidence,ResolvedSingleFileArtifact ResolvedBundleMember,independent observation,Prevent two members from materializing at overlapping paths via relative_path
-artifact_values.py,ResolvedBundleArtifact,evidence,,open,Test deletion against callers of validate_member_paths
-artifact_values.py,FileObject,evidence,,open,"Test deletion against callers of open, read_bytes, read_text"
+artifact_values.py,ResolvedBundleArtifact,evidence,,independent observation,Reject colliding bundle member names via validate_member_paths
+artifact_values.py,FileObject,evidence,,independent observation,Compare exact content independently of the occurrence that opened it via identity
 artifacts.py,ArtifactLocalCopy,locator,,independent observation,Decide whether stat metadata remains unchanged via state
 artifacts.py,ArtifactMemberStorage,locator,,independent observation,Distinguish absent policy from explicit permission via offload_allowed_by_policy
 artifacts.py,ArtifactStorageStatus,view,,independent observation,Select whether this version should be retained locally via effective_policy
@@ -219,7 +217,7 @@ catalog.py,KnowledgeCatalog,implementation,,open,"Test deletion against callers 
 cli.py,CliParseError,failure,,independent observation,Report CLI usage errors separately from execution failures via @exception
 cli.py,ViperArgumentParser,implementation,,independent observation,Return a CLI parse error to a caller instead of terminating its process via error
 cli.py,_StageInputAction,implementation,,independent observation,Accept input name and path with either zero or two selector fields via __call__
-cloud.py,PublicationTarget,locator,,open,Test deletion against callers of require_attached_identity_configuration
+cloud.py,PublicationTarget,locator,,independent observation,Require a matching service identity for the configured cloud target via require_attached_identity_configuration
 cloud.py,ViperCloud,implementation,,open,"Test deletion against callers of __init__, _create_provider, _repository_for, for_target, for_reference, publish, fetch, fetch_to_path, list_files, verify_file, manifest_matches, matches_copy_version, verify_copy, verify_copy_with_versions, _service_for"
 config.py,Config,implementation,,independent observation,Admit a JSON value as an extension and reject opaque host objects via validate_extra_values
 config.py,BuildConfig,policy,,independent observation,Validate build config ownership when freezing a workspace subclass via @base
@@ -244,15 +242,13 @@ execution/_attempt.py,_AttemptAllocation,authorization,_AttemptAllocation,indepe
 execution/_export.py,_RecordingFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read_executable_source, read, _retain_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
 execution/_export.py,_BundleFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read, read_executable_source, _read_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
 execution/_metric.py,MetricExecutionError,failure,,independent observation,Identify recomputation failure independently of plan decoding via @exception
-execution/_metric.py,MetricWorkerContext,execution,,open,"Test deletion against callers of schema_version, repository_root, run, attempt_id, stage_id, stage, metric, purpose, member_names, targets, dependencies, result_path, reader_store"
-execution/_metric.py,MetricWorkerResult,result,,open,"Test deletion against callers of receipt, error"
+execution/_metric.py,MetricWorkerContext,execution,,independent observation,Prevent a verifier reply from filling the measurement slot via purpose
 execution/_promotion.py,CopyRequest,application,CopyRequest RunPromotionPolicy,independent observation,Include every requested repository in the publication fanout via hosts
 execution/_promotion_journal.py,_Progress,implementation,_Progress,independent observation,Resume a journal only for its original copy request via operation_sha256
 execution/_promotion_journal.py,PublicationJournal,implementation,,open,"Test deletion against callers of __init__, __enter__, __exit__, _save, publish"
 execution/_promotion_transfer.py,TransferSpace,value,,open,"Test deletion against callers of __init__, check, configure_cloud, prepare_reader, release"
 execution/_recovery.py,AbandonedAttempt,execution,AbandonedAttempt,independent observation,Detect changed local evidence between discovery and reconciliation via raw
-execution/_restore.py,_PlannedFile,value,,open,"Test deletion against callers of selector, reference, destination"
-execution/_restore.py,_IndexedFile,value,,open,"Test deletion against callers of reference, declared_path"
+execution/_restore.py,_PlannedFile,value,,independent observation,Check two selected artifacts for overlapping destinations before writes via destination
 execution/_stage.py,StageExecutionError,failure,,independent observation,Preserve available invocation evidence on failure via __init__
 execution/_stage.py,StageProcessInterrupted,failure,,independent observation,Distinguish preemption from explicit cancellation via __init__
 execution/_stage.py,StageWorkerContext,execution,,independent observation,Verify the materialized input set at worker admission via input_identities
@@ -264,47 +260,47 @@ execution/errors.py,RunPromotionError,failure,,independent observation,Report pr
 execution/errors.py,BenchmarkExecutionError,failure,,independent observation,Map a benchmark execution failure to verification failure via @exception
 execution/errors.py,RunExportError,failure,,independent observation,Classify unverifiable exported data separately from an I/O exception via @exception
 execution/results.py,EnrolledRun,evidence,EnrolledRun,independent observation,Follow publication progress for the selected operation via operation_path
-execution/results.py,RunExecutionResult,result,,open,"Test deletion against callers of run_id, status, completed_stage_ids, failed_stage_id"
-execution/results.py,RunBundleEntry,representation,,open,"Test deletion against callers of path, bytes, sha256, source"
-execution/results.py,RunBundleSnapshot,representation,,open,Test deletion against callers of validate_members
-execution/results.py,RunBundleManifest,representation,,open,Test deletion against callers of validate_manifest
-execution/results.py,RunExportResult,result,,open,"Test deletion against callers of bundle_path, manifest_path, manifest_sha256, file_count, total_bytes"
-execution/results.py,ConfirmationRunResult,result,,open,"Test deletion against callers of attempt, attempt_reference, attempt_path, journal_path"
-execution/results.py,BenchmarkExecutionResult,result,,open,Test deletion against callers of status
+execution/results.py,RunExecutionResult,result,,independent observation,Expose the stage responsible for a failed attempt via failed_stage_id
+execution/results.py,RunBundleEntry,representation,,independent observation,Identify the root entry separately from an ordinary member via source
+execution/results.py,RunBundleSnapshot,representation,,independent observation,Admit only unique members of the selected stage snapshot via validate_members
+execution/results.py,RunBundleManifest,representation,,independent observation,Require exactly one root entry via validate_manifest
+execution/results.py,RunExportResult,result,,independent observation,Open the canonical manifest under the selected bundle via manifest_path
+execution/results.py,ConfirmationRunResult,result,,independent observation,Resolve the independently executed confirmation attempt via attempt_reference
+execution/results.py,BenchmarkExecutionResult,result,,independent observation,Report an unsuccessful comparison separately from verification alone via status
 execution/results.py,ExperimentRunFailure,failure,,independent observation,Report the failure category in an experiment result via code
-execution/results.py,ExperimentRunResult,result,,open,Test deletion against callers of validate_status
-execution/results.py,ExperimentExecutionResult,result,,open,"Test deletion against callers of runs, publication_path"
+execution/results.py,ExperimentRunResult,result,,independent observation,Require a result for an entry that succeeded via validate_status
+execution/results.py,ExperimentExecutionResult,result,,independent observation,Keep original experiment order even with identical results via runs
 experiments.py,FactorSpec,definition,,independent observation,Reject a repeated level name in a frozen factor via validate_unique_levels
 experiments.py,ExperimentSpec,definition,ReplicateSpec,independent observation,Verify seed 17 for r1 across two valid assignments via replicates
 experiments.py,VariantSpec,definition,VariantSpec,independent observation,Check the selected stage configuration across replicates via config_digests
 gcs.py,_DigestWriter,implementation,,open,"Test deletion against callers of __init__, write"
 gcs.py,GcsProvider,implementation,,open,"Test deletion against callers of __init__, for_identity, configure_transfer, _emit_progress, _run_parallel, _revision_prefix, _file_key, _manifest_key, write_discovery, read_discovery, iter_discovery, _upload_exact, _matches, _verified_generation, _load_manifest, publish_revision, _member, _event, fetch, fetch_to_path, _download, _download_python_to_path, _download_sliced_to_path, read_manifest, file_version, verify_file"
-http.py,HttpOrigin,value,,open,Test deletion against callers of validate_normalized_host
-http.py,EnvSecretRef,locator,,open,Test deletion against callers of validate_variable_name
-http.py,HttpRequestSpec,definition,,open,Test deletion against callers of validate_public_headers_and_credential_origin
-http.py,HttpRetrievalPolicy,policy,,open,Test deletion against callers of validate_normalized_hosts
+http.py,HttpOrigin,value,,independent observation,Match a canonical host without accepting uppercase spellings via validate_normalized_host
+http.py,EnvSecretRef,locator,,independent observation,Resolve only the requested environment variable via variable
+http.py,HttpRequestSpec,definition,,independent observation,Limit a credential to the authorized origin via validate_public_headers_and_credential_origin
+http.py,HttpRetrievalPolicy,policy,,independent observation,Apply the declared response code policy at 200 via accepted_statuses
 http.py,ExternalExecutableSpec,definition,ExternalExecutableSpec,independent observation,Accept only the executable bytes pinned at freeze time via sha256
-http.py,BuiltinHttpImplementationSpec,definition,,open,Test deletion against callers of validate_executables
-http.py,WorkspaceHttpImplementationSpec,definition,,open,Test deletion against callers of validate_unique_executables
-http.py,ObservedHttpResponse,observation,,open,Test deletion against callers of validate_persisted_headers
+http.py,BuiltinHttpImplementationSpec,definition,,independent observation,Require the frozen aria2c command for the aria2 backend via validate_executables
+http.py,WorkspaceHttpImplementationSpec,definition,,independent observation,Prevent two executables from shadowing the same ID via validate_unique_executables
+http.py,ObservedHttpResponse,observation,,independent observation,Only retain response metadata approved for publication via validate_persisted_headers
 http.py,ResolvedHttpImplementation,value,ResolvedExternalExecutable,independent observation,Use the first declared tool at its verified host location via executable_paths
-http.py,ResolvedHttpRetrieval,value,,open,Test deletion against callers of validate_timing_and_content
+http.py,ResolvedHttpRetrieval,value,,independent observation,Require completion strictly after start at instant five via validate_timing_and_content
 http.py,HttpRetrievalError,failure,,independent observation,Distinguish HTTP retrieval from local configuration failure via @exception
 http.py,HttpContext,execution,RuntimeHttpCredential HttpContext,independent observation,Supply the transient header on an authorized origin only when a value exists via credential
 http.py,HttpResult,result,HttpResult,independent observation,Reject a response written outside the assigned destination via body
 http.py,CustomHttpDraft,definition,,independent observation,Freeze the external tool requested by the custom transport via executables
 http.py,HttpDefinition,definition,HttpDefinition,independent observation,Require the pinned workspace downloader before invoking its callable via executables
-http.py,HttpCallable,implementation,,open,Test deletion against callers of __call__
+http.py,HttpCallable,implementation,,independent observation,Require the selected implementation to return its assigned body via __call__
 http.py,_BorrowedTransport,implementation,,open,"Test deletion against callers of __init__, handle_request"
 huggingface.py,HuggingFaceProvider,implementation,,open,"Test deletion against callers of __init__, configure_fetch, configure_offload, configure_transfer, _api_repo_type, publish_revision, publication_head, _head, _read_discovery_at, write_discovery, read_discovery, iter_discovery, recover_publication, _download, _member, fetch, file_version, verify_file, _chunks, _transfer, fetch_to_path, read_manifest"
 inputs.py,ExternalInputRef,locator,LocalSource ExternalInputRef,independent observation,Open the declared external path under the repository root via source
 inputs.py,ResolvedExternalInputRef,locator,ResolvedExternalInputRef,independent observation,Match the captured member to its verified digest and byte count via file
-inputs.py,StoredInputRef,locator,,open,Test deletion against callers of validate_materialization_path
+inputs.py,StoredInputRef,locator,,independent observation,Keep materialization separate from the pointer location via validate_materialization_path
 inputs.py,ResolvedProducerInputRef,reference,ResolvedProducerInputRef,independent observation,Require the recorded producer to match the completed stage via producer
-inputs.py,VerifiedDownloadSource,evidence,,open,Test deletion against callers of validate_stage_receipt
+inputs.py,VerifiedDownloadSource,evidence,,independent observation,Bind receipt to the stage that produced this request via validate_stage_receipt
 inputs.py,DownloadSourceNode,provenance,DownloadSourceNode,independent observation,Follow a pointer through its document verifier via kind
 inputs.py,DownloadSourceEdge,provenance,DownloadSourceEdge,independent observation,Check that the selected edge denotes a producer dependency via relation
-inputs.py,DownloadSourceClosureReceipt,provenance,,open,Test deletion against callers of validate_roots
+inputs.py,DownloadSourceClosureReceipt,provenance,,independent observation,Check the terminal download root for the original input name via roots
 inspection.py,InspectionError,failure,,independent observation,Classify a failed inspection as an invalid document via @exception
 inspection.py,Change,view,,independent observation,Identify the changed field when values agree across several paths via path
 inspection.py,Comparison,view,,independent observation,Report identity exactly when the change set is empty via identical
@@ -364,18 +360,18 @@ randomness.py,PCG64GeneratorState,value,PCG64InternalState PCG64GeneratorState,i
 randomness.py,LegacyNumPyRNGState,value,LegacyNumPyRNGState,independent observation,Twist the MT19937 array before the next draw via position
 randomness.py,JaxKeyState,value,,independent observation,Restore a four-word key under the requested RBG algorithm via implementation
 randomness.py,MainProcessRNGState,value,NumPyRNGState,independent observation,Check the complete set of named checkpoint streams via numpy_generators
-references.py,GitSource,locator,,open,Test deletion against callers of normalize_ssh_repository
-references.py,GitFileRef,locator,,open,Test deletion against callers of path
+references.py,GitSource,locator,,independent observation,Identify the authenticated upstream repository for a workspace via normalize_ssh_repository
+references.py,GitFileRef,locator,,independent observation,Select an exact member at a fixed commit via path
 references.py,LocalStageResultSnapshotRef,locator,LocalStageResultSnapshotRef,independent observation,Find the registered local inventory beneath the selected root via workspace
 references.py,HuggingFaceStageResultSnapshotRef,locator,HuggingFaceStageResultSnapshotRef,independent observation,Choose the dataset namespace even when repository and commit agree via repo_type
 references.py,GcsStageResultSnapshotRef,locator,GcsStageResultSnapshotRef,independent observation,Require the sealed object generation in the selected workspace via revision
 references.py,StoredFile,locator,HuggingFaceFileRef LocalFileRef GcsFileRef,independent observation,Select the original member even if two files have the same digest via path
-references.py,FileIdentity,representation,,open,Test deletion against callers of from_bytes
+references.py,FileIdentity,representation,,independent observation,Reject a length mismatch against the expected identity via bytes
 references.py,CallableRef,reference,CallableRef,independent observation,Resolve the requested callable from a single pinned module via symbol
 references.py,ResolvedFileRef,locator,ResolvedGitFileRef,independent observation,Require Git origin evidence for an executable source via stored_at
 references.py,SnapshotFileRef,locator,SnapshotFileRef,independent observation,Check inventory membership before trusting the payload via path
 references.py,StageResultRef,reference,StageResultRef,independent observation,Authenticate the snapshot of the published computation via snapshot
-references.py,Document,locator,,open,"Test deletion against callers of at, bind_role, check_path"
+references.py,Document,locator,,independent observation,Reject a substituted terminal role at the run slot via kind
 repository.py,InitError,failure,,independent observation,Return I/O failure for a failed scaffold write via @exception
 repository.py,InitConflict,failure,,independent observation,Handle an existing conflicting file before the general init error via @exception
 repository.py,RepositorySettings,policy,RepositorySettings,independent observation,Admit a workspace marker at the supported version and reject another version via schema_version
@@ -384,9 +380,9 @@ repository.py,PathError,failure,,independent observation,Reject a path escaping 
 restoration.py,RestoredFile,value,RestoredFile,independent observation,Report whether this call wrote the file via status
 restoration.py,RestoredArtifact,value,RestoredArtifact,independent observation,Group the returned paths under the requested stage output via selector
 restoration.py,RestoreResult,result,RestoreResult,independent observation,Attribute the restored selection to its sealed run via run
-resume.py,DataLoaderConfiguration,value,,open,Test deletion against callers of validate_worker_configuration
+resume.py,DataLoaderConfiguration,value,,independent observation,Require at least one worker when prefetch is requested via validate_worker_configuration
 resume.py,DataLoaderResumeState,value,DataLoaderResumeState,independent observation,Restore the next sample after an interrupted data pass via state_dict
-resume.py,ResumeState,value,,open,Test deletion against callers of validate_resume_state
+resume.py,ResumeState,value,,independent observation,Accept exactly one of a loader position and application-owned data via validate_resume_state
 retention.py,RunFileEvictionError,failure,,independent observation,Report an eviction failure separately from a missing object via @exception
 reuse.py,ReuseFileIdentity,representation,ReuseFileIdentity,independent observation,Distinguish bundle membership from a single unnamed blob via relative_path
 reuse.py,ReuseInputIdentity,value,,independent observation,Match an artifact to the correct argument of a computation via input_name
@@ -399,10 +395,10 @@ reuse.py,ReusedStageCompletion,provenance,ReusedStageCompletion,independent obse
 reuse.py,StageReuseCandidate,provenance,StageReuseCandidate,independent observation,Resolve a candidate against the selected source attempt before publication via attempt_id
 roles.py,DataRole,value,,independent observation,Exclude benchmark data from the training role via @base
 runs.py,AttemptFailure,failure,AttemptFailure,independent observation,Attribute a failed attempt to the active stage via stage_id
-runs.py,RunAttempt,execution,,open,Test deletion against callers of validate_common_invariants
-runs.py,RunStageRef,reference,,open,Test deletion against callers of resolve
-runs.py,RunPlan,definition,,open,Test deletion against callers of validate_common_invariants
-runs.py,RunResult,result,,open,Test deletion against callers of validate_common_invariants
+runs.py,RunAttempt,execution,,independent observation,Associate an invocation with the exact numbered attempt via attempt_id
+runs.py,RunStageRef,reference,,independent observation,Resolve a stage under its frozen spec path via resolve
+runs.py,RunPlan,definition,,independent observation,Keep the declared order of stage invocations via stages
+runs.py,RunResult,result,,independent observation,Require a selected terminal attempt after success via successful_attempt_id
 runtime.py,GCEProvisioningRef,reference,GCEProvisioningRef,independent observation,Resolve an image name in the boot image namespace via kind
 runtime.py,PythonDistributionObservation,observation,PythonDistributionObservation,independent observation,Locate the installed distribution at the interpreter root via root
 runtime.py,PythonEnvironmentDiagnosis,policy,PythonDistributionConflict,independent observation,Detect conflicting versions of one normalized package via distributions
@@ -434,20 +430,20 @@ runtime.py,NumericalRuntimeContext,execution,,independent observation,Verify the
 runtime.py,ExecutionContext,execution,CPUBackendContext ExecutionContext,independent observation,Compare the observed backend with a CPU request via backend
 runtime.py,RuntimeInitialization,execution,RuntimeInitialization,independent observation,Bind a live generator for a stage parameter via numpy_generators
 serialization.py,UniqueKeySafeLoader,representation,,independent observation,Reject repeated YAML keys for either safe backend via @base
-stages.py,StageContext,execution,,open,"Test deletion against callers of input_file, input_dir"
+stages.py,StageContext,execution,,independent observation,Permit a file read for a single file rather than an artifact directory via input_file
 stages.py,StageImplementationRef,reference,StageDependencyRef StageImplementationRef,independent observation,Verify a frozen transitive source file when the entry point is unchanged via dependencies
 stages.py,StageContextBinding,evidence,StageContextBinding,independent observation,Reject the same stage context replayed outside its attempt via attempt_id
-stages.py,StageFileAccessReceipt,evidence,,open,Test deletion against callers of validate_paths
+stages.py,StageFileAccessReceipt,evidence,,independent observation,Track whether the stage actually read a declared input via reads
 stages.py,StageInvocationReceipt,evidence,,independent observation,Admit only a successful invocation as evidence of execution via outcome
-stages.py,StageApplication,application,,open,Test deletion against callers of validate_output_paths
-stages.py,DownloadApplication,application,,open,Test deletion against callers of validate_download_outputs
-stages.py,ComputationApplication,application,,open,Test deletion against callers of validate_local_path_collisions
+stages.py,StageApplication,application,,independent observation,Reject two outputs assigned to the same path via validate_output_paths
+stages.py,DownloadApplication,application,,independent observation,Require a single file named for the request via validate_download_outputs
+stages.py,ComputationApplication,application,,independent observation,Prevent an output from overwriting a materialized input via validate_local_path_collisions
 stages.py,BuildOrDiagnosticApplication,application,BuildApplication DiagnosticApplication,independent observation,Allow an intermediate output from build while reserving diagnostic outputs for terminal use via kind
-stages.py,EmbedApplication,application,,open,Test deletion against callers of validate_objective
+stages.py,EmbedApplication,application,,independent observation,Require the objective to occur among the declared embedding metrics via validate_objective
 stages.py,TrainApplication,application,Train,independent observation,Require the model and resume checkpoint together when resuming training via validate_training_contract
 stages.py,EvalApplication,application,Eval,independent observation,Identify the declared evaluation split for the same model via split_inputs
 stages.py,StageResult,result,StageResult,independent observation,Match a completed stage to the frozen application that produced it via application
-stages.py,DownloadResult,result,,open,"Test deletion against callers of validate_execution_environment, validate_download_retrievals"
+stages.py,DownloadResult,result,,independent observation,Bind the observed response to the original request name via validate_download_retrievals
 stages.py,ComputationResult,result,ReuseStageResult,independent observation,Select the execution or reuse verification procedure via completion
 stages.py,StageDefinition,definition,StageDefinition,independent observation,Require the loaded decorator to bind the expected config class via config_type
 stages.py,StageDefinitionError,failure,,independent observation,Distinguish an invalid stage definition from a failed worker via @exception
@@ -459,12 +455,12 @@ storage.py,ArtifactStore,implementation,,open,"Test deletion against callers of 
 test_impact.py,TestSelection,value,TestSelection,independent observation,Distinguish complete test coverage from a declaration with no known observer via unresolved
 verification.py,_ProofWalk,implementation,,open,"Test deletion against callers of __init__, walk"
 verification.py,_StageContext,execution,_StageContext,independent observation,Read the exact stage occurrence in the selected attempt via attempt_id
-verification.py,_VerifiedProducerCache,implementation,,open,"Test deletion against callers of read_verified_producer, remember_verified_producer"
+verification.py,_VerifiedProducerCache,implementation,,independent observation,Reuse a producer only for the recorded verification key via read_verified_producer
 verification.py,VerificationSession,implementation,,open,"Test deletion against callers of __init__, verify_benchmark, verify_benchmark_reference, verify_plan, verify_run, verify_run_reference, verify_producer, _prove_producer"
 worker.py,WorkerError,failure,,independent observation,Distinguish a failed worker protocol from a successful result via @exception
-worker.py,ExecutionPolicy,authorization,,open,"Test deletion against callers of backend, timeout_seconds"
-worker.py,WorkerRequest,application,,open,Test deletion against callers of validate_paths
-worker.py,WorkerResult,result,,open,"Test deletion against callers of backend, command, started_at, completed_at, returncode, stdout, stderr"
+worker.py,WorkerOutcome,result,,independent observation,Reject a reply containing both a success and an error via validate_outcome
+worker.py,WorkerRequest,application,,independent observation,Reject a nonpositive timeout when a bound is supplied via timeout_seconds
+worker.py,WorkerResult,result,,independent observation,Admit a worker process that exited successfully via returncode
 workspace.py,WorkspaceError,failure,,independent observation,Reject an invalid attempt workspace at the API boundary via @exception
 workspace.py,RunWorkspaceLock,implementation,,open,"Test deletion against callers of for_run, acquire, held, __enter__, __exit__, release"
 workspace.py,AttemptWorkspace,implementation,,open,"Test deletion against callers of create, resolve, acquire, release"

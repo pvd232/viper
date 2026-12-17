@@ -1184,14 +1184,7 @@ private def m_artifact_loaders : Module :=
       ⟨"members", .context, (.specialize "tuple" [(.specialize "tuple" [(.name "ReuseFileIdentity"), (.name "ObservedPath")]), (.name "...")]), none⟩,
       ⟨"run", .producer, (.name "RunPlan"), none⟩,
       ⟨"result_path", .context, (.name "Path"), none⟩
-    ], ["validate_paths"]⟩,
-    ⟨"ArtifactValidationResult", .verification, ["BaseModel"], [
-      ⟨"guarantee", .evidence, (.specialize "Literal" [(.name "'artifact.loadability'"), (.name "'artifact.semantic.resume_state'")]), none⟩
-    ], []⟩,
-    ⟨"ArtifactLoaderWorkerResult", .result, ["BaseModel"], [
-      ⟨"validation", .fields, (.either (.name "ArtifactValidationResult") (.name "None")), (some "None")⟩,
-      ⟨"error", .fields, (.either (.name "str") (.name "None")), (some "None")⟩
-    ], ["validate_outcome"]⟩
+    ], ["validate_paths"]⟩
   ], ["_load_artifact_value", "_validate_resume_state", "validate_artifact_context", "execute_artifact_loader"]⟩
 
 private def m_artifact_values : Module :=
@@ -1681,10 +1674,6 @@ private def m_execution___metric : Module :=
       ⟨"dependencies", .arguments, (.specialize "tuple" [(.name "ResolvedMetricDependency"), (.name "...")]), none⟩,
       ⟨"result_path", .context, (.name "Path"), none⟩,
       ⟨"reader_store", .context, (.name "RelPath"), (some "'.viper/store'")⟩
-    ], []⟩,
-    ⟨"MetricWorkerResult", .result, ["BaseModel"], [
-      ⟨"receipt", .evidence, (.either (.name "MetricExecutionReceipt") (.name "None")), (some "None")⟩,
-      ⟨"error", .fields, (.either (.name "str") (.name "None")), (some "None")⟩
     ], []⟩
   ], ["execute_metric_process", "_resolve_metric_dependencies", "run_after_stage_metrics"]⟩
 
@@ -1756,10 +1745,6 @@ private def m_execution___restore : Module :=
       ⟨"selector", .value, (.name "StageArtifactRef"), none⟩,
       ⟨"reference", .value, (.name "ResolvedFileRef"), none⟩,
       ⟨"destination", .storage, (.name "Path"), none⟩
-    ], []⟩,
-    ⟨"_IndexedFile", .value, ["BaseModel"], [
-      ⟨"reference", .value, (.name "ResolvedFileRef"), none⟩,
-      ⟨"declared_path", .value, (.name "RelPath"), none⟩
     ], []⟩
   ], ["_successful_attempt", "_stage_artifacts", "_destination", "_plan_files", "_check_destination", "_restore_files", "restore"]⟩
 
@@ -1848,11 +1833,10 @@ private def m_execution__results : Module :=
     ], ["validate_manifest"]⟩,
     ⟨"RunExportResult", .result, ["BaseModel"], [
       ⟨"bundle_path", .fields, (.name "Path"), none⟩,
-      ⟨"manifest_path", .fields, (.name "Path"), none⟩,
       ⟨"manifest_sha256", .fields, (.name "SHA256"), none⟩,
       ⟨"file_count", .fields, (.name "int"), (some "Field(ge=1)")⟩,
       ⟨"total_bytes", .fields, (.name "int"), (some "Field(ge=0)")⟩
-    ], []⟩,
+    ], ["manifest_path"]⟩,
     ⟨"ConfirmationRunResult", .result, ["BaseModel"], [
       ⟨"attempt", .producer, (.name "RunAttempt"), (some "Field(description='Completed benchmark confirmation attempt.')")⟩,
       ⟨"attempt_reference", .fields, (.name "AttemptFile"), (some "Field(description='Immutable reference to the confirmation attempt.')")⟩,
@@ -3045,20 +3029,19 @@ private def m_visualization : Module :=
 private def m_worker : Module :=
   ⟨"worker.py", [
     ⟨"WorkerError", .failure, ["RuntimeError"], [], []⟩,
-    ⟨"ExecutionPolicy", .authorization, ["BaseModel"], [
-      ⟨"backend", .context, (.specialize "Literal" [(.name "'trusted_local'")]), (some "'trusted_local'")⟩,
-      ⟨"timeout_seconds", .context, (.either (.name "float") (.name "None")), (some "Field(default=None, gt=0)")⟩
-    ], []⟩,
+    ⟨"WorkerOutcome", .result, ["BaseModel", "Generic[_Payload]"], [
+      ⟨"value", .fields, (.either (.name "_Payload") (.name "None")), (some "None")⟩,
+      ⟨"error", .fields, (.either (.name "str") (.name "None")), (some "None")⟩
+    ], ["validate_outcome"]⟩,
     ⟨"WorkerRequest", .application, ["BaseModel"], [
       ⟨"workspace_root", .arguments, (.name "Path"), none⟩,
       ⟨"working_directory", .arguments, (.name "Path"), none⟩,
       ⟨"context_path", .arguments, (.name "Path"), none⟩,
       ⟨"command", .arguments, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"environment", .arguments, (.specialize "dict" [(.name "str"), (.name "str")]), (some "Field(default_factory=dict)")⟩,
-      ⟨"policy", .constraints, (.name "ExecutionPolicy"), (some "Field(default_factory=ExecutionPolicy)")⟩
+      ⟨"timeout_seconds", .constraints, (.either (.name "float") (.name "None")), (some "Field(default=None, gt=0)")⟩
     ], ["validate_paths"]⟩,
     ⟨"WorkerResult", .result, ["BaseModel"], [
-      ⟨"backend", .fields, (.specialize "Literal" [(.name "'trusted_local'")]), (some "'trusted_local'")⟩,
       ⟨"command", .fields, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
       ⟨"started_at", .producer, (.name "datetime"), none⟩,
       ⟨"completed_at", .producer, (.name "datetime"), none⟩,

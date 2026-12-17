@@ -70,6 +70,57 @@ def exactKey (k : String) (v : String) := v == k
 
 
 
+/-- Both worker channels use this sum. A caller chooses A, so opening
+a reply never grants permission to interpret it under a different schema. -/
+def outcome {A E : Type} : Option A × Option E → Option (Sum A E)
+  | (some v,none) => some (.inl v)
+  | (none,some e) => some (.inr e)
+  | _ => none
+
+def emit {A E : Type} : Sum A E → Option A × Option E
+  | .inl v => (some v,none)
+  | .inr e => (none,some e)
+
+theorem outcome_exact {A E : Type} (raw : Option A × Option E) (v : Sum A E) :
+    outcome raw = some v ↔ raw = emit v := by
+  rcases raw with ⟨_|a,_|e⟩ <;> cases v <;> simp [outcome,emit]
+
+theorem outcome_rejection {A E : Type} (a : Option A) (e : Option E) :
+    outcome (a,e) = none ↔ a.isSome = e.isSome := by
+  cases a <;> cases e <;> simp [outcome]
+
+theorem outcome_minimal {A E : Type} :
+    Minimal.Minimal (id : Sum A E → _) emit := by
+  constructor
+  · intro a b h
+    have x := (outcome_exact (emit a) a).mpr rfl
+    rw [h,(outcome_exact (emit b) b).mpr rfl] at x
+    exact (Option.some.inj x).symm
+  · intro a b h
+    exact congrArg emit h
+
+theorem local_timeout {A : Type} :
+    Minimal.Minimal (fun t : Option A => ("trusted_local",t)) id := by
+  constructor
+  · intro x y h
+    exact congrArg (fun t => ("trusted_local",t)) h
+  · intro x y h
+    exact congrArg Prod.snd h
+
+theorem manifest_location {A : Type} (join : A → String → A) :
+    Minimal.Minimal (fun p => (p,join p "manifest.json")) id :=
+  Minimal.derived _
+
+/-- Each original selector fixes the scope of its ordered member list.
+Neither a digest nor a local destination is an index into this list. -/
+theorem restoration {S R P D : Type} (s : S) (xs : List (R × P))
+    (resolve : R → P → D) :
+    (xs.map fun x => (s,x.1,resolve x.1 x.2)).map (fun y => (y.1,y.2.1)) =
+      xs.map (fun x => (s,x.1)) := by simp [List.map_map, Function.comp_def]
+
+theorem require_both_names {k a : Bool} : pairPresent k a = true ↔ k = a := by
+  simp [pairPresent]
+
 def group1 : List Boundary := [
   ⟨"_cloud.py", "ViperCloudError", "@exception", "Handle a provider failure separately from invalid local input",
     test "cloud failure" "invalid document" (exactKey "cloud failure")⟩,
@@ -298,7 +349,125 @@ def group1 : List Boundary := [
 ]
 
 
-def boundaries : List Boundary := group1
+def group2 : List Boundary := [
+  ⟨"_cloud.py", "RevisionManifest", "require_revision_identity", "Admit membership only under the digest of this sorted inventory",
+    test "hash-a" "hash-b" (exactKey "hash-a")⟩,
+  ⟨"_cloud.py", "SnapshotInventory", "require_original_inventory", "Reject duplicate snapshot paths",
+    test ["a","b"] ["a","a"] unique⟩,
+  ⟨"_cloud.py", "LocalSource", "observed_stat", "Reject a replaced inode at an unchanged path",
+    test (3,7) (3,8) (· == (3,7))⟩,
+  ⟨"_cloud.py", "SnapshotSources", "require_known_members", "Accept local sources only for members present in the inventory",
+    test ["model"] ["unknown"] (fun names => names.all (["model","state"].contains ·))⟩,
+  ⟨"_git_proof.py", "GitFileProof", "tree_objects", "Require the next Git directory object on a two-component path",
+    test ["root","sub"] ["root"] (fun xs => xs[1]? == some "sub")⟩,
+  ⟨"_graph.py", "_ReadBudget", "check", "Fail discovery once the read budget is exceeded",
+    test 10 11 (fun used => decide (used ≤ 10))⟩,
+  ⟨"_verification/storage.py", "_FileReader", "read", "Choose a verified byte read for a caller which consumes bytes",
+    test "bytes" "path" (exactKey "bytes")⟩,
+  ⟨"_verification/storage.py", "_ExecutableSourceReader", "read_executable_source", "Reject code from an unapproved repository even with matching file bytes",
+    test "trusted repository" "other repository" (exactKey "trusted repository")⟩,
+  ⟨"_verification/storage.py", "_FilePathReader", "path", "Select the member accessible through a local filesystem path",
+    test "model.bin" "state.bin" (exactKey "model.bin")⟩,
+  ⟨"artifact_loaders.py", "ArtifactLoaderWorkerContext", "validate_paths", "Confine the result path to the disposable worker root",
+    test ["work","out"] ["else","out"] (fun path => path.head? == some "work")⟩,
+  ⟨"artifact_values.py", "ResolvedBundleArtifact", "validate_member_paths", "Reject colliding bundle member names",
+    test ["a","b"] ["a","a"] unique⟩,
+  ⟨"artifact_values.py", "FileObject", "identity", "Compare exact content independently of the occurrence that opened it",
+    test "digest-a" "digest-b" (exactKey "digest-a")⟩,
+  ⟨"cloud.py", "PublicationTarget", "require_attached_identity_configuration", "Require a matching service identity for the configured cloud target",
+    test "account-a" "account-b" (exactKey "account-a")⟩,
+  ⟨"execution/_metric.py", "MetricWorkerContext", "purpose", "Prevent a verifier reply from filling the measurement slot",
+    test "measurement" "verification" (exactKey "measurement")⟩,
+  ⟨"execution/_restore.py", "_PlannedFile", "destination", "Check two selected artifacts for overlapping destinations before writes",
+    test ["a","b"] ["a","a"] unique⟩,
+  ⟨"execution/results.py", "RunExecutionResult", "failed_stage_id", "Expose the stage responsible for a failed attempt",
+    test "train" "eval" (exactKey "train")⟩,
+  ⟨"execution/results.py", "RunBundleEntry", "source", "Identify the root entry separately from an ordinary member",
+    test "root_run" "member" (exactKey "root_run")⟩,
+  ⟨"execution/results.py", "RunBundleSnapshot", "validate_members", "Admit only unique members of the selected stage snapshot",
+    test ["a","b"] ["b","b"] unique⟩,
+  ⟨"execution/results.py", "RunBundleManifest", "validate_manifest", "Require exactly one root entry",
+    test ["root","member"] ["root","root"] (fun ks => (ks.filter (· == "root")).length == 1)⟩,
+  ⟨"execution/results.py", "RunExportResult", "manifest_path", "Open the canonical manifest under the selected bundle",
+    test "bundle1" "bundle2" (fun p => p ++ "/manifest.json" == "bundle1/manifest.json")⟩,
+  ⟨"execution/results.py", "ConfirmationRunResult", "attempt_reference", "Resolve the independently executed confirmation attempt",
+    test "attempt2" "attempt1" (exactKey "attempt2")⟩,
+  ⟨"execution/results.py", "BenchmarkExecutionResult", "status", "Report an unsuccessful comparison separately from verification alone",
+    test "verified" "failed" (exactKey "verified")⟩,
+  ⟨"execution/results.py", "ExperimentRunResult", "validate_status", "Require a result for an entry that succeeded",
+    test (some "ok") (none : Option String) Option.isSome⟩,
+  ⟨"execution/results.py", "ExperimentExecutionResult", "runs", "Keep original experiment order even with identical results",
+    test ["rep2","rep1"] ["rep1","rep2"] (fun xs => xs.head? == some "rep2")⟩,
+  ⟨"http.py", "HttpOrigin", "validate_normalized_host", "Match a canonical host without accepting uppercase spellings",
+    test "example.org" "EXAMPLE.ORG" (exactKey "example.org")⟩,
+  ⟨"http.py", "EnvSecretRef", "variable", "Resolve only the requested environment variable",
+    test "DATA_TOKEN" "OTHER_TOKEN" (exactKey "DATA_TOKEN")⟩,
+  ⟨"http.py", "HttpRequestSpec", "validate_public_headers_and_credential_origin", "Limit a credential to the authorized origin",
+    test "a" "b" (fun host => ["a"].contains host)⟩,
+  ⟨"http.py", "HttpRetrievalPolicy", "accepted_statuses", "Apply the declared response code policy at 200",
+    test [200] [201] (fun codes => codes.contains 200)⟩,
+  ⟨"http.py", "BuiltinHttpImplementationSpec", "validate_executables", "Require the frozen aria2c command for the aria2 backend",
+    test ["aria2c"] ([] : List String) (· == ["aria2c"])⟩,
+  ⟨"http.py", "WorkspaceHttpImplementationSpec", "validate_unique_executables", "Prevent two executables from shadowing the same ID",
+    test ["x","y"] ["x","x"] unique⟩,
+  ⟨"http.py", "ObservedHttpResponse", "validate_persisted_headers", "Only retain response metadata approved for publication",
+    test "etag" "set-cookie" (fun k => ["etag","content-length"].contains k)⟩,
+  ⟨"http.py", "ResolvedHttpRetrieval", "validate_timing_and_content", "Require completion strictly after start at instant five",
+    test 6 5 (fun t => decide (5 < t))⟩,
+  ⟨"http.py", "HttpCallable", "__call__", "Require the selected implementation to return its assigned body",
+    test "/work/body" "/work/other" (exactKey "/work/body")⟩,
+  ⟨"inputs.py", "StoredInputRef", "validate_materialization_path", "Keep materialization separate from the pointer location",
+    test "inputs/a" "pointer/a" (· != "pointer/a")⟩,
+  ⟨"inputs.py", "VerifiedDownloadSource", "validate_stage_receipt", "Bind receipt to the stage that produced this request",
+    test "download-a" "download-b" (exactKey "download-a")⟩,
+  ⟨"inputs.py", "DownloadSourceClosureReceipt", "roots", "Check the terminal download root for the original input name",
+    test [("x",1)] [("x",2)] (fun xs => xs.lookup "x" == some 1)⟩,
+  ⟨"references.py", "GitSource", "normalize_ssh_repository", "Identify the authenticated upstream repository for a workspace",
+    test "owner/a" "owner/b" (exactKey "owner/a")⟩,
+  ⟨"references.py", "GitFileRef", "path", "Select an exact member at a fixed commit",
+    test "train.py" "eval.py" (exactKey "train.py")⟩,
+  ⟨"references.py", "FileIdentity", "bytes", "Reject a length mismatch against the expected identity",
+    test 3 4 (· == 3)⟩,
+  ⟨"references.py", "Document", "kind", "Reject a substituted terminal role at the run slot",
+    test "resolved_run" "benchmark_result" (exactKey "resolved_run")⟩,
+  ⟨"resume.py", "DataLoaderConfiguration", "validate_worker_configuration", "Require at least one worker when prefetch is requested",
+    test 1 0 (fun n => decide (0 < n))⟩,
+  ⟨"resume.py", "ResumeState", "validate_resume_state", "Accept exactly one of a loader position and application-owned data",
+    test (true,false) (true,true) (fun p => p.1 != p.2)⟩,
+  ⟨"runs.py", "RunAttempt", "attempt_id", "Associate an invocation with the exact numbered attempt",
+    test 2 3 (· == 2)⟩,
+  ⟨"runs.py", "RunStageRef", "resolve", "Resolve a stage under its frozen spec path",
+    test "stages/a/spec.yaml" "stages/b/spec.yaml" (exactKey "stages/a/spec.yaml")⟩,
+  ⟨"runs.py", "RunPlan", "stages", "Keep the declared order of stage invocations",
+    test ["train","eval"] ["eval","train"] (fun xs => xs.head? == some "train")⟩,
+  ⟨"runs.py", "RunResult", "successful_attempt_id", "Require a selected terminal attempt after success",
+    test (some 2) (none : Option Nat) Option.isSome⟩,
+  ⟨"stages.py", "StageContext", "input_file", "Permit a file read for a single file rather than an artifact directory",
+    test "file" "bundle" (exactKey "file")⟩,
+  ⟨"stages.py", "StageFileAccessReceipt", "reads", "Track whether the stage actually read a declared input",
+    test ["file"] ([] : List String) (allowed ["file"])⟩,
+  ⟨"stages.py", "StageApplication", "validate_output_paths", "Reject two outputs assigned to the same path",
+    test ["a","b"] ["a","a"] unique⟩,
+  ⟨"stages.py", "DownloadApplication", "validate_download_outputs", "Require a single file named for the request",
+    test ["raw"] ["other"] (· == ["raw"])⟩,
+  ⟨"stages.py", "ComputationApplication", "validate_local_path_collisions", "Prevent an output from overwriting a materialized input",
+    test "result" "input" (· != "input")⟩,
+  ⟨"stages.py", "EmbedApplication", "validate_objective", "Require the objective to occur among the declared embedding metrics",
+    test ["loss"] ["accuracy"] (allowed ["loss"])⟩,
+  ⟨"stages.py", "DownloadResult", "validate_download_retrievals", "Bind the observed response to the original request name",
+    test "raw" "other" (exactKey "raw")⟩,
+  ⟨"verification.py", "_VerifiedProducerCache", "read_verified_producer", "Reuse a producer only for the recorded verification key",
+    test "key-a" "key-b" (exactKey "key-a")⟩,
+  ⟨"worker.py", "WorkerRequest", "timeout_seconds", "Reject a nonpositive timeout when a bound is supplied",
+    test 3 0 (fun n => decide (0 < n))⟩,
+  ⟨"worker.py", "WorkerResult", "returncode", "Admit a worker process that exited successfully",
+    test 0 1 (· == 0)⟩,
+  ⟨"worker.py", "WorkerOutcome", "validate_outcome", "Reject a reply containing both a success and an error",
+    test (true,false) (true,true) (fun p => p.1 != p.2)⟩
+]
+
+
+def boundaries : List Boundary := group1 ++ group2
 
 def linked (b : Boundary) (path : String) (d : Declaration) : Bool :=
   Runtime.key b == (path,d.name) &&

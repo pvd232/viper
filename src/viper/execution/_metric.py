@@ -42,6 +42,7 @@ from ..runs import RunPlan
 from ..runtime import child_process_environment
 from ..serialization import serialize_document, write_synchronized
 from ..stages import ComputationApplication, ComputationResult, StageApplication
+from ..worker import WorkerOutcome
 from .errors import RunError
 
 
@@ -67,15 +68,6 @@ class MetricWorkerContext(BaseModel):
     dependencies: tuple[ResolvedMetricDependency, ...]
     result_path: Path
     reader_store: RelPath = ".viper/store"
-
-
-class MetricWorkerResult(BaseModel):
-    """Return one successful receipt or one bounded worker error."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    receipt: MetricExecutionReceipt | None = None
-    error: str | None = None
 
 
 def execute_metric_process(
@@ -137,7 +129,7 @@ def execute_metric_process(
             f"metric worker exited with status {completed.returncode} without a result"
         )
     try:
-        worker_result = MetricWorkerResult.model_validate_json(
+        worker_result = WorkerOutcome[MetricExecutionReceipt].model_validate_json(
             result_path.read_text(encoding="utf-8")
         )
     except (json.JSONDecodeError, ValueError) as exc:
@@ -147,9 +139,9 @@ def execute_metric_process(
         raise MetricExecutionError(
             f"metric worker exited with status {completed.returncode}: {detail.strip()}"
         )
-    if worker_result.receipt is None:
+    if worker_result.value is None:
         raise MetricExecutionError("successful metric worker omitted its receipt")
-    return worker_result.receipt
+    return worker_result.value
 
 
 def _resolve_metric_dependencies(

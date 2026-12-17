@@ -621,7 +621,7 @@ class FileVerificationTests(unittest.TestCase):
             )
         self.assertEqual(hashes.call_count, 0)
 
-        self.assertEqual(validation.guarantee, "artifact.loadability")
+        self.assertEqual(validation, "artifact.loadability")
         self.assertEqual(original.read_bytes(), content)
 
         with (
@@ -660,7 +660,7 @@ class FileVerificationTests(unittest.TestCase):
             result = load_verified_artifact(
                 run, declaration, keys.MODEL, verified, policy=POLICY
             )
-            self.assertEqual(result.guarantee, "artifact.loadability")
+            self.assertEqual(result, "artifact.loadability")
 
         with (
             tempfile.TemporaryDirectory() as directory,
@@ -865,7 +865,7 @@ class FileVerificationTests(unittest.TestCase):
             policy=POLICY,
             fetcher=SyntheticSourceReader(lambda _: loader_raw),
         )
-        self.assertEqual(validation.guarantee, "artifact.semantic.resume_state")
+        self.assertEqual(validation, "artifact.semantic.resume_state")
 
     def test_resume_state_must_match_run_dataloader(self) -> None:
         """Verify that resume state must match run dataloader."""

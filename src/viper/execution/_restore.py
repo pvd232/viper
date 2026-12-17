@@ -54,15 +54,6 @@ class _PlannedFile(BaseModel):
     destination: Path
 
 
-class _IndexedFile(BaseModel):
-    """Pair a stored file reference with the output path where it belongs."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
-
-    reference: ResolvedFileRef
-    declared_path: RelPath
-
-
 def _successful_attempt(
     run: RunResult,
     fetcher: StorageFetcher,
@@ -84,9 +75,9 @@ def _stage_artifacts(
     attempt: RunAttempt,
     run: RunResult,
     fetcher: StorageFetcher,
-) -> dict[StageArtifactRef, tuple[_IndexedFile, ...]]:
+) -> dict[StageArtifactRef, tuple[tuple[ResolvedFileRef, RelPath], ...]]:
     """List the saved output files of each completed stage by artifact name."""
-    indexed: dict[StageArtifactRef, tuple[_IndexedFile, ...]] = {}
+    indexed: dict[StageArtifactRef, tuple[tuple[ResolvedFileRef, RelPath], ...]] = {}
     plan = RunPlan.model_validate(
         parse_yaml_bytes(read_verified_bytes(fetcher, run.spec))
     )
@@ -117,10 +108,7 @@ def _stage_artifacts(
                 for name, file in artifact_members(artifact).items()
             )
             indexed[selector] = tuple(
-                _IndexedFile(
-                    reference=resolve_snapshot_file_ref(stage.snapshot, file),
-                    declared_path=declared_path,
-                )
+                (resolve_snapshot_file_ref(stage.snapshot, file), declared_path)
                 for declared_path, file in files
             )
     return indexed
@@ -155,7 +143,7 @@ def _destination(
 def _plan_files(
     *,
     root: Path,
-    indexed: dict[StageArtifactRef, tuple[_IndexedFile, ...]],
+    indexed: dict[StageArtifactRef, tuple[tuple[ResolvedFileRef, RelPath], ...]],
     selectors: tuple[StageArtifactRef, ...],
     output: Path | None,
 ) -> tuple[_PlannedFile, ...]:
@@ -172,15 +160,15 @@ def _plan_files(
     for selector in selected:
         indexed_files = indexed[selector]
         bundle = len(indexed_files) > 1
-        for indexed_file in indexed_files:
+        for reference, declared_path in indexed_files:
             planned.append(
                 _PlannedFile(
                     selector=selector,
-                    reference=indexed_file.reference,
+                    reference=reference,
                     destination=_destination(
                         root=root,
-                        reference=indexed_file.reference,
-                        declared_path=indexed_file.declared_path,
+                        reference=reference,
+                        declared_path=declared_path,
                         selector_count=len(selected),
                         bundle=bundle,
                         output=output,

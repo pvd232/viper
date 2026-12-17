@@ -19,9 +19,9 @@ from .._storage_locks import file_lock
 from .._storage_registry import StorageRegistryError
 from .._verified_cache import VerifiedObjectCache, verify_resolved_file_bytes
 from ..artifact_loaders import (
+    ArtifactGuarantee,
     ArtifactLoaderError,
     ArtifactLoaderWorkerContext,
-    ArtifactValidationResult,
     execute_artifact_loader,
 )
 from ..artifact_values import (
@@ -119,7 +119,7 @@ class RecordResolver:
 
 _ARTIFACT_VALIDATION_CACHE: dict[
     tuple[str, str, str, tuple[tuple[str, str, int], ...]],
-    ArtifactValidationResult,
+    ArtifactGuarantee,
 ] = {}
 
 
@@ -545,7 +545,7 @@ def load_verified_artifact(
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
-) -> ArtifactValidationResult:
+) -> ArtifactGuarantee:
     """Verify ordinary files directly or invoke the pinned workspace loader."""
     if not policy.permits_source(run.source.repository):
         raise VerificationError(
@@ -569,7 +569,7 @@ def load_verified_artifact(
             file.content, expected.bytes, expected.sha256
         ):
             raise VerificationError("file content differs from the saved artifact")
-        return ArtifactValidationResult(guarantee="artifact.loadability")
+        return "artifact.loadability"
 
     loader_location = GitFileRef(
         repository=run.source.repository,

@@ -186,8 +186,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.api.ArtifactPolicySuccess': ('result', (('definition', 'operation'), ('source', 'artifact'), ('fields', 'preference'))),  # noqa: E501
     'viper.artifact_loaders.ArtifactLoaderError': ('failure', ()),  # noqa: E501
     'viper.artifact_loaders.ArtifactLoaderWorkerContext': ('execution', (('context', 'workspace_root'), ('context', 'loader'), ('context', 'loader_path'), ('context', 'artifact_name'), ('context', 'members'), ('producer', 'run'), ('context', 'result_path'))),  # noqa: E501
-    'viper.artifact_loaders.ArtifactValidationResult': ('verification', (('evidence', 'guarantee'),)),  # noqa: E501
-    'viper.artifact_loaders.ArtifactLoaderWorkerResult': ('result', (('fields', 'validation'), ('fields', 'error'))),  # noqa: E501
     'viper.artifact_values.StageArtifactRef': ('reference', (('producer', 'stage_id'), ('selector', 'artifact_name'))),  # noqa: E501
     'viper.artifact_values.ArtifactPointer': ('reference', (('context', 'schema_version'), ('producer', 'run'), ('source', 'artifact'), ('source', 'benchmark_result'))),  # noqa: E501
     'viper.artifact_values.ResolvedSingleFileArtifact': ('evidence', (('context', 'kind'), ('evidence', 'relative_path'), ('storage', 'file'))),  # noqa: E501
@@ -261,14 +259,12 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.execution._export._BundleFetcher': ('implementation', ()),  # noqa: E501
     'viper.execution._metric.MetricExecutionError': ('failure', ()),  # noqa: E501
     'viper.execution._metric.MetricWorkerContext': ('execution', (('context', 'schema_version'), ('context', 'repository_root'), ('producer', 'run'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('producer', 'stage'), ('definition', 'metric'), ('context', 'purpose'), ('context', 'member_names'), ('context', 'targets'), ('arguments', 'dependencies'), ('context', 'result_path'), ('context', 'reader_store'))),  # noqa: E501
-    'viper.execution._metric.MetricWorkerResult': ('result', (('evidence', 'receipt'), ('fields', 'error'))),  # noqa: E501
     'viper.execution._promotion.CopyRequest': ('application', (('context', 'schema_version'), ('arguments', 'repository_root'), ('source', 'inventory'), ('constraints', 'hosts'), ('storage', 'destination'), ('arguments', 'limits'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
     'viper.execution._promotion_journal._Progress': ('implementation', (('context', 'schema_version'), ('behavior', 'operation_sha256'), ('storage', 'copies'), ('behavior', 'versions'))),  # noqa: E501
     'viper.execution._promotion_journal.PublicationJournal': ('implementation', ()),  # noqa: E501
     'viper.execution._promotion_transfer.TransferSpace': ('value', ()),  # noqa: E501
     'viper.execution._recovery.AbandonedAttempt': ('execution', (('producer', 'attempt_id'), ('storage', 'path'), ('context', 'raw'), ('context', 'entries'), ('context', 'purpose'), ('definition', 'plan'), ('producer', 'attempt'))),  # noqa: E501
     'viper.execution._restore._PlannedFile': ('value', (('value', 'selector'), ('value', 'reference'), ('storage', 'destination'))),  # noqa: E501
-    'viper.execution._restore._IndexedFile': ('value', (('value', 'reference'), ('value', 'declared_path'))),  # noqa: E501
     'viper.execution._stage.StageExecutionError': ('failure', ()),  # noqa: E501
     'viper.execution._stage.StageProcessInterrupted': ('failure', ()),  # noqa: E501
     'viper.execution._stage.StageWorkerContext': ('execution', (('context', 'schema_version'), ('context', 'repository_root'), ('context', 'run_spec_path'), ('context', 'binding'), ('context', 'implementation'), ('context', 'plan_identity'), ('context', 'experiment_identity'), ('context', 'result_path'), ('context', 'physical_inputs'), ('context', 'input_identities'), ('context', 'producer_inputs'), ('context', 'targets'), ('context', 'reader_store'))),  # noqa: E501
@@ -284,7 +280,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.execution.results.RunBundleEntry': ('representation', (('storage', 'path'), ('value', 'bytes'), ('source', 'sha256'), ('source', 'source'))),  # noqa: E501
     'viper.execution.results.RunBundleSnapshot': ('representation', (('source', 'source_sha256'), ('value', 'members'))),  # noqa: E501
     'viper.execution.results.RunBundleManifest': ('representation', (('context', 'schema_version'), ('value', 'root_run'), ('value', 'entries'), ('value', 'snapshots'))),  # noqa: E501
-    'viper.execution.results.RunExportResult': ('result', (('fields', 'bundle_path'), ('fields', 'manifest_path'), ('fields', 'manifest_sha256'), ('fields', 'file_count'), ('fields', 'total_bytes'))),  # noqa: E501
+    'viper.execution.results.RunExportResult': ('result', (('fields', 'bundle_path'), ('fields', 'manifest_sha256'), ('fields', 'file_count'), ('fields', 'total_bytes'))),  # noqa: E501
     'viper.execution.results.ConfirmationRunResult': ('result', (('producer', 'attempt'), ('fields', 'attempt_reference'), ('fields', 'attempt_path'), ('fields', 'journal_path'))),  # noqa: E501
     'viper.execution.results.BenchmarkExecutionResult': ('result', (('fields', 'record'), ('fields', 'reference'), ('storage', 'path'), ('fields', 'publication_path'))),  # noqa: E501
     'viper.execution.results.ExperimentRunFailure': ('failure', (('value', 'code'), ('value', 'message'))),  # noqa: E501
@@ -478,9 +474,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.verification._VerifiedProducerCache': ('implementation', ()),  # noqa: E501
     'viper.verification.VerificationSession': ('implementation', ()),  # noqa: E501
     'viper.worker.WorkerError': ('failure', ()),  # noqa: E501
-    'viper.worker.ExecutionPolicy': ('authorization', (('context', 'backend'), ('context', 'timeout_seconds'))),  # noqa: E501
-    'viper.worker.WorkerRequest': ('application', (('arguments', 'workspace_root'), ('arguments', 'working_directory'), ('arguments', 'context_path'), ('arguments', 'command'), ('arguments', 'environment'), ('constraints', 'policy'))),  # noqa: E501
-    'viper.worker.WorkerResult': ('result', (('fields', 'backend'), ('fields', 'command'), ('producer', 'started_at'), ('producer', 'completed_at'), ('fields', 'returncode'), ('fields', 'stdout'), ('fields', 'stderr'))),  # noqa: E501
+    'viper.worker.WorkerOutcome': ('result', (('fields', 'value'), ('fields', 'error'))),  # noqa: E501
+    'viper.worker.WorkerRequest': ('application', (('arguments', 'workspace_root'), ('arguments', 'working_directory'), ('arguments', 'context_path'), ('arguments', 'command'), ('arguments', 'environment'), ('constraints', 'timeout_seconds'))),  # noqa: E501
+    'viper.worker.WorkerResult': ('result', (('fields', 'command'), ('producer', 'started_at'), ('producer', 'completed_at'), ('fields', 'returncode'), ('fields', 'stdout'), ('fields', 'stderr'))),  # noqa: E501
     'viper.workspace.WorkspaceError': ('failure', ()),  # noqa: E501
     'viper.workspace.RunWorkspaceLock': ('implementation', (('storage', 'path'), ('behavior', '_descriptor'))),  # noqa: E501
     'viper.workspace.AttemptWorkspace': ('implementation', (('storage', 'root'), ('behavior', 'control'), ('source', 'source'), ('arguments', 'inputs'), ('behavior', 'stages'), ('behavior', 'measurements'), ('behavior', 'logs'), ('behavior', 'terminal'), ('behavior', 'lock'), ('behavior', '_lock_descriptor'))),  # noqa: E501

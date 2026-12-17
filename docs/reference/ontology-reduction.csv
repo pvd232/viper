@@ -269,8 +269,8 @@ api.py,PublishKnowledgeRequest,root record,_ontology.py,Application,application,
 api.py,PublishKnowledgeSuccess,operation publication,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['publish_knowledge'], KnowledgePublicationResult]"
 artifact_loaders.py,ArtifactLoaderError,,artifact_loaders.py,ArtifactLoaderError,failure,,identity,
 artifact_loaders.py,ArtifactLoaderWorkerContext,workspace_root loader loader_path artifact_name members run result_path,artifact_loaders.py,ArtifactLoaderWorkerContext,execution,workspace_root=context loader=context loader_path=context artifact_name=context members=context run=producer result_path=context,identity,
-artifact_loaders.py,ArtifactValidationResult,guarantee,artifact_loaders.py,ArtifactValidationResult,verification,guarantee=evidence,identity,
-artifact_loaders.py,ArtifactLoaderWorkerResult,validation error,artifact_loaders.py,ArtifactLoaderWorkerResult,result,validation=fields error=fields,identity,
+artifact_loaders.py,ArtifactValidationResult,guarantee,worker.py,WorkerOutcome,result,value=fields error=fields,derived,Decode the payload type selected by the channel and require exclusive success or failure
+artifact_loaders.py,ArtifactLoaderWorkerResult,validation error,worker.py,WorkerOutcome,result,value=fields error=fields,derived,Decode the payload type selected by the channel and require exclusive success or failure
 artifact_values.py,StageArtifactRef,stage_id artifact_name,artifact_values.py,StageArtifactRef,reference,stage_id=producer artifact_name=selector,identity,
 artifact_values.py,ArtifactPointer,schema_version run artifact benchmark_result,artifact_values.py,ArtifactPointer,reference,schema_version=context run=producer artifact=source benchmark_result=source,identity,
 artifact_values.py,ResolvedSingleFileArtifact,kind relative_path file,artifact_values.py,ResolvedSingleFileArtifact,evidence,kind=context relative_path=evidence file=storage,identity,
@@ -355,14 +355,14 @@ execution/_export.py,_RecordingFetcher,,execution/_export.py,_RecordingFetcher,i
 execution/_export.py,_BundleFetcher,,execution/_export.py,_BundleFetcher,implementation,,identity,
 execution/_metric.py,MetricExecutionError,,execution/_metric.py,MetricExecutionError,failure,,identity,
 execution/_metric.py,MetricWorkerContext,schema_version repository_root run attempt_id stage_id stage metric purpose member_names targets dependencies result_path reader_store,execution/_metric.py,MetricWorkerContext,execution,schema_version=context repository_root=context run=producer attempt_id=producer stage_id=producer stage=producer metric=definition purpose=context member_names=context targets=context dependencies=arguments result_path=context reader_store=context,identity,
-execution/_metric.py,MetricWorkerResult,receipt error,execution/_metric.py,MetricWorkerResult,result,receipt=evidence error=fields,identity,
+execution/_metric.py,MetricWorkerResult,receipt error,worker.py,WorkerOutcome,result,value=fields error=fields,derived,Decode the payload type selected by the channel and require exclusive success or failure
 execution/_promotion.py,CopyRequest,schema_version repository_root inventory policy destination limits trusted_source_repositories,execution/_promotion.py,CopyRequest,application,schema_version=context repository_root=arguments inventory=source hosts=constraints destination=storage limits=arguments trusted_source_repositories=arguments,derived,Validate ordered nonempty hosts on the copy request
 execution/_promotion_journal.py,_Progress,schema_version operation_sha256 copies versions,execution/_promotion_journal.py,_Progress,implementation,schema_version=context operation_sha256=behavior copies=storage versions=behavior,identity,
 execution/_promotion_journal.py,PublicationJournal,,execution/_promotion_journal.py,PublicationJournal,implementation,,identity,
 execution/_promotion_transfer.py,TransferSpace,,execution/_promotion_transfer.py,TransferSpace,value,,identity,
 execution/_recovery.py,AbandonedAttempt,attempt_id path raw entries purpose plan attempt,execution/_recovery.py,AbandonedAttempt,execution,attempt_id=producer path=storage raw=context entries=context purpose=context plan=definition attempt=producer,identity,
 execution/_restore.py,_PlannedFile,selector reference destination,execution/_restore.py,_PlannedFile,value,selector=value reference=value destination=storage,identity,
-execution/_restore.py,_IndexedFile,reference declared_path,execution/_restore.py,_IndexedFile,value,reference=value declared_path=value,identity,
+execution/_restore.py,_IndexedFile,reference declared_path,execution/_restore.py,_PlannedFile,value,selector=value reference=value destination=storage,derived,Resolve each ordered pair of file reference and declared path once before destination checks
 execution/_reuse.py,ReuseStageResult,resolved snapshot files,stages.py,ComputationResult,result,kind=context completion=fields inputs=arguments download_source_closure=fields,derived,Return the existing resolved result and its authenticated StageResultRef after capture
 execution/_stage.py,StageExecutionError,,execution/_stage.py,StageExecutionError,failure,,identity,
 execution/_stage.py,StageProcessInterrupted,,execution/_stage.py,StageProcessInterrupted,failure,,identity,
@@ -379,7 +379,7 @@ execution/results.py,RunExecutionResult,record reference path journal_path lates
 execution/results.py,RunBundleEntry,path bytes sha256 source,execution/results.py,RunBundleEntry,representation,path=storage bytes=value sha256=source source=source,identity,
 execution/results.py,RunBundleSnapshot,source_sha256 members,execution/results.py,RunBundleSnapshot,representation,source_sha256=source members=value,identity,
 execution/results.py,RunBundleManifest,schema_version root_run entries snapshots,execution/results.py,RunBundleManifest,representation,schema_version=context root_run=value entries=value snapshots=value,identity,
-execution/results.py,RunExportResult,bundle_path manifest_path manifest_sha256 file_count total_bytes,execution/results.py,RunExportResult,result,bundle_path=fields manifest_path=fields manifest_sha256=fields file_count=fields total_bytes=fields,identity,
+execution/results.py,RunExportResult,bundle_path manifest_path manifest_sha256 file_count total_bytes,execution/results.py,RunExportResult,result,bundle_path=fields manifest_sha256=fields file_count=fields total_bytes=fields,derived,Resolve manifest.json under the bundle path
 execution/results.py,ConfirmationRunResult,attempt attempt_reference attempt_path journal_path,execution/results.py,ConfirmationRunResult,result,attempt=producer attempt_reference=fields attempt_path=fields journal_path=fields,identity,
 execution/results.py,BenchmarkExecutionResult,record reference path publication_path,execution/results.py,BenchmarkExecutionResult,result,record=fields reference=fields path=storage publication_path=fields,identity,
 execution/results.py,ExperimentRunFailure,code message,execution/results.py,ExperimentRunFailure,failure,code=value message=value,identity,
@@ -617,9 +617,9 @@ verification.py,_StageContext,run attempt_id stage,verification.py,_StageContext
 verification.py,_VerifiedProducerCache,,verification.py,_VerifiedProducerCache,implementation,,identity,
 verification.py,VerificationSession,,verification.py,VerificationSession,implementation,,identity,
 worker.py,WorkerError,,worker.py,WorkerError,failure,,identity,
-worker.py,ExecutionPolicy,backend timeout_seconds,worker.py,ExecutionPolicy,authorization,backend=context timeout_seconds=context,identity,
-worker.py,WorkerRequest,workspace_root working_directory context_path command environment policy,worker.py,WorkerRequest,application,workspace_root=arguments working_directory=arguments context_path=arguments command=arguments environment=arguments policy=constraints,identity,
-worker.py,WorkerResult,backend command started_at completed_at returncode stdout stderr,worker.py,WorkerResult,result,backend=fields command=fields started_at=producer completed_at=producer returncode=fields stdout=fields stderr=fields,identity,
+worker.py,ExecutionPolicy,backend timeout_seconds,worker.py,WorkerRequest,application,workspace_root=arguments working_directory=arguments context_path=arguments command=arguments environment=arguments timeout_seconds=constraints,derived,Store only the positive timeout on the trusted local request
+worker.py,WorkerRequest,workspace_root working_directory context_path command environment policy,worker.py,WorkerRequest,application,workspace_root=arguments working_directory=arguments context_path=arguments command=arguments environment=arguments timeout_seconds=constraints,derived,Only a timeout varies on the local worker
+worker.py,WorkerResult,backend command started_at completed_at returncode stdout stderr,worker.py,WorkerResult,result,command=fields started_at=producer completed_at=producer returncode=fields stdout=fields stderr=fields,derived,The executor fixes the local backend
 workspace.py,WorkspaceError,,workspace.py,WorkspaceError,failure,,identity,
 workspace.py,RunWorkspaceLock,path _descriptor,workspace.py,RunWorkspaceLock,implementation,path=storage _descriptor=behavior,identity,
 workspace.py,AttemptWorkspace,root control source inputs stages measurements logs terminal lock _lock_descriptor,workspace.py,AttemptWorkspace,implementation,root=storage control=behavior source=source inputs=arguments stages=behavior measurements=behavior logs=behavior terminal=behavior lock=behavior _lock_descriptor=behavior,identity,
