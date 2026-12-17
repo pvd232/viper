@@ -134,3 +134,55 @@ transfer. Repeated use still computes the numerical result and compares the
 [tests](../../tests/test_portable_columns.py) cover false enclosures despite
 identical casts, corrupted warm calculations, midpoint parity, subnormal
 ties, mismatched rows, bad framing, checker absence and parallel reuse.
+
+## Fused binary32 paths
+
+The [CPU kernel](../../src/viper/_portable_radix.c) widens source words before
+arithmetic. Eight sums consume adjacent coordinates, including a tail of one
+to seven entries. Distance accumulates squared differences in registers.
+Variance accumulates the first and second moments together. The estimates
+remain proposals for the same VSC2 checker. Tiny batches and installations
+without the native library use the previous NumPy producer.
+
+For sum and dot, the compiler bounds each term by a power of two B. A
+binary32 product has at most 48 significand bits and fits exactly in
+binary64. Each addend sees at most ceil(width / 8) additions and seven
+merges. For width at most 2²⁰ the usual nearest-rounding sum bound is below
+twice this depth times 2⁻⁵³ × width × B. The first pass uses four times
+2⁻⁵³ × (ceil(width / 8) + 16) × width × B, including slack for the endpoint
+operations. Ambiguity takes the original compensated pass, then integer
+refinement. The guarded power-of-two mean uses the same sum.
+
+An unscaled product of 1–64 binary32 values can use a single widened pass
+when the magnitude of every nonzero factor lies between 2⁻ᵏ and 2ᵏ for
+k = min(100, floor(900 / width)). Every nonzero partial product stays
+normal. The radius is 8 × width × 2⁻⁵³ times the absolute computed product.
+A true zero returns positive zero. Uncertain, very small and overflow
+candidates go through the integer evaluator.
+
+The circuit evaluator uses zero error for integer subgraphs bounded by
+2⁵³ throughout. For a product tree with m expanded multiplies it can use
+2m × 2⁻⁵³ times the computed magnitude. Addition and subtraction retain the
+absolute error budget. For a quotient, the denominator estimate must exceed
+twice its uncertainty in magnitude. The kernel includes numerator,
+denominator, reciprocal, multiplication and endpoint error in the interval.
+Only matching nonzero casts in range pass. All other rows use exact integers.
+These bounds rely on the documented floating environment and compiler flags.
+
+## Independent signed audit
+
+The [offline checker](../../lean/Portable/Certification/ColumnAudit.lean)
+accepts a VCA1 packet consisting of magic, opcode, rows and words per row
+as four little-endian uint32 fields. Row-major finite binary32 source words
+precede one binary32 output word per row. For dot, concatenate equal-length
+vectors within each row. Opcodes 0 through 8 select sum, mean, dot, product,
+cube, (a×b+c)/(a+b), a×b+a×c, a+1/3 and a×b+c respectively.
+
+The checker evaluates signed integer fractions from the original words.
+A denominator of zero fails. A valid word has the mathematical sign,
+including signed underflow and positive exact zero. Its magnitude must lie
+in the nearest-even cell. The theorem `packet_correct` covers every row of
+a successful packet. This audit validates the submitted examples. The
+general machine implementation, Python binding, source authentication and
+worker independence have separate obligations. VCA1 stays outside the
+timed loop. VSC2 remains mandatory on the prepared moment screening route.

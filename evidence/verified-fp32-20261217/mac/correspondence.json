@@ -1,0 +1,101 @@
+{
+  "seed": 0,
+  "compiler": "e712ec3baff3758da7f9d93ae028db617279f4e2275b67adaddc092fa0573e7e",
+  "checker": "2ecb7eb31fca3b7893aacff04aa1b245556b7b272d73b1bdc407ab811cdf7bf0",
+  "python": "3.14.10 (main, Nov 24 2026, 16:50:58) [Clang 23.1.3 ]",
+  "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "cpu": "arm64",
+  "numpy": "2.5.5",
+  "blas": {
+    "name": "accelerate",
+    "found": true,
+    "version": "unknown",
+    "detection method": "system",
+    "include directory": "unknown",
+    "lib directory": "unknown",
+    "openblas configuration": "unknown",
+    "pc file directory": "unknown"
+  },
+  "threads": {},
+  "utc": "2026-12-17T18:56:05Z",
+  "packets": [
+    {
+      "path": "packets/distance.bin",
+      "sha256": "af03865d3455c36dc6388dca710707d2bc013a1b3a0fbda2271edab94eaa8d20",
+      "valid": true,
+      "native": {
+        "status": 0,
+        "stdout": "VSC2\n"
+      },
+      "lean": {
+        "status": 0,
+        "stdout": "VSC2\n"
+      }
+    },
+    {
+      "path": "packets/variance.bin",
+      "sha256": "2e24135f359e7165a0764fa26b5c2acd901cec147d2627609baf106039e64d29",
+      "valid": true,
+      "native": {
+        "status": 0,
+        "stdout": "VSC2\n"
+      },
+      "lean": {
+        "status": 0,
+        "stdout": "VSC2\n"
+      }
+    },
+    {
+      "path": "packets/false-enclosure.bin",
+      "sha256": "84417f77e440b31a7c10645e0f18f1453c123e3779e75b2fba467e107b2e04e1",
+      "valid": false,
+      "native": {
+        "status": 1,
+        "stdout": ""
+      },
+      "lean": {
+        "status": 1,
+        "stdout": ""
+      }
+    },
+    {
+      "path": "packets/odd-midpoint.bin",
+      "sha256": "a8c33df686aa70b264d5bc2aa90184e095577cb213ae6a6883436693cc85d2b4",
+      "valid": false,
+      "native": {
+        "status": 1,
+        "stdout": ""
+      },
+      "lean": {
+        "status": 1,
+        "stdout": ""
+      }
+    },
+    {
+      "path": "packets/truncated.bin",
+      "sha256": "721e28190919aaeb2f8597cb41f04392f37d707bc766f6fd03b2349c9db6d9d1",
+      "valid": false,
+      "native": {
+        "status": 1,
+        "stdout": ""
+      },
+      "lean": {
+        "status": 1,
+        "stdout": ""
+      }
+    },
+    {
+      "path": "packets/substituted-input.bin",
+      "sha256": "2a59f934aa6f039bfd9b21d85f7c8b88cd3baf92bfaf40574fd17a9dc05cbdf7",
+      "valid": false,
+      "native": {
+        "status": 1,
+        "stdout": ""
+      },
+      "lean": {
+        "status": 1,
+        "stdout": ""
+      }
+    }
+  ]
+}
