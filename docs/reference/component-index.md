@@ -107,6 +107,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | --- | --- |
 | [GenerateSchema.lean](../../lean/GenerateSchema.lean) | Read the observation fields and the arguments of each expression operation and write their descriptions as JSON. |
 | [VerifyAxioms.lean](../../lean/VerifyAxioms.lean) | Fail the build if a listed theorem depends on an unapproved axiom, even through another theorem. |
+| [VerifyModules.lean](../../lean/VerifyModules.lean) | Resolve exact compiled modules and replay them with a bounded number of concurrent tasks. |
 | [VerifyPortableOutput.lean](../../lean/VerifyPortableOutput.lean) | Run the fixed example, evaluate a worker’s request or verify a separate report. |
 | [VerifyColumns32.lean](../../lean/VerifyColumns32.lean) | Audit complete signed binary32 column packets offline. |
 | [VerifyScreen.lean](../../lean/VerifyScreen.lean) | Accept only a complete certified moment packet on standard input. |
@@ -395,6 +396,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_public_api.py](../../tests/test_public_api.py) | Check public operation resolution and installed type metadata. |
 | [test_readme_workflow.py](../../tests/test_readme_workflow.py) | Execute the public CPU quickstart shown in the repository README. |
 | [test_release_tools.py](../../tests/test_release_tools.py) | Tests for package metadata and deterministic index verification. |
+| [test_lean_replay.py](../../tests/test_lean_replay.py) | Check exact replay coverage, invalid paths and task failures against Lean. |
 | [test_workflow_documentation.py](../../tests/test_workflow_documentation.py) | Verify documented release and continuous-integration workflows. |
 
 ### Tests for plans, execution and provenance

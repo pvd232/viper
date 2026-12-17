@@ -56,6 +56,15 @@ Run these checks from the repository root with the environment active.
 | After changing a definition or proof | `make check-lean` | Builds the checkers, replays the proofs, audits their assumptions and compares generated files with the checked-in copies. |
 | After reviewing a change to the schema | `python tools/generate_lean_models.py --write` | Rewrites the generated files. Inspect the diff and rerun `make check-lean`. |
 
+[The verification script](tools/verify_lean.py) uses the same source-derived
+module list for the Lake build and [kernel replay](lean/VerifyModules.lean).
+The runner checks each compiled path under the local Lake build and calls
+Lean's `replayFromImports` once per target. It allows up to four concurrent
+module replays. Use `LEAN_NUM_THREADS=1 make check-lean` for serial replay.
+The check fails if the completed module names differ from the build list,
+including multiplicity. Standalone entry points have separate build or
+execution steps.
+
 Add new theorems that justify a check to `claims` in the
 [axiom audit](lean/VerifyAxioms.lean). To run just the audit after a build,
 use `lake -q lean VerifyAxioms.lean` from the [Lean directory](lean/).
