@@ -203,14 +203,11 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.authoring.DownloadSpecDraft': ('definition', (('context', 'kind'), ('arguments', 'inputs'), ('definition', 'http'), ('constraints', 'policy'))),  # noqa: E501
     'viper.authoring.ComputationDraft': ('definition', (('context', 'kind'), ('definition', 'implementation'), ('arguments', 'config'), ('definition', 'metrics'), ('definition', 'reuse'), ('definition', 'file_access'), ('arguments', 'inputs'), ('definition', 'input_roots'), ('definition', 'objective'), ('definition', 'eval_id'), ('definition', 'split_inputs'))),  # noqa: E501
     'viper.authoring.StageDraft': ('definition', (('definition', 'spec'), ('producer', 'stage_id'))),  # noqa: E501
-    'viper.authoring.FactorLevel': ('value', (('value', 'factor_id'), ('value', 'level_id'))),  # noqa: E501
     'viper.authoring.FactorDraft': ('definition', (('definition', 'levels'), ('definition', 'factor_id'))),  # noqa: E501
     'viper.authoring.VariantDraft': ('definition', (('definition', 'levels'), ('definition', 'stages'), ('definition', 'estimator'), ('definition', 'variant_id'))),  # noqa: E501
-    'viper.authoring.ReplicateDraft': ('definition', (('definition', 'seed'), ('definition', 'replicate_id'))),  # noqa: E501
     'viper.authoring.ExperimentDraft': ('definition', (('definition', 'experiment_id'), ('definition', 'factors'), ('definition', 'variants'), ('definition', 'replicates'))),  # noqa: E501
     'viper.authoring.RunPlanDraft': ('definition', (('context', 'schema_version'), ('producer', 'run_id'), ('definition', 'experiment'), ('definition', 'variant'), ('definition', 'replicate'), ('definition', 'benchmark'), ('source', 'source'), ('definition', 'env'), ('definition', 'reproducibility'), ('definition', 'execution_policy'))),  # noqa: E501
     'viper.authoring.FrozenPlanFiles': ('value', (('producer', 'run'), ('value', 'reference'), ('storage', 'files'), ('value', 'publication_path'))),  # noqa: E501
-    'viper.authoring._CompiledPlan': ('value', (('producer', 'run'), ('value', 'run_path'), ('storage', 'files'))),  # noqa: E501
     'viper.authoring.StageSelectionError': ('failure', ()),  # noqa: E501
     'viper.benchmark.MetricCriterion': ('definition', (('definition', 'metric_id'), ('definition', 'comparison'), ('definition', 'threshold'))),  # noqa: E501
     'viper.benchmark.RunArtifactDraft': ('definition', (('producer', 'run'), ('source', 'artifact'), ('definition', 'benchmark_result'), ('storage', 'path'), ('definition', 'data_role'))),  # noqa: E501
@@ -453,7 +450,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runtime.ExecutionContext': ('execution', (('context', 'host'), ('context', 'cpu'), ('context', 'backend'), ('context', 'numerical_runtime'))),  # noqa: E501
     'viper.runtime.RuntimeInitialization': ('execution', (('context', 'numpy_generators'), ('context', 'jax_keys'), ('context', 'generators'))),  # noqa: E501
     'viper.serialization.UniqueKeySafeLoader': ('representation', ()),  # noqa: E501
-    'viper.serialization._UniqueKeyCSafeLoader': ('representation', ()),  # noqa: E501
     'viper.stages.StageContext': ('execution', (('arguments', 'config'), ('arguments', 'inputs'), ('fields', 'outputs'), ('context', 'metrics'), ('context', 'numpy_generators'), ('context', 'jax_keys'))),  # noqa: E501
     'viper.stages.StageImplementationRef': ('reference', (('arguments', 'dependencies'),)),  # noqa: E501
     'viper.stages.StageContextBinding': ('evidence', (('context', 'schema_version'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('evidence', 'config_type'), ('evidence', 'config_digest'), ('arguments', 'inputs'), ('evidence', 'outputs'), ('evidence', 'metric_ids'), ('evidence', 'numpy_generator_names'), ('evidence', 'jax_key_names'))),  # noqa: E501

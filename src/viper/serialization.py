@@ -9,7 +9,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 import yaml
 from pydantic import BaseModel, TypeAdapter
@@ -21,8 +21,13 @@ from .stages import (
     StageResultUnion,
 )
 
+if TYPE_CHECKING:
+    _SafeBase = yaml.SafeLoader
+else:
+    _SafeBase = yaml.CSafeLoader if yaml.__with_libyaml__ else yaml.SafeLoader
 
-class UniqueKeySafeLoader(yaml.SafeLoader):
+
+class UniqueKeySafeLoader(_SafeBase):
     """Safe YAML loader that rejects duplicate mapping keys."""
 
 
@@ -49,18 +54,6 @@ UniqueKeySafeLoader.add_constructor(
     BaseResolver.DEFAULT_MAPPING_TAG,
     _construct_unique_mapping,
 )
-
-_YAML_LOADER: type[yaml.SafeLoader] | type[yaml.CSafeLoader] = UniqueKeySafeLoader
-if yaml.__with_libyaml__:
-
-    class _UniqueKeyCSafeLoader(yaml.CSafeLoader):
-        """Parse safe YAML with LibYAML while retaining duplicate-key rejection."""
-
-    _UniqueKeyCSafeLoader.add_constructor(
-        BaseResolver.DEFAULT_MAPPING_TAG,
-        _construct_unique_mapping,
-    )
-    _YAML_LOADER = _UniqueKeyCSafeLoader
 
 _APPLICATION_ADAPTER = TypeAdapter(StageApplicationUnion)
 _RESULT_ADAPTER = TypeAdapter(StageResultUnion)
@@ -186,7 +179,7 @@ def parse_yaml_bytes(raw: bytes) -> Any:
     """Parse YAML bytes while rejecting duplicate mapping keys."""
     if not isinstance(raw, bytes):
         raise TypeError("YAML content must be bytes")
-    return yaml.load(raw, Loader=_YAML_LOADER)
+    return yaml.load(raw, Loader=UniqueKeySafeLoader)
 
 
 def _load_yaml(path: Path) -> Any:

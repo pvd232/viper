@@ -57,6 +57,7 @@ Evidence = tuple[
     list[tuple[Qualified, list[str]]],
     list[tuple[str, str, str, str, str, str, bool, bool]],
     list[tuple[str, str, str, str, str, str, bool, bool]],
+    list[tuple[str, str, str, str, str, str, bool, bool]],
 ]
 INTERFACES = REFERENCE / "runtime-interfaces.csv"
 GATE = REFERENCE / "counterexamples.csv"
@@ -273,6 +274,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             "Ontology.Expressions",
             "Ontology.Computation",
             "Ontology.Lifecycle",
+            "Ontology.Behavior",
             "Portable.Certification.Scientific",
         ],
         cwd=cwd,
@@ -304,6 +306,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         surfaces,
         witnesses,
         lifecycle,
+        behavior,
         names,
         *modules,
     ) = stream.splitlines()
@@ -403,6 +406,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             json.loads(surfaces),
             json.loads(witnesses),
             json.loads(lifecycle),
+            json.loads(behavior),
         ),
     )
 
@@ -661,6 +665,7 @@ def review(
         surfaces,
         witnesses,
         lifecycle,
+        behavior,
     ) = evidence
     roles = {role for role, _ in trials}
     if len(roles) != 19 or len(trials) != len(roles):
@@ -747,13 +752,19 @@ def review(
             (path, name, layouts.pop((path, name)), slot, consumer, first, second)
         )
         rows.writerow(("runtime", name, slot, consumer, f"{first} / {second}", a, b))
+    extra = {(path, name) for path, name, *_ in behavior}
     latest = {(path, name) for path, name, *_ in lifecycle}
-    for path, name, slot, consumer, first, second, a, b in witnesses + lifecycle:
+    for path, name, slot, consumer, first, second, a, b in (
+        witnesses + lifecycle + behavior
+    ):
         if a == b or first == second or (path, name) in decisions:
             raise ValueError(f"invalid consumer counterexample for {path}.{name}")
         decisions[path, name] = f"{consumer} via {slot}"
         family = "storage"
-        if (path, name) in latest:
+        if (path, name) in extra:
+            family = "behavior"
+            name = f"{Path(path).with_suffix('').as_posix().replace('/', '.')}.{name}"
+        elif (path, name) in latest:
             family = "lifecycle"
             name = f"{Path(path).with_suffix('').as_posix().replace('/', '.')}.{name}"
         elif path in {
@@ -791,6 +802,11 @@ def review(
                     ", ".join(methods) or ", ".join(f[0] for f in fields) or name
                 )
             audit.writerow((path, name, role, " ".join(prior), decision, reason))
+    # The reviewed keys are frozen independently of regenerated CSVs.
+    reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(extra))
+    expected = "c4d1121ef02937b4aaa81d00edbcf10fd77fd1d2df2d0ab4ed898d608f4a37a0"
+    if hashlib.sha256(reviewed.encode()).hexdigest() != expected:
+        raise ValueError("changed library decision coverage")
     if decisions:
         raise ValueError(f"unassigned observations {decisions}")
     if owners:

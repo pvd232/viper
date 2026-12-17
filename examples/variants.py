@@ -71,9 +71,9 @@ study = experiment(
     variants=matrix(
         (training_rows,),
         lambda cell: training_variant(
-            f"{cell[0].level_id}_rows",
-            2 if cell[0].level_id == "two" else 3,
-            cell[0].level_id,
+            f"{cell[0][1]}_rows",
+            2 if cell[0][1] == "two" else 3,
+            cell[0][1],
         ),
     ),
     replicates=(replicate(seed=7), replicate(seed=19)),

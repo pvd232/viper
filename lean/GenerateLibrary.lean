@@ -1,3 +1,4 @@
+import Ontology.Behavior
 import Ontology.Lifecycle
 import Ontology.Computation
 import Ontology.Expressions
@@ -69,6 +70,9 @@ def main : IO UInt32 := do
   unless Ontology.Lifecycle.accepts library observations do
     throw (IO.userError "unmatched lifecycle consumer or substituted source")
   IO.println (Lean.toJson Ontology.Lifecycle.witnesses).compress
+  unless Ontology.Behavior.accepts library do
+    throw (IO.userError "unmatched or repeated library decision")
+  IO.println (Lean.toJson Ontology.Behavior.witnesses).compress
   IO.println (Lean.toJson (Ontology.Lifecycle.trainNames, Ontology.Lifecycle.evalNames)).compress
   for m in library do
     IO.println (exportModule m).compress

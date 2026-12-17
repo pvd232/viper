@@ -102,7 +102,7 @@ notes from the completed result. Run completion invokes capture automatically;
 | `run_artifact()` | `RunArtifactDraft` | Select a saved run's terminal or named artifact by path. |
 | `stage()` | `StageDraft` | Connect a decorated function to config, inputs, outputs, metrics, an objective, and an optional input-root policy. |
 | `factor()` | `FactorDraft` | Declare the permitted levels of one experimental factor. |
-| `FactorDraft.level()` | `FactorLevel` | Select a permitted level while retaining its factor's name. |
+| `FactorDraft.level()` | `tuple[FactorId, LevelId]` | Select a permitted level while retaining its factor's name. |
 | `matrix()` | `tuple[VariantDraft, ...]` | Build one variant for every factor-level combination. |
 | `variant()` | `VariantDraft` | Declare one reusable stage graph and estimator artifact. |
 | `replicate()` | `ReplicateDraft` | Declare one reproducible seed. |

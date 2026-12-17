@@ -425,3 +425,26 @@ context and read its header policy from the request.
 
 All 259 original sources have a recorded decision. The wider
 [declaration inventory](reopened-audit.csv) tracks additional open work.
+
+## Decisions in the wider inventory
+
+The [behavior proofs](../../lean/Ontology/Behavior.lean) give a consumer,
+the projected inputs it can distinguish and a decision computed on each.
+The theorem applies to every encoding sufficient for that specific decision.
+The generator checks each named field, method or dispatch marker against
+the library and pins the set of reviewed declarations. The
+[counterexamples](counterexamples.csv) use module-qualified names.
+
+A failure tag can control recovery even if its instance has no additional
+fields. For example, a rejected publication retry maps to an invalid request,
+while a provider failure during publication maps to a failed publication.
+The ordered handlers in the [API](../../src/viper/api.py) preserve this
+distinction. The tag could live in another representation. The same limit
+applies to configuration bases used for callable dispatch.
+
+Factor selection now returns a pair of factor ID and level ID. Matrix cells
+contain those pairs in declaration order. A replicate is a name and seed
+pair, and the experiment stores the seed once under the checked name.
+Compilation returns the run and serialized files. The run determines the
+terminal plan path. Both safe YAML backends use the same mapping constructor.
+The duplicate-key proof assumes the parser supplies the same ordered keys.

@@ -386,19 +386,6 @@ class StageDraft(BaseModel):
         }
 
 
-class FactorLevel(BaseModel):
-    """Select one named level of an experimental factor."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    factor_id: FactorId = Field(
-        description="Factor to which the selected level belongs."
-    )
-    level_id: LevelId = Field(
-        description="Level selected for this factor in a variant."
-    )
-
-
 class FactorDraft(BaseModel):
     """Hold the levels available for one experimental factor."""
 
@@ -410,7 +397,7 @@ class FactorDraft(BaseModel):
         description="Name used to select this factor's levels in variants.",
     )
 
-    def level(self, level_id: LevelId) -> FactorLevel:
+    def level(self, level_id: LevelId) -> tuple[FactorId, LevelId]:
         """Select a declared level, retaining the factor's identity."""
         if self.factor_id is None:
             raise ValueError("name the factor before selecting a level")
@@ -418,7 +405,7 @@ class FactorDraft(BaseModel):
             raise ValueError(
                 f"unknown level {level_id!r} for factor {self.factor_id!r}"
             )
-        return FactorLevel(factor_id=self.factor_id, level_id=level_id)
+        return self.factor_id, level_id
 
 
 class VariantDraft(BaseModel):
@@ -434,17 +421,6 @@ class VariantDraft(BaseModel):
     )
 
 
-class ReplicateDraft(BaseModel):
-    """Hold the seed assigned to one experiment replicate."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    seed: RNGSeed
-    replicate_id: ReplicateId | None = Field(
-        default=None, description="Name used to select this replicate in an experiment."
-    )
-
-
 class ExperimentDraft(BaseModel):
     """Hold the reusable variants and replicates in one experiment."""
 
@@ -453,7 +429,7 @@ class ExperimentDraft(BaseModel):
     experiment_id: ExperimentId
     factors: dict[FactorId, FactorDraft] = Field(default_factory=dict)
     variants: dict[VariantId, VariantDraft] = Field(min_length=1)
-    replicates: dict[ReplicateId, ReplicateDraft] = Field(min_length=1)
+    replicates: dict[ReplicateId, RNGSeed] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_variants(self) -> ExperimentDraft:
@@ -507,7 +483,7 @@ def factor(
     return FactorDraft(factor_id=factor_id, levels=levels)
 
 
-MatrixCell = tuple[FactorLevel, ...]
+MatrixCell = tuple[tuple[FactorId, LevelId], ...]
 MatrixFactory = Callable[[MatrixCell], VariantDraft | None]
 
 
@@ -529,12 +505,9 @@ def matrix(
     variant_ids: set[VariantId] = set()
     factor_ids = tuple(named_factors)
     for level_ids in product(*(item.levels for item in named_factors.values())):
-        cell = tuple(
-            FactorLevel(factor_id=factor_id, level_id=level_id)
-            for factor_id, level_id in zip(factor_ids, level_ids, strict=True)
-        )
+        cell = tuple(zip(factor_ids, level_ids, strict=True))
         built = factory(cell)
-        expected_levels = dict(zip(factor_ids, level_ids, strict=True))
+        expected_levels = dict(cell)
         if built is None:
             raise ValueError(f"variant factory omitted matrix cell {expected_levels!r}")
         if built.levels != expected_levels:
@@ -554,7 +527,9 @@ def matrix(
 def variant(
     variant_id: VariantId | None = None,
     *,
-    levels: tuple[FactorLevel, ...] | dict[FactorId, LevelId] | None = None,
+    levels: tuple[tuple[FactorId, LevelId], ...]
+    | dict[FactorId, LevelId]
+    | None = None,
     stages: tuple[StageDraft, ...] | dict[StageId, StageDraft],
     estimator: StageDraftOutputRef,
 ) -> VariantDraft:
@@ -569,10 +544,10 @@ def variant(
     if isinstance(levels, dict):
         selected_levels = levels
     elif levels is not None:
-        for selection in levels:
-            if selection.factor_id in selected_levels:
-                raise ValueError(f"duplicate factor selection: {selection.factor_id!r}")
-            selected_levels[selection.factor_id] = selection.level_id
+        for factor_id, level_id in levels:
+            if factor_id in selected_levels:
+                raise ValueError(f"duplicate factor selection: {factor_id!r}")
+            selected_levels[factor_id] = level_id
     return VariantDraft(
         variant_id=variant_id,
         levels=selected_levels,
@@ -583,13 +558,11 @@ def variant(
 
 def replicate(
     replicate_id: ReplicateId | None = None, *, seed: RNGSeed
-) -> ReplicateDraft:
+) -> tuple[ReplicateId, RNGSeed]:
     """Declare a replicate, named seed_<seed> unless a name is supplied."""
     validated = TypeAdapter(RNGSeed).validate_python(seed)
-    return ReplicateDraft(
-        replicate_id=f"seed_{validated}" if replicate_id is None else replicate_id,
-        seed=validated,
-    )
+    name = f"seed_{validated}" if replicate_id is None else replicate_id
+    return TypeAdapter(ReplicateId).validate_python(name), validated
 
 
 def experiment_version_id(
@@ -604,7 +577,7 @@ def experiment_version_id(
     return TypeAdapter(ExperimentId).validate_python(f"{base_experiment_id}_v{version}")
 
 
-_DraftT = TypeVar("_DraftT", StageDraft, VariantDraft, ReplicateDraft, FactorDraft)
+_DraftT = TypeVar("_DraftT", StageDraft, VariantDraft, FactorDraft)
 
 
 def _named_drafts(
@@ -633,11 +606,29 @@ def experiment(
     *,
     experiment_id: ExperimentId,
     variants: tuple[VariantDraft, ...] | dict[VariantId, VariantDraft],
-    replicates: tuple[ReplicateDraft, ...] | dict[ReplicateId, ReplicateDraft],
+    replicates: tuple[tuple[ReplicateId, RNGSeed], ...]
+    | Mapping[ReplicateId, RNGSeed | tuple[ReplicateId, RNGSeed]],
     factors: tuple[FactorDraft, ...] | dict[FactorId, FactorDraft] | None = None,
     version: int | None = None,
 ) -> ExperimentDraft:
     """Declare one experiment over reusable variants and replicates."""
+    seeds: dict[ReplicateId, RNGSeed] = {}
+    if isinstance(replicates, Mapping):
+        for name, entry in replicates.items():
+            if isinstance(entry, tuple):
+                declared, seed = entry
+                if declared != name:
+                    raise ValueError("replicate_id conflicts with its mapping key")
+            else:
+                seed = entry
+            seeds[name] = seed
+    else:
+        for name, seed in replicates:
+            if not name:
+                raise ValueError("replicate_id is required for a sequence declaration")
+            if name in seeds:
+                raise ValueError(f"duplicate replicate_id: {name!r}")
+            seeds[name] = seed
     return ExperimentDraft(
         experiment_id=(
             experiment_id
@@ -646,7 +637,7 @@ def experiment(
         ),
         factors={} if factors is None else _named_drafts(factors, "factor_id"),
         variants=_named_drafts(variants, "variant_id"),
-        replicates=_named_drafts(replicates, "replicate_id"),
+        replicates=seeds,
     )
 
 
@@ -735,7 +726,7 @@ def plan(
                     levels={}, stages={stage_id: stage}, estimator=stage.outputs[output]
                 )
             },
-            replicates={"r1": ReplicateDraft(seed=0 if seed is None else seed)},
+            replicates={"r1": 0 if seed is None else seed},
         )
     elif experiment is None or seed is not None or output is not None:
         raise ValueError("select an experiment or a standalone stage")
@@ -797,16 +788,6 @@ class FrozenPlanFiles(BaseModel):
             raise ValueError("plan contains more than one stage")
         path = self.run.stages[0].spec
         return next(file for file in self.files if file.as_posix().endswith("/" + path))
-
-
-class _CompiledPlan(BaseModel):
-    """Hold one complete protocol graph before it is published."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    run: RunPlan
-    run_path: RelPath
-    files: dict[RelPath, bytes]
 
 
 def _spec_path(document: ExperimentSpec | VariantSpec | BenchmarkSpec) -> RelPath:
@@ -1309,13 +1290,13 @@ def _compile_plan(
     draft: RunPlanDraft,
     *,
     destination: StorageDestination | None = None,
-) -> _CompiledPlan:
+) -> tuple[RunPlan, dict[RelPath, bytes]]:
     """Compile one draft into a complete in-memory protocol graph."""
     repository_root = resolve_root(root)
     require_source_history(repository_root, draft.source)
     experiment_draft = draft.experiment
     variant_draft = experiment_draft.variants[draft.variant]
-    replicate_draft = experiment_draft.replicates[draft.replicate]
+    selected_seed = experiment_draft.replicates[draft.replicate]
     metrics = _compile_metrics(repository_root, experiment_draft)
     experiment_spec = ExperimentSpec(
         experiment_id=experiment_draft.experiment_id,
@@ -1324,10 +1305,7 @@ def _compile_plan(
             for factor_id, factor in sorted(experiment_draft.factors.items())
         ),
         variant_ids=tuple(sorted(experiment_draft.variants)),
-        replicates=tuple(
-            (replicate_id, replicate.seed)
-            for replicate_id, replicate in sorted(experiment_draft.replicates.items())
-        ),
+        replicates=tuple(sorted(experiment_draft.replicates.items())),
         metrics=metrics,
     )
     variants = tuple(
@@ -1429,7 +1407,7 @@ def _compile_plan(
         variant_id=draft.variant,
         replicate_id=draft.replicate,
         benchmark_id=(None if benchmark_spec is None else benchmark_spec.benchmark_id),
-        seed=replicate_draft.seed,
+        seed=selected_seed,
         source=draft.source,
         env=draft.env,
         reproducibility=draft.reproducibility,
@@ -1446,7 +1424,7 @@ def _compile_graph(
     stages: Mapping[StageId, StageApplicationUnion],
     documents: Sequence[ExperimentSpec | VariantSpec | BenchmarkSpec],
     **run_fields: Any,
-) -> _CompiledPlan:
+) -> tuple[RunPlan, dict[RelPath, bytes]]:
     """Compile the complete graph and pin every serialized stage record."""
     files = {
         _spec_path(document): serialize_document(document) for document in documents
@@ -1466,7 +1444,7 @@ def _compile_graph(
     run = RunPlan.model_validate({**run_fields, "stages": tuple(refs)})
     path = f"{run_root(run)}/spec.yaml"
     files[path] = serialize_document(run)
-    return _CompiledPlan(run=run, run_path=path, files=files)
+    return run, files
 
 
 def freeze_run_plan(
@@ -1488,14 +1466,15 @@ def freeze_run_plan(
             draft.run_id,
             load_storage_settings(repository_root).destination,
         )
-        compiled = _compile_plan(
+        run, files = _compile_plan(
             repository_root,
             draft,
             destination=destination,
         )
         return _save_compiled_plan(
             repository_root,
-            compiled,
+            run,
+            files,
             publication.operation_path,
             trusted_source_repositories=trusted_source_repositories,
         )
@@ -1503,7 +1482,8 @@ def freeze_run_plan(
 
 def _save_compiled_plan(
     root: Path,
-    compiled: _CompiledPlan,
+    run: RunPlan,
+    files: dict[RelPath, bytes],
     publication_path: Path | None,
     *,
     trusted_source_repositories: frozenset[str] = frozenset(),
@@ -1511,37 +1491,33 @@ def _save_compiled_plan(
     """Admit source and inputs before writing and publishing the frozen graph."""
     if current_session() is not None:
         stages = {
-            stage.stage_id: load_stage_document(
-                parse_yaml_bytes(compiled.files[stage.spec])
-            )
-            for stage in compiled.run.stages
+            stage.stage_id: load_stage_document(parse_yaml_bytes(files[stage.spec]))
+            for stage in run.stages
         }
         verify_workspace_sources(
             root,
-            compiled.run,
+            run,
             stages,
             ExperimentSpec.model_validate(
-                parse_yaml_bytes(
-                    compiled.files[experiment_spec_path(compiled.run.experiment_id)]
-                )
+                parse_yaml_bytes(files[experiment_spec_path(run.experiment_id)])
             ),
         )
         enroll_plan_inputs(
             root,
-            compiled.run,
+            run,
             stages=stages,
             trusted_source_repositories=trusted_source_repositories,
         )
-    paths = tuple(
-        resolve_path(root, path, operation="write") for path in compiled.files
-    )
-    for path, raw in zip(paths, compiled.files.values(), strict=True):
+    paths = tuple(resolve_path(root, path, operation="write") for path in files)
+    for path, raw in zip(paths, files.values(), strict=True):
         write_synchronized(path, raw)
-    published = ArtifactStore(root).write(compiled.files)
-    reference = PlanFile.model_validate(published[compiled.run_path].model_dump())
+    published = ArtifactStore(root).write(files)
+    reference = PlanFile.model_validate(
+        published[f"{run_root(run)}/spec.yaml"].model_dump()
+    )
     StorageRegistry(root).register_frozen_plan(reference)
     return FrozenPlanFiles(
-        run=compiled.run,
+        run=run,
         reference=reference,
         files=paths,
         publication_path=publication_path,
@@ -1699,7 +1675,7 @@ def freeze_stage_plan(
                 )
             )
         derived_stage = load_stage_document(stage_payload)
-        compiled = _compile_graph(
+        run, files = _compile_graph(
             relative_root,
             {stage_id: derived_stage},
             (derived_experiment, derived_variant),
@@ -1712,7 +1688,7 @@ def freeze_stage_plan(
             },
         )
         verify_run_plan_relationships(
-            compiled.run,
+            run,
             derived_experiment,
             derived_variant,
             None,
@@ -1720,7 +1696,8 @@ def freeze_stage_plan(
         )
         return _save_compiled_plan(
             root,
-            compiled,
+            run,
+            files,
             publication.operation_path,
             trusted_source_repositories=trusted_source_repositories,
         )

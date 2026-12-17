@@ -95,9 +95,9 @@ study = experiment(
     variants=matrix(
         (training_rows,),
         lambda cell: training_variant(
-            f"{cell[0].level_id}_rows",
-            2 if cell[0].level_id == "two" else 3,
-            cell[0].level_id,
+            f"{cell[0][1]}_rows",
+            2 if cell[0][1] == "two" else 3,
+            cell[0][1],
         ),
     ),
     replicates=(replicate(seed=7), replicate(seed=19)),
@@ -136,7 +136,7 @@ which rows the function writes; the labels describe that choice. Every variant
 must assign one level to every declared factor.
 
 `matrix()` enumerates every combination in the declared factor and level order.
-Its factory receives the selected `FactorLevel` objects for one cell and must
+Its factory receives the ordered factor and level pairs for one cell and must
 return a uniquely named variant with exactly those levels. It rejects an
 omitted cell, changed levels, or a repeated variant ID before `experiment()`.
 

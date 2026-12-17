@@ -500,6 +500,7 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [Basis.lean](../../lean/Ontology/Basis.lean) | Supply distinguishing examples for the ontology concepts. |
 | [Publication.lean](../../lean/Ontology/Publication.lean) | Check the wire projections of published records. |
 | [Operations.lean](../../lean/Ontology/Operations.lean) | Define API signatures and prove which input and result distinctions callers can observe. |
+| [Behavior.lean](../../lean/Ontology/Behavior.lean) | Check consumer distinctions and reconstruction laws across the remaining library declarations. |
 | [Lifecycle.lean](../../lean/Ontology/Lifecycle.lean) | Check the final 50 field-only sources, their consuming decisions and the data reconstructed after consolidation. |
 | [Computation.lean](../../lean/Ontology/Computation.lean) | Recover plan selections, checked rewrites, padded placements, worker observations and kernel layouts. |
 | [Expressions.lean](../../lean/Ontology/Expressions.lean) | Derive operator layouts and check ordered source binding, shared graph reconstruction and consumer evidence. |

@@ -17,6 +17,10 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("serialization.py", "_UniqueKeyCSafeLoader"), ("serialization.py", "UniqueKeySafeLoader"), .derived, "Select the safe parser backend before installing one unique-key constructor"),
+  (("authoring.py", "_CompiledPlan"), ("authoring.py", "FrozenPlanFiles"), .derived, "Pass the run and serialized files together and reconstruct its canonical path"),
+  (("authoring.py", "ReplicateDraft"), ("authoring.py", "ExperimentDraft"), .derived, "Validate sequence and mapping identifiers once and retain the seed by name"),
+  (("authoring.py", "FactorLevel"), ("authoring.py", "VariantDraft"), .derived, "Keep the ordered factor and level pair until validating unique keys"),
   (("benchmark.py", "MetricCriterionResult"), ("benchmark.py", "BenchmarkMetricResult"), .derived, "Evaluate the threshold on both authenticated values"),
   (("catalog.py", "CatalogBenchmarkSource"), ("catalog.py", "CatalogBenchmark"), .derived, "Register the pair of terminal reference and verified result directly and project the accepted benchmark"),
   (("experiments.py", "ReplicateSpec"), ("experiments.py", "ExperimentSpec"), .derived, "Keep seed assignments in an ordered sequence of unique ID and seed pairs"),

@@ -287,14 +287,14 @@ authoring.py,BaseSpecDraft,kind outputs env,authoring.py,BaseSpecDraft,definitio
 authoring.py,DownloadSpecDraft,kind inputs http policy,authoring.py,DownloadSpecDraft,definition,kind=context inputs=arguments http=definition policy=constraints,identity,
 authoring.py,ComputationDraft,kind implementation config metrics reuse file_access inputs input_roots objective eval_id split_inputs,authoring.py,ComputationDraft,definition,kind=context implementation=definition config=arguments metrics=definition reuse=definition file_access=definition inputs=arguments input_roots=definition objective=definition eval_id=definition split_inputs=definition,identity,
 authoring.py,StageDraft,spec stage_id,authoring.py,StageDraft,definition,spec=definition stage_id=producer,identity,
-authoring.py,FactorLevel,factor_id level_id,authoring.py,FactorLevel,value,factor_id=value level_id=value,identity,
+authoring.py,FactorLevel,factor_id level_id,authoring.py,VariantDraft,definition,levels=definition stages=definition estimator=definition variant_id=definition,derived,Keep the ordered factor and level pair until validating unique keys
 authoring.py,FactorDraft,levels factor_id,authoring.py,FactorDraft,definition,levels=definition factor_id=definition,identity,
 authoring.py,VariantDraft,levels stages estimator variant_id,authoring.py,VariantDraft,definition,levels=definition stages=definition estimator=definition variant_id=definition,identity,
-authoring.py,ReplicateDraft,seed replicate_id,authoring.py,ReplicateDraft,definition,seed=definition replicate_id=definition,identity,
+authoring.py,ReplicateDraft,seed replicate_id,authoring.py,ExperimentDraft,definition,experiment_id=definition factors=definition variants=definition replicates=definition,derived,Validate sequence and mapping identifiers once and retain the seed by name
 authoring.py,ExperimentDraft,experiment_id factors variants replicates,authoring.py,ExperimentDraft,definition,experiment_id=definition factors=definition variants=definition replicates=definition,identity,
 authoring.py,RunPlanDraft,schema_version run_id experiment variant replicate benchmark source env reproducibility execution_policy,authoring.py,RunPlanDraft,definition,schema_version=context run_id=producer experiment=definition variant=definition replicate=definition benchmark=definition source=source env=definition reproducibility=definition execution_policy=definition,identity,
 authoring.py,FrozenPlanFiles,run reference files publication_path,authoring.py,FrozenPlanFiles,value,run=producer reference=value files=storage publication_path=value,identity,
-authoring.py,_CompiledPlan,run run_path files,authoring.py,_CompiledPlan,value,run=producer run_path=value files=storage,identity,
+authoring.py,_CompiledPlan,run run_path files,authoring.py,FrozenPlanFiles,value,run=producer reference=value files=storage publication_path=value,derived,Pass the run and serialized files together and reconstruct its canonical path
 authoring.py,StageSelectionError,,authoring.py,StageSelectionError,failure,,identity,
 benchmark.py,MetricCriterion,metric_id comparison threshold,benchmark.py,MetricCriterion,definition,metric_id=definition comparison=definition threshold=definition,identity,
 benchmark.py,RunArtifactDraft,run artifact benchmark_result path data_role,benchmark.py,RunArtifactDraft,definition,run=producer artifact=source benchmark_result=definition path=storage data_role=definition,identity,
@@ -584,7 +584,7 @@ runtime.py,NumericalRuntimeContext,python_version pytorch_version numpy_version 
 runtime.py,ExecutionContext,host cpu backend numerical_runtime,runtime.py,ExecutionContext,execution,host=context cpu=context backend=context numerical_runtime=context,identity,
 runtime.py,RuntimeInitialization,numpy_generators jax_keys generators,runtime.py,RuntimeInitialization,execution,numpy_generators=context jax_keys=context generators=context,identity,
 serialization.py,UniqueKeySafeLoader,,serialization.py,UniqueKeySafeLoader,representation,,identity,
-serialization.py,_UniqueKeyCSafeLoader,,serialization.py,_UniqueKeyCSafeLoader,representation,,identity,
+serialization.py,_UniqueKeyCSafeLoader,,serialization.py,UniqueKeySafeLoader,representation,,derived,Select the safe parser backend before installing one unique-key constructor
 stages.py,StageContext,config inputs outputs metrics numpy_generators jax_keys,stages.py,StageContext,execution,config=arguments inputs=arguments outputs=fields metrics=context numpy_generators=context jax_keys=context,identity,
 stages.py,StageDependencyRef,path sha256 bytes,stages.py,StageImplementationRef,reference,dependencies=arguments,derived,Use SnapshotFileRef under nonempty Python source constraints
 stages.py,StageImplementationRef,dependencies,stages.py,StageImplementationRef,reference,dependencies=arguments,identity,

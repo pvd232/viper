@@ -30,6 +30,7 @@ from viper._cloud import (
 from viper._offload import PublicationError, current_session, load_operation
 from viper._source import RunFetcher, run_git
 from viper._storage_locks import PayloadLocks
+from viper._verification.paths import run_root
 from viper._verification.plan import verify_run_plan
 from viper.artifact_values import (
     ArtifactPointer,
@@ -846,10 +847,9 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
     """A matching cached SHA cannot override the committed source at its address."""
     compiled, _ = _compiled_plan(tmp_path)
     store = ArtifactStore(tmp_path)
-    original = compiled.run.stages[0]
-    spec = TrainApplication.model_validate(
-        parse_yaml_bytes(compiled.files[original.spec])
-    )
+
+    original = compiled[0].stages[0]
+    spec = TrainApplication.model_validate(parse_yaml_bytes(compiled[1][original.spec]))
     other = b"def fit(context):\n    return None\n"
     changed_spec = spec.model_copy(
         update={
@@ -862,7 +862,7 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
         }
     )
     changed_raw = serialize_document(changed_spec)
-    changed_run = compiled.run.model_copy(
+    changed_run = compiled[0].model_copy(
         update={
             "stages": (
                 original.model_copy(
@@ -874,12 +874,14 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
             )
         }
     )
-    files = dict(compiled.files)
+    files = dict(compiled[1])
     files[original.spec] = changed_raw
-    files[compiled.run_path] = serialize_document(changed_run)
+    files[f"{run_root(compiled[0])}/spec.yaml"] = serialize_document(changed_run)
     references = {ref.stored_at.path: ref for ref in store.resolved_files(files)}
     terminal = RunResult.model_construct(
-        spec=PlanFile.model_validate(references[compiled.run_path].model_dump())
+        spec=PlanFile.model_validate(
+            references[f"{run_root(compiled[0])}/spec.yaml"].model_dump()
+        )
     )
     if cache_unrelated_bytes:
         store.resolved_files({"unrelated/source.py": other})

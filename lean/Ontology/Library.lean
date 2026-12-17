@@ -1286,10 +1286,6 @@ private def m_authoring : Module :=
       ⟨"spec", .definition, (.name "StageSpecDraft"), none⟩,
       ⟨"stage_id", .producer, (.either (.name "StageId") (.name "None")), (some "Field(default=None, description='Name of this stage within a variant.')")⟩
     ], ["outputs"]⟩,
-    ⟨"FactorLevel", .value, ["BaseModel"], [
-      ⟨"factor_id", .value, (.name "FactorId"), (some "Field(description='Factor to which the selected level belongs.')")⟩,
-      ⟨"level_id", .value, (.name "LevelId"), (some "Field(description='Level selected for this factor in a variant.')")⟩
-    ], []⟩,
     ⟨"FactorDraft", .definition, ["BaseModel"], [
       ⟨"levels", .definition, (.specialize "tuple" [(.name "LevelId"), (.name "...")]), (some "Field(min_length=2)")⟩,
       ⟨"factor_id", .definition, (.either (.name "FactorId") (.name "None")), (some "Field(default=None, description=\"Name used to select this factor's levels in variants.\")")⟩
@@ -1300,15 +1296,11 @@ private def m_authoring : Module :=
       ⟨"estimator", .definition, (.name "StageDraftOutputRef"), none⟩,
       ⟨"variant_id", .definition, (.either (.name "VariantId") (.name "None")), (some "Field(default=None, description='Name used to select this variant in an experiment.')")⟩
     ], []⟩,
-    ⟨"ReplicateDraft", .definition, ["BaseModel"], [
-      ⟨"seed", .definition, (.name "RNGSeed"), none⟩,
-      ⟨"replicate_id", .definition, (.either (.name "ReplicateId") (.name "None")), (some "Field(default=None, description='Name used to select this replicate in an experiment.')")⟩
-    ], []⟩,
     ⟨"ExperimentDraft", .definition, ["BaseModel"], [
       ⟨"experiment_id", .definition, (.name "ExperimentId"), none⟩,
       ⟨"factors", .definition, (.specialize "dict" [(.name "FactorId"), (.name "FactorDraft")]), (some "Field(default_factory=dict)")⟩,
       ⟨"variants", .definition, (.specialize "dict" [(.name "VariantId"), (.name "VariantDraft")]), (some "Field(min_length=1)")⟩,
-      ⟨"replicates", .definition, (.specialize "dict" [(.name "ReplicateId"), (.name "ReplicateDraft")]), (some "Field(min_length=1)")⟩
+      ⟨"replicates", .definition, (.specialize "dict" [(.name "ReplicateId"), (.name "RNGSeed")]), (some "Field(min_length=1)")⟩
     ], ["validate_variants"]⟩,
     ⟨"RunPlanDraft", .definition, ["BaseModel"], [
       ⟨"schema_version", .context, (.specialize "Literal" [(.name "2")]), (some "2")⟩,
@@ -1328,11 +1320,6 @@ private def m_authoring : Module :=
       ⟨"files", .storage, (.specialize "tuple" [(.name "Path"), (.name "...")]), (some "Field(description='Local files materialized for the plan.')")⟩,
       ⟨"publication_path", .value, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Durable publication operation for the saved plan.')")⟩
     ], ["stage_path"]⟩,
-    ⟨"_CompiledPlan", .value, ["BaseModel"], [
-      ⟨"run", .producer, (.name "RunPlan"), none⟩,
-      ⟨"run_path", .value, (.name "RelPath"), none⟩,
-      ⟨"files", .storage, (.specialize "dict" [(.name "RelPath"), (.name "bytes")]), none⟩
-    ], []⟩,
     ⟨"StageSelectionError", .failure, ["ValueError"], [], []⟩
   ], ["_python_source", "_callable_reference", "_config_reference", "_freeze_http", "_new_run_id", "factor", "matrix", "variant", "replicate", "experiment_version_id", "_named_drafts", "experiment", "_resolve_plan_environment", "plan", "_spec_path", "_freeze_input", "_freeze_output", "_freeze_stage", "input", "input", "input", "_stage_inputs", "run_artifact", "download", "stage", "_compile_metric", "_compile_metrics", "_compile_variant", "_compile_plan", "_compile_graph", "freeze_run_plan", "_save_compiled_plan", "_stage_output", "freeze_stage_plan", "expand"]⟩
 
@@ -2900,8 +2887,7 @@ private def m_runtime : Module :=
 
 private def m_serialization : Module :=
   ⟨"serialization.py", [
-    ⟨"UniqueKeySafeLoader", .representation, ["yaml.SafeLoader"], [], []⟩,
-    ⟨"_UniqueKeyCSafeLoader", .representation, ["yaml.CSafeLoader"], [], []⟩
+    ⟨"UniqueKeySafeLoader", .representation, ["_SafeBase"], [], []⟩
   ], ["_construct_unique_mapping", "load_stage_document", "synchronize_directory", "ensure_directory_synchronized", "synchronized_writer", "write_synchronized", "replace_synchronized", "serialize_document", "document_digest", "semantic_document_digest", "mapping_digest", "unique_json_object", "parse_yaml_bytes", "_load_yaml", "load_stage_spec", "load_stage_result_document", "load_resolved_stage"]⟩
 
 private def m_stages : Module :=

@@ -1,0 +1,330 @@
+import Ontology.Runtime
+import Ontology.Reduction
+
+/-!
+Observations are projections at a specified consumer. Each row states its fixed
+context and varies an input to that consumer. The two outcomes are calculated
+by Lean. Types, exception tags, and explicitly declared slots are checked
+against the generated library. Host execution is tested separately.
+-/
+namespace Ontology.Behavior
+open Mapping Lean
+open _root_.Ontology.Runtime (Boundary test)
+
+set_option maxRecDepth 8192
+set_option maxHeartbeats 4000000
+
+/-- The consumer can recover its Boolean decision from the equivalence class,
+and every sufficient representation must distinguish the two concrete trials. -/
+theorem justified (b : Boundary) :
+    Minimal.Minimal b.contrast.observe (Minimal.classify b.contrast.observe) ∧
+    ∀ {Code : Type} (encode : b.contrast.Input → Code),
+      Minimal.Sufficient b.contrast.observe encode →
+        encode b.contrast.first ≠ encode b.contrast.second := by
+  refine ⟨Minimal.quotient_minimal _, ?_⟩
+  intro Code encode enough eq
+  exact b.contrast.separates (enough _ _ eq)
+
+/-- A type marker has meaning at the dispatcher. The empty payload
+of an exception or config contributes no additional discrimination. -/
+theorem tagged_unit {K : Type} :
+    Minimal.Minimal (id : K × Unit → K × Unit) Prod.fst := by
+  constructor
+  · rintro ⟨k,⟨⟩⟩ ⟨j,⟨⟩⟩ h
+    simpa using h
+  · intro x y h
+    exact congrArg Prod.fst h
+
+/-- Assignments are kept in traversal order until duplicate detection.
+A conflicting duplicate can disappear if a map is built too early. -/
+def collect {K V : Type} [DecidableEq K] (xs : List (K × V)) :=
+  if (xs.map Prod.fst).Nodup then some xs else none
+
+theorem assignment_iff {K V : Type} [DecidableEq K] (xs ys : List (K × V)) :
+    collect xs = some ys ↔ (xs.map Prod.fst).Nodup ∧ xs = ys := by
+  simp [collect]
+
+theorem duplicate_rejected {K V : Type} [DecidableEq K] (k : K) (a b : V)
+    (rest : List (K × V)) :
+    collect ((k,a) :: (k,b) :: rest) = none := by simp [collect]
+
+def bindSeed (key declared : String) (seed : Nat) :=
+  if key == declared then some (key,seed) else none
+
+theorem seed_iff (key declared : String) (seed : Nat) :
+    bindSeed key declared seed = some (key,seed) ↔ key = declared := by
+  by_cases h : key = declared <;> simp [bindSeed,h]
+
+/-- Compilation uses the canonical path function at construction and lookup. -/
+theorem path_erasure {R P F : Type} (path : R → P) :
+    Minimal.Minimal (fun rf : R × F => (rf,path rf.1)) id := Minimal.derived _
+
+theorem backend_independent {Raw K V : Type} [DecidableEq K]
+    (left right : Raw → List (K × V)) (input : Raw) (same : left input = right input) :
+    collect (left input) = collect (right input) := congrArg collect same
+
+def pairPresent (a b : Bool) := a == b
+def unique (keys : List String) := decide keys.Nodup
+def allowed (required supplied : List String) := required.all supplied.contains
+def exactKey (k : String) (v : String) := v == k
+
+
+
+def group1 : List Boundary := [
+  ⟨"_cloud.py", "ViperCloudError", "@exception", "Handle a provider failure separately from invalid local input",
+    test "cloud failure" "invalid document" (exactKey "cloud failure")⟩,
+  ⟨"_cloud.py", "CloudRateLimitError", "__init__", "Permit the first retry at five seconds when the provider delay has elapsed",
+    test 5 6 (fun n => decide (n ≤ 5))⟩,
+  ⟨"_config/validation.py", "ConfigValidationError", "@exception", "Reject a malformed workspace config before admitting training",
+    test "bad config" "worker failure" (exactKey "bad config")⟩,
+  ⟨"_diagnostic.py", "ZeroNorm", "@exception", "Classify undefined cosine separately from invalid input",
+    test "zero norm" "bad shape" (exactKey "zero norm")⟩,
+  ⟨"_discovery.py", "MissingDiscoveryBacking", "__init__", "Select the missing backing that publication must supply",
+    test "weights" "manifest" (exactKey "weights")⟩,
+  ⟨"_entity_probe.py", "ResolutionError", "__init__", "Attribute a failure to input resolution before scoring",
+    test "resolution" "outcome" (exactKey "resolution")⟩,
+  ⟨"_offload.py", "PublicationError", "@exception", "Map failed publication to the publication error code",
+    test "publication_failed" "io_failed" (exactKey "publication_failed")⟩,
+  ⟨"_offload.py", "PublicationRetryError", "@exception", "Classify rejected retries before the broader publication handler",
+    test "invalid_request" "publication_failed" (exactKey "invalid_request")⟩,
+  ⟨"_schema.py", "ProtocolModel", "@base", "Reject an unexpected protocol field",
+    test ["extra"] ([] : List String) List.isEmpty⟩,
+  ⟨"_storage_registry.py", "StorageRegistryError", "@exception", "Classify invalid registry evidence separately from I/O failure",
+    test "invalid_document" "io_failed" (exactKey "invalid_document")⟩,
+  ⟨"_terminal.py", "RestoreError", "@exception", "Map restoration verification failure before reporting success",
+    test "verification_failed" "io_failed" (exactKey "verification_failed")⟩,
+  ⟨"_workers/file_access.py", "StageFileAccessError", "@exception", "Abort a worker for access outside the authorized stage files",
+    test "unauthorized file" "metric failure" (exactKey "unauthorized file")⟩,
+  ⟨"api.py", "APIModel", "@base", "Encode response bytes using the API base64 policy",
+    test "base64" "utf8" (exactKey "base64")⟩,
+  ⟨"api.py", "ViperFailure", "redact_details", "Suppress secret values while retaining public identifiers",
+    test "token" "run_id" (· == "token")⟩,
+  ⟨"api.py", "ViperError", "__init__", "Propagate an API error carrying its original failure code",
+    test "invalid_request" "not_found" (exactKey "invalid_request")⟩,
+  ⟨"api.py", "StageInputSelection", "validate_selection", "An explicit stage requires a matching output selection",
+    test true false (pairPresent true)⟩,
+  ⟨"artifact_loaders.py", "ArtifactLoaderError", "@exception", "Report loader failure separately from a source lookup miss",
+    test "loader failed" "source absent" (exactKey "loader failed")⟩,
+  ⟨"artifacts.py", "ArtifactLocalCopy", "state", "Decide whether stat metadata remains unchanged",
+    test "unchanged" "changed" (exactKey "unchanged")⟩,
+  ⟨"artifacts.py", "ArtifactMemberStorage", "offload_allowed_by_policy", "Distinguish absent policy from explicit permission",
+    test (some true) (none : Option Bool) (· == some true)⟩,
+  ⟨"artifacts.py", "ArtifactStorageStatus", "effective_policy", "Select whether this version should be retained locally",
+    test "keep" "offload" (exactKey "keep")⟩,
+  ⟨"authoring.py", "ExternalInputDraft", "data_role", "Exclude a held-out dataset from a training input",
+    test "train" "test" (exactKey "train")⟩,
+  ⟨"authoring.py", "InputBinding", "name", "Resolve the named input slot for a shared source",
+    test "features" "labels" (exactKey "features")⟩,
+  ⟨"authoring.py", "BaseSpecDraft", "validate_output_names", "Require both checkpoint names for training",
+    test ["model","resume_state"] ["model"] (allowed ["model","resume_state"])⟩,
+  ⟨"authoring.py", "DownloadSpecDraft", "inputs", "Require a request for each authored download",
+    test ["x"] ([] : List String) (fun xs => !xs.isEmpty)⟩,
+  ⟨"authoring.py", "ComputationDraft", "validate_config", "Choose the config decoder by stage kind before parsing",
+    test "train" "eval" (exactKey "train")⟩,
+  ⟨"authoring.py", "StageDraft", "outputs", "Select the intended artifact produced by a stage",
+    test "model" "resume_state" (exactKey "model")⟩,
+  ⟨"authoring.py", "FactorDraft", "level", "Reject a level absent from the declared factor",
+    test "wide" "other" (fun k => ["wide","small"].contains k)⟩,
+  ⟨"authoring.py", "VariantDraft", "levels", "Assign a factor to its original variant cell",
+    test [("size","wide")] [("size","small")] (fun xs => xs.lookup "size" == some "wide")⟩,
+  ⟨"authoring.py", "ExperimentDraft", "validate_variants", "Require a declared size axis on every variant",
+    test ["size"] ["shape"] (allowed ["size"])⟩,
+  ⟨"authoring.py", "RunPlanDraft", "replicate", "Select the replicate whose seed will enter the run",
+    test "rep1" "rep2" (exactKey "rep1")⟩,
+  ⟨"authoring.py", "FrozenPlanFiles", "stage_path", "Expose a single application path only for one stage",
+    test 1 2 (· == 1)⟩,
+  ⟨"authoring.py", "StageSelectionError", "@exception", "Reject an incomplete stage selection at the API boundary",
+    test "invalid_request" "invalid_document" (exactKey "invalid_request")⟩,
+  ⟨"benchmark.py", "RunArtifactDraft", "artifact", "Choose the intended output in a saved run",
+    test "predictions" "model" (exactKey "predictions")⟩,
+  ⟨"benchmark.py", "BenchmarkDraft", "validate_metrics", "Reject duplicate metric bindings in a benchmark",
+    test ["a","b"] ["a","a"] unique⟩,
+  ⟨"benchmark.py", "BenchmarkSpec", "validate_unique_metrics", "Require one frozen definition per metric identifier",
+    test ["x","y"] ["x","x"] unique⟩,
+  ⟨"benchmark.py", "BenchmarkResult", "validate_receipt_sets", "Check that the frozen metric has a matching receipt",
+    test ["loss"] ["accuracy"] (allowed ["loss"])⟩,
+  ⟨"catalog.py", "CatalogRun", "replicate_id", "Filter catalog hits by replicate",
+    test "rep1" "rep2" (exactKey "rep1")⟩,
+  ⟨"catalog.py", "CatalogFile", "snapshot", "Resolve an identically named file in the pinned revision",
+    test "revision-a" "revision-b" (exactKey "revision-a")⟩,
+  ⟨"catalog.py", "CatalogArtifact", "artifact_name", "Return the requested stage output",
+    test "model" "predictions" (exactKey "model")⟩,
+  ⟨"catalog.py", "CatalogMeasurement", "citation", "Keep equal metric values at distinct history positions",
+    test 2 3 (· == 2)⟩,
+  ⟨"catalog.py", "_RunQueryContext", "limit", "Admit the twentieth returned row at an inclusive page limit",
+    test 20 19 (fun n => decide (20 ≤ n))⟩,
+  ⟨"catalog.py", "CatalogPage", "next_cursor", "Determine whether a page has a successor",
+    test (some "next") (none : Option String) Option.isSome⟩,
+  ⟨"catalog.py", "CatalogRefreshResult", "rejected", "Expose a rejected catalog import even with the same accepted count",
+    test 0 1 (· == 0)⟩,
+  ⟨"catalog.py", "CatalogRunSource", "from_verified", "Register the terminal reference belonging to the verified run",
+    test "digest-a" "digest-b" (exactKey "digest-a")⟩,
+  ⟨"catalog.py", "_InvalidCatalog", "@exception", "Rebuild an invalid catalog separately from a transient database error",
+    test "invalid catalog" "busy database" (exactKey "invalid catalog")⟩,
+  ⟨"cli.py", "CliParseError", "@exception", "Report CLI usage errors separately from execution failures",
+    test "parse" "execution" (exactKey "parse")⟩,
+  ⟨"cli.py", "ViperArgumentParser", "error", "Return a CLI parse error to a caller instead of terminating its process",
+    test "raise" "exit" (exactKey "raise")⟩,
+  ⟨"cli.py", "_StageInputAction", "__call__", "Accept input name and path with either zero or two selector fields",
+    test 4 3 (fun n => n == 2 || n == 4)⟩,
+  ⟨"config.py", "Config", "validate_extra_values", "Admit a JSON value as an extension and reject opaque host objects",
+    test "JSON" "opaque" (exactKey "JSON")⟩,
+  ⟨"config.py", "BuildConfig", "@base", "Validate build config ownership when freezing a workspace subclass",
+    test "build" "train" (exactKey "build")⟩,
+  ⟨"config.py", "EmbedConfig", "@base", "Bind an embedding implementation to the embed config family",
+    test "embed" "build" (exactKey "embed")⟩,
+  ⟨"config.py", "TrainConfig", "@base", "Check a training callable against its expected config base",
+    test "train" "eval" (exactKey "train")⟩,
+  ⟨"config.py", "EvalConfig", "exclude_shared_fields", "Keep split names on the application outside eval config",
+    test ["width"] ["split_inputs"] (fun ks => !(ks.contains "split_inputs" || ks.contains "metric_ids"))⟩,
+  ⟨"config.py", "MetricConfig", "@base", "Require a metric config for metric registration",
+    test "metric" "train" (exactKey "metric")⟩,
+  ⟨"config.py", "HttpConfig", "@base", "Route a custom HTTP callable to its own config type",
+    test "http" "metric" (exactKey "http")⟩,
+  ⟨"config.py", "DiagnosticConfig", "@base", "Select diagnostic config even for an empty mapping",
+    test "diagnostic" "build" (exactKey "diagnostic")⟩,
+  ⟨"execution/_metric.py", "MetricExecutionError", "@exception", "Identify recomputation failure independently of plan decoding",
+    test "metric execution" "plan parsing" (exactKey "metric execution")⟩,
+  ⟨"execution/errors.py", "RunError", "__init__", "Expose the terminal result of a failed attempt if available",
+    test (some 1) (none : Option Nat) Option.isSome⟩,
+  ⟨"execution/errors.py", "RunAdmissionError", "__init__", "Distinguish an active owner from absent retry history",
+    test "active_owner" "no_history" (exactKey "active_owner")⟩,
+  ⟨"execution/errors.py", "RunPromotionError", "@exception", "Report promotion failure independently of an export failure",
+    test "promote" "export" (exactKey "promote")⟩,
+  ⟨"execution/errors.py", "BenchmarkExecutionError", "@exception", "Map a benchmark execution failure to verification failure",
+    test "verification_failed" "invalid_request" (exactKey "verification_failed")⟩,
+  ⟨"execution/errors.py", "RunExportError", "@exception", "Classify unverifiable exported data separately from an I/O exception",
+    test "verification_failed" "io_failed" (exactKey "verification_failed")⟩,
+  ⟨"execution/results.py", "ExperimentRunFailure", "code", "Report the failure category in an experiment result",
+    test "verification_failed" "io_failed" (exactKey "verification_failed")⟩,
+  ⟨"experiments.py", "FactorSpec", "validate_unique_levels", "Reject a repeated level name in a frozen factor",
+    test ["a","b"] ["b","b"] unique⟩,
+  ⟨"http.py", "HttpRetrievalError", "@exception", "Distinguish HTTP retrieval from local configuration failure",
+    test "retrieval" "configuration" (exactKey "retrieval")⟩,
+  ⟨"http.py", "CustomHttpDraft", "executables", "Freeze the external tool requested by the custom transport",
+    test ["curl"] ([] : List String) (allowed ["curl"])⟩,
+  ⟨"inspection.py", "InspectionError", "@exception", "Classify a failed inspection as an invalid document",
+    test "invalid_document" "not_found" (exactKey "invalid_document")⟩,
+  ⟨"inspection.py", "Change", "path", "Identify the changed field when values agree across several paths",
+    test "run.seed" "run.run_id" (exactKey "run.seed")⟩,
+  ⟨"inspection.py", "Comparison", "identical", "Report identity exactly when the change set is empty",
+    test ([] : List String) ["run.seed"] List.isEmpty⟩,
+  ⟨"inspection.py", "AttemptJournalStatus", "next_states", "Choose whether another transition is possible after the current state",
+    test "allocated" "succeeded" (exactKey "allocated")⟩,
+  ⟨"inspection.py", "LineageNode", "node_id", "Address a specific producing node in the lineage graph",
+    test "train" "eval" (exactKey "train")⟩,
+  ⟨"inspection.py", "LineageEdge", "target", "Preserve directed lineage for two different downstream nodes",
+    test "eval" "test" (exactKey "eval")⟩,
+  ⟨"inspection.py", "RunLineage", "run_id", "Select the root run of a lineage walk",
+    test "r1" "r2" (exactKey "r1")⟩,
+  ⟨"journal.py", "JournalEntry", "sequence", "Require the next journal ordinal after two entries",
+    test 3 2 (· == 3)⟩,
+  ⟨"journals.py", "JournalPublicationResult", "skipped", "Report the number of omitted journal items",
+    test 0 1 (· == 0)⟩,
+  ⟨"knowledge.py", "DiagnosticSignature", "metric_ids", "Preserve field order in a diagnostic signature",
+    test ["loss","accuracy"] ["accuracy","loss"] (fun xs => xs.head? == some "loss")⟩,
+  ⟨"knowledge.py", "JournalEvidence", "require_occurrence", "Require the original occurrence for measurement evidence",
+    test (some 7) (none : Option Nat) Option.isSome⟩,
+  ⟨"knowledge.py", "JournalSource", "validate_span", "Admit only a nonempty span starting at byte four",
+    test 5 4 (fun n => decide (4 < n))⟩,
+  ⟨"knowledge.py", "JournalAssertion", "validate_source_text", "Bind the exact assertion text to its recorded source digest",
+    test "digest-a" "digest-b" (exactKey "digest-a")⟩,
+  ⟨"knowledge.py", "DiagnosticVectorView", "validate_metrics", "Check the first named coordinate of a diagnostic vector",
+    test ["x","y"] ["y","x"] (fun xs => xs.head? == some "x")⟩,
+  ⟨"knowledge.py", "KnowledgeVector", "validate_values", "Match the dimensionality of a two-coordinate view",
+    test [2,4] [2] (fun vs => vs.length == 2)⟩,
+  ⟨"knowledge.py", "KnowledgeRecordEnvelope", "validate_kind", "Require the tag to agree with an assertion payload",
+    test "assertion" "diagnostic" (exactKey "assertion")⟩,
+  ⟨"knowledge.py", "KnowledgePublicationResult", "manifest", "Select the manifest created by this publication",
+    test "head-a" "head-b" (exactKey "head-a")⟩,
+  ⟨"knowledge.py", "DiagnosticQuery", "stage_ids", "Retrieve diagnostics belonging to a selected stage",
+    test ["train"] ["eval"] (allowed ["train"])⟩,
+  ⟨"knowledge.py", "AssertionQuery", "statuses", "Include a reviewed assertion in the requested status filter",
+    test ["reviewed"] ["rejected"] (allowed ["reviewed"])⟩,
+  ⟨"knowledge.py", "SimilarityQuery", "validate_values", "Reject a vector containing a nonfinite coordinate",
+    test [true,true] [true,false] (fun xs => xs.all id)⟩,
+  ⟨"knowledge.py", "CatalogKnowledgeRecord", "reference", "Find the immutable record selected by a knowledge hit",
+    test "record-a" "record-b" (exactKey "record-a")⟩,
+  ⟨"knowledge.py", "SimilarityMatch", "distance", "Rank a closer candidate ahead of one at distance three",
+    test 2 4 (fun n => decide (n < 3))⟩,
+  ⟨"mcp.py", "MCPAdapter", "call_tool", "Permit execution calls only under the execution access policy",
+    test "execute" "read" (exactKey "execute")⟩,
+  ⟨"metrics.py", "MetricSpec", "validate_lifecycle", "Match a stateful metric signature to its implementation mode",
+    test "stateful" "stateless" (exactKey "stateful")⟩,
+  ⟨"metrics.py", "MetricError", "@exception", "Separate metric contract failures from storage errors",
+    test "metric contract" "storage" (exactKey "metric contract")⟩,
+  ⟨"metrics.py", "MetricDraft", "comparator", "Select tolerance checking when configured",
+    test (some 1) (none : Option Nat) Option.isSome⟩,
+  ⟨"metrics.py", "MetricObjectiveDraft", "direction", "Choose the winning score when lower values are preferred",
+    test "minimize" "maximize" (exactKey "minimize")⟩,
+  ⟨"metrics.py", "MetricCriterionDraft", "comparison", "Apply an inclusive lower bound of three to a score of four",
+    test "ge" "le" (fun op => if op == "ge" then decide (4 ≥ 3) else decide (4 ≤ 3))⟩,
+  ⟨"ontology.py", "PublicationError", "@exception", "Reject a second inconsistent result for one issued position",
+    test "inconsistent publication" "missing source" (exactKey "inconsistent publication")⟩,
+  ⟨"outputs.py", "EntitySpec", "validate_fields", "Separate the row field from the key and shared fields",
+    test ["ids","axis","rows"] ["ids","axis","axis"] unique⟩,
+  ⟨"outputs.py", "OutputDraft", "validate_loader", "Require a loader for a structured bundle",
+    test true false id⟩,
+  ⟨"outputs.py", "OutputSpec", "path", "Pin the output to its declared storage member",
+    test "model.bin" "test.bin" (exactKey "model.bin")⟩,
+  ⟨"preflight.py", "PreflightCheck", "status", "Classify a blocking preflight failure",
+    test "failure" "warning" (exactKey "failure")⟩,
+  ⟨"preflight.py", "PreflightReport", "ready", "Admit the plan only when every blocking check passed",
+    test ["pass"] ["pass","failure"] (fun xs => !xs.contains "failure")⟩,
+  ⟨"repository.py", "InitError", "@exception", "Return I/O failure for a failed scaffold write",
+    test "io_failed" "write_conflict" (exactKey "io_failed")⟩,
+  ⟨"repository.py", "InitConflict", "@exception", "Handle an existing conflicting file before the general init error",
+    test "write_conflict" "io_failed" (exactKey "write_conflict")⟩,
+  ⟨"repository.py", "RootError", "@exception", "Reject an invalid workspace root before opening its files",
+    test "workspace invalid" "unknown input" (exactKey "workspace invalid")⟩,
+  ⟨"repository.py", "PathError", "@exception", "Reject a path escaping an otherwise valid root",
+    test "path escape" "root absent" (exactKey "path escape")⟩,
+  ⟨"retention.py", "RunFileEvictionError", "@exception", "Report an eviction failure separately from a missing object",
+    test "eviction failed" "file absent" (exactKey "eviction failed")⟩,
+  ⟨"roles.py", "DataRole", "@base", "Exclude benchmark data from the training role",
+    test "train" "benchmark" (exactKey "train")⟩,
+  ⟨"serialization.py", "UniqueKeySafeLoader", "@base", "Reject repeated YAML keys for either safe backend",
+    test ["a","b"] ["a","a"] unique⟩,
+  ⟨"stages.py", "StageDefinitionError", "@exception", "Distinguish an invalid stage definition from a failed worker",
+    test "stage declaration" "worker" (exactKey "stage declaration")⟩,
+  ⟨"storage.py", "LocalStoreError", "@exception", "Map a local store inconsistency to invalid document",
+    test "invalid_document" "io_failed" (exactKey "invalid_document")⟩,
+  ⟨"storage.py", "StorageConfigurationError", "@exception", "Map invalid storage configuration before contacting the provider",
+    test "invalid_document" "publication_failed" (exactKey "invalid_document")⟩,
+  ⟨"worker.py", "WorkerError", "@exception", "Distinguish a failed worker protocol from a successful result",
+    test "worker failure" "success" (exactKey "worker failure")⟩,
+  ⟨"workspace.py", "WorkspaceError", "@exception", "Reject an invalid attempt workspace at the API boundary",
+    test "invalid_document" "not_found" (exactKey "invalid_document")⟩
+]
+
+
+def boundaries : List Boundary := group1
+
+def linked (b : Boundary) (path : String) (d : Declaration) : Bool :=
+  Runtime.key b == (path,d.name) &&
+    ((fields d).contains b.slot || d.methods.contains b.slot ||
+      (b.slot == "@exception" && d.concept == .failure && !d.bases.isEmpty) ||
+      (b.slot == "@base" && !d.bases.isEmpty))
+
+def accepts (lib : List Mapping.Module) : Bool :=
+  (boundaries.map Runtime.key).eraseDups.length == boundaries.length &&
+  boundaries.all fun b => lib.any fun m => m.declarations.any (linked b m.path)
+
+/-- The linkage checker rules out orphan, repeated and misspelled witnesses.
+The generator additionally checks coverage of the frozen source cohort. -/
+theorem coverage {lib : List Mapping.Module} (h : accepts lib = true) :
+    ∀ b ∈ boundaries, (∃ m ∈ lib, ∃ d ∈ m.declarations, linked b m.path d = true) ∧
+    ∀ {Code : Type} (enc : b.contrast.Input → Code),
+      Minimal.Sufficient b.contrast.observe enc →
+      enc b.contrast.first ≠ enc b.contrast.second := by
+  simp only [accepts,Bool.and_eq_true,List.all_eq_true,List.any_eq_true] at h
+  intro b hb
+  exact ⟨h.2 b hb, (justified b).2⟩
+
+def witnesses : List (Array Json) := boundaries.map fun b =>
+  let c := b.contrast
+  #[toJson b.path, toJson b.record, toJson b.slot, toJson b.consumer,
+    toJson (c.display c.first), toJson (c.display c.second),
+    toJson (c.observe c.first), toJson (c.observe c.second)]
+
+end Ontology.Behavior

@@ -26,7 +26,6 @@ from viper.authoring import (
     VariantDraft,
     _compile_plan,
     _compile_variant,
-    _CompiledPlan,
     download,
     expand,
     experiment,
@@ -575,7 +574,7 @@ def _compiled_plan(
     tmp_path: Path,
     *,
     file_access: StageFileAccessMode = "unrestricted",
-) -> tuple[_CompiledPlan, RunPlanDraft]:
+) -> tuple[tuple[RunPlan, dict[str, bytes]], RunPlanDraft]:
     """Compile one plan whose callables live inside a temporary project."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     _git(tmp_path, "init", "--quiet")
@@ -673,7 +672,7 @@ def _compiled_plan(
 def test_experiment_draft_derives_metric_registry(tmp_path: Path) -> None:
     """Compile every configured metric into the experiment record once."""
     compiled, _ = _compiled_plan(tmp_path)
-    experiment_raw = compiled.files["experiments/e001_strand/spec.yaml"]
+    experiment_raw = compiled[1]["experiments/e001_strand/spec.yaml"]
     experiment_spec = ExperimentSpec.model_validate(parse_yaml_bytes(experiment_raw))
 
     assert tuple(metric.metric_id for metric in experiment_spec.metrics) == (
@@ -685,16 +684,16 @@ def test_plan_compiles_complete_protocol_graph(tmp_path: Path) -> None:
     """Compile experiment, variant, stage, and run records before publication."""
     compiled, draft = _compiled_plan(tmp_path)
 
-    assert compiled.run.run_id == draft.run_id
-    assert compiled.run_path in compiled.files
-    assert "experiments/e001_strand/spec.yaml" in compiled.files
-    assert "experiments/e001_strand/variants/baseline/spec.yaml" in compiled.files
-    stage_ref = compiled.run.stages[0]
+    assert compiled[0].run_id == draft.run_id
+    assert f"{authoring.run_root(compiled[0])}/spec.yaml" in compiled[1]
+    assert "experiments/e001_strand/spec.yaml" in compiled[1]
+    assert "experiments/e001_strand/variants/baseline/spec.yaml" in compiled[1]
+    stage_ref = compiled[0].stages[0]
     frozen = TrainApplication.model_validate(
-        parse_yaml_bytes(compiled.files[stage_ref.spec])
+        parse_yaml_bytes(compiled[1][stage_ref.spec])
     )
     variant_raw = parse_yaml_bytes(
-        compiled.files["experiments/e001_strand/variants/baseline/spec.yaml"]
+        compiled[1]["experiments/e001_strand/variants/baseline/spec.yaml"]
     )
     assert "stage_configs" not in variant_raw
     assert VariantSpec.model_validate(variant_raw).config_digests == {
@@ -743,7 +742,7 @@ def test_expand_infers_one_source_for_all_selected_pairs() -> None:
         update={
             "replicates": {
                 **baseline.experiment.replicates,
-                "another": replicate("another", seed=43),
+                "another": 43,
             }
         }
     )
@@ -827,7 +826,7 @@ def test_expand_observes_default_environment_once(
         update={
             "replicates": {
                 **original.experiment.replicates,
-                "another": replicate("another", seed=43),
+                "another": 43,
             }
         }
     )
@@ -869,15 +868,13 @@ def test_variant_config_identity_is_stable_across_run_plans(tmp_path: Path) -> N
     assert other_id != draft.run_id
     second = _compile_plan(tmp_path, draft.model_copy(update={"run_id": other_id}))
     variant_path = "experiments/e001_strand/variants/baseline/spec.yaml"
-    assert first.files[variant_path] == second.files[variant_path]
-    left, right = first.run.stages[0], second.run.stages[0]
+    assert first[1][variant_path] == second[1][variant_path]
+    left, right = first[0].stages[0], second[0].stages[0]
     assert left.spec != right.spec and left.sha256 != right.sha256
-    variant_spec = VariantSpec.model_validate(
-        parse_yaml_bytes(first.files[variant_path])
-    )
+    variant_spec = VariantSpec.model_validate(parse_yaml_bytes(first[1][variant_path]))
     for compiled, reference in ((first, left), (second, right)):
         selected = TrainApplication.model_validate(
-            parse_yaml_bytes(compiled.files[reference.spec])
+            parse_yaml_bytes(compiled[1][reference.spec])
         )
         assert variant_spec.config_digests["train"] == stage_config_sha256(
             selected.kind, selected.config
@@ -888,11 +885,9 @@ def test_plan_freezes_declared_file_access(tmp_path: Path) -> None:
     """Persist the authored file policy in the immutable stage specification."""
     compiled, _ = _compiled_plan(tmp_path, file_access="declared")
     stage_path = next(
-        path for path in compiled.files if path.endswith("/stages/train/spec.yaml")
+        path for path in compiled[1] if path.endswith("/stages/train/spec.yaml")
     )
-    frozen = TrainApplication.model_validate(
-        parse_yaml_bytes(compiled.files[stage_path])
-    )
+    frozen = TrainApplication.model_validate(parse_yaml_bytes(compiled[1][stage_path]))
 
     assert frozen.file_access == "declared"
 
@@ -901,11 +896,9 @@ def test_plan_retains_the_author_declared_output_path(tmp_path: Path) -> None:
     """Keep the author's output path separate from the run-owned storage path."""
     compiled, _ = _compiled_plan(tmp_path)
     stage_path = next(
-        path for path in compiled.files if path.endswith("/stages/train/spec.yaml")
+        path for path in compiled[1] if path.endswith("/stages/train/spec.yaml")
     )
-    frozen = TrainApplication.model_validate(
-        parse_yaml_bytes(compiled.files[stage_path])
-    )
+    frozen = TrainApplication.model_validate(parse_yaml_bytes(compiled[1][stage_path]))
 
     model = frozen.outputs[keys.MODEL]
     assert model.relative_path == "model.bin"
@@ -1108,8 +1101,8 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
 
     compiled = _compile_plan(tmp_path, selected)
 
-    assert compiled.run.benchmark_id == "holdout"
-    assert "benchmarks/holdout/spec.yaml" in compiled.files
+    assert compiled[0].benchmark_id == "holdout"
+    assert "benchmarks/holdout/spec.yaml" in compiled[1]
 
 
 def test_experiment_expansion_is_canonical() -> None:
@@ -1165,9 +1158,7 @@ def test_experiment_expansion_generates_unique_ids_and_applies_filters() -> None
     """Generate fresh IDs for selected pairs across repeated batch declarations."""
     single, _ = _immutable_plan()
     study = single.experiment.model_copy(
-        update={
-            "replicates": {"seed_7": replicate(seed=7), "seed_19": replicate(seed=19)}
-        }
+        update={"replicates": {"seed_7": 7, "seed_19": 19}}
     )
     first = expand(study, source=single.source, env=single.env)
     second = expand(
@@ -1200,7 +1191,7 @@ def test_experiment_expansion_rejects_invalid_selection() -> None:
     with pytest.raises(ValueError, match="selected pairs"):
         expand(**arguments, run_ids={})
 
-    duplicate_replicate = replicate(seed=43)
+    duplicate_replicate = 43
     duplicated = single.experiment.model_copy(
         update={
             "replicates": {
@@ -1288,7 +1279,7 @@ def test_execution_policy_plan_custom_is_detached() -> None:
 def test_policy_persistence_requires_policy_identity(tmp_path: Path) -> None:
     """Reject missing policy identity instead of inferring a historical mode."""
     compiled, _ = _compiled_plan(tmp_path)
-    payload = compiled.run.model_dump(mode="json")
+    payload = compiled[0].model_dump(mode="json")
     del payload["execution_policy"]
     with pytest.raises(ValidationError, match="execution_policy"):
         RunPlan.model_validate(payload)
@@ -1297,7 +1288,7 @@ def test_policy_persistence_requires_policy_identity(tmp_path: Path) -> None:
 def test_policy_persistence_consistency(tmp_path: Path) -> None:
     """Accept matching presets and reject a relabelled relaxed run."""
     compiled, _ = _compiled_plan(tmp_path)
-    payload = compiled.run.model_dump(mode="json")
+    payload = compiled[0].model_dump(mode="json")
     for mode in ("reproducible", "relaxed"):
         policy, settings = resolve_execution_policy(mode)
         payload.update(
@@ -1320,7 +1311,7 @@ def test_policy_persistence_replay(tmp_path: Path) -> None:
     """Read the saved controls without consulting current thread defaults."""
     compiled, _ = _compiled_plan(tmp_path)
     policy, settings = resolve_execution_policy("relaxed")
-    payload = compiled.run.model_dump(mode="json")
+    payload = compiled[0].model_dump(mode="json")
     payload.update(
         execution_policy=policy,
         reproducibility=settings.model_dump(mode="json"),
@@ -1358,7 +1349,7 @@ def test_named_experiment_declarations_preserve_order_and_identity() -> None:
     assert baseline.estimator.producer is training
     assert baseline.levels == {}
     assert tuple(study.replicates) == ("seed_19", "seed_7")
-    assert study.replicates["seed_19"].seed == 19
+    assert study.replicates["seed_19"] == 19
 
 
 def test_experiment_version_id_matches_directory_version_suffix() -> None:
@@ -1413,9 +1404,7 @@ def test_versioned_experiment_writes_separate_provenance_tree(tmp_path: Path) ->
             experiment_id=base.experiment_id,
             factors=(),
             variant_ids=tuple(base.variants),
-            replicates=tuple(
-                (key, value.seed) for key, value in base.replicates.items()
-            ),
+            replicates=tuple((key, value) for key, value in base.replicates.items()),
             metrics=(),
         ),
     )
@@ -1425,9 +1414,7 @@ def test_versioned_experiment_writes_separate_provenance_tree(tmp_path: Path) ->
             experiment_id=updated.experiment_id,
             factors=(),
             variant_ids=tuple(updated.variants),
-            replicates=tuple(
-                (key, value.seed) for key, value in updated.replicates.items()
-            ),
+            replicates=tuple((key, value) for key, value in updated.replicates.items()),
             metrics=(),
         ),
     )
@@ -1597,7 +1584,7 @@ def test_named_replicates_reject_missing_or_conflicting_names() -> None:
         estimator=example_training.outputs["model"],
     )
     for replicates, message in (
-        ((authoring.ReplicateDraft(seed=7),), "replicate_id is required"),
+        ((("", 7),), "replicate_id is required"),
         ({"other": replicate("seed_7", seed=7)}, "replicate_id conflicts"),
     ):
         with pytest.raises(ValueError, match=message):
@@ -1609,8 +1596,8 @@ def test_named_replicates_reject_missing_or_conflicting_names() -> None:
 @pytest.mark.parametrize("seed", (0, 7, 2**32 - 1))
 def test_replicate_derives_its_name_from_the_validated_seed(seed: int) -> None:
     """Default names are deterministic; explicit names remain available."""
-    assert replicate(seed=seed).replicate_id == f"seed_{seed}"
-    assert replicate("trial_a", seed=seed).replicate_id == "trial_a"
+    assert replicate(seed=seed)[0] == f"seed_{seed}"
+    assert replicate("trial_a", seed=seed)[0] == "trial_a"
     with pytest.raises(ValueError):
         replicate(seed=-1)
 
@@ -1663,7 +1650,7 @@ def test_plan_requires_an_explicit_choice_when_ambiguous(selection: str) -> None
     if selection == "variant":
         study.variants["alternative"] = study.variants["baseline"]
     else:
-        study.replicates["another"] = replicate("another", seed=43)
+        study.replicates["another"] = 43
     with pytest.raises(ValueError, match=f"{selection} is required"):
         plan(experiment=study, source=single.source, env=single.env)
 
@@ -1827,8 +1814,8 @@ def test_matrix_builds_complete_cartesian_variants_in_order() -> None:
     precision = factor("precision", levels=("fp32", "bf16", "int8"))
     seen: list[tuple[tuple[str, str], ...]] = []
 
-    def build(cell: tuple[authoring.FactorLevel, ...]) -> VariantDraft:
-        levels = tuple((selection.factor_id, selection.level_id) for selection in cell)
+    def build(cell: authoring.MatrixCell) -> VariantDraft:
+        levels = cell
         seen.append(levels)
         return variant(
             "_".join(level for _, level in levels),
@@ -1854,12 +1841,12 @@ def test_matrix_rejects_incomplete_mismatched_or_duplicate_cells() -> None:
     precision = factor("precision", levels=("fp32", "bf16"))
 
     def omitted(
-        cell: tuple[authoring.FactorLevel, ...],
+        cell: authoring.MatrixCell,
     ) -> VariantDraft | None:
-        if cell[0].level_id == "large" and cell[1].level_id == "bf16":
+        if cell[0][1] == "large" and cell[1][1] == "bf16":
             return None
         return variant(
-            f"{cell[0].level_id}_{cell[1].level_id}",
+            f"{cell[0][1]}_{cell[1][1]}",
             levels=cell,
             stages=(example_training,),
             estimator=example_training.outputs["model"],
@@ -1868,9 +1855,9 @@ def test_matrix_rejects_incomplete_mismatched_or_duplicate_cells() -> None:
     with pytest.raises(ValueError, match="omitted matrix cell"):
         matrix((model, precision), omitted)
 
-    def mismatched(cell: tuple[authoring.FactorLevel, ...]) -> VariantDraft:
+    def mismatched(cell: authoring.MatrixCell) -> VariantDraft:
         return variant(
-            f"{cell[0].level_id}_{cell[1].level_id}",
+            f"{cell[0][1]}_{cell[1][1]}",
             levels=(model.level("small"), precision.level("fp32")),
             stages=(example_training,),
             estimator=example_training.outputs["model"],
@@ -1879,7 +1866,7 @@ def test_matrix_rejects_incomplete_mismatched_or_duplicate_cells() -> None:
     with pytest.raises(ValueError, match="levels that differ"):
         matrix((model, precision), mismatched)
 
-    def duplicate(cell: tuple[authoring.FactorLevel, ...]) -> VariantDraft:
+    def duplicate(cell: authoring.MatrixCell) -> VariantDraft:
         return variant(
             "same_id",
             levels=cell,

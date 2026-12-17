@@ -2477,7 +2477,7 @@ def test_transitive_source_admission_precedes_payload_access(
     with consumer_draft() as draft:
         compiled = _compile_plan(root, draft)
         spec = load_stage_document(
-            parse_yaml_bytes(compiled.files[compiled.run.stages[0].spec])
+            parse_yaml_bytes(compiled[1][compiled[0].stages[0].spec])
         )
         assert isinstance(spec, ComputationApplication)
         dependencies = {dep.path: dep for dep in spec.implementation.dependencies}
@@ -2486,11 +2486,11 @@ def test_transitive_source_admission_precedes_payload_access(
             dependencies["leaf.py"].sha256
             == hashlib.sha256(leaf.read_bytes()).hexdigest()
         )
-        assert compiled.run.source.commit == commit
+        assert compiled[0].source.commit == commit
         with pytest.raises(VerificationError, match="leaf.py.*differs from frozen Git"):
             freeze_run_plan(draft, root=root)
         # A saved malformed plan from an older version must also be rejected.
-        malformed = _save_compiled_plan(root, compiled, None)
+        malformed = _save_compiled_plan(root, *compiled, None)
     report = preflight_plan(malformed.files[-1], root=root, plan=malformed.reference)
     assert not report.ready
     assert any("leaf.py" in check.message for check in report.checks)

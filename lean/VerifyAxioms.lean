@@ -1,3 +1,4 @@
+import Ontology.Behavior
 import Ontology.Lifecycle
 import Ontology.Computation
 import Ontology.Expressions
@@ -133,6 +134,14 @@ run_cmd do
     ``Ontology.Lifecycle.at_least,
     ``Ontology.Lifecycle.at_most,
     ``Ontology.Lifecycle.unique,
+    ``Ontology.Behavior.justified,
+    ``Ontology.Behavior.tagged_unit,
+    ``Ontology.Behavior.assignment_iff,
+    ``Ontology.Behavior.duplicate_rejected,
+    ``Ontology.Behavior.seed_iff,
+    ``Ontology.Behavior.path_erasure,
+    ``Ontology.Behavior.backend_independent,
+    ``Ontology.Behavior.coverage,
     ``Ontology.Lifecycle.coverage,
     ``Ontology.Computation.bindings_iff,
     ``Ontology.Computation.key_substitution,

@@ -238,3 +238,115 @@ lifecycle,stages.StageDefinition,config_type,Require the loaded decorator to bin
 lifecycle,test_impact.TestSelection,unresolved,Distinguish complete test coverage from a declaration with no known observer,"[] / [""unobserved""]",True,False
 lifecycle,verification._StageContext,attempt_id,Read the exact stage occurrence in the selected attempt,1 / 2,True,False
 lifecycle,benchmark.ArtifactComparisonReceipt,confirmation_digest,Detect a different confirmed artifact at the same stage and output,"""digest-a"" / ""digest-b""",True,False
+behavior,_cloud.ViperCloudError,@exception,Handle a provider failure separately from invalid local input,"""cloud failure"" / ""invalid document""",True,False
+behavior,_cloud.CloudRateLimitError,__init__,Permit the first retry at five seconds when the provider delay has elapsed,5 / 6,True,False
+behavior,_config.validation.ConfigValidationError,@exception,Reject a malformed workspace config before admitting training,"""bad config"" / ""worker failure""",True,False
+behavior,_diagnostic.ZeroNorm,@exception,Classify undefined cosine separately from invalid input,"""zero norm"" / ""bad shape""",True,False
+behavior,_discovery.MissingDiscoveryBacking,__init__,Select the missing backing that publication must supply,"""weights"" / ""manifest""",True,False
+behavior,_entity_probe.ResolutionError,__init__,Attribute a failure to input resolution before scoring,"""resolution"" / ""outcome""",True,False
+behavior,_offload.PublicationError,@exception,Map failed publication to the publication error code,"""publication_failed"" / ""io_failed""",True,False
+behavior,_offload.PublicationRetryError,@exception,Classify rejected retries before the broader publication handler,"""invalid_request"" / ""publication_failed""",True,False
+behavior,_schema.ProtocolModel,@base,Reject an unexpected protocol field,"[""extra""] / []",False,True
+behavior,_storage_registry.StorageRegistryError,@exception,Classify invalid registry evidence separately from I/O failure,"""invalid_document"" / ""io_failed""",True,False
+behavior,_terminal.RestoreError,@exception,Map restoration verification failure before reporting success,"""verification_failed"" / ""io_failed""",True,False
+behavior,_workers.file_access.StageFileAccessError,@exception,Abort a worker for access outside the authorized stage files,"""unauthorized file"" / ""metric failure""",True,False
+behavior,api.APIModel,@base,Encode response bytes using the API base64 policy,"""base64"" / ""utf8""",True,False
+behavior,api.ViperFailure,redact_details,Suppress secret values while retaining public identifiers,"""token"" / ""run_id""",True,False
+behavior,api.ViperError,__init__,Propagate an API error carrying its original failure code,"""invalid_request"" / ""not_found""",True,False
+behavior,api.StageInputSelection,validate_selection,An explicit stage requires a matching output selection,true / false,True,False
+behavior,artifact_loaders.ArtifactLoaderError,@exception,Report loader failure separately from a source lookup miss,"""loader failed"" / ""source absent""",True,False
+behavior,artifacts.ArtifactLocalCopy,state,Decide whether stat metadata remains unchanged,"""unchanged"" / ""changed""",True,False
+behavior,artifacts.ArtifactMemberStorage,offload_allowed_by_policy,Distinguish absent policy from explicit permission,true / null,True,False
+behavior,artifacts.ArtifactStorageStatus,effective_policy,Select whether this version should be retained locally,"""keep"" / ""offload""",True,False
+behavior,authoring.ExternalInputDraft,data_role,Exclude a held-out dataset from a training input,"""train"" / ""test""",True,False
+behavior,authoring.InputBinding,name,Resolve the named input slot for a shared source,"""features"" / ""labels""",True,False
+behavior,authoring.BaseSpecDraft,validate_output_names,Require both checkpoint names for training,"[""model"",""resume_state""] / [""model""]",True,False
+behavior,authoring.DownloadSpecDraft,inputs,Require a request for each authored download,"[""x""] / []",True,False
+behavior,authoring.ComputationDraft,validate_config,Choose the config decoder by stage kind before parsing,"""train"" / ""eval""",True,False
+behavior,authoring.StageDraft,outputs,Select the intended artifact produced by a stage,"""model"" / ""resume_state""",True,False
+behavior,authoring.FactorDraft,level,Reject a level absent from the declared factor,"""wide"" / ""other""",True,False
+behavior,authoring.VariantDraft,levels,Assign a factor to its original variant cell,"[[""size"",""wide""]] / [[""size"",""small""]]",True,False
+behavior,authoring.ExperimentDraft,validate_variants,Require a declared size axis on every variant,"[""size""] / [""shape""]",True,False
+behavior,authoring.RunPlanDraft,replicate,Select the replicate whose seed will enter the run,"""rep1"" / ""rep2""",True,False
+behavior,authoring.FrozenPlanFiles,stage_path,Expose a single application path only for one stage,1 / 2,True,False
+behavior,authoring.StageSelectionError,@exception,Reject an incomplete stage selection at the API boundary,"""invalid_request"" / ""invalid_document""",True,False
+behavior,benchmark.RunArtifactDraft,artifact,Choose the intended output in a saved run,"""predictions"" / ""model""",True,False
+behavior,benchmark.BenchmarkDraft,validate_metrics,Reject duplicate metric bindings in a benchmark,"[""a"",""b""] / [""a"",""a""]",True,False
+behavior,benchmark.BenchmarkSpec,validate_unique_metrics,Require one frozen definition per metric identifier,"[""x"",""y""] / [""x"",""x""]",True,False
+behavior,benchmark.BenchmarkResult,validate_receipt_sets,Check that the frozen metric has a matching receipt,"[""loss""] / [""accuracy""]",True,False
+behavior,catalog.CatalogRun,replicate_id,Filter catalog hits by replicate,"""rep1"" / ""rep2""",True,False
+behavior,catalog.CatalogFile,snapshot,Resolve an identically named file in the pinned revision,"""revision-a"" / ""revision-b""",True,False
+behavior,catalog.CatalogArtifact,artifact_name,Return the requested stage output,"""model"" / ""predictions""",True,False
+behavior,catalog.CatalogMeasurement,citation,Keep equal metric values at distinct history positions,2 / 3,True,False
+behavior,catalog._RunQueryContext,limit,Admit the twentieth returned row at an inclusive page limit,20 / 19,True,False
+behavior,catalog.CatalogPage,next_cursor,Determine whether a page has a successor,"""next"" / null",True,False
+behavior,catalog.CatalogRefreshResult,rejected,Expose a rejected catalog import even with the same accepted count,0 / 1,True,False
+behavior,catalog.CatalogRunSource,from_verified,Register the terminal reference belonging to the verified run,"""digest-a"" / ""digest-b""",True,False
+behavior,catalog._InvalidCatalog,@exception,Rebuild an invalid catalog separately from a transient database error,"""invalid catalog"" / ""busy database""",True,False
+behavior,cli.CliParseError,@exception,Report CLI usage errors separately from execution failures,"""parse"" / ""execution""",True,False
+behavior,cli.ViperArgumentParser,error,Return a CLI parse error to a caller instead of terminating its process,"""raise"" / ""exit""",True,False
+behavior,cli._StageInputAction,__call__,Accept input name and path with either zero or two selector fields,4 / 3,True,False
+behavior,config.Config,validate_extra_values,Admit a JSON value as an extension and reject opaque host objects,"""JSON"" / ""opaque""",True,False
+behavior,config.BuildConfig,@base,Validate build config ownership when freezing a workspace subclass,"""build"" / ""train""",True,False
+behavior,config.EmbedConfig,@base,Bind an embedding implementation to the embed config family,"""embed"" / ""build""",True,False
+behavior,config.TrainConfig,@base,Check a training callable against its expected config base,"""train"" / ""eval""",True,False
+behavior,config.EvalConfig,exclude_shared_fields,Keep split names on the application outside eval config,"[""width""] / [""split_inputs""]",True,False
+behavior,config.MetricConfig,@base,Require a metric config for metric registration,"""metric"" / ""train""",True,False
+behavior,config.HttpConfig,@base,Route a custom HTTP callable to its own config type,"""http"" / ""metric""",True,False
+behavior,config.DiagnosticConfig,@base,Select diagnostic config even for an empty mapping,"""diagnostic"" / ""build""",True,False
+behavior,execution._metric.MetricExecutionError,@exception,Identify recomputation failure independently of plan decoding,"""metric execution"" / ""plan parsing""",True,False
+behavior,execution.errors.RunError,__init__,Expose the terminal result of a failed attempt if available,1 / null,True,False
+behavior,execution.errors.RunAdmissionError,__init__,Distinguish an active owner from absent retry history,"""active_owner"" / ""no_history""",True,False
+behavior,execution.errors.RunPromotionError,@exception,Report promotion failure independently of an export failure,"""promote"" / ""export""",True,False
+behavior,execution.errors.BenchmarkExecutionError,@exception,Map a benchmark execution failure to verification failure,"""verification_failed"" / ""invalid_request""",True,False
+behavior,execution.errors.RunExportError,@exception,Classify unverifiable exported data separately from an I/O exception,"""verification_failed"" / ""io_failed""",True,False
+behavior,execution.results.ExperimentRunFailure,code,Report the failure category in an experiment result,"""verification_failed"" / ""io_failed""",True,False
+behavior,experiments.FactorSpec,validate_unique_levels,Reject a repeated level name in a frozen factor,"[""a"",""b""] / [""b"",""b""]",True,False
+behavior,http.HttpRetrievalError,@exception,Distinguish HTTP retrieval from local configuration failure,"""retrieval"" / ""configuration""",True,False
+behavior,http.CustomHttpDraft,executables,Freeze the external tool requested by the custom transport,"[""curl""] / []",True,False
+behavior,inspection.InspectionError,@exception,Classify a failed inspection as an invalid document,"""invalid_document"" / ""not_found""",True,False
+behavior,inspection.Change,path,Identify the changed field when values agree across several paths,"""run.seed"" / ""run.run_id""",True,False
+behavior,inspection.Comparison,identical,Report identity exactly when the change set is empty,"[] / [""run.seed""]",True,False
+behavior,inspection.AttemptJournalStatus,next_states,Choose whether another transition is possible after the current state,"""allocated"" / ""succeeded""",True,False
+behavior,inspection.LineageNode,node_id,Address a specific producing node in the lineage graph,"""train"" / ""eval""",True,False
+behavior,inspection.LineageEdge,target,Preserve directed lineage for two different downstream nodes,"""eval"" / ""test""",True,False
+behavior,inspection.RunLineage,run_id,Select the root run of a lineage walk,"""r1"" / ""r2""",True,False
+behavior,journal.JournalEntry,sequence,Require the next journal ordinal after two entries,3 / 2,True,False
+behavior,journals.JournalPublicationResult,skipped,Report the number of omitted journal items,0 / 1,True,False
+behavior,knowledge.DiagnosticSignature,metric_ids,Preserve field order in a diagnostic signature,"[""loss"",""accuracy""] / [""accuracy"",""loss""]",True,False
+behavior,knowledge.JournalEvidence,require_occurrence,Require the original occurrence for measurement evidence,7 / null,True,False
+behavior,knowledge.JournalSource,validate_span,Admit only a nonempty span starting at byte four,5 / 4,True,False
+behavior,knowledge.JournalAssertion,validate_source_text,Bind the exact assertion text to its recorded source digest,"""digest-a"" / ""digest-b""",True,False
+behavior,knowledge.DiagnosticVectorView,validate_metrics,Check the first named coordinate of a diagnostic vector,"[""x"",""y""] / [""y"",""x""]",True,False
+behavior,knowledge.KnowledgeVector,validate_values,Match the dimensionality of a two-coordinate view,"[2,4] / [2]",True,False
+behavior,knowledge.KnowledgeRecordEnvelope,validate_kind,Require the tag to agree with an assertion payload,"""assertion"" / ""diagnostic""",True,False
+behavior,knowledge.KnowledgePublicationResult,manifest,Select the manifest created by this publication,"""head-a"" / ""head-b""",True,False
+behavior,knowledge.DiagnosticQuery,stage_ids,Retrieve diagnostics belonging to a selected stage,"[""train""] / [""eval""]",True,False
+behavior,knowledge.AssertionQuery,statuses,Include a reviewed assertion in the requested status filter,"[""reviewed""] / [""rejected""]",True,False
+behavior,knowledge.SimilarityQuery,validate_values,Reject a vector containing a nonfinite coordinate,"[true,true] / [true,false]",True,False
+behavior,knowledge.CatalogKnowledgeRecord,reference,Find the immutable record selected by a knowledge hit,"""record-a"" / ""record-b""",True,False
+behavior,knowledge.SimilarityMatch,distance,Rank a closer candidate ahead of one at distance three,2 / 4,True,False
+behavior,mcp.MCPAdapter,call_tool,Permit execution calls only under the execution access policy,"""execute"" / ""read""",True,False
+behavior,metrics.MetricSpec,validate_lifecycle,Match a stateful metric signature to its implementation mode,"""stateful"" / ""stateless""",True,False
+behavior,metrics.MetricError,@exception,Separate metric contract failures from storage errors,"""metric contract"" / ""storage""",True,False
+behavior,metrics.MetricDraft,comparator,Select tolerance checking when configured,1 / null,True,False
+behavior,metrics.MetricObjectiveDraft,direction,Choose the winning score when lower values are preferred,"""minimize"" / ""maximize""",True,False
+behavior,metrics.MetricCriterionDraft,comparison,Apply an inclusive lower bound of three to a score of four,"""ge"" / ""le""",True,False
+behavior,ontology.PublicationError,@exception,Reject a second inconsistent result for one issued position,"""inconsistent publication"" / ""missing source""",True,False
+behavior,outputs.EntitySpec,validate_fields,Separate the row field from the key and shared fields,"[""ids"",""axis"",""rows""] / [""ids"",""axis"",""axis""]",True,False
+behavior,outputs.OutputDraft,validate_loader,Require a loader for a structured bundle,true / false,True,False
+behavior,outputs.OutputSpec,path,Pin the output to its declared storage member,"""model.bin"" / ""test.bin""",True,False
+behavior,preflight.PreflightCheck,status,Classify a blocking preflight failure,"""failure"" / ""warning""",True,False
+behavior,preflight.PreflightReport,ready,Admit the plan only when every blocking check passed,"[""pass""] / [""pass"",""failure""]",True,False
+behavior,repository.InitError,@exception,Return I/O failure for a failed scaffold write,"""io_failed"" / ""write_conflict""",True,False
+behavior,repository.InitConflict,@exception,Handle an existing conflicting file before the general init error,"""write_conflict"" / ""io_failed""",True,False
+behavior,repository.RootError,@exception,Reject an invalid workspace root before opening its files,"""workspace invalid"" / ""unknown input""",True,False
+behavior,repository.PathError,@exception,Reject a path escaping an otherwise valid root,"""path escape"" / ""root absent""",True,False
+behavior,retention.RunFileEvictionError,@exception,Report an eviction failure separately from a missing object,"""eviction failed"" / ""file absent""",True,False
+behavior,roles.DataRole,@base,Exclude benchmark data from the training role,"""train"" / ""benchmark""",True,False
+behavior,serialization.UniqueKeySafeLoader,@base,Reject repeated YAML keys for either safe backend,"[""a"",""b""] / [""a"",""a""]",True,False
+behavior,stages.StageDefinitionError,@exception,Distinguish an invalid stage definition from a failed worker,"""stage declaration"" / ""worker""",True,False
+behavior,storage.LocalStoreError,@exception,Map a local store inconsistency to invalid document,"""invalid_document"" / ""io_failed""",True,False
+behavior,storage.StorageConfigurationError,@exception,Map invalid storage configuration before contacting the provider,"""invalid_document"" / ""publication_failed""",True,False
+behavior,worker.WorkerError,@exception,Distinguish a failed worker protocol from a successful result,"""worker failure"" / ""success""",True,False
+behavior,workspace.WorkspaceError,@exception,Reject an invalid attempt workspace at the API boundary,"""invalid_document"" / ""not_found""",True,False
