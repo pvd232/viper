@@ -138,3 +138,33 @@ def test_shuffled_pytree(monkeypatch):
     monkeypatch.setattr(jax, "make_jaxpr", changed)
     with pytest.raises(VerificationError, match="VR-JAX"):
         _capture()
+
+
+def test_variance_expansion(monkeypatch):
+    """Reject a change inside the library reduction even with the same wrapper."""
+    original = jax.make_jaxpr
+
+    def changed(fn, **kwargs):
+        if not kwargs.get("return_shape"):
+            return original(fn, **kwargs)
+
+        def build(*args):
+            closed, result = original(fn, **kwargs)(*args)
+            graph = closed.jaxpr
+            eqns = list(graph.eqns)
+            i = next(i for i, e in enumerate(eqns) if e.params.get("name") == "_var")
+            wrapper = eqns[i]
+            nested = wrapper.params["jaxpr"]
+            inner = list(nested.jaxpr.eqns)
+            j = next(j for j, e in enumerate(inner) if e.primitive.name == "sub")
+            inner[j] = inner[j].replace(invars=list(reversed(inner[j].invars)))
+            replacement = nested.replace(jaxpr=nested.jaxpr.replace(eqns=inner))
+            eqns[i] = wrapper.replace(params={**wrapper.params, "jaxpr": replacement})
+            return closed.replace(jaxpr=graph.replace(eqns=eqns)), result
+
+        return build
+
+    monkeypatch.setattr(jax, "make_jaxpr", changed)
+    v = np.ones(2, "<f4")
+    with pytest.raises(VerificationError, match="VR-JAX"):
+        frontend.capture(vector, {"x": v, "y": v}, axis=("p", "q"), framework="JAX")

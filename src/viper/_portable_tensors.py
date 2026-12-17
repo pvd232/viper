@@ -336,6 +336,53 @@ def _check_jaxpr(
         )
 
 
+def _abstract(v: Any) -> tuple[Any, ...]:
+    """Compare literal bits and variable types, including weak scalar promotion."""
+    spec = v.aval
+    key = (spec.shape, spec.dtype, spec.weak_type)
+    if hasattr(v, "val"):
+        return (*key, np.asarray(v.val, dtype=spec.dtype).tobytes())
+    return key
+
+
+def _match_expansion(actual: Any, expected: Any) -> None:
+    """Compare variable use, literal bits and primitive options."""
+    _require(not actual.consts and not expected.consts)
+    left, right = actual.jaxpr, expected.jaxpr
+    _require(
+        not left.effects and not left.constvars and len(left.eqns) == len(right.eqns)
+    )
+    slots: dict[Any, Any] = {}
+
+    def match(xs: Any, ys: Any, *, define: bool = False) -> None:
+        _require(len(xs) == len(ys))
+        for x, y in zip(xs, ys, strict=True):
+            _require(_abstract(x) == _abstract(y))
+            if define:
+                _require(not hasattr(x, "val") and x not in slots)
+                slots[x] = y
+            elif not hasattr(x, "val"):
+                _require(x in slots and slots[x] is y)
+
+    match(left.invars, right.invars, define=True)
+    for x, y in zip(left.eqns, right.eqns, strict=True):
+        _require(x.primitive is y.primitive and not x.effects)
+        match(x.invars, y.invars)
+        _compare_params(x.params, y.params)
+        match(x.outvars, y.outvars, define=True)
+    match(left.outvars, right.outvars)
+
+
+def _compare_params(left: dict[str, Any], right: dict[str, Any]) -> None:
+    _require(left.keys() == right.keys())
+    for name, expected in right.items():
+        actual = left[name]
+        if name == "jaxpr":
+            _match_expansion(actual, expected)
+        else:
+            _require(type(actual) is type(expected) and actual == expected)
+
+
 def _variance(eq: Any, a: Any) -> None:
     """Allow the single library-owned variance expansion with correction zero."""
     import jax  # noqa: PLC0415
@@ -360,11 +407,11 @@ def _variance(eq: Any, a: Any) -> None:
         jax.ShapeDtypeStruct(a.aval.shape, np.float32)
     )
     standard = reference.jaxpr.eqns[0]
+    _require(eq.primitive is standard.primitive)
+    _require(_abstract(correction) == _abstract(standard.invars[1]))
+    _compare_params(eq.params, standard.params)
     _require(
-        str(eq.params["jaxpr"]) == str(standard.params["jaxpr"])
-        and not eq.params["jaxpr"].consts
-        and not eq.params["jaxpr"].effects
-        and eq.outvars[0].aval.shape == ()
+        eq.outvars[0].aval.shape == ()
         and eq.outvars[0].aval.dtype == np.float32
         and not eq.outvars[0].aval.weak_type
     )
