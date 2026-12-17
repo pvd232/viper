@@ -1,0 +1,8 @@
+4f6d2b1cf390fb3f7de9226f5c56ba762ebb51a5
+2a117f19221e1c24b7557a2ba9cfbc32c11755a5
+bfd2b84f62f61da56298a7e4f68be8f0ab3f6f9c
+19855f4ec83e899bcb3d99e59dcf506a43e928e6
+3ddcc86b1d095f9f76eefcaacbdf175674808ec82f5c9789df9165782407a0b1  contracts/portable-compiler.toml
+923ae320980113963f3e7b3cb1dc490c1a2c01fe237efc828e8283d2592745b0  lean/.lake/build/bin/verifyPortableOutput
+Python 3.14.10
+Lean (version 4.37.0, arm64-apple-darwin24.6.0, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)
