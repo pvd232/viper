@@ -407,3 +407,44 @@ behavior,verification._VerifiedProducerCache,read_verified_producer,Reuse a prod
 behavior,worker.WorkerRequest,timeout_seconds,Reject a nonpositive timeout when a bound is supplied,3 / 0,True,False
 behavior,worker.WorkerResult,returncode,Admit a worker process that exited successfully,0 / 1,True,False
 behavior,worker.WorkerOutcome,validate_outcome,Reject a reply containing both a success and an error,"[true,false] / [true,true]",True,False
+behavior,_diagnostic.Runtime,current,Require the recorded thread limit during replay,1 / 2,True,False
+behavior,_diagnostic.DiagnosticPlan,validate_profile,Require a binary signature for portable cosine,"[""x"",""y""] / [""x""]",True,False
+behavior,_diagnostic.Origin,owned_path,Compare the attempt component against the owning attempt,2 / 3,True,False
+behavior,_diagnostic.Authorization,separate,Reject coincident measurement and verification tokens,"[""m"",""v""] / [""m"",""m""]",True,False
+behavior,_diagnostic.Outcome,exclusive,Rule out a value paired with an undefined reason,"[true,false] / [true,true]",True,False
+behavior,_diagnostic.DiagnosticRecord,select,Resolve a named field at its original history position,"[""a"",""b""] / [""b"",""a""]",True,False
+behavior,_diagnostic.Job,check,Reject a repeated execution ID anywhere in a batch,"[""m"",""v"",""x"",""y""] / [""m"",""v"",""x"",""m""]",True,False
+behavior,_diagnostic_session.Session,__init__,Choose whether this scope retains a worker pair,true / false,True,False
+behavior,_diagnostic_session.Workers,reserve,Reject an authorization already consumed by a live worker pair,"[""x"",""y""] / [""x"",""m""]",True,False
+behavior,_entity_probe.Probe,_guard,Block a second request on a still pending checker exchange,false / true,True,False
+behavior,_entity_resolution.EntitySource,scope,Look up the source in the same producer output and attempt,"[""fit"",2] / [""fit"",3]",True,False
+behavior,_entity_resolution._Table,packed,Check original row bytes in column order,"[0,128] / [128,0]",True,False
+behavior,_entity_resolution._Index,read_metric_input,Require the observed key at the witness row independently of the requested key,"[7,13] / [13,7]",True,False
+behavior,_entity_resolution.EntityWorker,resolve,Resolve the requested key only in the current authenticated index,"[13,19] / [3,19]",True,False
+behavior,_metric_signature.MetricSignature,validate_roles,Reject a positional prefix longer than the declared argument list,2 / 3,True,False
+behavior,_packed_diagnostics.Grouping,__init__,Use a complement for a strict majority of four observations,3 / 2,True,False
+behavior,_portable_energy._Job,owners,Retain both operand arrays and the common scales through a native call,"[""left"",""right"",""scale""] / [""left"",""right""]",True,False
+behavior,_portable_expression.VectorSub,_aligned,Subtract only vectors in the same coordinate order,"[""a"",""b""] / [""b"",""a""]",True,False
+behavior,_portable_expression.Dot,_aligned,Require identical dot axes even when one axis is a prefix,"[""a"",""b""] / [""a""]",True,False
+behavior,_portable_gram.Prices,__post_init__,Reject negative panel launch prices,0 / -1,True,False
+behavior,_portable_gram.Moments,population_variance,Decide whether a two-value population with sum four has zero variance,8 / 10,True,False
+behavior,_portable_gram._Kernel,__call__,Extract individual numerators even when the totals agree,"[2,2] / [1,3]",True,False
+behavior,_portable_gram.Gram,mean,Preserve duplicate addresses in the divisor for total six and mean two,3 / 2,True,False
+behavior,_portable_gram.Ordered,evaluate,Apply the weight at the selected occurrence to its own numerator,"[1,2] / [2,1]",True,False
+behavior,_portable_planning.Prices,work,Charge three coordinates at the dot unit cost before comparing against six,2 / 3,True,False
+behavior,_portable_projection.Pin,from_producer,Bind the ordered label bytes even if value bytes are unchanged,"""labels-A"" / ""labels-B""",True,False
+behavior,_portable_projection.Selection,tensor,Distinguish identical tensor labels in different restarts,"[1,13] / [0,13]",True,False
+behavior,_portable_projection.Projection,read,Retrieve the requested member at the second use in original order,"[[3],[7]] / [[7],[3]]",True,False
+behavior,_portable_radix.Batch,values,Apply the common denominator to a numerator of twelve for a target value of three,4 / 6,True,False
+behavior,_portable_results._Session,binary,Reuse a private checker only under its pinned identity in this session,"[""a""] / [""b""]",True,False
+behavior,_portable_run.MetricEvidence,scalar,Require a unique field when a scalar is requested without a name,"[""a""] / [""a"",""b""]",True,False
+behavior,_portable_trace.Operation,children,Reconstruct the original ordered operands of subtraction,"[4,9] / [9,4]",True,False
+behavior,_portable_trace.Trace,visits,Check ordered visits against independent replay even when the roots agree,"[0,2,1] / [0,1,2]",True,False
+behavior,_portable_types.Rational,_reduced,Require the unique reduced representation of zero,1 / 2,True,False
+behavior,_portable_types.Expression,__bool__,Permit host branching only on concrete truth values,"""concrete boolean"" / ""deferred expression""",True,False
+behavior,_portable_wide.Dot,calls,Charge a second reduction for a split residual above the direct tail limit,4 / 3,True,False
+behavior,_workers.diagnostic._Call,invoke,Reuse a previous zero outcome only when the binary64 sign agrees,0 / 9223372036854775808,True,False
+behavior,metrics.FloatComparator,validate_tolerance,Require zero tolerance in exact mode,0 / 1,True,False
+behavior,metrics.StatefulMetric,update,A summing implementation must account for every update before compute,"[1,2] / [1]",True,False
+behavior,metrics.MetricHandle,record,Reject new positional values when recording accumulated state,[] / [2],True,False
+behavior,metrics.MeasurementSink,append,Keep two otherwise equal measurements tied to their own training steps,8 / 9,True,False

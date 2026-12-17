@@ -121,6 +121,71 @@ theorem restoration {S R P D : Type} (s : S) (xs : List (R × P))
 theorem require_both_names {k a : Bool} : pairPresent k a = true ↔ k = a := by
   simp [pairPresent]
 
+/-- A mixed lifetime of one-shot and resident workers uses the same
+nonempty batch. The head and tail recover the original representation. -/
+def splitBatch {A : Type} : List A → Option (A × List A)
+  | [] => none
+  | a :: as => some (a,as)
+
+theorem batch_exact {A : Type} (xs : List A) (a : A) (as : List A) :
+    splitBatch xs = some (a,as) ↔ xs = a :: as := by
+  cases xs <;> simp [splitBatch]
+
+theorem batch_order {A : Type} {B : Type} (a : A) (as : List A) (score : A → B) :
+    ((as ++ [a]).map score).getLast? :: ((as ++ [a]).map score).dropLast.map some =
+      ((a :: as).map score).map some := by simp
+
+/-- The head count is always compared after validating the shape,
+including the case of a bank with zero subsets. -/
+def checkCount (n k : Nat) (counts : List Nat) :=
+  decide (counts.length = k + 1) && (counts.head? == some n)
+
+theorem count_exact (n k : Nat) (counts : List Nat) :
+    checkCount n k counts = true ↔ ∃ rest, counts = n :: rest ∧ rest.length = k := by
+  cases counts with
+  | nil => simp [checkCount]
+  | cons h t =>
+    simp [checkCount]
+    exact ⟨fun ⟨len,eq⟩ => ⟨t,⟨eq,rfl⟩,len⟩,
+      fun ⟨_,⟨eq,rfl⟩,len⟩ => ⟨len,eq⟩⟩
+
+theorem count_erasure :
+    Minimal.Minimal (id : Nat × List Nat → _) (fun x => x.1 :: x.2) := by
+  constructor
+  · rintro ⟨n,xs⟩ ⟨m,ys⟩ h
+    simpa using h
+  · intro x y h
+    exact congrArg (fun x : Nat × List Nat => x.1 :: x.2) h
+
+/-- With equal decoded numerators the rational map is independent of
+the supplying object. Selections can repeat. The consumer sees the same
+out-of-range failure and the same scale, including negative coefficients. -/
+def projectRow (xs : List Int) : List (Nat × Int) → Option Int
+  | [] => some 0
+  | (i,c) :: rest => do
+      let v ← xs[i]?
+      return c * v + (← projectRow xs rest)
+
+theorem map_preserved {Buffer : Type} (decode : Buffer → List Int)
+    (produce : Unit → Buffer) (xs : List Int) (h : decode (produce ()) = xs)
+    (d divisor : Nat) (rows : List (List (Nat × Int))) :
+    (d * divisor, rows.map (projectRow (decode (produce ())))) =
+    (d * divisor, rows.map (projectRow xs)) := by rw [h]
+
+theorem map_defined (xs : List Int) (row : List (Nat × Int)) :
+    (projectRow xs row).isSome = true ↔ ∀ e ∈ row, e.1 < xs.length := by
+  induction row with
+  | nil => simp [projectRow]
+  | cons e rest ih =>
+    obtain ⟨i,c⟩ := e
+    by_cases hi : i < xs.length
+    · simp [projectRow, hi]
+      cases h : projectRow xs rest <;> simp [h] at ih ⊢ <;> exact ih
+    · simp [projectRow, hi]
+
+theorem handle_exact {State Fn Ctx : Type} (b : Sum State (Fn × Ctx)) :
+    outcome (emit b) = some b := (outcome_exact _ _).mpr rfl
+
 def group1 : List Boundary := [
   ⟨"_cloud.py", "ViperCloudError", "@exception", "Handle a provider failure separately from invalid local input",
     test "cloud failure" "invalid document" (exactKey "cloud failure")⟩,
@@ -467,7 +532,93 @@ def group2 : List Boundary := [
 ]
 
 
-def boundaries : List Boundary := group1 ++ group2
+def group3 : List Boundary := [
+  ⟨"_diagnostic.py", "Runtime", "current", "Require the recorded thread limit during replay",
+    test 1 2 (· == 1)⟩,
+  ⟨"_diagnostic.py", "DiagnosticPlan", "validate_profile", "Require a binary signature for portable cosine",
+    test ["x","y"] ["x"] (fun names => names.length == 2)⟩,
+  ⟨"_diagnostic.py", "Origin", "owned_path", "Compare the attempt component against the owning attempt",
+    test 2 3 (· == 2)⟩,
+  ⟨"_diagnostic.py", "Authorization", "separate", "Reject coincident measurement and verification tokens",
+    test ("m","v") ("m","m") (fun t => t.1 != t.2)⟩,
+  ⟨"_diagnostic.py", "Outcome", "exclusive", "Rule out a value paired with an undefined reason",
+    test (true,false) (true,true) (fun t => t.1 != t.2)⟩,
+  ⟨"_diagnostic.py", "DiagnosticRecord", "select", "Resolve a named field at its original history position",
+    test ["a","b"] ["b","a"] (fun fields => fields[1]? == some "b")⟩,
+  ⟨"_diagnostic.py", "Job", "check", "Reject a repeated execution ID anywhere in a batch",
+    test ["m","v","x","y"] ["m","v","x","m"] unique⟩,
+  ⟨"_diagnostic_session.py", "Session", "__init__", "Choose whether this scope retains a worker pair",
+    test true false id⟩,
+  ⟨"_diagnostic_session.py", "Workers", "reserve", "Reject an authorization already consumed by a live worker pair",
+    test ["x","y"] ["x","m"] (fun xs => !(xs.contains "m"))⟩,
+  ⟨"_entity_probe.py", "Probe", "_guard", "Block a second request on a still pending checker exchange",
+    test false true (!·)⟩,
+  ⟨"_entity_resolution.py", "EntitySource", "scope", "Look up the source in the same producer output and attempt",
+    test ("fit",2) ("fit",3) (· == ("fit",2))⟩,
+  ⟨"_entity_resolution.py", "_Table", "packed", "Check original row bytes in column order",
+    test [0,128] [128,0] (· == [0,128])⟩,
+  ⟨"_entity_resolution.py", "_Index", "read_metric_input", "Require the observed key at the witness row independently of the requested key",
+    test [7,13] [13,7] (fun ks => ks[1]? == some 13)⟩,
+  ⟨"_entity_resolution.py", "EntityWorker", "resolve", "Resolve the requested key only in the current authenticated index",
+    test [13,19] [3,19] (fun ks => ks.contains 13)⟩,
+  ⟨"_metric_signature.py", "MetricSignature", "validate_roles", "Reject a positional prefix longer than the declared argument list",
+    test 2 3 (fun k => decide (k ≤ 2))⟩,
+  ⟨"_packed_diagnostics.py", "Grouping", "__init__", "Use a complement for a strict majority of four observations",
+    test 3 2 (fun n => decide (2 < n))⟩,
+  ⟨"_portable_energy.py", "_Job", "owners", "Retain both operand arrays and the common scales through a native call",
+    test ["left","right","scale"] ["left","right"] (allowed ["left","right","scale"])⟩,
+  ⟨"_portable_expression.py", "VectorSub", "_aligned", "Subtract only vectors in the same coordinate order",
+    test ["a","b"] ["b","a"] (· == ["a","b"])⟩,
+  ⟨"_portable_expression.py", "Dot", "_aligned", "Require identical dot axes even when one axis is a prefix",
+    test ["a","b"] ["a"] (· == ["a","b"])⟩,
+  ⟨"_portable_gram.py", "Prices", "__post_init__", "Reject negative panel launch prices",
+    test (0 : Int) (-1) (fun v => decide (0 ≤ v))⟩,
+  ⟨"_portable_gram.py", "Moments", "population_variance", "Decide whether a two-value population with sum four has zero variance",
+    test 8 10 (fun s => 2*s == 4*4)⟩,
+  ⟨"_portable_gram.py", "_Kernel", "__call__", "Extract individual numerators even when the totals agree",
+    test [2,2] [1,3] (fun ns => ns.head? == some 2)⟩,
+  ⟨"_portable_gram.py", "Gram", "mean", "Preserve duplicate addresses in the divisor for total six and mean two",
+    test 3 2 (fun n => 2*n == 6)⟩,
+  ⟨"_portable_gram.py", "Ordered", "evaluate", "Apply the weight at the selected occurrence to its own numerator",
+    test [1,2] [2,1] (fun ws => ws[1]? == some 2)⟩,
+  ⟨"_portable_planning.py", "Prices", "work", "Charge three coordinates at the dot unit cost before comparing against six",
+    test 2 3 (fun price => decide (3 * price ≤ 6))⟩,
+  ⟨"_portable_projection.py", "Pin", "from_producer", "Bind the ordered label bytes even if value bytes are unchanged",
+    test "labels-A" "labels-B" (exactKey "labels-A")⟩,
+  ⟨"_portable_projection.py", "Selection", "tensor", "Distinguish identical tensor labels in different restarts",
+    test (1,13) (0,13) (· == (1,13))⟩,
+  ⟨"_portable_projection.py", "Projection", "read", "Retrieve the requested member at the second use in original order",
+    test [[3],[7]] [[7],[3]] (fun gs => gs[1]? == some [7])⟩,
+  ⟨"_portable_radix.py", "Batch", "values", "Apply the common denominator to a numerator of twelve for a target value of three",
+    test 4 6 (fun d => 3*d == 12)⟩,
+  ⟨"_portable_results.py", "_Session", "binary", "Reuse a private checker only under its pinned identity in this session",
+    test ["a"] ["b"] (fun ids => ids.contains "a")⟩,
+  ⟨"_portable_run.py", "MetricEvidence", "scalar", "Require a unique field when a scalar is requested without a name",
+    test ["a"] ["a","b"] (fun fs => fs.length == 1)⟩,
+  ⟨"_portable_trace.py", "Operation", "children", "Reconstruct the original ordered operands of subtraction",
+    test [4,9] [9,4] (· == [4,9])⟩,
+  ⟨"_portable_trace.py", "Trace", "visits", "Check ordered visits against independent replay even when the roots agree",
+    test [0,2,1] [0,1,2] (· == [0,2,1])⟩,
+  ⟨"_portable_types.py", "Rational", "_reduced", "Require the unique reduced representation of zero",
+    test 1 2 (fun d => Nat.gcd 0 d == 1)⟩,
+  ⟨"_portable_types.py", "Expression", "__bool__", "Permit host branching only on concrete truth values",
+    test "concrete boolean" "deferred expression" (exactKey "concrete boolean")⟩,
+  ⟨"_portable_wide.py", "Dot", "calls", "Charge a second reduction for a split residual above the direct tail limit",
+    test 4 3 (fun k => decide (3 < k))⟩,
+  ⟨"_workers/diagnostic.py", "_Call", "invoke", "Reuse a previous zero outcome only when the binary64 sign agrees",
+    test 0 9223372036854775808 (· == 0)⟩,
+  ⟨"metrics.py", "FloatComparator", "validate_tolerance", "Require zero tolerance in exact mode",
+    test 0 1 (· == 0)⟩,
+  ⟨"metrics.py", "StatefulMetric", "update", "A summing implementation must account for every update before compute",
+    test [1,2] [1] (fun xs => xs.sum == 3)⟩,
+  ⟨"metrics.py", "MetricHandle", "record", "Reject new positional values when recording accumulated state",
+    test ([] : List Nat) [2] List.isEmpty⟩,
+  ⟨"metrics.py", "MeasurementSink", "append", "Keep two otherwise equal measurements tied to their own training steps",
+    test 8 9 (· == 8)⟩
+]
+
+
+def boundaries : List Boundary := group1 ++ group2 ++ group3
 
 def linked (b : Boundary) (path : String) (d : Declaration) : Bool :=
   Runtime.key b == (path,d.name) &&

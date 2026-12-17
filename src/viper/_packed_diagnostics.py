@@ -77,6 +77,14 @@ def projection(lib, batch, indices, coefficients, divisor):
 
     Coefficients use a common positive divisor. Changing a plan requires rebinding.
     """
+    layout = batch.decision.selected if hasattr(batch, "decision") else None
+    return _project(
+        lib, batch.denominator, batch.run, layout, indices, coefficients, divisor
+    )
+
+
+def _project(lib, denominator, produce, layout, indices, coefficients, divisor):
+    """Only a planned direct run certifies a tighter bound."""
     if type(divisor) is not int or divisor <= 0:
         raise ValueError("invalid divisor")
     if (
@@ -100,10 +108,9 @@ def projection(lib, batch, indices, coefficients, divisor):
     norm = max(sum(map(abs, row)) for row in coef)
     machine = all(-(1 << 63) <= v < 1 << 63 for row in coef for v in row)
     matrix = frozen(np.array(coef, np.int64)) if machine else None
-    denom = batch.denominator * divisor
+    denom = denominator * divisor
     if type(denom) is not int or denom <= 0:
         raise ValueError("invalid scale")
-    layout = batch.decision.selected if hasattr(batch, "decision") else None
     certified = (
         layout.bound
         if layout is not None and layout.mode == "direct" and layout.shift == 0
@@ -111,7 +118,7 @@ def projection(lib, batch, indices, coefficients, divisor):
     )
 
     def run():
-        raw = batch.run()
+        raw = produce()
         if len(raw) <= max_id:
             raise IndexError("source index outside dot bank")
         if not isinstance(raw, tuple):
@@ -138,7 +145,6 @@ def projection(lib, batch, indices, coefficients, divisor):
 
 @dataclass(frozen=True, slots=True)
 class Grouping:
-    size: int
     offsets: np.ndarray
     indices: np.ndarray
     complement: np.ndarray
@@ -157,7 +163,6 @@ class Grouping:
         off = np.array([0] + [len(v) for v in lists], np.int64).cumsum()
         idx = np.concatenate(lists) if lists else np.empty(0, np.int64)
         for name, value in [
-            ("size", n),
             ("offsets", frozen(off)),
             ("indices", frozen(idx.astype(np.int64))),
             ("complement", frozen(flip.astype(np.uint8))),
@@ -175,12 +180,7 @@ def summarize(lib, plan, table, field):
     """
     _wide(table, 3)
     n, f, w = table.shape
-    if (
-        type(plan) is not Grouping
-        or n != plan.size
-        or type(field) is not int
-        or not 0 <= field < f
-    ):
+    if type(plan) is not Grouping or type(field) is not int or not 0 <= field < f:
         raise ValueError("invalid diagnostic selection")
     g = len(plan.complement)
     # Metadata backed by bytes is read-only. Guard against ndarray header edits.
@@ -198,6 +198,9 @@ def summarize(lib, plan, table, field):
             or not x.flags.aligned
         ):
             raise ValueError("invalid grouping layout")
+    # The first count always covers the full table, even for zero groups.
+    if n != plan.lengths[0]:
+        raise ValueError("invalid diagnostic selection")
     if plan.offsets[-1] != plan.indices.size:
         raise ValueError("incomplete grouping")
     counts = np.empty((g + 1, 3), np.int64)
@@ -308,11 +311,7 @@ def project_values(lib, shared, indices, coefficients, divisor):
         raise ValueError("invalid shared program output")
     buf = words(nums)
 
-    class Source:
-        denominator = shared.denominator
-
-        def run(self):
-            return buf
-
-    d, project = projection(lib, Source(), indices, coefficients, divisor)
+    d, project = _project(
+        lib, shared.denominator, lambda: buf, None, indices, coefficients, divisor
+    )
     return d, project()

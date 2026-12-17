@@ -264,13 +264,12 @@ class Job(ProtocolModel):
     binary: Path
     checked_file: tuple[FileObservation, FileIdentity] | None = None
     plan: DiagnosticPlan
-    authorization: Authorization
+    authorizations: tuple[Authorization, ...] = Field(min_length=1)
     purpose: Purpose
-    following: tuple[Authorization, ...] = ()
 
     def check(self) -> None:
         """Admit one plan with distinct owners and fresh execution identities."""
-        check_authorizations(self.plan, (self.authorization, *self.following))
+        check_authorizations(self.plan, self.authorizations)
         if Runtime.current() != self.plan.runtime:
             from .evidence import VerificationError  # noqa: PLC0415
 

@@ -354,8 +354,7 @@ def execute_many(
         path=artifact,
         binary=binary.resolve(),
         checked_file=device.checked_file,
-        authorization=group[0],
-        following=group[1:],
+        authorizations=group,
         plan=plan,
         purpose="measurement",
     )

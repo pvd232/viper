@@ -321,21 +321,19 @@ class MetricHandle:
     ) -> None:
         """Instantiate a stateful metric or retain one stateless function."""
         self._sink = sink
-        self._context = context
-        self._function: Callable[..., Any] | None = None
-        self._stateful: StatefulMetric[Any] | None = None
+        self._bound: StatefulMetric[Any] | tuple[Callable[..., Any], MetricContext[Any]]
         if inspect.isclass(implementation):
             if not issubclass(implementation, StatefulMetric):
                 raise MetricError("stateful metric class must subclass StatefulMetric")
-            self._stateful = implementation(context)
+            self._bound = implementation(context)
         else:
-            self._function = implementation
+            self._bound = (implementation, context)
 
     def update(self, *args: Any, **kwargs: Any) -> None:
         """Advance one stateful metric with a stage observation."""
-        if self._stateful is None:
+        if isinstance(self._bound, tuple):
             raise MetricError("stateless metric handles do not support update")
-        self._stateful.update(*args, **kwargs)
+        self._bound.update(*args, **kwargs)
 
     def record(
         self,
@@ -345,13 +343,13 @@ class MetricHandle:
         **kwargs: Any,
     ) -> RecordedMetric:
         """Compute and persist one measurement during the active stage."""
-        if self._stateful is not None:
+        if isinstance(self._bound, StatefulMetric):
             if args or kwargs:
                 raise MetricError("stateful metric record uses accumulated state only")
-            value = self._stateful.compute()
+            value = self._bound.compute()
         else:
-            assert self._function is not None
-            value = invoke_metric(self._function, self._context, *args, **kwargs)
+            function, context = self._bound
+            value = invoke_metric(function, context, *args, **kwargs)
         return self._sink.append(value, epoch=epoch, step=step)
 
 

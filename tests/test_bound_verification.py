@@ -18,7 +18,7 @@ def verify(job: Job, record: DiagnosticRecord) -> None:
     """Run the same comparison used on reload."""
     verify_record(
         job.plan,
-        job.authorization,
+        job.authorizations[0],
         job.path.read_bytes(),
         record,
         Probe(job.binary, job.plan.checker),
@@ -114,7 +114,7 @@ def test_one_serialized_occurrence(tmp_path: Path) -> None:
     assert set(payload) == {"plan", "measurement", "verification"}
     decoded = DiagnosticRecord.model_validate_json(json.dumps(payload))
     verify(job, decoded)
-    assert decoded.measurement.execution == job.authorization.measurement
+    assert decoded.measurement.execution == job.authorizations[0].measurement
     for i, call in enumerate(job.plan.calls):
         entry = decoded.measurement.observations[i]
         assert entry.field == call.field
@@ -162,8 +162,8 @@ def test_allowed_equivalence(
     """Agreement always refers to the declared relation and unmodified production."""
     job = make_job(tmp_path)
     plan = job.plan.model_copy(update={"policy": policy})
-    auth = job.authorization.model_copy(update={"plan": digest(plan)})
-    job = job.model_copy(update={"plan": plan, "authorization": auth})
+    auth = job.authorizations[0].model_copy(update={"plan": digest(plan)})
+    job = job.model_copy(update={"plan": plan, "authorizations": (auth,)})
     record = paired(job)
     a, b, c = record.verification.observations
     assert a.outcome.value is not None
@@ -206,7 +206,7 @@ def test_one_comparison_per_unchanged_assignment(tmp_path: Path) -> None:
     job = make_job(tmp_path)
     record = paired(job)
     probe = Probe(job.binary, job.plan.checker)
-    auth = job.authorization
+    auth = job.authorizations[0]
     with patch.object(probe, "check", wraps=probe.check) as compare:
         verify_record(job.plan, auth, job.path.read_bytes(), record, probe)
         assert len(json.loads(compare.call_args.args[2])) == 2
@@ -230,20 +230,20 @@ def test_compare_group_only_after_final_binding(tmp_path: Path) -> None:
     """Every owner contributes actual words to one post-validation comparison."""
     job = make_job(tmp_path)
     first = paired(job)
-    auth = job.authorization.model_copy(
+    auth = job.authorizations[0].model_copy(
         update={
             "origin": new_origin("diagnose"),
             "measurement": "c" * 32,
             "verification": "d" * 32,
         }
     )
-    second = paired(job.model_copy(update={"authorization": auth}))
+    second = paired(job.model_copy(update={"authorizations": (auth,)}))
     probe = Probe(job.binary, job.plan.checker)
     raw = job.path.read_bytes()
 
     def compare(record: DiagnosticRecord) -> None:
         verify_records(
-            job.plan, raw, ((job.authorization, first), (auth, record)), probe
+            job.plan, raw, ((job.authorizations[0], first), (auth, record)), probe
         )
 
     with patch.object(probe, "check", wraps=probe.check) as check:
@@ -283,7 +283,7 @@ def test_session_comparison_reuse(tmp_path: Path) -> None:
     raw = job.path.read_bytes()
 
     def check(item: DiagnosticRecord) -> None:
-        verify_record(job.plan, job.authorization, raw, item, probe)
+        verify_record(job.plan, job.authorizations[0], raw, item, probe)
 
     first, second, last = record.verification.observations
 

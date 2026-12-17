@@ -162,6 +162,24 @@ def test_malformed():
         pd.summarize(LIB, plan, np.zeros((1, 1, 1), np.uint64), 0)
 
 
+def test_group_size_before_native_dispatch():
+    """Require the whole-table count, including for an empty list of groups."""
+    plan = pd.Grouping(np.zeros((0, 2), bool))
+    with pytest.raises(ValueError, match="invalid diagnostic selection"):
+        pd.summarize(None, plan, np.zeros((1, 1, 1), np.uint64), 0)
+    object.__setattr__(plan, "lengths", pd.frozen(np.zeros(0, np.int64)))
+    with pytest.raises(ValueError, match="invalid grouping layout"):
+        pd.summarize(None, plan, np.zeros((2, 1, 1), np.uint64), 0)
+
+
+def test_projection_preserves_wide_order_and_scale():
+    """Test repeated selections and a coefficient beyond the native signed width."""
+    shared = SimpleNamespace(numerators=(2**94, -3), denominator=7)
+    ix = np.array([[1, 0, 1]], np.int64)
+    scale, table = pd.project_values(LIB, shared, ix, ((2**80, -1, -2),), 3)
+    assert (scale, pd.signed(table[0, 0])) == (21, -3 * 2**80 - 2**94 + 6)
+
+
 def token():
     """Make one session identity for a synthetic worker."""
     return pd.cs.Scope("owner", "workload", "authorization", "purpose", "execution")

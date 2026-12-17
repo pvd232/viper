@@ -21,7 +21,7 @@ def record(tmp_path_factory: pytest.TempPathFactory) -> DiagnosticRecord:
     """Check a mix of finite scores and zero-norm inputs with the pinned probe."""
     job = make_job(tmp_path_factory.mktemp("chart"), zero=True)
     paths = dict(root=job.root, artifact=job.path, binary=job.binary, store=job.root)
-    ref = execute(job.plan, origin=job.authorization.origin, **paths)
+    ref = execute(job.plan, origin=job.authorizations[0].origin, **paths)
     return reload(job.plan, ref, **paths)
 
 

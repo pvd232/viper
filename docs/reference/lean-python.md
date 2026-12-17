@@ -461,3 +461,18 @@ Restoration keeps the ordered pairs of verified references and declared
 member paths under the original selector. Planning resolves destinations
 and checks conflicts before retrieval. Each exported bundle has one
 manifest at `manifest.json`, so the bundle path determines its location.
+
+### Ordered jobs and exact projections
+
+The first submission and each resident submission carry one nonempty ordered
+batch of authorizations. Verification can score the first owner last. The
+worker restores the caller's order before replying. A metric handle binds
+either accumulated state or a callable with its context.
+
+A packed projection consumes a denominator and a supplier of numerators.
+Only a planned direct layout can justify a tighter native bound. The
+[projection laws](../../lean/Ontology/Behavior.lean) assume equality of
+decoded integers. They cover ordered, repeated and out-of-range selections.
+The [native differential tests](../../tests/test_packed_diagnostics.py)
+exercise the implementation separately. A grouping stores the full bank
+count once, in row zero of its validated counts array.

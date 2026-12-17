@@ -148,9 +148,8 @@ private def m__diagnostic : Module :=
       ⟨"binary", .arguments, (.name "Path"), none⟩,
       ⟨"checked_file", .arguments, (.either (.specialize "tuple" [(.name "FileObservation"), (.name "FileIdentity")]) (.name "None")), (some "None")⟩,
       ⟨"plan", .definition, (.name "DiagnosticPlan"), none⟩,
-      ⟨"authorization", .evidence, (.name "Authorization"), none⟩,
-      ⟨"purpose", .arguments, (.name "Purpose"), none⟩,
-      ⟨"following", .arguments, (.specialize "tuple" [(.name "Authorization"), (.name "...")]), (some "()")⟩
+      ⟨"authorizations", .evidence, (.specialize "tuple" [(.name "Authorization"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"purpose", .arguments, (.name "Purpose"), none⟩
     ], ["check"]⟩,
     ⟨"ZeroNorm", .failure, ["ValueError"], [], []⟩
   ], ["digest", "_metadata_version", "installed_version", "check_authorizations"]⟩
@@ -397,14 +396,12 @@ private def m__ontology : Module :=
 private def m__packed_diagnostics : Module :=
   ⟨"_packed_diagnostics.py", [
     ⟨"Grouping", .selector, [], [
-      ⟨"size", .selector, (.name "int"), none⟩,
       ⟨"offsets", .selector, (.name "np.ndarray"), none⟩,
       ⟨"indices", .selector, (.name "np.ndarray"), none⟩,
       ⟨"complement", .selector, (.name "np.ndarray"), none⟩,
       ⟨"lengths", .selector, (.name "np.ndarray"), none⟩
-    ], ["__init__"]⟩,
-    ⟨"Source", .value, [], [], ["run"]⟩
-  ], ["_load", "frozen", "signed", "words", "_ptr", "_wide", "projection", "summarize", "resident", "project_shared", "project_values"]⟩
+    ], ["__init__"]⟩
+  ], ["_load", "frozen", "signed", "words", "_ptr", "_wide", "projection", "_project", "summarize", "resident", "project_shared", "project_values"]⟩
 
 private def m__portable_bank : Module :=
   ⟨"_portable_bank.py", [

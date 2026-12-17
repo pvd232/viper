@@ -64,8 +64,8 @@ def test_metric_update_does_not_validate_or_persist(
         cast("Any", object()),
     )
     handle.update(2.5)
-    assert handle._stateful is not None
-    assert getattr(handle._stateful, "total") == 2.5
+    assert not isinstance(handle._bound, tuple)
+    assert getattr(handle._bound, "total") == 2.5
 
 
 class _RecordingSink:

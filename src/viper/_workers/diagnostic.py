@@ -155,12 +155,9 @@ def _score(
     executions = []
     # A lockstep verifier can repeat the same hidden counter. Check the
     # first owner last, without touching the order of calls within any owner.
-    rotate = job.purpose == "verification" and bool(job.following)
-    order = (
-        (*job.following, job.authorization)
-        if rotate
-        else (job.authorization, *job.following)
-    )
+    group = job.authorizations
+    rotate = job.purpose == "verification" and len(group) > 1
+    order = (*group[1:], group[0]) if rotate else group
     for auth in order:
         results = []
         for ordinal, call in enumerate(job.plan.calls):
@@ -219,9 +216,7 @@ def _serve() -> None:
         group = authorizations_json.validate_json(line)
         if not group:
             raise ResolutionError("empty diagnostic request")
-        job = first.model_copy(
-            update={"authorization": group[0], "following": group[1:]}
-        )
+        job = first.model_copy(update={"authorizations": group})
         job.check()
         sys.stdout.buffer.write(
             executions_json.dump_json(_score(job, ready, prior)) + b"\n"

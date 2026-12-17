@@ -23,7 +23,7 @@ _diagnostic.py,FieldValue,field execution ordinal outcome,_occurrence.py,Observa
 _diagnostic.py,BoundMeasurement,origin field measurement verification verifier source metric policy citation,_ontology.py,ArtifactRef,reference,digest=source selector=selector,citation_minimal,history.select(index).select(field)
 _diagnostic.py,DiagnosticRecord,plan measurement verification citation,_diagnostic.py,DiagnosticRecord,result,plan=definition measurement=evidence verification=evidence citation=source,identity,
 _diagnostic.py,DiagnosticReceipt,authorization identity bitwise_anchor,_diagnostic.py,DiagnosticReceipt,evidence,authorization=evidence identity=source bitwise_anchor=evidence,identity,
-_diagnostic.py,Job,root path binary checked_file plan authorization purpose following,_diagnostic.py,Job,application,root=storage path=storage binary=arguments checked_file=arguments plan=definition authorization=evidence purpose=arguments following=arguments,identity,
+_diagnostic.py,Job,root path binary checked_file plan authorization purpose following,_diagnostic.py,Job,application,root=storage path=storage binary=arguments checked_file=arguments plan=definition authorizations=evidence purpose=arguments,derived,Use one nonempty ordered batch for both worker lifetimes
 _diagnostic.py,ZeroNorm,,_diagnostic.py,ZeroNorm,failure,,identity,
 _diagnostic_session.py,Session,,_diagnostic_session.py,Session,implementation,,identity,
 _diagnostic_session.py,Workers,,_diagnostic_session.py,Workers,implementation,,identity,
@@ -59,8 +59,8 @@ _ontology.py,Data,format content,_ontology.py,Data,representation,format=context
 _ontology.py,Verdict,decision reason,_ontology.py,Verdict,verification,decision=evidence reason=fields,identity,
 _ontology.py,Result,producer fields,_ontology.py,Result,result,producer=producer fields=fields,identity,
 _ontology.py,History,scope observations,_ontology.py,History,representation,scope=producer observations=value,identity,
-_packed_diagnostics.py,Grouping,size offsets indices complement lengths,_packed_diagnostics.py,Grouping,selector,size=selector offsets=selector indices=selector complement=selector lengths=selector,identity,
-_packed_diagnostics.py,Source,,_packed_diagnostics.py,Source,value,,identity,
+_packed_diagnostics.py,Grouping,size offsets indices complement lengths,_packed_diagnostics.py,Grouping,selector,offsets=selector indices=selector complement=selector lengths=selector,derived,Read the bank size from the first validated count
+_packed_diagnostics.py,Source,,_portable_radix.py,Batch,implementation,decision=behavior denominator=behavior run=producer,derived,Supply the denominator and producer directly to the shared projection. Only planned batches can narrow the bound
 _portable_bank.py,Demand,ordinal pin root fields bindings,_portable_bank.py,Demand,authorization,ordinal=context pin=context root=storage fields=context bindings=arguments,identity,
 _portable_batch.py,Call,ordinal plan artifact,_portable_batch.py,Call,application,ordinal=arguments plan=definition artifact=source,identity,
 _portable_batch.py,ProjectedCall,ordinal pin artifact fields bindings projection,_portable_batch.py,ProjectedCall,application,ordinal=arguments pin=arguments artifact=source fields=arguments bindings=arguments projection=arguments,identity,

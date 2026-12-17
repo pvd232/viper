@@ -36,7 +36,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._diagnostic.Execution': ('execution', (('producer', 'execution'), ('context', 'purpose'), ('producer', 'origin'), ('definition', 'plan'), ('context', 'runtime'), ('source', 'source'), ('fields', 'observations'))),  # noqa: E501
     'viper._diagnostic.DiagnosticRecord': ('result', (('definition', 'plan'), ('evidence', 'measurement'), ('evidence', 'verification'), ('source', 'citation'))),  # noqa: E501
     'viper._diagnostic.DiagnosticReceipt': ('evidence', (('evidence', 'authorization'), ('source', 'identity'), ('evidence', 'bitwise_anchor'))),  # noqa: E501
-    'viper._diagnostic.Job': ('application', (('storage', 'root'), ('storage', 'path'), ('arguments', 'binary'), ('arguments', 'checked_file'), ('definition', 'plan'), ('evidence', 'authorization'), ('arguments', 'purpose'), ('arguments', 'following'))),  # noqa: E501
+    'viper._diagnostic.Job': ('application', (('storage', 'root'), ('storage', 'path'), ('arguments', 'binary'), ('arguments', 'checked_file'), ('definition', 'plan'), ('evidence', 'authorizations'), ('arguments', 'purpose'))),  # noqa: E501
     'viper._diagnostic.ZeroNorm': ('failure', ()),  # noqa: E501
     'viper._diagnostic_session.Session': ('implementation', ()),  # noqa: E501
     'viper._diagnostic_session.Workers': ('implementation', ()),  # noqa: E501
@@ -72,8 +72,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._ontology.Recording': ('provenance', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('producer', 'measured_at'), ('producer', 'epoch'), ('producer', 'step'))),  # noqa: E501
     'viper._ontology.Result': ('result', (('producer', 'producer'), ('fields', 'fields'))),  # noqa: E501
     'viper._ontology.History': ('representation', (('producer', 'scope'), ('value', 'observations'))),  # noqa: E501
-    'viper._packed_diagnostics.Grouping': ('selector', (('selector', 'size'), ('selector', 'offsets'), ('selector', 'indices'), ('selector', 'complement'), ('selector', 'lengths'))),  # noqa: E501
-    'viper._packed_diagnostics.Source': ('value', ()),  # noqa: E501
+    'viper._packed_diagnostics.Grouping': ('selector', (('selector', 'offsets'), ('selector', 'indices'), ('selector', 'complement'), ('selector', 'lengths'))),  # noqa: E501
     'viper._portable_bank.Demand': ('authorization', (('context', 'ordinal'), ('context', 'pin'), ('storage', 'root'), ('context', 'fields'), ('arguments', 'bindings'))),  # noqa: E501
     'viper._portable_batch.Call': ('application', (('arguments', 'ordinal'), ('definition', 'plan'), ('source', 'artifact'))),  # noqa: E501
     'viper._portable_batch.ProjectedCall': ('application', (('arguments', 'ordinal'), ('arguments', 'pin'), ('source', 'artifact'), ('arguments', 'fields'), ('arguments', 'bindings'), ('arguments', 'projection'))),  # noqa: E501

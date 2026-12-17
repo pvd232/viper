@@ -51,7 +51,7 @@ def _decode(reply: bytes, job: Job, prior: Execution | None) -> tuple[Execution,
                     "origin": auth.origin,
                 }
             )
-            for auth in (job.authorization, *job.following)
+            for auth in job.authorizations
         )
         # Only identical encodings can share the frozen observations. A miss
         # takes the normal decoder, including its error and drift checks.
@@ -105,7 +105,7 @@ class Workers:
             job.path,
             job.binary,
             job.checked_file,
-            job.authorization.plan,
+            job.authorizations[0].plan,
             store.resolve(),
         )
         if self._scope is not None and self._scope != scope:
@@ -114,7 +114,7 @@ class Workers:
             )
         ids = {
             key
-            for a in (job.authorization, *job.following)
+            for a in job.authorizations
             for key in (a.origin.file, a.measurement, a.verification)
         }
         if self._used.intersection(ids):
@@ -127,7 +127,7 @@ class Workers:
         try:
             if self._children:
                 left_data = right_data = authorizations_json.dump_json(
-                    (job.authorization, *job.following)
+                    job.authorizations
                 )
             else:
                 left_data = job.model_dump_json().encode()

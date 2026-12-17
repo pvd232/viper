@@ -127,7 +127,7 @@ def make_job(root: Path, *, zero: bool = False, fixture: str = FIXTURE) -> Job:
         path=path,
         binary=binary,
         plan=plan,
-        authorization=auth,
+        authorizations=(auth,),
         purpose="measurement",
     )
 
@@ -165,7 +165,7 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
         root=tmp_path,
         artifact=job.path,
         binary=job.binary,
-        origin=job.authorization.origin,
+        origin=job.authorizations[0].origin,
         store=tmp_path,
     )
     saved = d.ArtifactRef.model_validate_json(ref.model_dump_json())
@@ -190,7 +190,7 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
             store=tmp_path,
         )
     assert record.measurement.execution != record.verification.execution
-    assert record.measurement.origin == job.authorization.origin
+    assert record.measurement.origin == job.authorizations[0].origin
     selected = record.select("again")
     assert selected == saved.select(2).select("again")
     proof = d.receipt(saved, store=tmp_path)
@@ -215,7 +215,7 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
             root=tmp_path,
             artifact=job.path,
             binary=job.binary,
-            origin=job.authorization.origin,
+            origin=job.authorizations[0].origin,
             store=tmp_path,
         )
     launch.assert_not_called()
@@ -260,7 +260,7 @@ def test_reject_duplicate_invocation(tmp_path: Path) -> None:
         with pytest.raises(VerificationError, match="invocation"):
             verify_record(
                 job.plan,
-                job.authorization,
+                job.authorizations[0],
                 job.path.read_bytes(),
                 bad,
                 Probe(job.binary, job.plan.checker),
@@ -321,8 +321,8 @@ def test_zero_entries_on_failure(
         job = job.model_copy(
             update={
                 "plan": plan,
-                "authorization": job.authorization.model_copy(
-                    update={"plan": digest(plan)}
+                "authorizations": (
+                    job.authorizations[0].model_copy(update={"plan": digest(plan)}),
                 ),
             }
         )
@@ -354,7 +354,7 @@ def test_checked_executable_lifetime(tmp_path: Path) -> None:
     binary.write_bytes(b"pinned")
     identity = identify_path(binary)[0]
     plan = job.plan.model_copy(update={"checker": identity})
-    auth = job.authorization.model_copy(update={"plan": digest(plan)})
+    auth = job.authorizations[0].model_copy(update={"plan": digest(plan)})
     with patch("hashlib.file_digest", wraps=hashlib.file_digest) as hashing:
         with d.session():
             evidence = Probe(binary, identity).checked_file
@@ -366,7 +366,7 @@ def test_checked_executable_lifetime(tmp_path: Path) -> None:
                 "binary": binary,
                 "checked_file": evidence,
                 "plan": plan,
-                "authorization": auth,
+                "authorizations": (auth,),
             }
         )
         with patch.object(worker._Call, "invoke") as enter:
@@ -381,14 +381,16 @@ def test_checked_executable_lifetime(tmp_path: Path) -> None:
 def test_owners_share_inputs_only(tmp_path: Path) -> None:
     """Admit once per purpose and execute every requested occurrence."""
     job = make_job(tmp_path)
-    auth = job.authorization
+    auth = job.authorizations[0]
     other = Authorization(
         origin=d.new_origin("diagnose"),
         plan=auth.plan,
         measurement="c" * 32,
         verification="d" * 32,
     )
-    group = job.model_copy(update={"following": (other,)})
+    with pytest.raises(VerificationError):
+        job.model_copy(update={"authorizations": ()}).check()
+    group = job.model_copy(update={"authorizations": (auth, other)})
     score = load_metric_object(tmp_path / "workspace.py", "score")
     with (
         patch.object(worker, "_initialize", wraps=worker._initialize) as prepare,
@@ -411,7 +413,9 @@ def test_owners_share_inputs_only(tmp_path: Path) -> None:
         {"verification": auth.measurement},
         {"measurement": auth.verification},
     ):
-        forged = job.model_copy(update={"following": (other.model_copy(update=bad),)})
+        forged = job.model_copy(
+            update={"authorizations": (auth, other.model_copy(update=bad))}
+        )
         with (
             patch.object(worker._Call, "invoke") as enter,
             pytest.raises(VerificationError),
@@ -423,7 +427,7 @@ def test_owners_share_inputs_only(tmp_path: Path) -> None:
 def test_independent_batch_publication(tmp_path: Path) -> None:
     """Persist separate owners and reject repeated reservations."""
     job = make_job(tmp_path, zero=True)
-    origins = (job.authorization.origin, d.new_origin("diagnose"))
+    origins = (job.authorizations[0].origin, d.new_origin("diagnose"))
     paths: dict[str, Path] = {
         "root": tmp_path,
         "artifact": job.path,
@@ -466,7 +470,7 @@ def test_independent_batch_publication(tmp_path: Path) -> None:
 def test_unverified_group_publishes_nothing(tmp_path: Path, fault: str) -> None:
     """Even a bad final execution keeps every result out of the store."""
     job = make_job(tmp_path)
-    origins = (job.authorization.origin, d.new_origin("diagnose"))
+    origins = (job.authorizations[0].origin, d.new_origin("diagnose"))
 
     real_dispatch = d._dispatch
 

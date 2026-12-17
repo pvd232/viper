@@ -11,33 +11,33 @@ _cloud.py,SnapshotSources,locator,,independent observation,Accept local sources 
 _cloud.py,SnapshotCopy,locator,SnapshotCopy,independent observation,Require every manifest member before accepting publication via expected
 _cloud.py,ViperCloudProvider,implementation,,open,"Test deletion against callers of __init__, publish, configure_fetch, configure_offload, configure_transfer, publication_head, recover_publication, write_discovery, read_discovery, iter_discovery, publish_revision, fetch, fetch_to_path, read_manifest, list_files, file_version, verify_file"
 _config/validation.py,ConfigValidationError,failure,,independent observation,Reject a malformed workspace config before admitting training via @exception
-_diagnostic.py,Runtime,execution,,open,Test deletion against callers of current
+_diagnostic.py,Runtime,execution,,independent observation,Require the recorded thread limit during replay via current
 _diagnostic.py,Invocation,application,Invocation,independent observation,Bind the left operand of a directional comparison to key 13 via request
-_diagnostic.py,DiagnosticPlan,definition,,open,Test deletion against callers of validate_profile
-_diagnostic.py,Origin,provenance,,open,Test deletion against callers of owned_path
-_diagnostic.py,Authorization,authorization,,open,Test deletion against callers of separate
-_diagnostic.py,Outcome,observation,,open,Test deletion against callers of exclusive
+_diagnostic.py,DiagnosticPlan,definition,,independent observation,Require a binary signature for portable cosine via validate_profile
+_diagnostic.py,Origin,provenance,,independent observation,Compare the attempt component against the owning attempt via owned_path
+_diagnostic.py,Authorization,authorization,,independent observation,Reject coincident measurement and verification tokens via separate
+_diagnostic.py,Outcome,observation,,independent observation,Rule out a value paired with an undefined reason via exclusive
 _diagnostic.py,Execution,execution,Execution,independent observation,Accept a verification reply only in the verifier slot via purpose
-_diagnostic.py,DiagnosticRecord,result,,open,Test deletion against callers of select
+_diagnostic.py,DiagnosticRecord,result,,independent observation,Resolve a named field at its original history position via select
 _diagnostic.py,DiagnosticReceipt,evidence,DiagnosticReceipt,independent observation,Authenticate the saved diagnostic before resolving a field via identity
-_diagnostic.py,Job,application,,open,Test deletion against callers of check
+_diagnostic.py,Job,application,,independent observation,Reject a repeated execution ID anywhere in a batch via check
 _diagnostic.py,ZeroNorm,failure,,independent observation,Classify undefined cosine separately from invalid input via @exception
-_diagnostic_session.py,Session,implementation,,open,Test deletion against callers of __init__
-_diagnostic_session.py,Workers,implementation,,open,"Test deletion against callers of __init__, reserve, run, check, close"
+_diagnostic_session.py,Session,implementation,,independent observation,Choose whether this scope retains a worker pair via __init__
+_diagnostic_session.py,Workers,implementation,,independent observation,Reject an authorization already consumed by a live worker pair via reserve
 _discovery.py,MissingDiscoveryBacking,failure,,independent observation,Select the missing backing that publication must supply via __init__
 _entity_probe.py,ResolutionError,failure,,independent observation,Attribute a failure to input resolution before scoring via __init__
-_entity_probe.py,Probe,implementation,,open,"Test deletion against callers of __init__, checked_file, _require_owner, _guard, __enter__, __exit__, _exchange, _send, portable, packed, check"
-_entity_resolution.py,EntitySource,value,,open,"Test deletion against callers of scope, header"
+_entity_probe.py,Probe,implementation,,independent observation,Block a second request on a still pending checker exchange via _guard
+_entity_resolution.py,EntitySource,value,,independent observation,Look up the source in the same producer output and attempt via scope
 _entity_resolution.py,MetricInput,value,MetricInput,independent observation,Check original row 7 even when two programs have identical weights via row
-_entity_resolution.py,_Table,implementation,,open,"Test deletion against callers of packed, absent"
-_entity_resolution.py,_Index,implementation,,open,Test deletion against callers of read_metric_input
-_entity_resolution.py,EntityWorker,implementation,,open,"Test deletion against callers of __init__, _index, resolve, prepare, certify, collect"
+_entity_resolution.py,_Table,implementation,,independent observation,Check original row bytes in column order via packed
+_entity_resolution.py,_Index,implementation,,independent observation,Require the observed key at the witness row independently of the requested key via read_metric_input
+_entity_resolution.py,EntityWorker,implementation,,independent observation,Resolve the requested key only in the current authenticated index via resolve
 _gcs_progress.py,GcsProgressEvent,observation,GcsProgressEvent,independent observation,Count a transfer once when its upload finishes via phase
 _git_proof.py,GitFileProof,evidence,,independent observation,Require the next Git directory object on a two-component path via tree_objects
 _graph.py,_ReadBudget,implementation,,independent observation,Fail discovery once the read budget is exceeded via check
 _graph.py,PromotionInventory,evidence,PromotionInventory,independent observation,Ensure all dependencies are present at publication via required_files
 _graph.py,RunGraphReader,implementation,,open,"Test deletion against callers of __init__, _record_file, discover_snapshot, discover_inventory, read_document, document_decoder, discover_reference, discover_snapshot_document, discover_plan_document, discover_plan_members, discover_stage_reference, discover_typed"
-_metric_signature.py,MetricSignature,signature,,open,"Test deletion against callers of validate_roles, wire"
+_metric_signature.py,MetricSignature,signature,,independent observation,Reject a positional prefix longer than the declared argument list via validate_roles
 _occurrence.py,ObservationModel,observation,ObservationModel,independent observation,Bind the reply to the second requested occurrence of a repeated call via ordinal
 _offload.py,PublicationError,failure,,independent observation,Map failed publication to the publication error code via @exception
 _offload.py,PublicationRetryError,failure,,independent observation,Classify rejected retries before the broader publication handler via @exception
@@ -56,12 +56,11 @@ _ontology.py,Verdict,verification,Verdict,wire distinction witnessed,May the sub
 _ontology.py,Recording,provenance,Recording,wire distinction witnessed,Select step 3
 _ontology.py,Result,result,Result,wire distinction witnessed,Authenticate the result of the first call
 _ontology.py,History,representation,History,wire distinction witnessed,Follow a previously published owner
-_packed_diagnostics.py,Grouping,selector,,open,Test deletion against callers of __init__
-_packed_diagnostics.py,Source,value,,open,Test deletion against callers of run
+_packed_diagnostics.py,Grouping,selector,,independent observation,Use a complement for a strict majority of four observations via __init__
 _portable_bank.py,Demand,authorization,Demand,independent observation,Verify a disclosure against the independently retained bank root via root
 _portable_batch.py,Call,application,Call,independent observation,Deliver a result to its original caller across a physical reorder via ordinal
 _portable_batch.py,ProjectedCall,application,ProjectedCall,independent observation,Match the first-use order of authenticated role assignments via bindings
-_portable_energy.py,_Job,application,,open,Test deletion against callers of owners
+_portable_energy.py,_Job,application,,independent observation,Retain both operand arrays and the common scales through a native call via owners
 _portable_energy.py,Energy,implementation,Energy,independent observation,Check the accumulation bound for a fixed batch of two squares via digit
 _portable_energy.py,PairMean,implementation,PairMean,independent observation,Choose prefix accumulation or packed evaluation at the requested reuse count via costs
 _portable_execution.py,_Job,application,_Job,independent observation,Dispatch the invocation reserved for this worker via purpose
@@ -69,36 +68,36 @@ _portable_execution.py,_Execution,execution,_Execution,independent observation,D
 _portable_execution.py,Record,evidence,Record,independent observation,Require an independent reply agreeing with the measured exact fields via verification
 _portable_expression.py,Input,definition,Input,independent observation,Resolve a single vector in the current assignment via role
 _portable_expression.py,Mean,definition,Mean,independent observation,Match the original source columns before averaging via expected_positions
-_portable_expression.py,VectorSub,definition,,open,"Test deletion against callers of _aligned, axis"
-_portable_expression.py,Dot,definition,,open,Test deletion against callers of _aligned
+_portable_expression.py,VectorSub,definition,,independent observation,Subtract only vectors in the same coordinate order via _aligned
+_portable_expression.py,Dot,definition,,independent observation,Require identical dot axes even when one axis is a prefix via _aligned
 _portable_expression.py,Binary,definition,Binary,independent observation,Distinguish the sum of equal scores from their difference via op
 _portable_expression.py,Scale,definition,Scale,independent observation,Apply the requested multiplier to the exact score via factor
-_portable_gram.py,Prices,implementation,,open,Test deletion against callers of __post_init__
+_portable_gram.py,Prices,implementation,,independent observation,Reject negative panel launch prices via __post_init__
 _portable_gram.py,Block,implementation,Block,independent observation,Include the wide column sum in the cost of this group via wide_total
-_portable_gram.py,Moments,implementation,,open,"Test deletion against callers of total, mean, population_variance"
-_portable_gram.py,_Kernel,implementation,,open,Test deletion against callers of __call__
-_portable_gram.py,Gram,implementation,,open,"Test deletion against callers of total, mean, moments, population_variance, evaluate"
-_portable_gram.py,Ordered,implementation,,open,Test deletion against callers of evaluate
+_portable_gram.py,Moments,implementation,,independent observation,Decide whether a two-value population with sum four has zero variance via population_variance
+_portable_gram.py,_Kernel,implementation,,independent observation,Extract individual numerators even when the totals agree via __call__
+_portable_gram.py,Gram,implementation,,independent observation,Preserve duplicate addresses in the divisor for total six and mean two via mean
+_portable_gram.py,Ordered,implementation,,independent observation,Apply the weight at the selected occurrence to its own numerator via evaluate
 _portable_plan.py,Formula,definition,Formula,independent observation,Preserve unique output names in a multi-field calculation via name
 _portable_plan.py,InputUse,selector,InputUse,independent observation,Verify the original row even when the adjacent row has equal bits via row
 _portable_plan.py,Plan,definition,Argument,independent observation,Cover every selection required by the formula via keys
 _portable_planning.py,Program,definition,Factor Program Candidate,independent observation,Reject a duplicate rewrite at the same original node via factors
-_portable_planning.py,Prices,implementation,,open,"Test deletion against callers of __post_init__, work"
+_portable_planning.py,Prices,implementation,,independent observation,Charge three coordinates at the dot unit cost before comparing against six via work
 _portable_planning.py,Decision,implementation,Decision Decision,independent observation,Check the submitted occurrence against the first minimum on ties via winner
 _portable_prepared.py,Prepared,implementation,Prepared,independent observation,Restore the squared unit after a scaled integer dot via denominator
-_portable_projection.py,Pin,authorization,,open,Test deletion against callers of from_producer
+_portable_projection.py,Pin,authorization,,independent observation,Bind the ordered label bytes even if value bytes are unchanged via from_producer
 _portable_projection.py,BoundPin,authorization,BoundPin,independent observation,Require the located binary to match the pinned checker via checker
-_portable_projection.py,Selection,selector,,open,Test deletion against callers of tensor
+_portable_projection.py,Selection,selector,,independent observation,Distinguish identical tensor labels in different restarts via tensor
 _portable_projection.py,Member,selector,Member,independent observation,Recover the requested occurrence among identical labels via column
-_portable_projection.py,Projection,evidence,,open,"Test deletion against callers of to_bytes, read"
+_portable_projection.py,Projection,evidence,,independent observation,Retrieve the requested member at the second use in original order via read
 _portable_projection.py,_Source,implementation,_Source,independent observation,Check whether a repeated label is allowed within a restart via tensor
 _portable_radix.py,Layout,representation,Layout,independent observation,Size the product workspace before packing via digits
-_portable_radix.py,Batch,implementation,,open,"Test deletion against callers of numerators, values"
+_portable_radix.py,Batch,implementation,,independent observation,Apply the common denominator to a numerator of twelve for a target value of three via values
 _portable_resident.py,Dot,implementation,Dot,independent observation,Select the second vector from the resident role table via right
 _portable_resident.py,Shared,implementation,Shared,independent observation,Decode an ordered numerator stream in a common unit via denominator
 _portable_resident.py,Program,definition,Program,independent observation,Deliver fields only in the worker scope that admitted the panel via evaluate
-_portable_results.py,_Session,implementation,,open,"Test deletion against callers of __init__, binary, read, check, operands"
-_portable_run.py,MetricEvidence,evidence,,open,"Test deletion against callers of check_evidence, fields, exact, scalar, __getitem__"
+_portable_results.py,_Session,implementation,,independent observation,Reuse a private checker only under its pinned identity in this session via binary
+_portable_run.py,MetricEvidence,evidence,,independent observation,Require a unique field when a scalar is requested without a name via scalar
 _portable_scalar_inputs.py,Binding,application,Binding IndexedBinding VectorReduction GeometryBinding ReducedBinding,independent observation,Match the supplied assignments against distinct names in first-use order via sources
 _portable_scalar_inputs.py,ExpressionPlan,definition,SourceBinding,independent observation,Accept only the checker pinned by the run via checker
 _portable_scheduling.py,Schedule,implementation,Slot Schedule,independent observation,Account for repeated physical work after eviction via tiles
@@ -112,8 +111,8 @@ _portable_sharing.py,Address,selector,Address,independent observation,Route equa
 _portable_sharing.py,Use,provenance,Use,independent observation,Emit roots only at empty paths via path
 _portable_sharing.py,Node,implementation,Guard Node,independent observation,Keep operand order in a shared subtraction via children
 _portable_sharing.py,Graph,implementation,Graph,independent observation,Reject links outside a two-node graph via links
-_portable_trace.py,Operation,implementation,,open,"Test deletion against callers of tag, children, axis, rows, factor"
-_portable_trace.py,Trace,evidence,,open,"Test deletion against callers of route, authorization, purpose, execution, nodes, uses, roots, visits"
+_portable_trace.py,Operation,implementation,,independent observation,Reconstruct the original ordered operands of subtraction via children
+_portable_trace.py,Trace,evidence,,independent observation,Check ordered visits against independent replay even when the roots agree via visits
 _portable_tree.py,Constant,definition,Constant,independent observation,Check that a literal can serve as a denominator via value
 _portable_tree.py,ScalarInput,definition,ScalarInput,independent observation,Resolve a scalar in the current scope via binding
 _portable_tree.py,Binary,definition,Binary,independent observation,Division by zero fails while multiplication remains defined via op
@@ -127,9 +126,9 @@ _portable_tree.py,Coordinates,definition,Coordinates,independent observation,Enu
 _portable_tree.py,Map,definition,Map,independent observation,Evaluate the mapping body at a single bound element via body
 _portable_tree.py,ZipWith,definition,ZipWith,independent observation,Require a matching length for the right sequence via right
 _portable_tree.py,Reduce,definition,Reduce,independent observation,Decide whether the empty sequence has an identity via op
-_portable_types.py,Rational,representation,,open,Test deletion against callers of _reduced
-_portable_types.py,Expression,definition,,open,Test deletion against callers of __bool__
-_portable_wide.py,Dot,implementation,,open,"Test deletion against callers of calls, _block, run"
+_portable_types.py,Rational,representation,,independent observation,Require the unique reduced representation of zero via _reduced
+_portable_types.py,Expression,definition,,independent observation,Permit host branching only on concrete truth values via __bool__
+_portable_wide.py,Dot,implementation,,independent observation,Charge a second reduction for a split residual above the direct tail limit via calls
 _progress.py,Reporter,implementation,,open,"Test deletion against callers of __init__, _write, stage, update, tick, run"
 _schema.py,ProtocolModel,representation,,independent observation,Reject an unexpected protocol field via @base
 _source.py,RunFetcher,implementation,,open,"Test deletion against callers of __init__, close, __enter__, __exit__, _reader_hold, _cloud_service, _hold, _record_path, _local_git_file, _actual_git_file, _git_object, _restore_git_payload, _git_file, read_executable_source, _route, __call__, _access, read, path, observe_path, open, remember_path, read_verified_producer, remember_verified_producer, snapshot_files, list_snapshot_files"
@@ -145,7 +144,7 @@ _verification/storage.py,_FileReader,implementation,,independent observation,Cho
 _verification/storage.py,_ExecutableSourceReader,implementation,,independent observation,Reject code from an unapproved repository even with matching file bytes via read_executable_source
 _verification/storage.py,_FilePathReader,implementation,,independent observation,Select the member accessible through a local filesystem path via path
 _verified_cache.py,VerifiedObjectCache,implementation,,open,"Test deletion against callers of read_path, observe_path, verify_path, read, verified_path, adopt_verified_path, temporary_path, path, write, _path"
-_workers/diagnostic.py,_Call,application,,open,Test deletion against callers of invoke
+_workers/diagnostic.py,_Call,application,,independent observation,Reuse a previous zero outcome only when the binary64 sign agrees via invoke
 _workers/file_access.py,StageFileAccessError,failure,,independent observation,Abort a worker for access outside the authorized stage files via @exception
 _workers/file_access.py,StageFileAccessObserver,implementation,,open,"Test deletion against callers of __init__, __enter__, __exit__, _path, _is_runtime_path, _is_null_device, _location, _check_read, _check_write, observe, record_successful_open, require_every_input, _recorded_locations, receipt"
 _workers/objects.py,LiveOutputObjects,implementation,,open,"Test deletion against callers of __init__, __getitem__, __iter__, __len__"
@@ -333,16 +332,16 @@ knowledge.py,CatalogKnowledgeRecord,view,,independent observation,Find the immut
 knowledge.py,SimilarityMatch,view,,independent observation,Rank a closer candidate ahead of one at distance three via distance
 knowledge.py,KnowledgeStore,implementation,,open,"Test deletion against callers of __init__, _previous, publish"
 mcp.py,MCPAdapter,implementation,,independent observation,Permit execution calls only under the execution access policy via call_tool
-metrics.py,FloatComparator,verification,,open,Test deletion against callers of validate_tolerance
+metrics.py,FloatComparator,verification,,independent observation,Require zero tolerance in exact mode via validate_tolerance
 metrics.py,MetricDependency,signature,MetricDependency,independent observation,Choose between same-named stage input and output via source
 metrics.py,MetricSpec,definition,,independent observation,Match a stateful metric signature to its implementation mode via validate_lifecycle
 metrics.py,ResolvedMetricDependency,evidence,ResolvedMetricDependency,independent observation,Authenticate the ordered files used to recompute the metric via files
 metrics.py,MetricError,failure,,independent observation,Separate metric contract failures from storage errors via @exception
 metrics.py,MetricContext,execution,MetricContext,independent observation,Supply the named holdout input to a user metric via inputs
 metrics.py,MetricDefinition,definition,MetricDefinition,independent observation,Allow a file dependency with a comparator only for a stateless implementation via mode
-metrics.py,StatefulMetric,implementation,,open,"Test deletion against callers of __init__, update, compute"
-metrics.py,MetricHandle,implementation,,open,"Test deletion against callers of __init__, update, record"
-metrics.py,MeasurementSink,implementation,,open,"Test deletion against callers of __init__, append"
+metrics.py,StatefulMetric,implementation,,independent observation,A summing implementation must account for every update before compute via update
+metrics.py,MetricHandle,implementation,,independent observation,Reject new positional values when recording accumulated state via record
+metrics.py,MeasurementSink,implementation,,independent observation,Keep two otherwise equal measurements tied to their own training steps via append
 metrics.py,MetricDraft,definition,,independent observation,Select tolerance checking when configured via comparator
 metrics.py,MetricObjectiveDraft,definition,,independent observation,Choose the winning score when lower values are preferred via direction
 metrics.py,MetricCriterionDraft,definition,,independent observation,Apply an inclusive lower bound of three to a score of four via comparison

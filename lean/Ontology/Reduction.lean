@@ -17,6 +17,7 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("_packed_diagnostics.py", "Source"), ("_portable_radix.py", "Batch"), .derived, "Supply the denominator and producer directly to the shared projection. Only planned batches can narrow the bound"),
   (("execution/_restore.py", "_IndexedFile"), ("execution/_restore.py", "_PlannedFile"), .derived, "Resolve each ordered pair of file reference and declared path once before destination checks"),
   (("execution/_metric.py", "MetricWorkerResult"), ("worker.py", "WorkerOutcome"), .derived, "Decode the payload type selected by the channel and require exclusive success or failure"),
   (("artifact_loaders.py", "ArtifactValidationResult"), ("worker.py", "WorkerOutcome"), .derived, "Decode the payload type selected by the channel and require exclusive success or failure"),
