@@ -45,9 +45,9 @@ def _checker_identity() -> FileIdentity:
     return FileIdentity.from_bytes(CHECKER.read_bytes())
 
 
-def call(ordinal, fields, bindings, *, axis=AX, rows=ROWS):
+def call(ordinal, fields, bindings, *, axis=AX, rows=ROWS, labels=LABELS):
     """Build an independently pinned source and check the projected reply."""
-    labels = np.array(LABELS, dtype="<i4")
+    labels = np.array(labels, dtype="<i4")
     values = np.array(rows, dtype="<f4")
     stream = BytesIO()
     np.savez(stream, axis=np.array(axis), labels=labels, values=values)

@@ -1,3 +1,4 @@
+import Portable.Certification.Gram
 import Portable.Certification.Wide
 import Portable.Certification.Prepared
 import Portable.Certification.Cost
@@ -33,6 +34,10 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := #[
+    ``Portable.Certification.Prepared.gram_bound,
+    ``Portable.Certification.Prepared.gram_partial,
+    ``Portable.Certification.Prepared.gram_split,
+    ``Portable.Certification.Prepared.gram_recombine,
     ``Portable.Certification.Planning.factor_left_correct,
     ``Portable.Certification.Planning.factor_right_correct,
     ``Portable.Certification.Planning.first_error,

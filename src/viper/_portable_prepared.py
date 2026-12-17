@@ -28,7 +28,7 @@ class Prepared:
     dots: tuple[Dot, ...]
 
 
-def _sources(program: Program) -> tuple[dict[int, _Row], int]:
+def source_rows(program: Program | cs.Graph) -> tuple[dict[int, _Row], int]:
     """Express each input or mean in a common unit, preserving repeated members."""
     sources = {
         i: step.op.source.members
@@ -99,7 +99,7 @@ def prepare(request: cs.Request) -> Prepared:
             or op.tag not in ("input", "mean", "dot", "vsub", "scale", "add", "sub")
         ):
             raise VerificationError("VR-PLAN unsupported prepared operation")
-    rows, denominator = _sources(program)
+    rows, denominator = source_rows(program)
     plans = _plans(program, rows)
     dots = plans or {}
     narrow = plans is not None and not dots
