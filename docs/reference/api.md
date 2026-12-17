@@ -686,58 +686,63 @@ checkout-owned CodeQL adapters.
 
 ## Typed operations
 
-`viper.api` defines each operation name, request model, success model, failure model,
-schema registry, handler registry, and JSON encoder. The CLI maps onto the same
-operations. A shared request or response is specialized by its query,
-operation or payload. The table gives the model names from the live registry.
+The Python API accepts keyword arguments. The CLI and MCP supply the same
+arguments as a JSON object. Lean declares each signature once, including
+field types, constraints and defaults. Python-only fetchers stay local.
+
+Protocol version 4 names each input schema `<operation>.request`. Preflight,
+status, lineage, comparisons and the verified pointer count expose their
+domain value through `result`. The terminal run path and attempt number
+determine `resolved_attempt`, which Python computes on access.
 
 | Operation | Request | Success | CLI |
 | --- | --- | --- | --- |
-| `validate_stage` | `PathRequest` | `ValidateStageSuccess` | `validate-stage` |
-| `validate_resolved_stage` | `PathRequest` | `ValidateResolvedStageSuccess` | `validate-resolved-stage` |
-| `validate_run_spec` | `PathRequest` | `ValidateRunSpecSuccess` | `validate-run` |
-| `preflight` | `PreflightRequest` | `PreflightSuccess` | `preflight` |
-| `freeze_stage_plan` | `FreezeStagePlanRequest` | `FreezeStagePlanSuccess` | `freeze-stage-plan` |
-| `execute_stage` | `ExecuteStageRequest` | `ExecuteStageSuccess` | `stage` |
-| `run` | `RunRequest` | `RunSuccess` | `run` |
-| `run_many` | `RunManyRequest` | `RunManySuccess` | `run-many` |
-| `retry` | `RunRequest` | `RetrySuccess` | `retry` |
-| `execute_benchmark` | `ExecuteBenchmarkRequest` | `ExecuteBenchmarkSuccess` | `execute-benchmark` |
-| `export_run` | `ExportRunRequest` | `ExportRunSuccess` | `export-run` |
-| `env_doctor` | `APIModel` | `EnvDoctorSuccess` | `env doctor` |
-| `restore` | `RestoreRequest` | `RestoreSuccess` | `restore` |
-| `artifact_policy` | `ArtifactPolicyRequest` | `ArtifactPolicySuccess` | `artifact-policy` |
-| `artifact_status` | `ArtifactStatusRequest` | `ArtifactStatusSuccess` | `artifact-status` |
-| `plan_diff` | `PlanDiffRequest` | `PlanDiffSuccess` | `plan-diff` |
-| `lineage` | `VerificationRequest` | `LineageSuccess` | `lineage` |
-| `status` | `StatusRequest` | `StatusSuccess` | `status` |
-| `publication_status` | `PublicationRequest` | `PublicationStatusSuccess` | `publication-status` |
-| `retry_publication` | `PublicationRequest` | `RetryPublicationSuccess` | `retry-publication` |
-| `compare_runs` | `CompareRunsRequest` | `CompareRunsSuccess` | `compare-runs` |
-| `verify_run` | `VerificationRequest` | `VerifyRunSuccess` | `verify-run` |
-| `verify_benchmark` | `VerificationRequest` | `VerifyBenchmarkSuccess` | `verify-benchmark` |
-| `verify_pointer` | `VerificationRequest` | `VerifyPointerSuccess` | `verify-pointer` |
-| `get_schema` | `SchemaRequest` | `SchemaSuccess` | `schema` |
-| `get_capabilities` | `APIModel` | `CapabilitiesSuccess` | `capabilities` |
-| `init_workspace` | `InitWorkspaceRequest` | `InitWorkspaceSuccess` | `init` |
-| `catalog_refresh` | `CatalogRefreshRequest` | `CatalogRefreshSuccess` | `catalog-refresh` |
-| `catalog_sync` | `CatalogSyncRequest` | `CatalogSyncSuccess` | `catalog-sync` |
-| `search_runs` | `SearchRunsRequest` | `SearchRunsSuccess` | `search-runs` |
-| `search_artifacts` | `SearchArtifactsRequest` | `SearchArtifactsSuccess` | `search-artifacts` |
-| `search_measurements` | `SearchMeasurementsRequest` | `SearchMeasurementsSuccess` | `search-measurements` |
-| `search_benchmarks` | `SearchBenchmarksRequest` | `SearchBenchmarksSuccess` | `search-benchmarks` |
-| `knowledge_refresh` | `KnowledgeRefreshRequest` | `KnowledgeRefreshSuccess` | `knowledge refresh` |
-| `publish_run_journal` | `PublishRunJournalRequest` | `PublishRunJournalSuccess` | `knowledge journal` |
-| `search_knowledge` | `KnowledgeSearchRequest` | `KnowledgeSearchSuccess` | `knowledge search` |
-| `publish_knowledge` | `PublishKnowledgeRequest` | `PublishKnowledgeSuccess` | `knowledge publish` |
+| `validate_stage` | `validate_stage.request` | `ValidateStageSuccess` | `validate-stage` |
+| `validate_resolved_stage` | `validate_resolved_stage.request` | `ValidateResolvedStageSuccess` | `validate-resolved-stage` |
+| `validate_run_spec` | `validate_run_spec.request` | `ValidateRunSpecSuccess` | `validate-run` |
+| `preflight` | `preflight.request` | `PreflightSuccess` | `preflight` |
+| `freeze_stage_plan` | `freeze_stage_plan.request` | `FreezeStagePlanSuccess` | `freeze-stage-plan` |
+| `execute_stage` | `execute_stage.request` | `ExecuteStageSuccess` | `stage` |
+| `run` | `run.request` | `RunSuccess` | `run` |
+| `run_many` | `run_many.request` | `RunManySuccess` | `run-many` |
+| `retry` | `retry.request` | `RetrySuccess` | `retry` |
+| `execute_benchmark` | `execute_benchmark.request` | `ExecuteBenchmarkSuccess` | `execute-benchmark` |
+| `export_run` | `export_run.request` | `ExportRunSuccess` | `export-run` |
+| `env_doctor` | `env_doctor.request` | `EnvDoctorSuccess` | `env doctor` |
+| `restore` | `restore.request` | `RestoreSuccess` | `restore` |
+| `artifact_policy` | `artifact_policy.request` | `ArtifactPolicySuccess` | `artifact-policy` |
+| `artifact_status` | `artifact_status.request` | `ArtifactStatusSuccess` | `artifact-status` |
+| `plan_diff` | `plan_diff.request` | `PlanDiffSuccess` | `plan-diff` |
+| `lineage` | `lineage.request` | `LineageSuccess` | `lineage` |
+| `status` | `status.request` | `StatusSuccess` | `status` |
+| `publication_status` | `publication_status.request` | `PublicationStatusSuccess` | `publication-status` |
+| `retry_publication` | `retry_publication.request` | `RetryPublicationSuccess` | `retry-publication` |
+| `compare_runs` | `compare_runs.request` | `CompareRunsSuccess` | `compare-runs` |
+| `verify_run` | `verify_run.request` | `VerifyRunSuccess` | `verify-run` |
+| `verify_benchmark` | `verify_benchmark.request` | `VerifyBenchmarkSuccess` | `verify-benchmark` |
+| `verify_pointer` | `verify_pointer.request` | `VerifyPointerSuccess` | `verify-pointer` |
+| `get_schema` | `get_schema.request` | `SchemaSuccess` | `schema` |
+| `get_capabilities` | `get_capabilities.request` | `CapabilitiesSuccess` | `capabilities` |
+| `init_workspace` | `init_workspace.request` | `InitWorkspaceSuccess` | `init` |
+| `catalog_refresh` | `catalog_refresh.request` | `CatalogRefreshSuccess` | `catalog-refresh` |
+| `catalog_sync` | `catalog_sync.request` | `CatalogSyncSuccess` | `catalog-sync` |
+| `search_runs` | `search_runs.request` | `SearchRunsSuccess` | `search-runs` |
+| `search_artifacts` | `search_artifacts.request` | `SearchArtifactsSuccess` | `search-artifacts` |
+| `search_measurements` | `search_measurements.request` | `SearchMeasurementsSuccess` | `search-measurements` |
+| `search_benchmarks` | `search_benchmarks.request` | `SearchBenchmarksSuccess` | `search-benchmarks` |
+| `knowledge_refresh` | `knowledge_refresh.request` | `KnowledgeRefreshSuccess` | `knowledge refresh` |
+| `publish_run_journal` | `publish_run_journal.request` | `PublishRunJournalSuccess` | `knowledge journal` |
+| `search_knowledge` | `search_knowledge.request` | `KnowledgeSearchSuccess` | `knowledge search` |
+| `publish_knowledge` | `publish_knowledge.request` | `PublishKnowledgeSuccess` | `knowledge publish` |
 
 Python callers may invoke an operation directly or send untyped input through
 `dispatch()`:
 
 ```python
-from viper.api import PathRequest, dispatch, validate_stage
+from viper.api import dispatch, validate_stage
+from pathlib import Path
 
-result = validate_stage(PathRequest(path="stage/spec.yaml"))
+result = validate_stage(path=Path("stage/spec.yaml"))
 discovery = dispatch("get_capabilities", {})
 ```
 

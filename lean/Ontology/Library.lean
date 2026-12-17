@@ -1155,17 +1155,10 @@ private def m_api : Module :=
       ⟨"operation", .definition, (.name "_Op"), none⟩,
       ⟨"result", .fields, (.name "_Payload"), none⟩
     ], []⟩,
-    ⟨"Search", .application, ["APIModel", "Generic[_Query]"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"query", .arguments, (.name "_Query"), (some "Field(default_factory=dict, validate_default=True)")⟩
-    ], []⟩,
     ⟨"StageValidation", .result, ["SuccessModel", "Generic[_Op]"], [
       ⟨"operation", .definition, (.name "_Op"), none⟩,
       ⟨"path", .storage, (.name "Path"), none⟩,
       ⟨"stage_kind", .fields, (.name "str"), none⟩
-    ], []⟩,
-    ⟨"PathRequest", .application, ["APIModel"], [
-      ⟨"path", .storage, (.name "Path"), none⟩
     ], []⟩,
     ⟨"ValidateRunSpecSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'validate_run_spec'")]), (some "'validate_run_spec'")⟩,
@@ -1173,29 +1166,12 @@ private def m_api : Module :=
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"stage_ids", .fields, (.specialize "tuple" [(.name "StageId"), (.name "...")]), none⟩
     ], []⟩,
-    ⟨"_OptionalSourceTrust", .value, ["APIModel"], [
-      ⟨"trusted_source_repositories", .value, (.specialize "frozenset" [(.name "str")]), (some "Field(default=frozenset(), description='Additional repository URLs approved to supply code.')")⟩
-    ], []⟩,
-    ⟨"PreflightRequest", .application, ["_OptionalSourceTrust"], [
-      ⟨"run_spec", .arguments, (.name "Path"), none⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩
-    ], []⟩,
-    ⟨"PreflightSuccess", .result, ["PreflightReport", "SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'preflight'")]), (some "'preflight'")⟩,
-      ⟨"run_id", .producer, (.either (.name "RunId") (.name "None")), none⟩
-    ], []⟩,
     ⟨"StageInputSelection", .selector, ["APIModel"], [
       ⟨"name", .selector, (.name "InputName"), none⟩,
       ⟨"run_path", .selector, (.name "Path"), none⟩,
       ⟨"stage_id", .producer, (.either (.name "StageId") (.name "None")), (some "None")⟩,
       ⟨"artifact_name", .selector, (.either (.name "OutputName") (.name "None")), (some "None")⟩
     ], ["validate_selection"]⟩,
-    ⟨"FreezeStagePlanRequest", .application, ["_OptionalSourceTrust"], [
-      ⟨"stage_spec", .arguments, (.name "Path"), none⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"inputs", .arguments, (.specialize "tuple" [(.name "StageInputSelection"), (.name "...")]), (some "()")⟩,
-      ⟨"output", .arguments, (.either (.name "OutputName") (.name "None")), (some "None")⟩
-    ], ["validate_input_names"]⟩,
     ⟨"FreezeStagePlanSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'freeze_stage_plan'")]), (some "'freeze_stage_plan'")⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
@@ -1204,63 +1180,20 @@ private def m_api : Module :=
       ⟨"reference", .fields, (.name "PlanFile"), none⟩,
       ⟨"publication_path", .fields, (.either (.name "Path") (.name "None")), (some "None")⟩
     ], []⟩,
-    ⟨"ExecutionRequest", .application, ["_OptionalSourceTrust"], [
-      ⟨"path", .arguments, (.name "Path"), none⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"timeout_seconds", .arguments, (.either (.name "float") (.name "None")), (some "Field(default=None, gt=0)")⟩
-    ], []⟩,
-    ⟨"_RunCompletion", .value, ["SuccessModel"], [
+    ⟨"RunCompletion", .result, ["SuccessModel", "Generic[_Op]"], [
+      ⟨"operation", .definition, (.name "_Op"), none⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"attempt_id", .producer, (.name "int"), (some "Field(ge=1)")⟩,
       ⟨"resolved_run", .value, (.name "Path"), none⟩,
       ⟨"journal", .value, (.name "Path"), none⟩,
       ⟨"reference", .value, (.name "RunFile"), none⟩,
-      ⟨"publication_path", .value, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Background publication operation, when present.')")⟩
-    ], ["_from_execution"]⟩,
-    ⟨"RunCompletion", .result, ["_RunCompletion", "Generic[_Op]"], [
-      ⟨"operation", .definition, (.name "_Op"), none⟩,
-      ⟨"resolved_attempt", .fields, (.name "Path"), none⟩
-    ], []⟩,
-    ⟨"RetrySuccess", .result, ["_RunCompletion"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'retry'")]), (some "'retry'")⟩,
-      ⟨"attempt_id", .producer, (.name "int"), (some "Field(ge=2)")⟩
-    ], []⟩,
+      ⟨"publication_path", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩
+    ], ["check_attempt", "resolved_attempt", "from_execution"]⟩,
     ⟨"ExecuteBenchmarkSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'execute_benchmark'")]), (some "'execute_benchmark'")⟩,
       ⟨"result", .fields, (.name "BenchmarkResult"), none⟩,
       ⟨"result_path", .fields, (.name "Path"), none⟩,
       ⟨"publication_path", .fields, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Background publication operation, when present.')")⟩
-    ], []⟩,
-    ⟨"ExportRunRequest", .application, ["APIModel"], [
-      ⟨"resolved_run", .arguments, (.name "Path"), none⟩,
-      ⟨"output", .arguments, (.name "Path"), none⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1)")⟩
-    ], []⟩,
-    ⟨"PlanDiffRequest", .application, ["APIModel"], [
-      ⟨"left_run_spec", .arguments, (.name "Path"), none⟩,
-      ⟨"right_run_spec", .arguments, (.name "Path"), none⟩,
-      ⟨"left_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"right_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩
-    ], []⟩,
-    ⟨"ComparisonSuccess", .result, ["Comparison", "SuccessModel", "Generic[_Op]"], [
-      ⟨"operation", .definition, (.name "_Op"), none⟩
-    ], []⟩,
-    ⟨"StatusRequest", .application, ["APIModel"], [
-      ⟨"path", .storage, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Path to the attempt journal.')")⟩,
-      ⟨"run_id", .producer, (.either (.name "RunId") (.name "None")), (some "Field(default=None, description='Run whose latest attempt journal is requested.')")⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩
-    ], ["validate_selection"]⟩,
-    ⟨"StatusSuccess", .result, ["AttemptJournalStatus", "SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'status'")]), (some "'status'")⟩
-    ], []⟩,
-    ⟨"PublicationRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"operation_path", .arguments, (.name "Path"), (some "Field(description='Publication operation path returned by execution.')")⟩
-    ], []⟩,
-    ⟨"VerificationRequest", .application, ["PathRequest"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1)")⟩
     ], []⟩,
     ⟨"VerifyRunSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'verify_run'")]), (some "'verify_run'")⟩,
@@ -1270,29 +1203,12 @@ private def m_api : Module :=
       ⟨"stage_ids", .fields, (.specialize "tuple" [(.name "StageId"), (.name "...")]), none⟩,
       ⟨"measurement_count", .fields, (.name "int"), none⟩
     ], []⟩,
-    ⟨"LineageSuccess", .result, ["RunLineage", "SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'lineage'")]), (some "'lineage'")⟩
-    ], []⟩,
-    ⟨"CompareRunsRequest", .application, ["APIModel"], [
-      ⟨"left_path", .arguments, (.name "Path"), none⟩,
-      ⟨"right_path", .arguments, (.name "Path"), none⟩,
-      ⟨"left_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"right_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1)")⟩
-    ], []⟩,
     ⟨"VerifyBenchmarkSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'verify_benchmark'")]), (some "'verify_benchmark'")⟩,
       ⟨"benchmark_id", .fields, (.name "str"), none⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"benchmark_status", .fields, (.name "str"), none⟩,
       ⟨"confirmation_attempt_id", .fields, (.name "int"), none⟩
-    ], []⟩,
-    ⟨"VerifyPointerSuccess", .result, ["SuccessModel"], [
-      ⟨"operation", .definition, (.specialize "Literal" [(.name "'verify_pointer'")]), (some "'verify_pointer'")⟩,
-      ⟨"file_count", .fields, (.name "int"), none⟩
-    ], []⟩,
-    ⟨"SchemaRequest", .application, ["APIModel"], [
-      ⟨"name", .arguments, (.name "str"), (some "Field(min_length=1)")⟩
     ], []⟩,
     ⟨"SchemaSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'get_schema'")]), (some "'get_schema'")⟩,
@@ -1308,10 +1224,6 @@ private def m_api : Module :=
       ⟨"stage_kinds", .fields, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
       ⟨"authoring_vocabulary", .fields, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩
     ], []⟩,
-    ⟨"InitWorkspaceRequest", .application, ["APIModel"], [
-      ⟨"path", .storage, (.name "Path"), (some "Path('.')")⟩,
-      ⟨"package", .arguments, (.either (.name "str") (.name "None")), (some "Field(default=None, pattern='^[a-z][a-z0-9_]*$', description='Import package; defaults to the normalized directory name.')")⟩
-    ], ["validate_package"]⟩,
     ⟨"InitWorkspaceSuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'init_workspace'")]), (some "'init_workspace'")⟩,
       ⟨"repository_root", .fields, (.name "Path"), none⟩,
@@ -1325,61 +1237,12 @@ private def m_api : Module :=
       ⟨"kind", .context, (.specialize "Literal" [(.name "'viper_cloud_uri'")]), (some "'viper_cloud_uri'")⟩,
       ⟨"uri", .storage, (.name "ViperCloudRunUri"), none⟩
     ], []⟩,
-    ⟨"RestoreRequest", .application, ["APIModel"], [
-      ⟨"run_reference", .arguments, (.name "RestoreRequestReference"), none⟩,
-      ⟨"repository_root", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"artifacts", .arguments, (.specialize "tuple" [(.name "StageArtifactRef"), (.name "...")]), (some "()")⟩,
-      ⟨"output", .arguments, (.either (.name "Path") (.name "None")), (some "None")⟩
-    ], []⟩,
-    ⟨"ArtifactPolicyRequest", .application, ["APIModel"], [
-      ⟨"path", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"run_id", .producer, (.either (.name "RunId") (.name "None")), (some "None")⟩,
-      ⟨"preference", .arguments, (.name "RetentionPreference"), none⟩,
-      ⟨"artifact", .source, (.either (.either (.name "StageArtifactRef") (.name "ArtifactName")) (.name "None")), (some "None")⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩
-    ], ["validate_selection"]⟩,
     ⟨"ArtifactPolicySuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'artifact_policy'")]), (some "'artifact_policy'")⟩,
       ⟨"artifact", .source, (.name "StageArtifactRef"), none⟩,
       ⟨"preference", .fields, (.name "RetentionPreference"), none⟩
-    ], []⟩,
-    ⟨"ArtifactStatusRequest", .application, ["APIModel"], [
-      ⟨"run_id", .producer, (.either (.name "RunId") (.name "None")), (some "Field(default=None, description='Exact producer run for a unique artifact selection.')")⟩,
-      ⟨"artifact", .source, (.either (.either (.name "StageArtifactRef") (.name "ArtifactName")) (.name "None")), (some "Field(default=None, description='Output within run_id; a bare name must identify one stage.')")⟩,
-      ⟨"query", .arguments, (.either (.name "ArtifactQuery") (.name "None")), (some "Field(default=None, description='Catalog filters and paging for matching artifacts.')")⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Inspection workspace, inferred from the current directory.')")⟩
-    ], ["validate_selection"]⟩,
-    ⟨"RunManyRequest", .application, ["_OptionalSourceTrust"], [
-      ⟨"run_specs", .arguments, (.specialize "tuple" [(.name "Path"), (.name "...")]), (some "Field(min_length=1)")⟩,
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"max_concurrency", .arguments, (.name "int"), (some "Field(default=1, ge=1)")⟩,
-      ⟨"timeout_seconds", .arguments, (.either (.name "float") (.name "None")), (some "Field(default=None, gt=0)")⟩,
-      ⟨"stop_on_failure", .arguments, (.name "bool"), (some "False")⟩
-    ], []⟩,
-    ⟨"CatalogRefreshRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"run_paths", .arguments, (.specialize "tuple" [(.name "Path"), (.name "...")]), none⟩,
-      ⟨"benchmark_paths", .arguments, (.specialize "tuple" [(.name "Path"), (.name "...")]), (some "Field(default=(), description='Benchmark result files to index with their candidate runs.')")⟩,
-      ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1)")⟩
-    ], []⟩,
-    ⟨"CatalogSyncRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "frozenset()")⟩
-    ], []⟩,
-    ⟨"KnowledgeRefreshRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"heads", .arguments, (.specialize "tuple" [(.name "ResolvedFileRef"), (.name "...")]), (some "()")⟩
-    ], []⟩,
-    ⟨"PublishRunJournalRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"resolved_run", .arguments, (.name "Path"), (some "Field(description='Saved terminal result, absolute or relative to the workspace.')")⟩,
-      ⟨"trusted_source_repositories", .arguments, (.specialize "frozenset" [(.name "str")]), (some "Field(min_length=1, description='Trusted repositories whose saved artifact loaders may run.')")⟩
-    ], []⟩,
-    ⟨"PublishKnowledgeRequest", .application, ["APIModel"], [
-      ⟨"root", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
-      ⟨"record", .arguments, (.name "KnowledgeRecordEnvelope"), none⟩
-    ], []⟩,
-  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "export_run", "_policy", "_verify_document", "verify_run", "lineage", "compare_runs", "verify_benchmark", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "_operation_request_model", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
+    ], []⟩
+  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "export_run", "_policy", "_verify_document", "verify_run", "lineage", "compare_runs", "verify_benchmark", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
 
 private def m_artifact_loaders : Module :=
   ⟨"artifact_loaders.py", [

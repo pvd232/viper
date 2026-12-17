@@ -1,3 +1,4 @@
+import Ontology.Operations
 import Ontology.Erasure
 import Ontology.Passive
 import Ontology.Correspondence
@@ -89,6 +90,14 @@ run_cmd do
     ``Ontology.Erasure.operand_selector_faithful,
     ``Ontology.Erasure.classification_erasure,
     ``Ontology.Erasure.exclusion_required,
+    ``Ontology.Operations.request_erasure,
+    ``Ontology.Operations.response_erasure,
+    ``Ontology.Operations.projection_required,
+    ``Ontology.Operations.retry_distinction,
+    ``Ontology.Operations.attempt_path_derived,
+    ``Ontology.Operations.witnessed,
+    ``Ontology.Operations.distinct_shapes,
+    ``Ontology.Operations.signatures_closed,
     ``Ontology.Erasure.observation_erasure,
     ``Ontology.Erasure.reason_required,
     ``Ontology.Erasure.missing_field_required,

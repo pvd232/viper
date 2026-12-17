@@ -49,7 +49,7 @@ _offload.py,PublicationSession,execution,,open,"Test deletion against callers of
 _offload.py,_PublicationWait,implementation,,open,"Test deletion against callers of __init__, pause"
 _ontology.py,ArtifactRef,reference,Finding Cell,wire distinction witnessed,Resolve the selected output
 _ontology.py,Definition,definition,Definition,wire distinction witnessed,Admit a missing score
-_ontology.py,Application,application,Application,wire distinction witnessed,Resolve the left operand
+_ontology.py,Application,application,Application Search PathRequest _OptionalSourceTrust PreflightRequest ExecuteStageRequest RunRequest ExecuteBenchmarkRequest ExportRunRequest PlanDiffRequest PublicationRequest VerificationRequest CompareRunsRequest SchemaRequest RestoreRequest RunManyRequest CatalogRefreshRequest CatalogSyncRequest KnowledgeRefreshRequest PublishRunJournalRequest KnowledgeSearchRequest PublishKnowledgeRequest,wire distinction witnessed,Resolve the left operand
 _ontology.py,Assignment,authorization,Assignment,wire distinction witnessed,Admit a reply for grant A
 _ontology.py,Execution,execution,Execution,wire distinction witnessed,Identify whether worker B participated
 _ontology.py,Data,representation,,wire distinction witnessed,Decode bytes 01 00
@@ -165,52 +165,22 @@ _workers/objects.py,LiveOutputObjects,implementation,,open,"Test deletion agains
 api.py,APIModel,representation,,open,Test deletion against callers of APIModel
 api.py,ViperFailure,failure,,open,Test deletion against callers of redact_details
 api.py,ViperError,failure,,open,Test deletion against callers of __init__
-api.py,SuccessModel,representation,SuccessModel,open,"Test deletion against callers of status, operation, warnings"
-api.py,Response,result,Response SearchResult EnvDoctorSuccess PublishKnowledgeSuccess,shared carrier,"One product used by Response, SearchResult, EnvDoctorSuccess, PublishKnowledgeSuccess"
-api.py,Search,application,Search KnowledgeSearchRequest,shared carrier,"One product used by Search, KnowledgeSearchRequest"
-api.py,StageValidation,result,StageValidation,open,"Test deletion against callers of operation, path, stage_kind"
-api.py,PathRequest,application,PathRequest,open,Test deletion against callers of path
-api.py,ValidateRunSpecSuccess,result,ValidateRunSpecSuccess,open,"Test deletion against callers of operation, path, run_id, stage_ids"
-api.py,_OptionalSourceTrust,value,_OptionalSourceTrust,open,Test deletion against callers of trusted_source_repositories
-api.py,PreflightRequest,application,PreflightRequest,open,"Test deletion against callers of run_spec, root"
-api.py,PreflightSuccess,result,PreflightSuccess,open,"Test deletion against callers of operation, run_id"
+api.py,SuccessModel,representation,SuccessModel,projection witnessed,Display a partial publication warning on success via warnings
+api.py,Response,result,Response SearchResult PreflightSuccess PlanDiffSuccess StatusSuccess LineageSuccess CompareRunsSuccess VerifyPointerSuccess EnvDoctorSuccess PublishKnowledgeSuccess,projection witnessed,Choose observation or retry of the same publication via operation
+api.py,StageValidation,result,StageValidation,projection witnessed,Select the validated stage interpreter via stage_kind
+api.py,ValidateRunSpecSuccess,result,ValidateRunSpecSuccess,projection witnessed,Read order of execution via stage_ids
 api.py,StageInputSelection,selector,,open,Test deletion against callers of validate_selection
-api.py,FreezeStagePlanRequest,application,,open,Test deletion against callers of validate_input_names
-api.py,FreezeStagePlanSuccess,result,FreezeStagePlanSuccess,open,"Test deletion against callers of operation, run_id, stage_spec, run_spec, reference, publication_path"
-api.py,ExecutionRequest,application,ExecuteStageRequest RunRequest ExecuteBenchmarkRequest,shared carrier,"One product used by ExecuteStageRequest, RunRequest, ExecuteBenchmarkRequest"
-api.py,_RunCompletion,value,,open,Test deletion against callers of _from_execution
-api.py,RunCompletion,result,RunCompletion,open,"Test deletion against callers of operation, resolved_attempt"
-api.py,RetrySuccess,result,RetrySuccess,open,"Test deletion against callers of operation, attempt_id"
-api.py,ExecuteBenchmarkSuccess,result,ExecuteBenchmarkSuccess,open,"Test deletion against callers of operation, result, result_path, publication_path"
-api.py,ExportRunRequest,application,ExportRunRequest,open,"Test deletion against callers of resolved_run, output, root, trusted_source_repositories"
-api.py,PlanDiffRequest,application,PlanDiffRequest,open,"Test deletion against callers of left_run_spec, right_run_spec, left_root, right_root"
-api.py,ComparisonSuccess,result,PlanDiffSuccess CompareRunsSuccess,shared carrier,"One product used by PlanDiffSuccess, CompareRunsSuccess"
-api.py,StatusRequest,application,,open,Test deletion against callers of validate_selection
-api.py,StatusSuccess,result,StatusSuccess,open,Test deletion against callers of operation
-api.py,PublicationRequest,application,PublicationRequest,open,"Test deletion against callers of root, operation_path"
-api.py,VerificationRequest,application,VerificationRequest,open,"Test deletion against callers of root, trusted_source_repositories"
-api.py,VerifyRunSuccess,result,VerifyRunSuccess,open,"Test deletion against callers of operation, run_id, run_status, successful_attempt_id, stage_ids, measurement_count"
-api.py,LineageSuccess,result,LineageSuccess,open,Test deletion against callers of operation
-api.py,CompareRunsRequest,application,CompareRunsRequest,open,"Test deletion against callers of left_path, right_path, left_root, right_root, trusted_source_repositories"
-api.py,VerifyBenchmarkSuccess,result,VerifyBenchmarkSuccess,open,"Test deletion against callers of operation, benchmark_id, run_id, benchmark_status, confirmation_attempt_id"
-api.py,VerifyPointerSuccess,result,VerifyPointerSuccess,open,"Test deletion against callers of operation, file_count"
-api.py,SchemaRequest,application,SchemaRequest,open,Test deletion against callers of name
-api.py,SchemaSuccess,result,SchemaSuccess,open,"Test deletion against callers of operation, name, json_schema"
-api.py,CapabilitiesSuccess,result,CapabilitiesSuccess,open,"Test deletion against callers of operation, protocol_version, operations, schemas, execution_backends, stage_kinds, authoring_vocabulary"
-api.py,InitWorkspaceRequest,application,,open,Test deletion against callers of validate_package
-api.py,InitWorkspaceSuccess,result,InitWorkspaceSuccess,open,"Test deletion against callers of operation, repository_root, files"
-api.py,LocalRunPath,locator,LocalRunPath,open,"Test deletion against callers of kind, path"
-api.py,ViperCloudRunReference,locator,ViperCloudRunReference,open,"Test deletion against callers of kind, uri"
-api.py,RestoreRequest,application,RestoreRequest,open,"Test deletion against callers of run_reference, repository_root, artifacts, output"
-api.py,ArtifactPolicyRequest,application,,open,Test deletion against callers of validate_selection
-api.py,ArtifactPolicySuccess,result,ArtifactPolicySuccess,open,"Test deletion against callers of operation, artifact, preference"
-api.py,ArtifactStatusRequest,application,,open,Test deletion against callers of validate_selection
-api.py,RunManyRequest,application,RunManyRequest,open,"Test deletion against callers of run_specs, root, max_concurrency, timeout_seconds, stop_on_failure"
-api.py,CatalogRefreshRequest,application,CatalogRefreshRequest,open,"Test deletion against callers of root, run_paths, benchmark_paths, trusted_source_repositories"
-api.py,CatalogSyncRequest,application,CatalogSyncRequest,open,"Test deletion against callers of root, trusted_source_repositories"
-api.py,KnowledgeRefreshRequest,application,KnowledgeRefreshRequest,open,"Test deletion against callers of root, heads"
-api.py,PublishRunJournalRequest,application,PublishRunJournalRequest,open,"Test deletion against callers of root, resolved_run, trusted_source_repositories"
-api.py,PublishKnowledgeRequest,application,PublishKnowledgeRequest,open,"Test deletion against callers of root, record"
+api.py,FreezeStagePlanSuccess,result,FreezeStagePlanSuccess,projection witnessed,Locate the authored stage separately from its plan via stage_spec
+api.py,RunCompletion,result,RunCompletion RetrySuccess,projection witnessed,Locate the attempt within one run via attempt_id
+api.py,ExecuteBenchmarkSuccess,result,ExecuteBenchmarkSuccess,projection witnessed,Locate a persisted benchmark independently of publication via result_path
+api.py,VerifyRunSuccess,result,VerifyRunSuccess,projection witnessed,Count verified measurements across the stages via measurement_count
+api.py,VerifyBenchmarkSuccess,result,VerifyBenchmarkSuccess,projection witnessed,Identify which attempt confirmed the candidate via confirmation_attempt_id
+api.py,SchemaSuccess,result,SchemaSuccess,projection witnessed,Read the selected validation contract via json_schema
+api.py,CapabilitiesSuccess,result,CapabilitiesSuccess,projection witnessed,Read capabilities granted to this connection via operations
+api.py,InitWorkspaceSuccess,result,InitWorkspaceSuccess,projection witnessed,Identify files actually initialized via files
+api.py,LocalRunPath,locator,LocalRunPath,projection witnessed,Confine a local run under the workspace via path
+api.py,ViperCloudRunReference,locator,ViperCloudRunReference,projection witnessed,Resolve a sealed remote document via uri
+api.py,ArtifactPolicySuccess,result,ArtifactPolicySuccess,projection witnessed,Recover the chosen policy for an exact artifact via preference
 artifact_loaders.py,ArtifactLoaderError,failure,,open,Test deletion against callers of ArtifactLoaderError
 artifact_loaders.py,ArtifactLoaderWorkerContext,execution,,open,Test deletion against callers of validate_paths
 artifact_loaders.py,ArtifactValidationResult,verification,,open,Test deletion against callers of guarantee

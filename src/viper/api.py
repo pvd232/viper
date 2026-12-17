@@ -5,19 +5,35 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from functools import wraps
+from inspect import Parameter, signature
 from pathlib import Path
-from typing import Annotated, Any, Generic, Literal, Self, TypeVar, get_type_hints
+from typing import (
+    Annotated,
+    Any,
+    Generic,
+    Literal,
+    ParamSpec,
+    Self,
+    TypeVar,
+    cast,
+    get_args,
+    get_type_hints,
+)
 
 import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    GetCoreSchemaHandler,
+    GetPydanticSchema,
     TypeAdapter,
     ValidationError,
     field_validator,
     model_validator,
 )
+from pydantic_core import core_schema
 
 from ._artifact_selection import select_artifact
 from ._offload import PublicationError, PublicationRetryError
@@ -275,10 +291,6 @@ class SuccessModel(APIModel):
 
 _Op = TypeVar("_Op", bound=OperationName)
 _Payload = TypeVar("_Payload")
-_Query = TypeVar(
-    "_Query",
-    bound=RunQuery | ArtifactQuery | BenchmarkQuery | MeasurementQuery | KnowledgeQuery,
-)
 
 
 class Response(SuccessModel, Generic[_Op, _Payload]):
@@ -286,13 +298,6 @@ class Response(SuccessModel, Generic[_Op, _Payload]):
 
     operation: _Op
     result: _Payload
-
-
-class Search(APIModel, Generic[_Query]):
-    """Apply one typed catalog query within a workspace."""
-
-    root: Path | None = None
-    query: _Query = Field(default_factory=dict, validate_default=True)
 
 
 class StageValidation(SuccessModel, Generic[_Op]):
@@ -303,12 +308,6 @@ class StageValidation(SuccessModel, Generic[_Op]):
     stage_kind: str
 
 
-class PathRequest(APIModel):
-    """Select one local protocol document."""
-
-    path: Path
-
-
 class ValidateRunSpecSuccess(SuccessModel):
     """Report the identity and stage order of one valid RunPlan."""
 
@@ -316,29 +315,6 @@ class ValidateRunSpecSuccess(SuccessModel):
     path: Path
     run_id: RunId
     stage_ids: tuple[StageId, ...]
-
-
-class _OptionalSourceTrust(APIModel):
-    """Carry additional user-approved executable source repositories."""
-
-    trusted_source_repositories: frozenset[str] = Field(
-        default=frozenset(),
-        description="Additional repository URLs approved to supply code.",
-    )
-
-
-class PreflightRequest(_OptionalSourceTrust):
-    """Select one local frozen plan for complete pre-execution inspection."""
-
-    run_spec: Path
-    root: Path | None = None
-
-
-class PreflightSuccess(PreflightReport, SuccessModel):
-    """Return every applicable check and the resulting readiness decision."""
-
-    operation: Literal["preflight"] = "preflight"  # pyright: ignore[reportIncompatibleVariableOverride]
-    run_id: RunId | None
 
 
 class StageInputSelection(APIModel):
@@ -357,22 +333,6 @@ class StageInputSelection(APIModel):
         return self
 
 
-class FreezeStagePlanRequest(_OptionalSourceTrust):
-    """Author a saved stage's standalone plan before execution."""
-
-    stage_spec: Path
-    root: Path | None = None
-    inputs: tuple[StageInputSelection, ...] = ()
-    output: OutputName | None = None
-
-    @model_validator(mode="after")
-    def validate_input_names(self) -> Self:
-        """Reject duplicate named selections before resolving producers."""
-        if len({item.name for item in self.inputs}) != len(self.inputs):
-            raise ValueError("input names must be unique")
-        return self
-
-
 class FreezeStagePlanSuccess(SuccessModel):
     """Return the frozen paths and immutable plan identity without executing it."""
 
@@ -384,54 +344,50 @@ class FreezeStagePlanSuccess(SuccessModel):
     publication_path: Path | None = None
 
 
-class ExecutionRequest(_OptionalSourceTrust):
-    """Bind one execution path. The handler determines the input document type."""
+class RunCompletion(SuccessModel, Generic[_Op]):
+    """Identify the verified attempt and its publication independently of the call."""
 
-    path: Path
-    root: Path | None = None
-    timeout_seconds: float | None = Field(default=None, gt=0)
-
-
-class _RunCompletion(SuccessModel):
-    """Carry the common fields of an independently verified terminal run."""
-
+    operation: _Op
     run_id: RunId
     attempt_id: int = Field(ge=1)
     resolved_run: Path
     journal: Path
     reference: RunFile
-    publication_path: Path | None = Field(
-        default=None, description="Background publication operation, when present."
-    )
+    publication_path: Path | None = None
+
+    @model_validator(mode="after")
+    def check_attempt(self) -> Self:
+        """A retry follows a previous attempt."""
+        if self.operation not in {"run", "execute_stage", "retry"} or (
+            self.operation == "retry" and self.attempt_id < 2
+        ):
+            raise ValueError("expected a terminal execution with a valid attempt")
+        return self
+
+    @property
+    def resolved_attempt(self) -> Path:
+        """Derive the document location from the terminal run and attempt number."""
+        return (
+            self.resolved_run.parent
+            / "attempts"
+            / str(self.attempt_id)
+            / "resolved.yaml"
+        )
 
     @classmethod
-    def _from_execution(cls, result: RunExecutionResult, **fields: Any) -> Self:
-        """Use the verified execution handoff for the public completion identity."""
-        attempt_id = result.record.successful_attempt_id
-        assert attempt_id is not None
+    def from_execution(cls, operation: _Op, result: RunExecutionResult) -> Self:
+        """Take terminal identity only from the verified execution handoff."""
+        attempt = result.record.successful_attempt_id
+        assert attempt is not None
         return cls(
+            operation=operation,
             run_id=result.run_id,
-            attempt_id=attempt_id,
+            attempt_id=attempt,
             resolved_run=result.path,
             journal=result.journal_path,
             reference=result.reference,
             publication_path=result.publication_path,
-            **fields,
         )
-
-
-class RunCompletion(_RunCompletion, Generic[_Op]):
-    """Carry the final attempt for a new execution."""
-
-    operation: _Op
-    resolved_attempt: Path
-
-
-class RetrySuccess(_RunCompletion):
-    """Report the terminal document written by one successful retry."""
-
-    operation: Literal["retry"] = "retry"
-    attempt_id: int = Field(ge=2)
 
 
 class ExecuteBenchmarkSuccess(SuccessModel):
@@ -446,69 +402,6 @@ class ExecuteBenchmarkSuccess(SuccessModel):
     )
 
 
-class ExportRunRequest(APIModel):
-    """Select one terminal run and a new portable bundle destination."""
-
-    resolved_run: Path
-    output: Path
-    root: Path | None = None
-    trusted_source_repositories: frozenset[str] = Field(min_length=1)
-
-
-class PlanDiffRequest(APIModel):
-    """Select two complete frozen plans for deterministic comparison."""
-
-    left_run_spec: Path
-    right_run_spec: Path
-    left_root: Path | None = None
-    right_root: Path | None = None
-
-
-class ComparisonSuccess(Comparison, SuccessModel, Generic[_Op]):
-    """The operation distinguishes a plan comparison from a verified run comparison."""
-
-    operation: _Op
-
-
-class StatusRequest(APIModel):
-    """Select a durable attempt journal or the latest attempt of a run."""
-
-    path: Path | None = Field(default=None, description="Path to the attempt journal.")
-    run_id: RunId | None = Field(
-        default=None, description="Run whose latest attempt journal is requested."
-    )
-    root: Path | None = None
-
-    @model_validator(mode="after")
-    def validate_selection(self) -> StatusRequest:
-        """Require exactly one journal or run selector."""
-        if (self.path is None) == (self.run_id is None):
-            raise ValueError("select exactly one path or run_id")
-        return self
-
-
-class StatusSuccess(AttemptJournalStatus, SuccessModel):
-    """Return the latest durable attempt state and its valid successors."""
-
-    operation: Literal["status"] = "status"  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-class PublicationRequest(APIModel):
-    """Select an existing durable background publication operation."""
-
-    root: Path | None = None
-    operation_path: Path = Field(
-        description="Publication operation path returned by execution."
-    )
-
-
-class VerificationRequest(PathRequest):
-    """Select a document and source repositories trusted to supply code."""
-
-    root: Path | None = None
-    trusted_source_repositories: frozenset[str] = Field(min_length=1)
-
-
 class VerifyRunSuccess(SuccessModel):
     """Summarize one verified terminal run."""
 
@@ -520,22 +413,6 @@ class VerifyRunSuccess(SuccessModel):
     measurement_count: int
 
 
-class LineageSuccess(RunLineage, SuccessModel):
-    """Return the verified upstream graph of one successful run."""
-
-    operation: Literal["lineage"] = "lineage"  # pyright: ignore[reportIncompatibleVariableOverride]
-
-
-class CompareRunsRequest(APIModel):
-    """Select two terminal runs and the repositories trusted to supply code."""
-
-    left_path: Path
-    right_path: Path
-    left_root: Path | None = None
-    right_root: Path | None = None
-    trusted_source_repositories: frozenset[str] = Field(min_length=1)
-
-
 class VerifyBenchmarkSuccess(SuccessModel):
     """Summarize one verified benchmark result."""
 
@@ -544,19 +421,6 @@ class VerifyBenchmarkSuccess(SuccessModel):
     run_id: RunId
     benchmark_status: str
     confirmation_attempt_id: int
-
-
-class VerifyPointerSuccess(SuccessModel):
-    """Summarize one verified promoted artifact."""
-
-    operation: Literal["verify_pointer"] = "verify_pointer"  # pyright: ignore[reportIncompatibleVariableOverride]
-    file_count: int
-
-
-class SchemaRequest(APIModel):
-    """Select one public schema by its registered name."""
-
-    name: str = Field(min_length=1)
 
 
 class SchemaSuccess(SuccessModel):
@@ -577,26 +441,6 @@ class CapabilitiesSuccess(SuccessModel):
     execution_backends: tuple[str, ...]
     stage_kinds: tuple[str, ...]
     authoring_vocabulary: tuple[str, ...]
-
-
-class InitWorkspaceRequest(APIModel):
-    """Select a workspace root and an optional import package override."""
-
-    path: Path = Path(".")
-    package: str | None = Field(
-        default=None,
-        pattern=r"^[a-z][a-z0-9_]*$",
-        description="Import package; defaults to the normalized directory name.",
-    )
-
-    @model_validator(mode="after")
-    def validate_package(self) -> Self:
-        """Validate the inferred or explicitly selected import name."""
-        try:
-            workspace_package_name(self.path, self.package)
-        except InitError as exc:
-            raise ValueError(str(exc)) from exc
-        return self
 
 
 class InitWorkspaceSuccess(SuccessModel):
@@ -627,32 +471,6 @@ RestoreRequestReference = Annotated[
 ]
 
 
-class RestoreRequest(APIModel):
-    """Select a successful run and the artifacts to restore from it."""
-
-    run_reference: RestoreRequestReference
-    repository_root: Path | None = None
-    artifacts: tuple[StageArtifactRef, ...] = ()
-    output: Path | None = None
-
-
-class ArtifactPolicyRequest(APIModel):
-    """Select an artifact and its desired local retention policy."""
-
-    path: Path | None = None
-    run_id: RunId | None = None
-    preference: RetentionPreference
-    artifact: StageArtifactRef | ArtifactName | None = None
-    root: Path | None = None
-
-    @model_validator(mode="after")
-    def validate_selection(self) -> Self:
-        """Require exactly one saved path or indexed run selector."""
-        if (self.path is None) == (self.run_id is None):
-            raise ValueError("select exactly one path or run_id")
-        return self
-
-
 class ArtifactPolicySuccess(SuccessModel):
     """Report the exact artifact whose local policy was updated."""
 
@@ -661,101 +479,18 @@ class ArtifactPolicySuccess(SuccessModel):
     preference: RetentionPreference
 
 
-class ArtifactStatusRequest(APIModel):
-    """Observe one exact selection or a page selected by catalog filters."""
-
-    run_id: RunId | None = Field(
-        default=None, description="Exact producer run for a unique artifact selection."
-    )
-    artifact: StageArtifactRef | ArtifactName | None = Field(
-        default=None,
-        description="Output within run_id; a bare name must identify one stage.",
-    )
-    query: ArtifactQuery | None = Field(
-        default=None,
-        description="Catalog filters and paging for matching artifacts.",
-    )
-    root: Path | None = Field(
-        default=None,
-        description="Inspection workspace, inferred from the current directory.",
-    )
-
-    @model_validator(mode="after")
-    def validate_selection(self) -> Self:
-        """Keep exact selection and paged query operands mutually exclusive."""
-        if self.query is not None and (
-            self.run_id is not None or self.artifact is not None
-        ):
-            raise ValueError("use query or run_id/artifact, rather than both")
-        if self.artifact is not None and self.run_id is None:
-            raise ValueError("artifact requires run_id; use query for name filters")
-        return self
-
-
-class RunManyRequest(_OptionalSourceTrust):
-    """Select frozen plans for bounded execution on the active host."""
-
-    run_specs: tuple[Path, ...] = Field(min_length=1)
-    root: Path | None = None
-    max_concurrency: int = Field(default=1, ge=1)
-    timeout_seconds: float | None = Field(default=None, gt=0)
-    stop_on_failure: bool = False
-
-
-class CatalogRefreshRequest(APIModel):
-    """Select terminal run files for one complete catalog rebuild."""
-
-    root: Path | None = None
-    run_paths: tuple[Path, ...]
-    benchmark_paths: tuple[Path, ...] = Field(
-        default=(),
-        description="Benchmark result files to index with their candidate runs.",
-    )
-    trusted_source_repositories: frozenset[str] = Field(min_length=1)
-
-
-class CatalogSyncRequest(APIModel):
-    """Discover results in the configured cloud workspace."""
-
-    root: Path | None = None
-    trusted_source_repositories: frozenset[str] = frozenset()
-
-
-class KnowledgeRefreshRequest(APIModel):
-    """Specify which saved manifests to use when rebuilding the knowledge catalog."""
-
-    root: Path | None = None
-    heads: tuple[ResolvedFileRef, ...] = ()
-
-
-class PublishRunJournalRequest(APIModel):
-    """Select a saved run whose current journal should be parsed and encoded."""
-
-    root: Path | None = None
-    resolved_run: Path = Field(
-        description="Saved terminal result, absolute or relative to the workspace."
-    )
-    trusted_source_repositories: frozenset[str] = Field(
-        min_length=1,
-        description="Trusted repositories whose saved artifact loaders may run.",
-    )
-
-
-class PublishKnowledgeRequest(APIModel):
-    """Select one workspace and one typed knowledge record."""
-
-    root: Path | None = None
-    record: KnowledgeRecordEnvelope
-
-
 # Public type specializations emitted from Ontology.Reduction.
+VerifyPointerSuccess = Response[Literal["verify_pointer"], int]
+LineageSuccess = Response[Literal["lineage"], RunLineage]
+PreflightSuccess = Response[Literal["preflight"], PreflightReport]
+StatusSuccess = Response[Literal["status"], AttemptJournalStatus]
 ArtifactStatusSuccess = Response[
     Literal["artifact_status"],
     ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
 ]
 CatalogRefreshSuccess = Response[Literal["catalog_refresh"], CatalogRefreshResult]
 CatalogSyncSuccess = Response[Literal["catalog_sync"], CatalogRefreshResult]
-CompareRunsSuccess = ComparisonSuccess[Literal["compare_runs"]]
+CompareRunsSuccess = Response[Literal["compare_runs"], Comparison]
 EnvDoctorSuccess = Response[Literal["env_doctor"], PythonEnvironmentDiagnosis]
 ExecuteStageSuccess = RunCompletion[Literal["execute_stage"]]
 ExportRunSuccess = Response[Literal["export_run"], RunExportResult]
@@ -764,7 +499,7 @@ KnowledgeSearchSuccess = Response[
     Literal["search_knowledge"],
     CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch],
 ]
-PlanDiffSuccess = ComparisonSuccess[Literal["plan_diff"]]
+PlanDiffSuccess = Response[Literal["plan_diff"], Comparison]
 PublicationStatusSuccess = Response[Literal["publication_status"], PublicationStatus]
 PublishKnowledgeSuccess = Response[
     Literal["publish_knowledge"], KnowledgePublicationResult
@@ -776,20 +511,16 @@ RestoreSuccess = Response[Literal["restore"], RestoreResult]
 RetryPublicationSuccess = Response[Literal["retry_publication"], PublicationStatus]
 RunManySuccess = Response[Literal["run_many"], ExperimentExecutionResult]
 RunSuccess = RunCompletion[Literal["run"]]
-KnowledgeSearchRequest = Search[KnowledgeQuery]
-SearchArtifactsRequest = Search[ArtifactQuery]
+RetrySuccess = RunCompletion[Literal["retry"]]
 SearchArtifactsSuccess = Response[
     Literal["search_artifacts"], CatalogPage[CatalogArtifact]
 ]
-SearchBenchmarksRequest = Search[BenchmarkQuery]
 SearchBenchmarksSuccess = Response[
     Literal["search_benchmarks"], CatalogPage[CatalogBenchmark]
 ]
-SearchMeasurementsRequest = Search[MeasurementQuery]
 SearchMeasurementsSuccess = Response[
     Literal["search_measurements"], CatalogPage[CatalogMeasurement]
 ]
-SearchRunsRequest = Search[RunQuery]
 SearchRunsSuccess = Response[Literal["search_runs"], CatalogPage[CatalogRun]]
 ValidateResolvedStageSuccess = StageValidation[Literal["validate_resolved_stage"]]
 ValidateStageSuccess = StageValidation[Literal["validate_stage"]]
@@ -917,73 +648,176 @@ def _local_fetcher(
     return RunFetcher(repository_root, ArtifactStore(repository_root), repository)
 
 
-def validate_stage(request: PathRequest) -> ValidateStageSuccess:
+OperationEffect = Literal["excluded", "observe", "read_effect", "execute"]
+Handler = Callable[..., SuccessModel]
+HANDLER_REGISTRY: dict[OperationName, Handler] = {}
+_IMPLEMENTATIONS: dict[OperationName, Handler] = {}
+OPERATION_EFFECTS: dict[OperationName, OperationEffect] = {}
+REQUEST_REGISTRY: dict[OperationName, TypeAdapter[dict[str, Any]]] = {}
+_P = ParamSpec("_P")
+_R = TypeVar("_R", bound=SuccessModel)
+_LOCAL = frozenset({"fetcher", "left_fetcher", "right_fetcher"})
+
+
+def _check_selection(operation: OperationName, args: dict[str, Any]) -> dict[str, Any]:
+    """Enforce relations between arguments before any workspace access."""
+    if operation in {"status", "artifact_policy"}:
+        if (args["path"] is None) == (args["run_id"] is None):
+            raise ValueError("select exactly one path or run_id")
+    elif operation == "artifact_status":
+        if args["query"] is not None and (
+            args["run_id"] is not None or args["artifact"] is not None
+        ):
+            raise ValueError("use query or run_id/artifact, rather than both")
+        if args["artifact"] is not None and args["run_id"] is None:
+            raise ValueError("artifact requires run_id; use query for name filters")
+    elif operation == "freeze_stage_plan":
+        inputs = args["inputs"]
+        if len({item.name for item in inputs}) != len(inputs):
+            raise ValueError("input names must be unique")
+    elif operation == "init_workspace":
+        try:
+            workspace_package_name(args["path"], args["package"])
+        except InitError as exc:
+            raise ValueError(str(exc)) from exc
+    return args
+
+
+def _request_adapter(
+    operation: OperationName, handler: Handler
+) -> TypeAdapter[dict[str, Any]]:
+    """Compile named operands to a closed object schema without invoking the handler."""
+    hints = get_type_hints(handler, include_extras=True)
+
+    def schema(_: Any, build: GetCoreSchemaHandler) -> core_schema.CoreSchema:
+        fields: dict[str, core_schema.TypedDictField] = {}
+        for name, param in signature(handler).parameters.items():
+            if param.kind != Parameter.KEYWORD_ONLY:
+                raise TypeError("operation arguments must be keyword-only")
+            if name in _LOCAL:
+                continue
+            field = build.generate_schema(hints[name])
+            required = param.default is Parameter.empty
+            if not required:
+                field = core_schema.with_default_schema(field, default=param.default)
+            fields[name] = core_schema.typed_dict_field(field, required=required)
+        return core_schema.no_info_after_validator_function(
+            lambda args: _check_selection(operation, args),
+            core_schema.typed_dict_schema(fields, extra_behavior="forbid"),
+        )
+
+    return TypeAdapter(Annotated[dict[str, Any], GetPydanticSchema(schema)])
+
+
+def _operation(
+    name: OperationName, effect: OperationEffect
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
+    """Use the same validation for direct Python calls and serialized operands."""
+
+    def register(handler: Callable[_P, _R]) -> Callable[_P, _R]:
+        if name in HANDLER_REGISTRY:
+            raise ValueError(f"duplicate operation {name}")
+        adapter = _request_adapter(name, handler)
+        dependencies = _LOCAL.intersection(signature(handler).parameters)
+
+        @wraps(handler)
+        def invoke(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+            if args:
+                raise TypeError("supply named operation arguments")
+            supplied = dict(kwargs)
+            local = {k: supplied.pop(k) for k in dependencies if k in supplied}
+            return cast(Callable[..., _R], handler)(
+                **adapter.validate_python(supplied), **local
+            )
+
+        _IMPLEMENTATIONS[name] = handler
+        HANDLER_REGISTRY[name] = invoke
+        REQUEST_REGISTRY[name] = adapter
+        OPERATION_EFFECTS[name] = effect
+        return invoke
+
+    return register
+
+
+@_operation("validate_stage", "excluded")
+def validate_stage(*, path: Path) -> ValidateStageSuccess:
     """Validate one authored stage document."""
-    with _errors("validate_stage", path=request.path):
-        stage = load_stage_spec(request.path)
+    with _errors("validate_stage", path=path):
+        stage = load_stage_spec(path)
     return ValidateStageSuccess(
-        operation="validate_stage", path=request.path, stage_kind=stage.kind
+        operation="validate_stage", path=path, stage_kind=stage.kind
     )
 
 
-def validate_resolved_stage(
-    request: PathRequest,
-) -> ValidateResolvedStageSuccess:
+@_operation("validate_resolved_stage", "excluded")
+def validate_resolved_stage(*, path: Path) -> ValidateResolvedStageSuccess:
     """Validate a stage result record at the schema boundary."""
-    with _errors("validate_resolved_stage", path=request.path):
-        stage = load_resolved_stage(request.path)
+    with _errors("validate_resolved_stage", path=path):
+        stage = load_resolved_stage(path)
     return ValidateResolvedStageSuccess(
-        operation="validate_resolved_stage", path=request.path, stage_kind=stage.kind
+        operation="validate_resolved_stage", path=path, stage_kind=stage.kind
     )
 
 
-def validate_run_spec(request: PathRequest) -> ValidateRunSpecSuccess:
+@_operation("validate_run_spec", "excluded")
+def validate_run_spec(*, path: Path) -> ValidateRunSpecSuccess:
     """Validate one RunPlan document and return its ordered stage identities."""
-    with _errors("validate_run_spec", path=request.path):
-        run = _load_model(request.path, RunPlan)
+    with _errors("validate_run_spec", path=path):
+        run = _load_model(path, RunPlan)
     assert isinstance(run, RunPlan)
     return ValidateRunSpecSuccess(
-        path=request.path,
+        path=path,
         run_id=run.run_id,
         stage_ids=tuple(stage.stage_id for stage in run.stages),
     )
 
 
-def preflight(request: PreflightRequest) -> PreflightSuccess:
+@_operation("preflight", "execute")
+def preflight(
+    *,
+    trusted_source_repositories: Annotated[
+        frozenset[str],
+        Field(description="Additional repository URLs approved to supply code."),
+    ] = frozenset(),
+    run_spec: Path,
+    root: Path | None = None,
+) -> PreflightSuccess:
     """Check a committed plan and its host requirements before execution.
 
     Read ready and every check. Preflight may load approved workspace code.
     """
-    repository_root = _root(request.root or request.run_spec.absolute(), "preflight")
+    repository_root = _root(root or run_spec.absolute(), "preflight")
     report = preflight_plan(
-        repository_root / request.run_spec
-        if request.root is not None
-        else request.run_spec.absolute(),
+        repository_root / run_spec if root is not None else run_spec.absolute(),
         root=repository_root,
-        trusted_source_repositories=request.trusted_source_repositories,
+        trusted_source_repositories=trusted_source_repositories,
     )
-    return PreflightSuccess(
-        run_id=report.run_id,
-        checks=report.checks,
-    )
+    return PreflightSuccess(operation="preflight", result=report)
 
 
-def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess:
+@_operation("freeze_stage_plan", "execute")
+def freeze_stage_plan(
+    *,
+    trusted_source_repositories: Annotated[
+        frozenset[str],
+        Field(description="Additional repository URLs approved to supply code."),
+    ] = frozenset(),
+    stage_spec: Path,
+    root: Path | None = None,
+    inputs: tuple[StageInputSelection, ...] = (),
+    output: OutputName | None = None,
+) -> FreezeStagePlanSuccess:
     """Freeze a saved stage with prior-run inputs, without executing it.
 
     Each input selects a saved run's terminal artifact or an exact named output.
     Execute the returned stage_spec separately. Existing frozen inputs are retained.
     """
     operation = "freeze_stage_plan"
-    path = (
-        request.stage_spec
-        if request.root is not None
-        else request.stage_spec.absolute()
-    )
-    root = _root(request.root or path, operation)
+    path = stage_spec if root is not None else stage_spec.absolute()
+    root = _root(root or path, operation)
     with _errors(operation, path=path):
         with workflow(root):
-            inputs = tuple(
+            bindings = tuple(
                 author_input(
                     item.name,
                     source=run_artifact(
@@ -991,17 +825,17 @@ def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess
                         item.stage_id,
                         item.artifact_name,
                         root=root,
-                        trusted_source_repositories=request.trusted_source_repositories,
+                        trusted_source_repositories=trusted_source_repositories,
                     ),
                 )
-                for item in request.inputs
+                for item in inputs
             )
             frozen = freeze_saved_stage(
                 path,
                 root=root,
-                inputs=inputs,
-                output=request.output,
-                trusted_source_repositories=request.trusted_source_repositories,
+                inputs=bindings,
+                output=output,
+                trusted_source_repositories=trusted_source_repositories,
             )
     return FreezeStagePlanSuccess(
         run_id=frozen.run.run_id,
@@ -1012,27 +846,28 @@ def freeze_stage_plan(request: FreezeStagePlanRequest) -> FreezeStagePlanSuccess
     )
 
 
+@_operation("execute_stage", "execute")
 def execute_stage(
-    request: ExecutionRequest,
+    *,
+    trusted_source_repositories: Annotated[
+        frozenset[str],
+        Field(description="Additional repository URLs approved to supply code."),
+    ] = frozenset(),
+    path: Path,
+    root: Path | None = None,
+    timeout_seconds: Annotated[float | None, Field(gt=0)] = None,
 ) -> ExecuteStageSuccess:
     """Execute a saved stage through the complete run lifecycle."""
-    path = request.path if request.root is not None else request.path.absolute()
-    root = _root(request.root or path, "execute_stage")
+    path = path if root is not None else path.absolute()
+    root = _root(root or path, "execute_stage")
     with _execution_errors("execute_stage", path):
         result = execute_stage_run(
             path,
             root=root,
-            timeout_seconds=request.timeout_seconds,
-            trusted_source_repositories=request.trusted_source_repositories,
+            timeout_seconds=timeout_seconds,
+            trusted_source_repositories=trusted_source_repositories,
         )
-    return ExecuteStageSuccess._from_execution(
-        result,
-        operation="execute_stage",
-        resolved_attempt=result.path.parent
-        / "attempts"
-        / str(result.record.successful_attempt_id)
-        / "resolved.yaml",
-    )
+    return ExecuteStageSuccess.from_execution("execute_stage", result)
 
 
 def _admission_failure(
@@ -1152,20 +987,36 @@ def _execution_errors(
 
 
 def _execute_run_request(
-    repository_root: Path, request: ExecutionRequest, operation: Literal["run", "retry"]
+    repository_root: Path,
+    operation: Literal["run", "retry"],
+    *,
+    path: Path,
+    root: Path | None,
+    timeout_seconds: float | None,
+    trusted_source_repositories: frozenset[str],
 ) -> RunExecutionResult:
     """Execute a selected plan and map failures using the verified result."""
-    with _execution_errors(operation, request.path):
+    with _execution_errors(operation, path):
         return execute_run(
             repository_root,
-            request.path if request.root is not None else request.path.absolute(),
-            timeout_seconds=request.timeout_seconds,
+            path if root is not None else path.absolute(),
+            timeout_seconds=timeout_seconds,
             retry=operation == "retry",
-            trusted_source_repositories=request.trusted_source_repositories,
+            trusted_source_repositories=trusted_source_repositories,
         )
 
 
-def run_request(request: ExecutionRequest) -> RunSuccess:
+@_operation("run", "execute")
+def run_request(
+    *,
+    trusted_source_repositories: Annotated[
+        frozenset[str],
+        Field(description="Additional repository URLs approved to supply code."),
+    ] = frozenset(),
+    path: Path,
+    root: Path | None = None,
+    timeout_seconds: Annotated[float | None, Field(gt=0)] = None,
+) -> RunSuccess:
     """Execute, publish, and verify one complete run on the active host.
 
     Execute a committed run_spec on the server host and wait for its terminal
@@ -1173,48 +1024,69 @@ def run_request(request: ExecutionRequest) -> RunSuccess:
     by run_id before another execution call. Failed results include available
     journal and immutable references.
     """
-    repository_root = _root(request.root or request.path.absolute(), "run")
-    result = _execute_run_request(repository_root, request, "run")
-    return RunSuccess._from_execution(
-        result,
-        operation="run",
-        resolved_attempt=(
-            result.path.parent
-            / "attempts"
-            / str(result.record.successful_attempt_id)
-            / "resolved.yaml"
-        ),
+    repository_root = _root(root or path.absolute(), "run")
+    result = _execute_run_request(
+        repository_root,
+        "run",
+        path=path,
+        root=root,
+        timeout_seconds=timeout_seconds,
+        trusted_source_repositories=trusted_source_repositories,
     )
+    return RunSuccess.from_execution("run", result)
 
 
-def retry_request(request: ExecutionRequest) -> RetrySuccess:
+@_operation("retry", "execute")
+def retry_request(
+    *,
+    trusted_source_repositories: Annotated[
+        frozenset[str],
+        Field(description="Additional repository URLs approved to supply code."),
+    ] = frozenset(),
+    path: Path,
+    root: Path | None = None,
+    timeout_seconds: Annotated[float | None, Field(gt=0)] = None,
+) -> RetrySuccess:
     """Append an attempt to a previously failed or interrupted frozen plan.
 
     Inspect its journal and resolve the cause first. Reuse the same run_spec; source
     or configuration changes require a new plan.
     """
-    repository_root = _root(request.root or request.path.absolute(), "retry")
-    result = _execute_run_request(repository_root, request, "retry")
-    return RetrySuccess._from_execution(result)
+    repository_root = _root(root or path.absolute(), "retry")
+    result = _execute_run_request(
+        repository_root,
+        "retry",
+        path=path,
+        root=root,
+        timeout_seconds=timeout_seconds,
+        trusted_source_repositories=trusted_source_repositories,
+    )
+    return RetrySuccess.from_execution("retry", result)
 
 
+@_operation("execute_benchmark", "execute")
 def execute_benchmark(
-    request: ExecutionRequest,
+    *,
+    trusted_source_repositories: Annotated[
+        frozenset[str],
+        Field(description="Additional repository URLs approved to supply code."),
+    ] = frozenset(),
+    path: Path,
+    root: Path | None = None,
+    timeout_seconds: Annotated[float | None, Field(gt=0)] = None,
 ) -> ExecuteBenchmarkSuccess:
     """Execute and verify one independent benchmark confirmation.
 
     Independently confirm the saved candidate using the benchmark in its frozen
     plan. Inspect result.status, including failed criteria, and preserve result_path.
     """
-    repository_root = _root(
-        request.root or request.path.absolute(), "execute_benchmark"
-    )
-    with _execution_errors("execute_benchmark", request.path):
+    repository_root = _root(root or path.absolute(), "execute_benchmark")
+    with _execution_errors("execute_benchmark", path):
         execution = execute_benchmark_run(
             repository_root,
-            request.path if request.root is not None else request.path.absolute(),
-            timeout_seconds=request.timeout_seconds,
-            trusted_source_repositories=request.trusted_source_repositories,
+            path if root is not None else path.absolute(),
+            timeout_seconds=timeout_seconds,
+            trusted_source_repositories=trusted_source_repositories,
         )
     return ExecuteBenchmarkSuccess(
         result=execution.record,
@@ -1223,42 +1095,51 @@ def execute_benchmark(
     )
 
 
-def plan_diff(request: PlanDiffRequest) -> PlanDiffSuccess:
+@_operation("plan_diff", "observe")
+def plan_diff(
+    *,
+    left_run_spec: Path,
+    right_run_spec: Path,
+    left_root: Path | None = None,
+    right_root: Path | None = None,
+) -> PlanDiffSuccess:
     """Compare two frozen plans, including their referenced stage specs."""
-    left_root = _root(
-        request.left_root or request.left_run_spec.absolute(), "plan_diff"
-    )
-    right_root = _root(
-        request.right_root or request.right_run_spec.absolute(), "plan_diff"
-    )
+    left_root = _root(left_root or left_run_spec.absolute(), "plan_diff")
+    right_root = _root(right_root or right_run_spec.absolute(), "plan_diff")
     with _errors(
         "plan_diff",
-        left_run_spec=request.left_run_spec,
-        right_run_spec=request.right_run_spec,
+        left_run_spec=left_run_spec,
+        right_run_spec=right_run_spec,
     ):
         result = compare_frozen_plans(
-            request.left_run_spec.absolute()
-            if request.left_root is None
-            else request.left_run_spec,
-            request.right_run_spec.absolute()
-            if request.right_root is None
-            else request.right_run_spec,
+            left_run_spec.absolute() if left_root is None else left_run_spec,
+            right_run_spec.absolute() if right_root is None else right_run_spec,
             left_root=left_root,
             right_root=right_root,
         )
-    return PlanDiffSuccess(operation="plan_diff", **result.model_dump())
+    return PlanDiffSuccess(operation="plan_diff", result=result)
 
 
-def status(request: StatusRequest) -> StatusSuccess:
+@_operation("status", "observe")
+def status(
+    *,
+    path: Annotated[
+        Path | None, Field(description="Path to the attempt journal.")
+    ] = None,
+    run_id: Annotated[
+        RunId | None,
+        Field(description="Run whose latest attempt journal is requested."),
+    ] = None,
+    root: Path | None = None,
+) -> StatusSuccess:
     """Inspect the latest durable attempt state using either a journal path or run_id.
 
     Returns the journal path, latest state, event and terminal flag. Confirm process
     liveness separately before retry.
     """
-    path = request.path
-    if request.run_id is not None:
-        root = _root(request.root, "status")
-        directory = root / ".viper/workspaces" / request.run_id
+    if run_id is not None:
+        root = _root(root, "status")
+        directory = root / ".viper/workspaces" / run_id
         try:
             resolve_path(
                 root, directory.relative_to(root).as_posix(), operation="write"
@@ -1278,7 +1159,7 @@ def status(request: StatusRequest) -> StatusSuccess:
                     "not_found",
                     "latest attempt journal is not yet available",
                     details={
-                        "run_id": request.run_id,
+                        "run_id": run_id,
                         "attempt_id": attempt_id,
                         "path": path.as_posix(),
                     },
@@ -1288,33 +1169,37 @@ def status(request: StatusRequest) -> StatusSuccess:
                 "status",
                 "not_found",
                 "run has no durable attempts",
-                details={"run_id": request.run_id},
+                details={"run_id": run_id},
             ) from exc
         except (OSError, ValueError, WorkspaceError) as exc:
             raise _application_error(
                 "status",
                 "invalid_document",
                 "latest attempt journal is unavailable",
-                details={"run_id": request.run_id},
+                details={"run_id": run_id},
             ) from exc
     assert path is not None
     with _errors("status", path=path):
         result = inspect_attempt_status(path)
     return StatusSuccess(
-        details=_redact_public_value(result.details),
-        **result.model_dump(include=set(StatusSuccess.model_fields) - {"details"}),
+        operation="status",
+        result=result.model_copy(
+            update={"details": _redact_public_value(result.details)}
+        ),
     )
 
 
-def _publication_path(request: PublicationRequest, operation: OperationName) -> Path:
+def _publication_path(
+    operation_path: Path, workspace: Path | None, operation: OperationName
+) -> Path:
     """Confine the selected publication operand to its workspace."""
-    root = _root(request.root or request.operation_path.absolute(), operation)
+    root = _root(workspace or operation_path.absolute(), operation)
     path = (
-        request.operation_path
-        if request.operation_path.is_absolute()
-        else request.operation_path.absolute()
-        if request.root is None
-        else root / request.operation_path
+        operation_path
+        if operation_path.is_absolute()
+        else operation_path.absolute()
+        if workspace is None
+        else root / operation_path
     )
     try:
         selected = resolve_path(
@@ -1338,15 +1223,20 @@ def _public_publication_status(result: PublicationStatus) -> PublicationStatus:
     )
 
 
+@_operation("publication_status", "observe")
 def publication_status(
-    request: PublicationRequest,
+    *,
+    root: Path | None = None,
+    operation_path: Annotated[
+        Path, Field(description="Publication operation path returned by execution.")
+    ],
 ) -> PublicationStatusSuccess:
     """Inspect a publication_path returned by execution.
 
     Returns immediately with pending, failed or complete, job counts and safe error
     status. Scientific execution and upload completion are separate.
     """
-    path = _publication_path(request, "publication_status")
+    path = _publication_path(operation_path, root, "publication_status")
     with _errors("publication_status", operation_path=path):
         result = observe_publication(path, wait=False)
     # Provider errors may contain endpoint or credential material. The original
@@ -1355,41 +1245,49 @@ def publication_status(
     return PublicationStatusSuccess(operation="publication_status", result=result)
 
 
+@_operation("retry_publication", "execute")
 def retry_publication(
-    request: PublicationRequest,
+    *,
+    root: Path | None = None,
+    operation_path: Annotated[
+        Path, Field(description="Publication operation path returned by execution.")
+    ],
 ) -> RetryPublicationSuccess:
     """Resume failed uploads for the existing publication operation.
 
     Inspect publication_status first. Use execute authorization; the original
     experiment remains saved.
     """
-    path = _publication_path(request, "retry_publication")
+    path = _publication_path(operation_path, root, "retry_publication")
     with _errors("retry_publication", operation_path=path):
         result = recover_publication(path)
     result = _public_publication_status(result)
     return RetryPublicationSuccess(operation="retry_publication", result=result)
 
 
+@_operation("export_run", "excluded")
 def export_run(
-    request: ExportRunRequest,
+    *,
+    resolved_run: Path,
+    output: Path,
+    root: Path | None = None,
+    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
 ) -> ExportRunSuccess:
     """Export one verified terminal run to a portable evidence bundle."""
-    repository_root = _root(
-        request.root or request.resolved_run.absolute(), "export_run"
-    )
+    repository_root = _root(root or resolved_run.absolute(), "export_run")
     selected = (
-        request.resolved_run
-        if request.resolved_run.is_absolute()
-        else request.resolved_run.absolute()
-        if request.root is None
-        else repository_root / request.resolved_run
+        resolved_run
+        if resolved_run.is_absolute()
+        else resolved_run.absolute()
+        if root is None
+        else repository_root / resolved_run
     )
-    with _errors("export_run", path=request.resolved_run):
+    with _errors("export_run", path=resolved_run):
         result = execute_run_export(
             selected,
-            request.output,
+            output,
             root=repository_root,
-            trusted_source_repositories=request.trusted_source_repositories,
+            trusted_source_repositories=trusted_source_repositories,
         )
     return ExportRunSuccess(operation="export_run", result=result)
 
@@ -1403,7 +1301,9 @@ _VerifiedT = TypeVar("_VerifiedT")
 
 
 def _verify_document(
-    request: VerificationRequest,
+    path: Path,
+    root: Path | None,
+    trusted_source_repositories: frozenset[str],
     operation: OperationName,
     model: type[_ModelT],
     verify: Callable[..., _VerifiedT],
@@ -1411,24 +1311,25 @@ def _verify_document(
     **error_details: Any,
 ) -> _VerifiedT:
     """Load and independently verify one saved protocol document."""
-    repository_root = _root(request.root or request.path.absolute(), operation)
+    repository_root = _root(root or path.absolute(), operation)
     fetcher = _local_fetcher(repository_root, fetcher)
-    with _errors(operation, **(error_details or {"path": request.path})):
+    with _errors(operation, **(error_details or {"path": path})):
         return verify(
             _load_model(
-                request.path.absolute()
-                if request.root is None
-                else repository_root / request.path,
+                path.absolute() if root is None else repository_root / path,
                 model,
             ),
-            policy=_policy(request.trusted_source_repositories),
+            policy=_policy(trusted_source_repositories),
             fetcher=fetcher,
         )
 
 
+@_operation("verify_run", "read_effect")
 def verify_run(
-    request: VerificationRequest,
     *,
+    path: Path,
+    root: Path | None = None,
+    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
     fetcher: StorageFetcher | None = None,
 ) -> VerifyRunSuccess:
     """Verify a saved terminal run at path using user-approved source repository URLs.
@@ -1436,7 +1337,13 @@ def verify_run(
     May retrieve files or execute artifact loaders.
     """
     verified = _verify_document(
-        request, "verify_run", RunResult, verify_run_result, fetcher
+        path,
+        root,
+        trusted_source_repositories,
+        "verify_run",
+        RunResult,
+        verify_run_result,
+        fetcher,
     )
     return VerifyRunSuccess(
         run_id=verified.plan.run.run_id,
@@ -1447,55 +1354,68 @@ def verify_run(
     )
 
 
+@_operation("lineage", "read_effect")
 def lineage(
-    request: VerificationRequest,
     *,
+    path: Path,
+    root: Path | None = None,
+    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
     fetcher: StorageFetcher | None = None,
 ) -> LineageSuccess:
     """Verify one terminal run and return its upstream lineage graph."""
     verified = _verify_document(
-        request, "lineage", RunResult, verify_run_result, fetcher
+        path,
+        root,
+        trusted_source_repositories,
+        "lineage",
+        RunResult,
+        verify_run_result,
+        fetcher,
     )
     result = build_lineage(verified)
-    return LineageSuccess.model_validate(result, from_attributes=True)
+    return LineageSuccess(operation="lineage", result=result)
 
 
+@_operation("compare_runs", "read_effect")
 def compare_runs(
-    request: CompareRunsRequest,
     *,
+    left_path: Path,
+    right_path: Path,
+    left_root: Path | None = None,
+    right_root: Path | None = None,
+    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
     left_fetcher: StorageFetcher | None = None,
     right_fetcher: StorageFetcher | None = None,
 ) -> CompareRunsSuccess:
     """Verify two terminal runs and compare all of their connected evidence."""
-    with _errors(
-        "compare_runs", left_path=request.left_path, right_path=request.right_path
-    ):
+    with _errors("compare_runs", left_path=left_path, right_path=right_path):
         left, right = (
             _verify_document(
-                VerificationRequest(
-                    path=path,
-                    root=root,
-                    trusted_source_repositories=request.trusted_source_repositories,
-                ),
+                path,
+                root,
+                trusted_source_repositories,
                 "compare_runs",
                 RunResult,
                 verify_run_result,
                 fetcher,
-                left_path=request.left_path,
-                right_path=request.right_path,
+                left_path=left_path,
+                right_path=right_path,
             )
             for root, path, fetcher in (
-                (request.left_root, request.left_path, left_fetcher),
-                (request.right_root, request.right_path, right_fetcher),
+                (left_root, left_path, left_fetcher),
+                (right_root, right_path, right_fetcher),
             )
         )
     result = compare_verified_runs(left, right)
-    return CompareRunsSuccess(operation="compare_runs", **result.model_dump())
+    return CompareRunsSuccess(operation="compare_runs", result=result)
 
 
+@_operation("verify_benchmark", "read_effect")
 def verify_benchmark(
-    request: VerificationRequest,
     *,
+    path: Path,
+    root: Path | None = None,
+    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
     fetcher: StorageFetcher | None = None,
 ) -> VerifyBenchmarkSuccess:
     """Verify a saved benchmark result and its independent confirmation.
@@ -1503,7 +1423,13 @@ def verify_benchmark(
     Supply approved source repository URLs.
     """
     verified = _verify_document(
-        request, "verify_benchmark", BenchmarkResult, verify_benchmark_result, fetcher
+        path,
+        root,
+        trusted_source_repositories,
+        "verify_benchmark",
+        BenchmarkResult,
+        verify_benchmark_result,
+        fetcher,
     )
     benchmark = verified.run.plan.benchmark
     assert benchmark is not None
@@ -1515,37 +1441,49 @@ def verify_benchmark(
     )
 
 
+@_operation("verify_pointer", "read_effect")
 def verify_pointer(
-    request: VerificationRequest,
     *,
+    path: Path,
+    root: Path | None = None,
+    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
     fetcher: StorageFetcher | None = None,
 ) -> VerifyPointerSuccess:
     """Verify one promoted artifact and report its physical file count."""
     artifact = _verify_document(
-        request, "verify_pointer", ArtifactPointer, verify_promoted_artifact, fetcher
+        path,
+        root,
+        trusted_source_repositories,
+        "verify_pointer",
+        ArtifactPointer,
+        verify_promoted_artifact,
+        fetcher,
     )
-    return VerifyPointerSuccess(file_count=len(artifact.files))
+    return VerifyPointerSuccess(operation="verify_pointer", result=len(artifact.files))
 
 
-def get_schema(request: SchemaRequest) -> SchemaSuccess:
+@_operation("get_schema", "observe")
+def get_schema(*, name: Annotated[str, Field(min_length=1)]) -> SchemaSuccess:
     """Return JSON Schema for one explicitly registered public type."""
-    model = SCHEMA_REGISTRY.get(request.name)
+    model = SCHEMA_REGISTRY.get(name)
     if model is None:
         raise _application_error(
             operation="get_schema",
             code="invalid_request",
             message="schema name is not registered",
-            details={"name": request.name},
+            details={"name": name},
         )
     return SchemaSuccess(
-        name=request.name,
-        json_schema=TypeAdapter(model).json_schema(),
+        name=name,
+        json_schema=(
+            model if isinstance(model, TypeAdapter) else TypeAdapter(model)
+        ).json_schema(),
     )
 
 
-def env_doctor(request: APIModel) -> EnvDoctorSuccess:
+@_operation("env_doctor", "excluded")
+def env_doctor() -> EnvDoctorSuccess:
     """Diagnose the active Python environment independently of execution."""
-    del request
     diagnosis = diagnose_python_env()
     if not diagnosis.healthy:
         raise _application_error(
@@ -1557,11 +1495,11 @@ def env_doctor(request: APIModel) -> EnvDoctorSuccess:
     return EnvDoctorSuccess(operation="env_doctor", result=diagnosis)
 
 
-def get_capabilities(request: APIModel) -> CapabilitiesSuccess:
+@_operation("get_capabilities", "observe")
+def get_capabilities() -> CapabilitiesSuccess:
     """Return installed operations and available execution backends."""
-    del request
     return CapabilitiesSuccess(
-        protocol_version=3,
+        protocol_version=4,
         operations=OPERATIONS,
         schemas=tuple(sorted(SCHEMA_REGISTRY)),
         execution_backends=("trusted_local",),
@@ -1570,52 +1508,60 @@ def get_capabilities(request: APIModel) -> CapabilitiesSuccess:
     )
 
 
-def init_workspace(request: InitWorkspaceRequest) -> InitWorkspaceSuccess:
+@_operation("init_workspace", "excluded")
+def init_workspace(
+    *,
+    path: Path = Path("."),
+    package: Annotated[
+        str | None,
+        Field(
+            pattern="^[a-z][a-z0-9_]*$",
+            description="Import package; defaults to the normalized directory name.",
+        ),
+    ] = None,
+) -> InitWorkspaceSuccess:
     """Generate one runnable five-stage starter workspace."""
-    with _errors("init_workspace", path=request.path):
-        files = create_workspace(request.path, request.package)
+    with _errors("init_workspace", path=path):
+        files = create_workspace(path, package)
     return InitWorkspaceSuccess(
-        repository_root=request.path.resolve(),
+        repository_root=path.resolve(),
         files=files,
     )
 
 
-RequestType = type[APIModel]
-Handler = Callable[[Any], SuccessModel]
-
-
+@_operation("restore", "execute")
 def restore_artifacts(
-    request: RestoreRequest,
+    *,
+    run_reference: RestoreRequestReference,
+    repository_root: Path | None = None,
+    artifacts: tuple[StageArtifactRef, ...] = (),
+    output: Path | None = None,
 ) -> RestoreSuccess:
     """Restore selected verified artifacts from a saved run.
 
     Specify stage_id and artifact_name, and an optional output destination.
     """
-    selected = request.run_reference
+    selected = run_reference
     repository_root = _root(
-        request.repository_root
+        repository_root
         or (selected.path.absolute() if isinstance(selected, LocalRunPath) else None),
         "restore",
     )
     if isinstance(selected, LocalRunPath):
-        run_reference = (
-            selected.path.absolute()
-            if request.repository_root is None
-            else selected.path
-        )
+        source = selected.path.absolute() if repository_root is None else selected.path
     elif isinstance(selected, ViperCloudRunReference):
-        run_reference = selected.uri
+        source = selected.uri
     else:
-        run_reference = selected
+        source = selected
     with _errors(
         "restore",
         path=selected.path if isinstance(selected, LocalRunPath) else repository_root,
     ):
         result = restore_run_artifacts(
-            run_reference,
+            source,
             root=repository_root,
-            artifacts=request.artifacts,
-            output=request.output,
+            artifacts=artifacts,
+            output=output,
         )
     return RestoreSuccess(operation="restore", result=result)
 
@@ -1677,41 +1623,62 @@ def _indexed_artifact(
     return artifacts[candidates.index(selected)]
 
 
-def artifact_policy(request: ArtifactPolicyRequest) -> ArtifactPolicySuccess:
+@_operation("artifact_policy", "execute")
+def artifact_policy(
+    *,
+    path: Path | None = None,
+    run_id: RunId | None = None,
+    preference: RetentionPreference,
+    artifact: StageArtifactRef | ArtifactName | None = None,
+    root: Path | None = None,
+) -> ArtifactPolicySuccess:
     """Update one saved artifact's local retention preference."""
-    if request.run_id is None:
-        assert request.path is not None
-        with _errors("artifact_policy", path=request.path):
+    if run_id is None:
+        assert path is not None
+        with _errors("artifact_policy", path=path):
             selected = set_artifact_policy(
-                request.path,
-                request.preference,
-                artifact=request.artifact,
-                root=request.root,
+                path,
+                preference,
+                artifact=artifact,
+                root=root,
             )
     else:
-        root = _root(request.root, "artifact_policy")
-        artifact = _indexed_artifact(
-            root, request.run_id, request.artifact, "artifact_policy"
-        )
-        with _errors("artifact_policy", run_id=str(request.run_id)):
-            selected = set_artifact_policy(artifact, request.preference, root=root)
-    return ArtifactPolicySuccess(artifact=selected, preference=request.preference)
+        root = _root(root, "artifact_policy")
+        indexed = _indexed_artifact(root, run_id, artifact, "artifact_policy")
+        with _errors("artifact_policy", run_id=str(run_id)):
+            selected = set_artifact_policy(indexed, preference, root=root)
+    return ArtifactPolicySuccess(artifact=selected, preference=preference)
 
 
+@_operation("artifact_status", "observe")
 def artifact_status(
-    request: ArtifactStatusRequest,
+    *,
+    run_id: Annotated[
+        RunId | None,
+        Field(description="Exact producer run for a unique artifact selection."),
+    ] = None,
+    artifact: Annotated[
+        StageArtifactRef | ArtifactName | None,
+        Field(description="Output within run_id; a bare name must identify one stage."),
+    ] = None,
+    query: Annotated[
+        ArtifactQuery | None,
+        Field(description="Catalog filters and paging for matching artifacts."),
+    ] = None,
+    root: Annotated[
+        Path | None,
+        Field(description="Inspection workspace, inferred from the current directory."),
+    ] = None,
 ) -> ArtifactStatusSuccess:
     """Observe exact or filtered catalog selections without reading payloads."""
-    root = _root(request.root, "artifact_status")
+    root = _root(root, "artifact_status")
     result: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus]
-    if request.run_id is not None:
-        artifact = _indexed_artifact(
-            root, request.run_id, request.artifact, "artifact_status"
-        )
-        with _errors("artifact_status", run_id=str(request.run_id)):
-            result = artifact_storage(artifact, root=root)
+    if run_id is not None:
+        indexed = _indexed_artifact(root, run_id, artifact, "artifact_status")
+        with _errors("artifact_status", run_id=str(run_id)):
+            result = artifact_storage(indexed, root=root)
     else:
-        page = catalog(root=root).artifacts(request.query or ArtifactQuery())
+        page = catalog(root=root).artifacts(query or ArtifactQuery())
         with _errors("artifact_status", path=root):
             observations = artifact_storage_many(page.items, root=root)
         result = CatalogPage[ArtifactStorageStatus](
@@ -1720,25 +1687,35 @@ def artifact_status(
     return ArtifactStatusSuccess(operation="artifact_status", result=result)
 
 
+@_operation("run_many", "execute")
 def run_many(
-    request: RunManyRequest,
+    *,
+    trusted_source_repositories: Annotated[
+        frozenset[str],
+        Field(description="Additional repository URLs approved to supply code."),
+    ] = frozenset(),
+    run_specs: Annotated[tuple[Path, ...], Field(min_length=1)],
+    root: Path | None = None,
+    max_concurrency: Annotated[int, Field(ge=1)] = 1,
+    timeout_seconds: Annotated[float | None, Field(gt=0)] = None,
+    stop_on_failure: bool = False,
 ) -> RunManySuccess:
     """Execute committed run_specs with bounded max_concurrency.
 
     Inspect every result.runs entry, including failed and skipped runs.
     stop_on_failure affects unscheduled work.
     """
-    repository_root = _root(request.root or request.run_specs[0].absolute(), "run_many")
-    with _errors("run_many", path=request.run_specs[0]):
+    repository_root = _root(root or run_specs[0].absolute(), "run_many")
+    with _errors("run_many", path=run_specs[0]):
         result = execute_many(
             repository_root,
-            request.run_specs
-            if request.root is not None
-            else tuple(path.absolute() for path in request.run_specs),
-            max_concurrency=request.max_concurrency,
-            timeout_seconds=request.timeout_seconds,
-            stop_on_failure=request.stop_on_failure,
-            trusted_source_repositories=request.trusted_source_repositories,
+            run_specs
+            if root is not None
+            else tuple(path.absolute() for path in run_specs),
+            max_concurrency=max_concurrency,
+            timeout_seconds=timeout_seconds,
+            stop_on_failure=stop_on_failure,
+            trusted_source_repositories=trusted_source_repositories,
         )
     return RunManySuccess(operation="run_many", result=result)
 
@@ -1761,15 +1738,22 @@ def _catalog_run_source(
     return CatalogRunSource.from_verified(reference, verified)
 
 
+@_operation("catalog_refresh", "execute")
 def catalog_refresh(
-    request: CatalogRefreshRequest,
     *,
+    root: Path | None = None,
+    run_paths: tuple[Path, ...],
+    benchmark_paths: Annotated[
+        tuple[Path, ...],
+        Field(description="Benchmark result files to index with their candidate runs."),
+    ] = (),
+    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
     fetcher: StorageFetcher | None = None,
 ) -> CatalogRefreshSuccess:
     """Verify selected terminal runs and atomically rebuild the local catalog."""
-    paths = (*request.run_paths, *request.benchmark_paths)
+    paths = (*run_paths, *benchmark_paths)
     repository_root = _root(
-        request.root or (paths[0].absolute() if paths else None), "catalog_refresh"
+        root or (paths[0].absolute() if paths else None), "catalog_refresh"
     )
     knowledge_fetcher = fetcher
     fetcher = _local_fetcher(repository_root, fetcher)
@@ -1777,22 +1761,22 @@ def catalog_refresh(
         sources = tuple(
             _catalog_run_source(
                 repository_root,
-                path.absolute() if request.root is None else path,
-                request.trusted_source_repositories,
+                path.absolute() if root is None else path,
+                trusted_source_repositories,
                 fetcher,
             )
-            for path in request.run_paths
+            for path in run_paths
         )
         benchmarks = []
-        for path in request.benchmark_paths:
+        for path in benchmark_paths:
             reference, result = read_local_benchmark_terminal(
                 repository_root,
-                path.absolute() if request.root is None else path,
+                path.absolute() if root is None else path,
                 fetcher=fetcher if isinstance(fetcher, RunFetcher) else None,
             )
             verified = verify_benchmark_result(
                 result,
-                policy=_policy(request.trusted_source_repositories),
+                policy=_policy(trusted_source_repositories),
                 fetcher=fetcher,
             )
             benchmarks.append(
@@ -1806,181 +1790,148 @@ def catalog_refresh(
     return CatalogRefreshSuccess(operation="catalog_refresh", result=result)
 
 
+@_operation("catalog_sync", "execute")
 def catalog_sync(
-    request: CatalogSyncRequest,
+    *,
+    root: Path | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> CatalogSyncSuccess:
     """Verify new cloud results and add them to the local catalog."""
     with _errors("catalog_sync"):
-        root = _root(request.root, "catalog_sync")
+        root = _root(root, "catalog_sync")
         result = catalog(root=root).sync(
-            trusted_source_repositories=request.trusted_source_repositories
+            trusted_source_repositories=trusted_source_repositories
         )
     return CatalogSyncSuccess(operation="catalog_sync", result=result)
 
 
+@_operation("search_runs", "observe")
 def search_runs(
-    request: SearchRunsRequest,
+    *, root: Path | None = None, query: RunQuery | None = None
 ) -> SearchRunsSuccess:
     """Find indexed runs by exact experiment, variant and status.
 
     Results are oldest first by completion time and run identity; follow pages for
     the latest matching run.
     """
-    repository_root = _root(request.root, "search_runs")
+    repository_root = _root(root, "search_runs")
     return SearchRunsSuccess(
         operation="search_runs",
-        result=catalog(root=repository_root).runs(request.query),
+        result=catalog(root=repository_root).runs(query or RunQuery()),
     )
 
 
+@_operation("search_artifacts", "observe")
 def search_artifacts(
-    request: SearchArtifactsRequest,
+    *, root: Path | None = None, query: ArtifactQuery | None = None
 ) -> SearchArtifactsSuccess:
     """Find artifact references by experiment, variant, stage, name, role or digest.
 
     Match each row's run identity to the chosen run.
     """
-    repository_root = _root(request.root, "search_artifacts")
+    repository_root = _root(root, "search_artifacts")
     return SearchArtifactsSuccess(
         operation="search_artifacts",
-        result=catalog(root=repository_root).artifacts(request.query),
+        result=catalog(root=repository_root).artifacts(query or ArtifactQuery()),
     )
 
 
+@_operation("search_measurements", "observe")
 def search_measurements(
-    request: SearchMeasurementsRequest,
+    *, root: Path | None = None, query: MeasurementQuery | None = None
 ) -> SearchMeasurementsSuccess:
     """Read indexed scalar measurements and original references.
 
     Filter by run_ids, stage_ids or metric_ids. Reuse preserves the original
     measurement occurrence.
     """
-    repository_root = _root(request.root, "search_measurements")
+    repository_root = _root(root, "search_measurements")
     return SearchMeasurementsSuccess(
         operation="search_measurements",
-        result=catalog(root=repository_root).measurements(request.query),
+        result=catalog(root=repository_root).measurements(query or MeasurementQuery()),
     )
 
 
+@_operation("search_benchmarks", "observe")
 def search_benchmarks(
-    request: SearchBenchmarksRequest,
+    *, root: Path | None = None, query: BenchmarkQuery | None = None
 ) -> SearchBenchmarksSuccess:
     """Find indexed verified benchmark results and their candidate run references.
 
     Inspect status and metric evidence.
     """
-    repository_root = _root(request.root, "search_benchmarks")
+    repository_root = _root(root, "search_benchmarks")
     return SearchBenchmarksSuccess(
         operation="search_benchmarks",
-        result=catalog(root=repository_root).benchmarks(request.query),
+        result=catalog(root=repository_root).benchmarks(query or BenchmarkQuery()),
     )
 
 
+@_operation("knowledge_refresh", "execute")
 def knowledge_refresh(
-    request: KnowledgeRefreshRequest,
+    *, root: Path | None = None, heads: tuple[ResolvedFileRef, ...] = ()
 ) -> KnowledgeRefreshSuccess:
     """Refresh knowledge from manifest heads while retaining execution indexes."""
-    repository_root = _root(request.root, "knowledge_refresh")
-    result = catalog(root=repository_root).refresh_knowledge(request.heads)
+    repository_root = _root(root, "knowledge_refresh")
+    result = catalog(root=repository_root).refresh_knowledge(heads)
     return KnowledgeRefreshSuccess(operation="knowledge_refresh", result=result)
 
 
+@_operation("publish_run_journal", "execute")
 def publish_run_journal(
-    request: PublishRunJournalRequest,
+    *,
+    root: Path | None = None,
+    resolved_run: Annotated[
+        Path,
+        Field(
+            description="Saved terminal result, absolute or relative to the workspace."
+        ),
+    ],
+    trusted_source_repositories: Annotated[
+        frozenset[str],
+        Field(
+            min_length=1,
+            description="Trusted repositories whose saved artifact loaders may run.",
+        ),
+    ],
 ) -> PublishRunJournalSuccess:
     """Parse and encode the journal of a saved run."""
-    root = _root(request.root or request.resolved_run.absolute(), "publish_run_journal")
+    repository_root = _root(root or resolved_run.absolute(), "publish_run_journal")
     result = publish_saved_journal(
-        request.resolved_run.absolute()
-        if request.root is None
-        else request.resolved_run,
-        root=root,
-        trusted_source_repositories=request.trusted_source_repositories,
+        resolved_run.absolute() if root is None else resolved_run,
+        root=repository_root,
+        trusted_source_repositories=trusted_source_repositories,
     )
     return PublishRunJournalSuccess(operation="publish_run_journal", result=result)
 
 
+@_operation("search_knowledge", "observe")
 def search_knowledge(
-    request: KnowledgeSearchRequest,
+    *, root: Path | None = None, query: KnowledgeQuery
 ) -> KnowledgeSearchSuccess:
     """Query the catalog with one typed knowledge filter."""
-    root = _root(request.root, "search_knowledge")
-    page = getattr(catalog(root=root).knowledge, request.query.kind)(request.query)
+    root = _root(root, "search_knowledge")
+    page = getattr(catalog(root=root).knowledge, query.kind)(query)
     return KnowledgeSearchSuccess(operation="search_knowledge", result=page)
 
 
-def publish_knowledge(request: PublishKnowledgeRequest) -> PublishKnowledgeSuccess:
+@_operation("publish_knowledge", "execute")
+def publish_knowledge(
+    *, root: Path | None = None, record: KnowledgeRecordEnvelope
+) -> PublishKnowledgeSuccess:
     """Publish one immutable typed knowledge record."""
-    root = _root(request.root, "publish_knowledge")
+    root = _root(root, "publish_knowledge")
     return PublishKnowledgeSuccess(
         operation="publish_knowledge",
-        result=open_knowledge(root=root).publish(request.record.value),
+        result=open_knowledge(root=root).publish(record.value),
     )
 
 
-OperationEffect = Literal["excluded", "observe", "read_effect", "execute"]
-
-_OPERATION_REGISTRY: dict[OperationName, tuple[Handler, OperationEffect]] = {
-    "validate_stage": (validate_stage, "excluded"),
-    "validate_resolved_stage": (validate_resolved_stage, "excluded"),
-    "validate_run_spec": (validate_run_spec, "excluded"),
-    "preflight": (preflight, "execute"),
-    "freeze_stage_plan": (freeze_stage_plan, "execute"),
-    "execute_stage": (execute_stage, "execute"),
-    "run": (run_request, "execute"),
-    "run_many": (run_many, "execute"),
-    "retry": (retry_request, "execute"),
-    "execute_benchmark": (execute_benchmark, "execute"),
-    "export_run": (export_run, "excluded"),
-    "env_doctor": (env_doctor, "excluded"),
-    "restore": (restore_artifacts, "execute"),
-    "artifact_policy": (artifact_policy, "execute"),
-    "artifact_status": (artifact_status, "observe"),
-    "plan_diff": (plan_diff, "observe"),
-    "lineage": (lineage, "read_effect"),
-    "status": (status, "observe"),
-    "publication_status": (publication_status, "observe"),
-    "retry_publication": (retry_publication, "execute"),
-    "compare_runs": (compare_runs, "read_effect"),
-    "verify_run": (verify_run, "read_effect"),
-    "verify_benchmark": (verify_benchmark, "read_effect"),
-    "verify_pointer": (verify_pointer, "read_effect"),
-    "get_schema": (get_schema, "observe"),
-    "get_capabilities": (get_capabilities, "observe"),
-    "init_workspace": (init_workspace, "excluded"),
-    "catalog_refresh": (catalog_refresh, "execute"),
-    "catalog_sync": (catalog_sync, "execute"),
-    "search_runs": (search_runs, "observe"),
-    "search_artifacts": (search_artifacts, "observe"),
-    "search_measurements": (search_measurements, "observe"),
-    "search_benchmarks": (search_benchmarks, "observe"),
-    "knowledge_refresh": (knowledge_refresh, "execute"),
-    "publish_run_journal": (publish_run_journal, "execute"),
-    "search_knowledge": (search_knowledge, "observe"),
-    "publish_knowledge": (publish_knowledge, "execute"),
-}
-OPERATIONS = tuple(_OPERATION_REGISTRY)
-HANDLER_REGISTRY = {
-    operation: handler for operation, (handler, _) in _OPERATION_REGISTRY.items()
-}
-
-
-OPERATION_EFFECTS = {
-    operation: effect for operation, (_, effect) in _OPERATION_REGISTRY.items()
-}
-
-
-def _operation_request_model(operation: OperationName) -> RequestType:
-    """Resolve the request model from the registered handler's annotation."""
-    request = get_type_hints(HANDLER_REGISTRY[operation])["request"]
-    if not isinstance(request, type) or not issubclass(request, APIModel):
-        raise TypeError(f"{operation} handler has no concrete request model")
-    return request
-
-
-REQUEST_REGISTRY = {
-    operation: _operation_request_model(operation) for operation in OPERATIONS
-}
+OPERATIONS: tuple[OperationName, ...] = get_args(OperationName)
+if set(OPERATIONS) != set(HANDLER_REGISTRY):
+    raise RuntimeError("incomplete operation registry")
+HANDLER_REGISTRY = {key: HANDLER_REGISTRY[key] for key in OPERATIONS}
+REQUEST_REGISTRY = {key: REQUEST_REGISTRY[key] for key in OPERATIONS}
 
 
 def operation_success_model(operation: OperationName) -> type[SuccessModel]:
@@ -1994,7 +1945,7 @@ def operation_success_model(operation: OperationName) -> type[SuccessModel]:
 _MODELS = {
     model
     for operation, request in REQUEST_REGISTRY.items()
-    for model in (request, operation_success_model(operation))
+    for model in (operation_success_model(operation),)
 }
 # Pydantic also installs parameterized types with implementation-specific names.
 # Only declared public identifiers belong in the researcher-facing protocol.
@@ -2008,6 +1959,9 @@ SCHEMA_REGISTRY: dict[str, Any] = {
 }
 if len(SCHEMA_REGISTRY) != len(_MODELS) or set(SCHEMA_REGISTRY.values()) != _MODELS:
     raise RuntimeError("each operation model requires one public schema name")
+SCHEMA_REGISTRY.update(
+    {f"{op}.request": adapter for op, adapter in REQUEST_REGISTRY.items()}
+)
 SCHEMA_REGISTRY.update(
     {
         "ArtifactPointer": ArtifactPointer,
@@ -2051,12 +2005,12 @@ def dispatch(
     operation: OperationName,
     payload: Mapping[str, Any],
     *,
-    bind: Callable[[APIModel], APIModel] | None = None,
+    bind: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> SuccessModel | ViperFailure:
     """Validate one raw request, bind adapter operands, and execute its operation."""
     request_type = REQUEST_REGISTRY[operation]
     try:
-        request = request_type.model_validate(payload)
+        request = request_type.validate_python(dict(payload))
         if bind is not None:
             request = bind(request)
     except ValueError as exc:
@@ -2064,7 +2018,7 @@ def dispatch(
     except OSError:
         return request_failure(operation, ValueError("request path is unavailable"))
     try:
-        return HANDLER_REGISTRY[operation](request)
+        return _IMPLEMENTATIONS[operation](**request)
     except ViperError as exc:
         return exc.failure
     except Exception as exc:
@@ -2116,6 +2070,7 @@ __all__ = sorted(
     {
         "APIModel",
         "SuccessModel",
+        "Response",
         "ViperFailure",
         "ViperError",
         "ErrorCode",

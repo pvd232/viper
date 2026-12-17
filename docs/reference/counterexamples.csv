@@ -28,3 +28,18 @@ wire,Verdict,verification,May the subject pass?,Failed and passed checks can cit
 wire,Recording,provenance,Select step 3,Two training observations in the same epoch,1,0
 wire,Result,result,Authenticate the result of the first call,Two equal scores from different positions,1,0
 wire,History,representation,Follow a previously published owner,"Same scope and row, inline versus independently issued",0,1
+api,SuccessModel,warnings,Display a partial publication warning on success,vary warnings,[],[publication pending]
+api,Response,operation,Choose observation or retry of the same publication,vary operation,publication_status,retry_publication
+api,StageValidation,stage_kind,Select the validated stage interpreter,vary stage_kind,download,train
+api,ValidateRunSpecSuccess,stage_ids,Read order of execution,vary stage_ids,"[a,b]","[b,a]"
+api,FreezeStagePlanSuccess,stage_spec,Locate the authored stage separately from its plan,vary stage_spec,left.yaml,right.yaml
+api,RunCompletion,attempt_id,Locate the attempt within one run,vary attempt_id,1,2
+api,ExecuteBenchmarkSuccess,result_path,Locate a persisted benchmark independently of publication,vary result_path,a.yaml,b.yaml
+api,VerifyRunSuccess,measurement_count,Count verified measurements across the stages,vary measurement_count,1,2
+api,VerifyBenchmarkSuccess,confirmation_attempt_id,Identify which attempt confirmed the candidate,vary confirmation_attempt_id,2,3
+api,SchemaSuccess,json_schema,Read the selected validation contract,vary json_schema,{type:string},{type:integer}
+api,CapabilitiesSuccess,operations,Read capabilities granted to this connection,vary operations,[status],"[status,run]"
+api,InitWorkspaceSuccess,files,Identify files actually initialized,vary files,[a.py],"[a.py,b.py]"
+api,LocalRunPath,path,Confine a local run under the workspace,vary path,left.yaml,right.yaml
+api,ViperCloudRunReference,uri,Resolve a sealed remote document,vary uri,viper://a/b@0000000000000000000000000000000000000000000000000000000000000000/left.yaml,viper://a/b@0000000000000000000000000000000000000000000000000000000000000000/right.yaml
+api,ArtifactPolicySuccess,preference,Recover the chosen policy for an exact artifact,vary preference,keep,offload

@@ -187,86 +187,86 @@ api.py,APIModel,,api.py,APIModel,representation,,identity,
 api.py,ViperFailure,status operation origin code message details warnings,api.py,ViperFailure,failure,status=value operation=definition origin=producer code=value message=value details=value warnings=value,identity,
 api.py,ViperError,,api.py,ViperError,failure,,identity,
 api.py,SuccessModel,status operation warnings,api.py,SuccessModel,representation,status=value operation=definition warnings=value,identity,
-api.py,PathRequest,path,api.py,PathRequest,application,path=storage,identity,
-api.py,ValidateStageRequest,,api.py,PathRequest,application,path=storage,shared_input,PathRequest
+api.py,PathRequest,path,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,"Bind validated keyword operands to validate_stage, validate_resolved_stage, validate_run_spec"
+api.py,ValidateStageRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to validate_stage
 api.py,ValidateStageSuccess,operation path stage_kind,api.py,StageValidation,result,operation=definition path=storage stage_kind=fields,role_required,StageValidation[Literal['validate_stage']]
-api.py,ValidateResolvedStageRequest,,api.py,PathRequest,application,path=storage,shared_input,PathRequest
+api.py,ValidateResolvedStageRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to validate_resolved_stage
 api.py,ValidateResolvedStageSuccess,operation path stage_kind,api.py,StageValidation,result,operation=definition path=storage stage_kind=fields,role_required,StageValidation[Literal['validate_resolved_stage']]
-api.py,ValidateRunSpecRequest,,api.py,PathRequest,application,path=storage,shared_input,PathRequest
+api.py,ValidateRunSpecRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to validate_run_spec
 api.py,ValidateRunSpecSuccess,operation path run_id stage_ids,api.py,ValidateRunSpecSuccess,result,operation=definition path=storage run_id=producer stage_ids=fields,identity,
-api.py,_OptionalSourceTrust,trusted_source_repositories,api.py,_OptionalSourceTrust,value,trusted_source_repositories=value,identity,
-api.py,PreflightRequest,run_spec root,api.py,PreflightRequest,application,run_spec=arguments root=storage,identity,
-api.py,PreflightSuccess,operation run_id ready checks,api.py,PreflightSuccess,result,operation=definition run_id=producer,derived,Inherit checks. Read readiness from failures.
+api.py,_OptionalSourceTrust,trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,"Bind validated keyword operands to preflight, freeze_stage_plan, run, retry, execute_stage, execute_benchmark, run_many"
+api.py,PreflightRequest,run_spec root,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to preflight
+api.py,PreflightSuccess,operation run_id ready checks,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['preflight'], PreflightReport]"
 api.py,StageInputSelection,name run_path stage_id artifact_name,api.py,StageInputSelection,selector,name=selector run_path=selector stage_id=producer artifact_name=selector,identity,
-api.py,FreezeStagePlanRequest,stage_spec root inputs output,api.py,FreezeStagePlanRequest,application,stage_spec=arguments root=storage inputs=arguments output=arguments,identity,
+api.py,FreezeStagePlanRequest,stage_spec root inputs output,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to freeze_stage_plan
 api.py,FreezeStagePlanSuccess,operation run_id stage_spec run_spec reference publication_path,api.py,FreezeStagePlanSuccess,result,operation=definition run_id=producer stage_spec=fields run_spec=fields reference=fields publication_path=fields,identity,
-api.py,ExecuteStageRequest,stage_spec root timeout_seconds,api.py,ExecutionRequest,application,path=arguments root=storage timeout_seconds=arguments,shared_input,ExecutionRequest
-api.py,RunRequest,run_spec root timeout_seconds,api.py,ExecutionRequest,application,path=arguments root=storage timeout_seconds=arguments,shared_input,ExecutionRequest
-api.py,_RunCompletion,run_id attempt_id resolved_run journal reference publication_path,api.py,_RunCompletion,value,run_id=producer attempt_id=producer resolved_run=value journal=value reference=value publication_path=value,identity,
-api.py,RunSuccess,operation resolved_attempt,api.py,RunCompletion,result,operation=definition resolved_attempt=fields,role_required,RunCompletion[Literal['run']]
-api.py,ExecuteStageSuccess,operation resolved_attempt,api.py,RunCompletion,result,operation=definition resolved_attempt=fields,role_required,RunCompletion[Literal['execute_stage']]
-api.py,RetryRequest,,api.py,ExecutionRequest,application,path=arguments root=storage timeout_seconds=arguments,shared_input,ExecutionRequest
-api.py,RetrySuccess,operation attempt_id,api.py,RetrySuccess,result,operation=definition attempt_id=producer,identity,
-api.py,ExecuteBenchmarkRequest,resolved_run root timeout_seconds,api.py,ExecutionRequest,application,path=arguments root=storage timeout_seconds=arguments,shared_input,ExecutionRequest
+api.py,ExecuteStageRequest,stage_spec root timeout_seconds,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to execute_stage
+api.py,RunRequest,run_spec root timeout_seconds,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to run
+api.py,_RunCompletion,run_id attempt_id resolved_run journal reference publication_path,api.py,RunCompletion,result,operation=definition run_id=producer attempt_id=producer resolved_run=value journal=value reference=value publication_path=storage,attempt_path_derived,Compute the attempt path from resolved_run and attempt_id
+api.py,RunSuccess,operation resolved_attempt,api.py,RunCompletion,result,operation=definition run_id=producer attempt_id=producer resolved_run=value journal=value reference=value publication_path=storage,role_required,RunCompletion[Literal['run']]
+api.py,ExecuteStageSuccess,operation resolved_attempt,api.py,RunCompletion,result,operation=definition run_id=producer attempt_id=producer resolved_run=value journal=value reference=value publication_path=storage,role_required,RunCompletion[Literal['execute_stage']]
+api.py,RetryRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to retry
+api.py,RetrySuccess,operation attempt_id,api.py,RunCompletion,result,operation=definition run_id=producer attempt_id=producer resolved_run=value journal=value reference=value publication_path=storage,role_required,RunCompletion[Literal['retry']]
+api.py,ExecuteBenchmarkRequest,resolved_run root timeout_seconds,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to execute_benchmark
 api.py,ExecuteBenchmarkSuccess,operation result result_path publication_path,api.py,ExecuteBenchmarkSuccess,result,operation=definition result=fields result_path=fields publication_path=fields,identity,
-api.py,ExportRunRequest,resolved_run output root trusted_source_repositories,api.py,ExportRunRequest,application,resolved_run=arguments output=arguments root=storage trusted_source_repositories=arguments,identity,
-api.py,ExportRunSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['export_run'], RunExportResult]"
-api.py,PlanDiffRequest,left_run_spec right_run_spec left_root right_root,api.py,PlanDiffRequest,application,left_run_spec=arguments right_run_spec=arguments left_root=arguments right_root=arguments,identity,
-api.py,PlanDiffSuccess,operation,api.py,ComparisonSuccess,result,operation=definition,role_required,ComparisonSuccess[Literal['plan_diff']]
-api.py,StatusRequest,path run_id root,api.py,StatusRequest,application,path=storage run_id=producer root=storage,identity,
-api.py,StatusSuccess,operation path entry_count state event recorded_at details next_states terminal,api.py,StatusSuccess,result,operation=definition,derived,Inherit the redacted journal fields and state projections.
-api.py,PublicationRequest,root operation_path,api.py,PublicationRequest,application,root=storage operation_path=arguments,identity,
-api.py,PublicationStatusSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['publication_status'], PublicationStatus]"
-api.py,RetryPublicationSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['retry_publication'], PublicationStatus]"
-api.py,VerificationRequest,root trusted_source_repositories,api.py,VerificationRequest,application,root=storage trusted_source_repositories=arguments,identity,
-api.py,VerifyRunRequest,,api.py,VerificationRequest,application,root=storage trusted_source_repositories=arguments,shared_input,VerificationRequest
+api.py,ExportRunRequest,resolved_run output root trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to export_run
+api.py,ExportRunSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['export_run'], RunExportResult]"
+api.py,PlanDiffRequest,left_run_spec right_run_spec left_root right_root,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to plan_diff
+api.py,PlanDiffSuccess,operation,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['plan_diff'], Comparison]"
+api.py,StatusRequest,path run_id root,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to status
+api.py,StatusSuccess,operation path entry_count state event recorded_at details next_states terminal,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['status'], AttemptJournalStatus]"
+api.py,PublicationRequest,root operation_path,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,"Bind validated keyword operands to publication_status, retry_publication"
+api.py,PublicationStatusSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['publication_status'], PublicationStatus]"
+api.py,RetryPublicationSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['retry_publication'], PublicationStatus]"
+api.py,VerificationRequest,root trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,"Bind validated keyword operands to verify_run, lineage, verify_benchmark, verify_pointer"
+api.py,VerifyRunRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to verify_run
 api.py,VerifyRunSuccess,operation run_id run_status successful_attempt_id stage_ids measurement_count,api.py,VerifyRunSuccess,result,operation=definition run_id=producer run_status=fields successful_attempt_id=fields stage_ids=fields measurement_count=fields,identity,
-api.py,LineageRequest,,api.py,VerificationRequest,application,root=storage trusted_source_repositories=arguments,shared_input,VerificationRequest
-api.py,LineageSuccess,operation,api.py,LineageSuccess,result,operation=definition,identity,
-api.py,CompareRunsRequest,left_path right_path left_root right_root trusted_source_repositories,api.py,CompareRunsRequest,application,left_path=arguments right_path=arguments left_root=arguments right_root=arguments trusted_source_repositories=arguments,identity,
-api.py,CompareRunsSuccess,operation,api.py,ComparisonSuccess,result,operation=definition,role_required,ComparisonSuccess[Literal['compare_runs']]
-api.py,VerifyBenchmarkRequest,,api.py,VerificationRequest,application,root=storage trusted_source_repositories=arguments,shared_input,VerificationRequest
+api.py,LineageRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to lineage
+api.py,LineageSuccess,operation,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['lineage'], RunLineage]"
+api.py,CompareRunsRequest,left_path right_path left_root right_root trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to compare_runs
+api.py,CompareRunsSuccess,operation,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['compare_runs'], Comparison]"
+api.py,VerifyBenchmarkRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to verify_benchmark
 api.py,VerifyBenchmarkSuccess,operation benchmark_id run_id benchmark_status confirmation_attempt_id,api.py,VerifyBenchmarkSuccess,result,operation=definition benchmark_id=fields run_id=producer benchmark_status=fields confirmation_attempt_id=fields,identity,
-api.py,VerifyPointerRequest,,api.py,VerificationRequest,application,root=storage trusted_source_repositories=arguments,shared_input,VerificationRequest
-api.py,VerifyPointerSuccess,operation file_count,api.py,VerifyPointerSuccess,result,operation=definition file_count=fields,identity,
-api.py,SchemaRequest,name,api.py,SchemaRequest,application,name=arguments,identity,
+api.py,VerifyPointerRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to verify_pointer
+api.py,VerifyPointerSuccess,operation file_count,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['verify_pointer'], int]"
+api.py,SchemaRequest,name,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to get_schema
 api.py,SchemaSuccess,operation name json_schema,api.py,SchemaSuccess,result,operation=definition name=selector json_schema=fields,identity,
-api.py,EnvDoctorRequest,,api.py,APIModel,representation,,shared_input,APIModel
-api.py,EnvDoctorSuccess,operation diagnosis,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['env_doctor'], PythonEnvironmentDiagnosis]"
-api.py,CapabilitiesRequest,,api.py,APIModel,representation,,shared_input,APIModel
+api.py,EnvDoctorRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to env_doctor
+api.py,EnvDoctorSuccess,operation diagnosis,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['env_doctor'], PythonEnvironmentDiagnosis]"
+api.py,CapabilitiesRequest,,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to get_capabilities
 api.py,CapabilitiesSuccess,operation protocol_version operations schemas execution_backends stage_kinds authoring_vocabulary,api.py,CapabilitiesSuccess,result,operation=definition protocol_version=fields operations=fields schemas=fields execution_backends=fields stage_kinds=fields authoring_vocabulary=fields,identity,
-api.py,InitWorkspaceRequest,path package,api.py,InitWorkspaceRequest,application,path=storage package=arguments,identity,
+api.py,InitWorkspaceRequest,path package,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to init_workspace
 api.py,InitWorkspaceSuccess,operation repository_root files,api.py,InitWorkspaceSuccess,result,operation=definition repository_root=fields files=storage,identity,
 api.py,LocalRunPath,kind path,api.py,LocalRunPath,locator,kind=context path=storage,identity,
 api.py,ViperCloudRunReference,kind uri,api.py,ViperCloudRunReference,locator,kind=context uri=storage,identity,
-api.py,RestoreRequest,run_reference repository_root artifacts output,api.py,RestoreRequest,application,run_reference=arguments repository_root=arguments artifacts=arguments output=arguments,identity,
-api.py,RestoreSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['restore'], RestoreResult]"
-api.py,ArtifactPolicyRequest,path run_id preference artifact root,api.py,ArtifactPolicyRequest,application,path=storage run_id=producer preference=arguments artifact=source root=storage,identity,
+api.py,RestoreRequest,run_reference repository_root artifacts output,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to restore
+api.py,RestoreSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['restore'], RestoreResult]"
+api.py,ArtifactPolicyRequest,path run_id preference artifact root,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to artifact_policy
 api.py,ArtifactPolicySuccess,operation artifact preference,api.py,ArtifactPolicySuccess,result,operation=definition artifact=source preference=fields,identity,
-api.py,ArtifactStatusRequest,run_id artifact query root,api.py,ArtifactStatusRequest,application,run_id=producer artifact=source query=arguments root=storage,identity,
-api.py,ArtifactStatusSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['artifact_status'], ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus]]"
-api.py,RunManyRequest,run_specs root max_concurrency timeout_seconds stop_on_failure,api.py,RunManyRequest,application,run_specs=arguments root=storage max_concurrency=arguments timeout_seconds=arguments stop_on_failure=arguments,identity,
-api.py,RunManySuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['run_many'], ExperimentExecutionResult]"
-api.py,CatalogRefreshRequest,root run_paths benchmark_paths trusted_source_repositories,api.py,CatalogRefreshRequest,application,root=storage run_paths=arguments benchmark_paths=arguments trusted_source_repositories=arguments,identity,
-api.py,CatalogRefreshSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['catalog_refresh'], CatalogRefreshResult]"
-api.py,CatalogSyncRequest,root trusted_source_repositories,api.py,CatalogSyncRequest,application,root=storage trusted_source_repositories=arguments,identity,
-api.py,CatalogSyncSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['catalog_sync'], CatalogRefreshResult]"
-api.py,SearchRunsRequest,root query,api.py,Search,application,root=storage query=arguments,shared_input,Search[RunQuery]
-api.py,SearchRunsSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_runs'], CatalogPage[CatalogRun]]"
-api.py,SearchArtifactsRequest,root query,api.py,Search,application,root=storage query=arguments,shared_input,Search[ArtifactQuery]
-api.py,SearchArtifactsSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_artifacts'], CatalogPage[CatalogArtifact]]"
-api.py,SearchMeasurementsRequest,root query,api.py,Search,application,root=storage query=arguments,shared_input,Search[MeasurementQuery]
-api.py,SearchMeasurementsSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_measurements'], CatalogPage[CatalogMeasurement]]"
-api.py,SearchBenchmarksRequest,root query,api.py,Search,application,root=storage query=arguments,shared_input,Search[BenchmarkQuery]
-api.py,SearchBenchmarksSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_benchmarks'], CatalogPage[CatalogBenchmark]]"
-api.py,KnowledgeRefreshRequest,root heads,api.py,KnowledgeRefreshRequest,application,root=storage heads=arguments,identity,
-api.py,PublishRunJournalRequest,root resolved_run trusted_source_repositories,api.py,PublishRunJournalRequest,application,root=storage resolved_run=arguments trusted_source_repositories=arguments,identity,
-api.py,PublishRunJournalSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['publish_run_journal'], JournalPublicationResult]"
-api.py,KnowledgeRefreshSuccess,operation result,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['knowledge_refresh'], CatalogRefreshResult]"
-api.py,KnowledgeSearchRequest,root query,api.py,Search,application,root=storage query=arguments,role_required,Search[KnowledgeQuery]
-api.py,KnowledgeSearchSuccess,operation page,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['search_knowledge'], CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]]"
-api.py,PublishKnowledgeRequest,root record,api.py,PublishKnowledgeRequest,application,root=storage record=arguments,identity,
-api.py,PublishKnowledgeSuccess,operation publication,api.py,Response,result,operation=definition result=fields,role_required,"Response[Literal['publish_knowledge'], KnowledgePublicationResult]"
+api.py,ArtifactStatusRequest,run_id artifact query root,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to artifact_status
+api.py,ArtifactStatusSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['artifact_status'], ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus]]"
+api.py,RunManyRequest,run_specs root max_concurrency timeout_seconds stop_on_failure,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to run_many
+api.py,RunManySuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['run_many'], ExperimentExecutionResult]"
+api.py,CatalogRefreshRequest,root run_paths benchmark_paths trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to catalog_refresh
+api.py,CatalogRefreshSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['catalog_refresh'], CatalogRefreshResult]"
+api.py,CatalogSyncRequest,root trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to catalog_sync
+api.py,CatalogSyncSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['catalog_sync'], CatalogRefreshResult]"
+api.py,SearchRunsRequest,root query,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to search_runs
+api.py,SearchRunsSuccess,operation page,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['search_runs'], CatalogPage[CatalogRun]]"
+api.py,SearchArtifactsRequest,root query,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to search_artifacts
+api.py,SearchArtifactsSuccess,operation page,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['search_artifacts'], CatalogPage[CatalogArtifact]]"
+api.py,SearchMeasurementsRequest,root query,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to search_measurements
+api.py,SearchMeasurementsSuccess,operation page,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['search_measurements'], CatalogPage[CatalogMeasurement]]"
+api.py,SearchBenchmarksRequest,root query,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to search_benchmarks
+api.py,SearchBenchmarksSuccess,operation page,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['search_benchmarks'], CatalogPage[CatalogBenchmark]]"
+api.py,KnowledgeRefreshRequest,root heads,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to knowledge_refresh
+api.py,PublishRunJournalRequest,root resolved_run trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to publish_run_journal
+api.py,PublishRunJournalSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['publish_run_journal'], JournalPublicationResult]"
+api.py,KnowledgeRefreshSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['knowledge_refresh'], CatalogRefreshResult]"
+api.py,KnowledgeSearchRequest,root query,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to search_knowledge
+api.py,KnowledgeSearchSuccess,operation page,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['search_knowledge'], CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]]"
+api.py,PublishKnowledgeRequest,root record,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to publish_knowledge
+api.py,PublishKnowledgeSuccess,operation publication,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['publish_knowledge'], KnowledgePublicationResult]"
 artifact_loaders.py,ArtifactLoaderError,,artifact_loaders.py,ArtifactLoaderError,failure,,identity,
 artifact_loaders.py,ArtifactLoaderWorkerContext,workspace_root loader loader_path artifact_name members run result_path,artifact_loaders.py,ArtifactLoaderWorkerContext,execution,workspace_root=context loader=context loader_path=context artifact_name=context members=context run=producer result_path=context,identity,
 artifact_loaders.py,ArtifactValidationResult,guarantee,artifact_loaders.py,ArtifactValidationResult,verification,guarantee=evidence,identity,

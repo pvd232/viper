@@ -249,16 +249,17 @@ ExecutionReceipt = (
 def render_execution(result: ExecutionReceipt) -> str:
     """Keep run and transfer state distinct in human-readable receipts."""
     if isinstance(result, StatusSuccess):
+        observed = result.result
         when = (
-            result.recorded_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
-            if result.recorded_at
+            observed.recorded_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+            if observed.recorded_at
             else "No events"
         )
-        stage = result.details.get("stage_id")
-        rows = [("Attempt", result.event or "Waiting for first event")]
+        stage = observed.details.get("stage_id")
+        rows = [("Attempt", observed.event or "Waiting for first event")]
         if stage:
             rows.append(("Stage", str(stage)))
-        rows.extend([("Recorded", when), ("Journal", str(result.path))])
+        rows.extend([("Recorded", when), ("Journal", str(observed.path))])
     elif isinstance(result, Response):
         status = result.result
         rows = [

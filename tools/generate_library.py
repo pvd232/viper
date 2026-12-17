@@ -24,6 +24,7 @@ import textwrap
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,7 +46,13 @@ CROSSWALK = REFERENCE / "ontology-reduction.csv"
 Trials = list[tuple[str, tuple[dict[str, str], tuple[int, int]]]]
 Tests = list[tuple[str, str, str, str, int, int]]
 Evidence = tuple[
-    Trials, Tests, list[tuple[str, str]], list[Qualified], list[tuple[str, bool]]
+    Trials,
+    Tests,
+    list[tuple[str, str]],
+    list[Qualified],
+    list[tuple[str, bool]],
+    list[dict[str, Any]],
+    list[dict[str, str]],
 ]
 GATE = REFERENCE / "counterexamples.csv"
 REVIEW = REFERENCE / "reopened-audit.csv"
@@ -106,14 +113,6 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
-                ("api.py", "PreflightSuccess"): (
-                    "derived",
-                    "Inherit checks. Read readiness from failures.",
-                ),
-                ("api.py", "StatusSuccess"): (
-                    "derived",
-                    "Inherit the redacted journal fields and state projections.",
-                ),
                 ("inspection.py", "AttemptJournalStatus"): (
                     "derived",
                     "Use path. The state determines termination and successors.",
@@ -156,6 +155,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             "Ontology.Passive",
             "Ontology.Correspondence",
             "Ontology.Erasure",
+            "Ontology.Operations",
             "Portable.Certification.Scientific",
         ],
         cwd=cwd,
@@ -181,19 +181,30 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         routes,
         products,
         summary_schema,
+        signatures,
+        views,
         *modules,
     ) = stream.splitlines()
     for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
-        if row["module"] == "api.py" and row["source"] in {
-            "ExecuteStageRequest",
-            "RunRequest",
-            "ExecuteBenchmarkRequest",
-        }:
-            row["owner"] = "ExecutionRequest"
+        if row["module"] == "api.py":
+            if row["source"].endswith("Request") or row["source"] in (
+                "_OptionalSourceTrust",
+                "Search",
+            ):
+                row["module"], row["owner"] = "_ontology.py", "Application"
+            elif row["source"] == "RetrySuccess":
+                row["owner"] = "RunCompletion"
+            elif row["source"] in {
+                "PlanDiffSuccess",
+                "CompareRunsSuccess",
+                "PreflightSuccess",
+                "StatusSuccess",
+                "LineageSuccess",
+                "VerifyPointerSuccess",
+            }:
+                row["owner"] = "Response"
         if row["module"] == "_portable_gram.py" and row["source"] == "Decision":
             row["module"] = "_portable_planning.py"
-        if row["module"] == "api.py" and row["source"] == "KnowledgeSearchRequest":
-            row["owner"] = "Search"
         if row["module"] == "_portable_results.py" and row["source"] in {
             "Finding",
             "Cell",
@@ -226,6 +237,8 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             json.loads(routes),
             json.loads(products),
             json.loads(summary_schema),
+            json.loads(signatures),
+            json.loads(views),
         ),
     )
 
@@ -246,6 +259,52 @@ def _field(name: str, annotation: str, initial: str | None) -> ast.AnnAssign:
         value=value,
         simple=1,
     )
+
+
+def signatures(source: str, endpoints: list[dict[str, Any]]) -> str:
+    """Emit keyword arguments, operation effects and return types from Lean.
+
+    Only explicitly local fetchers are supplied by the Python implementation.
+    Decoding a wire request can never inject these dependencies.
+    """
+    tree = ast.parse(source)
+    handlers = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and any(
+            isinstance(d, ast.Call) and ast.unparse(d.func) == "_operation"
+            for d in node.decorator_list
+        )
+    }
+    lines = source.splitlines(keepends=True)
+    edits = []
+    for endpoint in endpoints:
+        fn = handlers.pop(endpoint["handler"])
+        (decorator,) = fn.decorator_list
+        args = [
+            f"{a['name']}: {a['annotation']}"
+            + (" = " + a["initial"] if a["initial"] is not None else "")
+            for a in endpoint["inputs"]
+        ]
+        for param in fn.args.kwonlyargs:
+            if param.arg in {"fetcher", "left_fetcher", "right_fetcher"}:
+                args.append(param.arg + ": StorageFetcher | None = None")
+        params = "*, " + ", ".join(args) if args else ""
+        head = (
+            f"@_operation({endpoint['operation']!r}, {endpoint['effect']!r})\n"
+            f"def {fn.name}({params}) -> {endpoint['result']}:\n"
+        )
+        start, end = decorator.lineno - 1, fn.body[0].lineno - 1
+        if ast.dump(ast.parse(head + "    pass")) != ast.dump(
+            ast.parse("".join(lines[start:end]) + "    pass")
+        ):
+            edits.append((start, end, head))
+    if handlers:
+        raise ValueError(f"unregistered API handlers {list(handlers)}")
+    for start, end, head in sorted(edits, reverse=True):
+        lines[start:end] = [head]
+    return "".join(lines)
 
 
 def link(module: Module, source: str, bindings: Bindings) -> str:
@@ -413,7 +472,7 @@ def review(
     modules: list[Module], evidence: Evidence, changes: list[Reduction]
 ) -> tuple[str, str]:
     """Separate supported distinctions from host types still awaiting a decision."""
-    trials, tests, routes, products, _ = evidence
+    trials, tests, routes, products, _, _, views = evidence
     roles = {role for role, _ in trials}
     if len(roles) != 19 or len(trials) != len(roles):
         raise ValueError("missing or repeated core concept")
@@ -450,6 +509,7 @@ def review(
         rows.writerow(("wire", name, role, question, example, a, b))
     redirects = {tuple(old): tuple(new) for old, new, *_ in changes}
     redirects["api.py", "SearchResult"] = ("api.py", "Response")
+    redirects["api.py", "Search"] = ("_ontology.py", "Application")
     owners: dict[tuple[str, ...], list[str]] = collections.defaultdict(list)
     for r in audited():
         old = (r["module"], r["source"])
@@ -468,6 +528,19 @@ def review(
             "question or next obligation",
         )
     )
+    consumers = {row["view"]: row for row in views}
+    for view, item in consumers.items():
+        rows.writerow(
+            (
+                "api",
+                view,
+                item["field"],
+                item["consumer"],
+                "vary " + item["field"],
+                item["first"],
+                item["second"],
+            )
+        )
     questions = {name: question for name, _, question, *_ in tests}
     for path, _, declarations in modules:
         for name, role, _, methods, fields in declarations:
@@ -476,6 +549,12 @@ def review(
             prior = owners.pop((path, name), [])
             if path == "_ontology.py":
                 decision, reason = "wire distinction witnessed", questions[name]
+            elif path == "api.py" and name in consumers:
+                example = consumers[name]
+                decision, reason = (
+                    "projection witnessed",
+                    example["consumer"] + " via " + example["field"],
+                )
             elif len(prior) > 1:
                 decision, reason = (
                     "shared carrier",
@@ -665,6 +744,9 @@ def generate(
     owners: dict[str, set[str]] = collections.defaultdict(set)
     for row in audited():
         key = (row["module"], row["source"])
+        if key == ("api.py", "Search"):
+            owners["_ontology.py"].add("Application")
+            continue
         target = next(
             (tuple(new) for old, new, *_ in changes if tuple(old) == key), None
         )
@@ -676,9 +758,12 @@ def generate(
     for m in modules:
         path = m[0]
         source = (PACKAGE / path).read_text()
+        original = source
+        if path == "api.py":
+            source = signatures(source, evidence[5])
         out = link(m, source, bindings)
         verify_generation(m, out, bindings, owners[path])
-        if ast.dump(ast.parse(out)) != ast.dump(ast.parse(source)):
+        if ast.dump(ast.parse(out)) != ast.dump(ast.parse(original)):
             stale.append(path)
             if write:
                 refresh[path] = materialize(

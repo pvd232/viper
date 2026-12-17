@@ -152,8 +152,9 @@ _STAGE = re.compile(r"^(?:resolved_stages|stage_specs)\.([^.]+)\.")
 _ARTIFACT = re.compile(r"^resolved_stages\.[^.]+\.artifacts\.[^.]+\.")
 
 
-def _compare_runs_summary(result: CompareRunsSuccess) -> dict[str, Any]:
+def _compare_runs_summary(response: CompareRunsSuccess) -> dict[str, Any]:
     """Summarize meaningful settings and output changes in a comparison."""
+    result = response.result
     order: dict[str, int] = {}
     for change in result.changes:
         match = re.match(r"run_spec\.stages\[(\d+)\]\.spec(?:\.|$)", change.path)
@@ -912,7 +913,7 @@ def _render(
     if isinstance(result, ViperFailure):
         return 1
     assert isinstance(result, SuccessModel)
-    if result.operation == "preflight" and not getattr(result, "ready"):
+    if result.operation == "preflight" and not getattr(result, "result").ready:
         return 1
     return 0
 

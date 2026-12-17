@@ -495,6 +495,11 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [Library.lean](../../lean/Ontology/Library.lean) | Specify the modules, class layouts, field roles and operations of the Python package. |
 | [Mapping.lean](../../lean/Ontology/Mapping.lean) | Prove projection recovery and distinguish declarations across modules. |
 | [Minimal.lean](../../lean/Ontology/Minimal.lean) | Derive minimum representations relative to observable queries and exhibit necessary distinctions. |
+| [CheckCore.lean](../../lean/CheckCore.lean) | Check the axiom dependencies of the ontology proofs. |
+| [Erasure.lean](../../lean/Ontology/Erasure.lean) | Prove that named operations preserve the required consumer observations. |
+| [Basis.lean](../../lean/Ontology/Basis.lean) | Supply distinguishing examples for the ontology concepts. |
+| [Publication.lean](../../lean/Ontology/Publication.lean) | Check the wire projections of published records. |
+| [Operations.lean](../../lean/Ontology/Operations.lean) | Define API signatures and prove which input and result distinctions callers can observe. |
 | [Passive.lean](../../lean/Ontology/Passive.lean) | Verify every audited layout against the Python declarations emitted by Lean. |
 | [Reduction.lean](../../lean/Ontology/Reduction.lean) | Check total coverage, unique rules and removal of superseded classes. |
 | [Relations.lean](../../lean/Ontology/Relations.lean) | Define registry and catalog relations and certify their names. |

@@ -1,3 +1,4 @@
+import Ontology.Operations
 import Portable.Certification.Scientific
 import Ontology.Erasure
 import Ontology.Publication
@@ -19,6 +20,10 @@ def main : IO UInt32 := do
     | throw (IO.userError "invalid baseline")
   let emitted := manifest library
   unless Ontology.Passive.accepts observations (Ontology.Passive.layouts library) do
+    let layouts := Ontology.Passive.layouts library
+    for row in observations do
+      unless layouts.contains (Ontology.Passive.target row) do
+        IO.eprintln (Lean.toJson (row, Ontology.Passive.target row)).compress
     throw (IO.userError "an audited observation has no matching ordered layout")
   IO.println (Lean.toJson (observations.map Ontology.Passive.target)).compress
   unless baseline.length == 624 && Ontology.Reduction.covers baseline emitted do
@@ -36,6 +41,11 @@ def main : IO UInt32 := do
   IO.println (Lean.toJson Ontology.Publication.routes).compress
   IO.println (Lean.toJson (Ontology.Erasure.adapters observations)).compress
   IO.println (Lean.toJson Portable.Certification.Scientific.summarySchema).compress
+  let views := (library.filter fun m => m.path == "api.py").flatMap Module.declarations
+  unless Ontology.Operations.accepts views && Ontology.Operations.validSignatures do
+    throw (IO.userError "missing API consumer or ambiguous operation")
+  IO.println (Lean.toJson Ontology.Operations.endpoints).compress
+  IO.println (Lean.toJson Ontology.Operations.witnesses).compress
   for m in library do
     IO.println (exportModule m).compress
   return 0

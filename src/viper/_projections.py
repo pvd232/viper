@@ -183,50 +183,20 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.api.ViperError': ('failure', ()),  # noqa: E501
     'viper.api.SuccessModel': ('representation', (('value', 'status'), ('definition', 'operation'), ('value', 'warnings'))),  # noqa: E501
     'viper.api.Response': ('result', (('definition', 'operation'), ('fields', 'result'))),  # noqa: E501
-    'viper.api.Search': ('application', (('storage', 'root'), ('arguments', 'query'))),  # noqa: E501
     'viper.api.StageValidation': ('result', (('definition', 'operation'), ('storage', 'path'), ('fields', 'stage_kind'))),  # noqa: E501
-    'viper.api.PathRequest': ('application', (('storage', 'path'),)),  # noqa: E501
     'viper.api.ValidateRunSpecSuccess': ('result', (('definition', 'operation'), ('storage', 'path'), ('producer', 'run_id'), ('fields', 'stage_ids'))),  # noqa: E501
-    'viper.api._OptionalSourceTrust': ('value', (('value', 'trusted_source_repositories'),)),  # noqa: E501
-    'viper.api.PreflightRequest': ('application', (('arguments', 'run_spec'), ('storage', 'root'))),  # noqa: E501
-    'viper.api.PreflightSuccess': ('result', (('definition', 'operation'), ('producer', 'run_id'))),  # noqa: E501
     'viper.api.StageInputSelection': ('selector', (('selector', 'name'), ('selector', 'run_path'), ('producer', 'stage_id'), ('selector', 'artifact_name'))),  # noqa: E501
-    'viper.api.FreezeStagePlanRequest': ('application', (('arguments', 'stage_spec'), ('storage', 'root'), ('arguments', 'inputs'), ('arguments', 'output'))),  # noqa: E501
     'viper.api.FreezeStagePlanSuccess': ('result', (('definition', 'operation'), ('producer', 'run_id'), ('fields', 'stage_spec'), ('fields', 'run_spec'), ('fields', 'reference'), ('fields', 'publication_path'))),  # noqa: E501
-    'viper.api.ExecutionRequest': ('application', (('arguments', 'path'), ('storage', 'root'), ('arguments', 'timeout_seconds'))),  # noqa: E501
-    'viper.api._RunCompletion': ('value', (('producer', 'run_id'), ('producer', 'attempt_id'), ('value', 'resolved_run'), ('value', 'journal'), ('value', 'reference'), ('value', 'publication_path'))),  # noqa: E501
-    'viper.api.RunCompletion': ('result', (('definition', 'operation'), ('fields', 'resolved_attempt'))),  # noqa: E501
-    'viper.api.RetrySuccess': ('result', (('definition', 'operation'), ('producer', 'attempt_id'))),  # noqa: E501
+    'viper.api.RunCompletion': ('result', (('definition', 'operation'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('value', 'resolved_run'), ('value', 'journal'), ('value', 'reference'), ('storage', 'publication_path'))),  # noqa: E501
     'viper.api.ExecuteBenchmarkSuccess': ('result', (('definition', 'operation'), ('fields', 'result'), ('fields', 'result_path'), ('fields', 'publication_path'))),  # noqa: E501
-    'viper.api.ExportRunRequest': ('application', (('arguments', 'resolved_run'), ('arguments', 'output'), ('storage', 'root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.PlanDiffRequest': ('application', (('arguments', 'left_run_spec'), ('arguments', 'right_run_spec'), ('arguments', 'left_root'), ('arguments', 'right_root'))),  # noqa: E501
-    'viper.api.ComparisonSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
-    'viper.api.StatusRequest': ('application', (('storage', 'path'), ('producer', 'run_id'), ('storage', 'root'))),  # noqa: E501
-    'viper.api.StatusSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
-    'viper.api.PublicationRequest': ('application', (('storage', 'root'), ('arguments', 'operation_path'))),  # noqa: E501
-    'viper.api.VerificationRequest': ('application', (('storage', 'root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
     'viper.api.VerifyRunSuccess': ('result', (('definition', 'operation'), ('producer', 'run_id'), ('fields', 'run_status'), ('fields', 'successful_attempt_id'), ('fields', 'stage_ids'), ('fields', 'measurement_count'))),  # noqa: E501
-    'viper.api.LineageSuccess': ('result', (('definition', 'operation'),)),  # noqa: E501
-    'viper.api.CompareRunsRequest': ('application', (('arguments', 'left_path'), ('arguments', 'right_path'), ('arguments', 'left_root'), ('arguments', 'right_root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
     'viper.api.VerifyBenchmarkSuccess': ('result', (('definition', 'operation'), ('fields', 'benchmark_id'), ('producer', 'run_id'), ('fields', 'benchmark_status'), ('fields', 'confirmation_attempt_id'))),  # noqa: E501
-    'viper.api.VerifyPointerSuccess': ('result', (('definition', 'operation'), ('fields', 'file_count'))),  # noqa: E501
-    'viper.api.SchemaRequest': ('application', (('arguments', 'name'),)),  # noqa: E501
     'viper.api.SchemaSuccess': ('result', (('definition', 'operation'), ('selector', 'name'), ('fields', 'json_schema'))),  # noqa: E501
     'viper.api.CapabilitiesSuccess': ('result', (('definition', 'operation'), ('fields', 'protocol_version'), ('fields', 'operations'), ('fields', 'schemas'), ('fields', 'execution_backends'), ('fields', 'stage_kinds'), ('fields', 'authoring_vocabulary'))),  # noqa: E501
-    'viper.api.InitWorkspaceRequest': ('application', (('storage', 'path'), ('arguments', 'package'))),  # noqa: E501
     'viper.api.InitWorkspaceSuccess': ('result', (('definition', 'operation'), ('fields', 'repository_root'), ('storage', 'files'))),  # noqa: E501
     'viper.api.LocalRunPath': ('locator', (('context', 'kind'), ('storage', 'path'))),  # noqa: E501
     'viper.api.ViperCloudRunReference': ('locator', (('context', 'kind'), ('storage', 'uri'))),  # noqa: E501
-    'viper.api.RestoreRequest': ('application', (('arguments', 'run_reference'), ('arguments', 'repository_root'), ('arguments', 'artifacts'), ('arguments', 'output'))),  # noqa: E501
-    'viper.api.ArtifactPolicyRequest': ('application', (('storage', 'path'), ('producer', 'run_id'), ('arguments', 'preference'), ('source', 'artifact'), ('storage', 'root'))),  # noqa: E501
     'viper.api.ArtifactPolicySuccess': ('result', (('definition', 'operation'), ('source', 'artifact'), ('fields', 'preference'))),  # noqa: E501
-    'viper.api.ArtifactStatusRequest': ('application', (('producer', 'run_id'), ('source', 'artifact'), ('arguments', 'query'), ('storage', 'root'))),  # noqa: E501
-    'viper.api.RunManyRequest': ('application', (('arguments', 'run_specs'), ('storage', 'root'), ('arguments', 'max_concurrency'), ('arguments', 'timeout_seconds'), ('arguments', 'stop_on_failure'))),  # noqa: E501
-    'viper.api.CatalogRefreshRequest': ('application', (('storage', 'root'), ('arguments', 'run_paths'), ('arguments', 'benchmark_paths'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.CatalogSyncRequest': ('application', (('storage', 'root'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.KnowledgeRefreshRequest': ('application', (('storage', 'root'), ('arguments', 'heads'))),  # noqa: E501
-    'viper.api.PublishRunJournalRequest': ('application', (('storage', 'root'), ('arguments', 'resolved_run'), ('arguments', 'trusted_source_repositories'))),  # noqa: E501
-    'viper.api.PublishKnowledgeRequest': ('application', (('storage', 'root'), ('arguments', 'record'))),  # noqa: E501
     'viper.artifact_loaders.ArtifactLoaderError': ('failure', ()),  # noqa: E501
     'viper.artifact_loaders.ArtifactLoaderWorkerContext': ('execution', (('context', 'workspace_root'), ('context', 'loader'), ('context', 'loader_path'), ('context', 'artifact_name'), ('context', 'members'), ('producer', 'run'), ('context', 'result_path'))),  # noqa: E501
     'viper.artifact_loaders.ArtifactValidationResult': ('verification', (('evidence', 'guarantee'),)),  # noqa: E501
@@ -649,43 +619,19 @@ PRODUCTS = frozenset((
     'viper._storage_registry._ArtifactVersion',
     'viper.api.ArtifactPolicySuccess',
     'viper.api.CapabilitiesSuccess',
-    'viper.api.CatalogRefreshRequest',
-    'viper.api.CatalogSyncRequest',
-    'viper.api.CompareRunsRequest',
-    'viper.api.ComparisonSuccess',
     'viper.api.ExecuteBenchmarkSuccess',
-    'viper.api.ExecutionRequest',
-    'viper.api.ExportRunRequest',
     'viper.api.FreezeStagePlanSuccess',
     'viper.api.InitWorkspaceSuccess',
-    'viper.api.KnowledgeRefreshRequest',
-    'viper.api.LineageSuccess',
     'viper.api.LocalRunPath',
-    'viper.api.PathRequest',
-    'viper.api.PlanDiffRequest',
-    'viper.api.PreflightRequest',
-    'viper.api.PreflightSuccess',
-    'viper.api.PublicationRequest',
-    'viper.api.PublishKnowledgeRequest',
-    'viper.api.PublishRunJournalRequest',
     'viper.api.Response',
-    'viper.api.RestoreRequest',
-    'viper.api.RetrySuccess',
     'viper.api.RunCompletion',
-    'viper.api.RunManyRequest',
-    'viper.api.SchemaRequest',
     'viper.api.SchemaSuccess',
-    'viper.api.Search',
     'viper.api.StageValidation',
-    'viper.api.StatusSuccess',
     'viper.api.SuccessModel',
     'viper.api.ValidateRunSpecSuccess',
-    'viper.api.VerificationRequest',
     'viper.api.VerifyBenchmarkSuccess',
-    'viper.api.VerifyPointerSuccess',
     'viper.api.VerifyRunSuccess',
     'viper.api.ViperCloudRunReference',
-    'viper.api._OptionalSourceTrust',
     'viper.artifact_values.ArtifactPointer',
     'viper.artifact_values.ResolvedBundleMember',
     'viper.artifact_values.ResolvedSingleFileArtifact',

@@ -14,6 +14,7 @@ abbrev Layout := Qualified × List String
 SearchResult was introduced during that round. -/
 def owner (key : Qualified) : Qualified :=
   if key == ("api.py", "SearchResult") then ("api.py", "Response")
+  else if key == ("api.py", "Search") then ("_ontology.py", "Application")
   else Reduction.destination key
 
 /-- A single-payload response is distinguished by its operation. Only a
@@ -23,13 +24,13 @@ def direct (source : Layout) : List String :=
   | ("_portable_results.py", "Finding") | ("_portable_results.py", "Cell") =>
     ["digest", "selector"]
   | ("_portable_gram.py", "Decision") => ["options", "costs", "winner"]
-  | ("api.py", "ExecuteStageRequest") | ("api.py", "RunRequest")
-  | ("api.py", "ExecuteBenchmarkRequest") => ["path", "root", "timeout_seconds"]
-  | ("api.py", "SearchResult") => ["operation", "result"]
-  | ("api.py", "EnvDoctorSuccess") => ["operation", "result"]
-  | ("api.py", "PublishKnowledgeSuccess") => ["operation", "result"]
-  | ("api.py", "PreflightSuccess") => ["operation", "run_id"]
-  | ("api.py", "StatusSuccess") => ["operation"]
+  | ("api.py", _) =>
+    match (owner source.1).2 with
+    | "Application" => ["definition", "arguments"]
+    | "Response" => ["operation", "result"]
+    | "RunCompletion" => ["operation", "run_id", "attempt_id", "resolved_run",
+                           "journal", "reference", "publication_path"]
+    | _ => source.2
   | _ => source.2
 
 def layouts (modules : List Module) : List Layout :=
