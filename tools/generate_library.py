@@ -11,6 +11,9 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
+import csv
+import hashlib
+import io
 import json
 import shutil
 import sqlite3
@@ -31,9 +34,79 @@ Module = tuple[str, list[str], list[Declaration]]
 
 
 Schema = dict[str, list[str]]
+Qualified = tuple[str, str]
+Reduction = tuple[Qualified, Qualified, str, str]
+Bindings = dict[Qualified, str]
+REFERENCE = ROOT / "docs/reference"
+CROSSWALK = REFERENCE / "ontology-reduction.csv"
 
 
-def library() -> tuple[list[Module], Schema]:
+def baseline() -> list[dict[str, str]]:
+    """Pin the independently enumerated 02ffe779 inventory, including field order."""
+    original = REFERENCE / "ontology-map.csv"
+    if hashlib.sha256(original.read_bytes()).hexdigest() != (
+        "0b873f7769967149bb9ad591b2562f9f9cc09711c33da97822973bb003ad62ac"
+    ):
+        raise ValueError("the fixed pre-reduction inventory changed")
+    with original.open(newline="") as file:
+        return list(csv.DictReader(file))
+
+
+def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
+    """Resolve each original source to the emitted layout through the Lean rules."""
+    targets = {
+        (p, name): (concept, fields)
+        for p, _, ds in modules
+        for name, concept, _, _, fields in ds
+    }
+    redirects = {tuple(x): (tuple(y), rule, use) for x, y, rule, use in changes}
+    if len(redirects) != len(changes):
+        raise ValueError("ambiguous reduction")
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(
+        (
+            "baseline module",
+            "baseline declaration",
+            "baseline fields",
+            "emitted module",
+            "emitted declaration",
+            "concept",
+            "ordered field roles",
+            "rule",
+            "projection",
+        )
+    )
+    for row in baseline():
+        source = (row["module"], row["current"])
+        target, law, use = redirects.get(source, (source, "identity", ""))
+        concept, fields = targets[target]
+        prior = [s.partition("=")[0] for s in row["ordered field roles"].split()]
+        roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
+        if source == target and prior != [n for n, _, _, _ in fields]:
+            law, use = {
+                ("_portable_results.py", "Cell"): (
+                    "derived",
+                    "The report fixes the selected field",
+                ),
+                ("_portable_scalar_inputs.py", "ExpressionPlan"): (
+                    "derived",
+                    "Inline inherited plan fields",
+                ),
+                ("evidence.py", "MetricVerificationReceipt"): (
+                    "receipt_projection",
+                    "Read the cited row and compare its producer and bits",
+                ),
+                ("reuse.py", "StageReuseKey"): (
+                    "derived",
+                    "Schema 6 fixes the startup contract",
+                ),
+            }[source]
+        writer.writerow((*source, " ".join(prior), *target, concept, roles, law, use))
+    return buffer.getvalue()
+
+
+def library() -> tuple[list[Module], Schema, Bindings, list[Reduction]]:
     """Evaluate the checked Lean inventory and reject drift before linking."""
     cwd = ROOT / "lean"
     subprocess.run(
@@ -43,16 +116,22 @@ def library() -> tuple[list[Module], Schema]:
             "build",
             "Ontology.Inventory",
             "Ontology.Relations",
-            "Ontology.Minimal",
+            "Ontology.Reduction",
             "Ontology.Correspondence",
         ],
         cwd=cwd,
         check=True,
     )
     stream = subprocess.check_output(
-        ["lake", "env", "lean", "--run", "GenerateLibrary.lean"], cwd=cwd
+        ["lake", "env", "lean", "--run", "GenerateLibrary.lean"],
+        cwd=cwd,
+        input=json.dumps([(r["module"], r["current"]) for r in baseline()]).encode(),
     )
-    header, *modules = stream.splitlines()
+    aliases, reductions, header, *modules = stream.splitlines()
+    entries = json.loads(aliases)
+    bindings = {tuple(k): v for k, v in entries}
+    if len(bindings) != len(entries):
+        raise ValueError("duplicate type specialization")
     schema = dict(json.loads(header))
     for groups in (("STORAGE", "RETENTION", "PUBLICATION"), ("CATALOG",)):
         with closing(sqlite3.connect(":memory:")) as db:
@@ -63,7 +142,12 @@ def library() -> tuple[list[Module], Schema]:
             db.execute("PRAGMA foreign_key_check").fetchall()
             if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise ValueError("invalid generated SQLite schema")
-    return [json.loads(line) for line in modules], schema
+    return (
+        [json.loads(line) for line in modules],
+        schema,
+        bindings,
+        [(x, y, rule, detail) for x, (y, (rule, detail)) in json.loads(reductions)],
+    )
 
 
 def _functions(node: ast.Module | ast.ClassDef) -> list[str]:
@@ -84,10 +168,18 @@ def _field(name: str, annotation: str, initial: str | None) -> ast.AnnAssign:
     )
 
 
-def link(module: Module, source: str) -> str:
+def link(module: Module, source: str, bindings: Bindings) -> str:
     """Replace the complete class field lists and bases with Lean's declarations."""
     path, functions, declarations = module
     tree = ast.parse(source, filename=path)
+    expected = {name: value for (file, name), value in bindings.items() if file == path}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id in expected:
+                node.value = ast.parse(expected.pop(target.id), mode="eval").body
+    if expected:
+        raise ValueError(f"{path}: absent specialization {sorted(expected)}")
     if _functions(tree) != functions:
         raise ValueError(f"{path}: different host functions")
     classes = sorted(
@@ -243,6 +335,8 @@ def build(wheel: Path, generated: dict[str, str], *, sdist: bool = False) -> Non
 def generate(
     modules: list[Module],
     schema: Schema,
+    bindings: Bindings,
+    changes: list[Reduction],
     output: Path | None,
     write: bool,
     wheel: Path | None,
@@ -255,12 +349,17 @@ def generate(
     paths = {m[0] for m in modules}
     if actual != paths or len(modules) != len(paths):
         raise ValueError(f"module inventory: {actual ^ paths}")
+    if {p for p, _ in bindings} - paths:
+        raise ValueError("unlinked specialization")
+    table = crosswalk(modules, changes)
+    if not write and (not CROSSWALK.exists() or CROSSWALK.read_text() != table):
+        raise ValueError("stale ontology reduction table")
     generated = {INDEX: index(modules, schema)}
     stale = []
     for m in modules:
         path = m[0]
         source = (PACKAGE / path).read_text()
-        out = link(m, source)
+        out = link(m, source, bindings)
         if ast.dump(ast.parse(out)) != ast.dump(ast.parse(source)):
             stale.append(path)
         generated[path] = out
@@ -278,6 +377,7 @@ def generate(
                     f"{path}: review the emitted declaration diff before installation"
                 )
         (PACKAGE / INDEX).write_text(generated[INDEX])
+        CROSSWALK.write_text(table)
     elif stale and output is None:
         raise ValueError(f"stale Python declarations: {stale}")
     if wheel:

@@ -1,4 +1,5 @@
 import Ontology
+import Lean.Data.Json
 
 /-! Concrete record vocabulary for the canonical v1 encoder.
 The host reader checks each path against the decoded source before use. -/
@@ -27,7 +28,7 @@ inductive ExecutionMode where
 
 inductive DocumentKind where
   | stage_invocation | artifact_pointer | run_spec | resolved_run | benchmark_spec | benchmark_result | attempt_journal | resolved_attempt | stage_reuse
-  deriving DecidableEq
+  deriving DecidableEq, Lean.ToJson
 
 inductive Purpose where
   | metric | stage | verification | diagnostic | report

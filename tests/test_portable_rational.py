@@ -141,9 +141,14 @@ def test_scalar_schema() -> None:
     described = json.loads(path.read_bytes())
     generated = MODEL.json_schema()
     assert described["version"] == tree.EXPRESSION_VERSION == 2
-    assert set(generated["discriminator"]["mapping"]) == {
-        op["op"] for op in described["operations"]
-    }
+    mapping = generated["discriminator"]["mapping"]
+    for operation in described["operations"]:
+        tag = operation["op"]
+        model = generated["$defs"][mapping[tag].split("/")[-1]]
+        assert list(model["properties"]) == [
+            "op",
+            *(name for name, _ in operation["fields"]),
+        ]
     for model in generated["$defs"].values():
         assert not model["additionalProperties"]
         assert all(f["description"] for f in model["properties"].values())

@@ -2601,6 +2601,7 @@ def test_pointer_producer_reuses_structural_proof_without_payloads(
 ) -> None:
     """Do not recursively reverify one immutable producer in the same execution."""
     run_reference = RunFile.model_construct(
+        kind="resolved_run",
         sha256="d" * 64,
         bytes=1,
         stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
@@ -2654,6 +2655,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
     resolved_raw = b"resolved run"
     pointer = ArtifactPointer.model_construct(
         run=RunFile.model_construct(
+            kind="resolved_run",
             sha256=hashlib.sha256(resolved_raw).hexdigest(),
             bytes=len(resolved_raw),
             stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
@@ -2752,6 +2754,7 @@ def test_pointer_producer_rejects_active_run_cycle(
     """Reject a producer graph cycle before caching an incomplete proof."""
     pointer = ArtifactPointer.model_construct(
         run=RunFile.model_construct(
+            kind="resolved_run",
             sha256="d" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),

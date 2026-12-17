@@ -66,6 +66,7 @@ from viper.inputs import FutureInputRef, StoredInputRef
 from viper.metrics import FloatComparator
 from viper.outputs import OutputSpec
 from viper.references import (
+    ArtifactRef,
     BenchmarkFile,
     BenchmarkSpecFile,
     LocalFileRef,
@@ -112,6 +113,7 @@ def _pointer(path: str) -> PointerFile:
 def _metric(value: float) -> MetricVerificationReceipt:
     """Build the metric fields consumed by benchmark assembly."""
     return MetricVerificationReceipt.model_construct(
+        citation=ArtifactRef(digest="1" * 64),
         recomputation=MetricExecutionReceipt.model_construct(value=value),
         comparator=FloatComparator(),
         passed=True,
@@ -207,9 +209,15 @@ def test_api_returns_the_verified_benchmark_result(
     )
     run_git(tmp_path, "init")
     result = BenchmarkResult.model_construct(
-        benchmark=BenchmarkSpecFile.model_construct(),
-        run=RunFile.model_construct(),
-        confirmation=AttemptFile.model_construct(),
+        benchmark=BenchmarkSpecFile.model_construct(
+            kind="benchmark_spec",
+        ),
+        run=RunFile.model_construct(
+            kind="resolved_run",
+        ),
+        confirmation=AttemptFile.model_construct(
+            kind="resolved_attempt",
+        ),
         artifacts=(),
         metrics=(),
         status="verified",
@@ -218,7 +226,9 @@ def test_api_returns_the_verified_benchmark_result(
     result_path = tmp_path / "benchmark.result.yaml"
     execution_result = BenchmarkExecutionResult(
         record=result,
-        reference=BenchmarkFile.model_construct(),
+        reference=BenchmarkFile.model_construct(
+            kind="benchmark_result",
+        ),
         path=result_path,
     )
     assert execution_result.status == result.status

@@ -109,7 +109,9 @@ def _result(root: Path, operation: Path) -> RunExecutionResult:
     """Supply a terminal result to tests of runner ownership."""
     return RunExecutionResult.model_construct(
         record=RunResult.model_construct(status="succeeded"),
-        reference=RunFile.model_construct(),
+        reference=RunFile.model_construct(
+            kind="resolved_run",
+        ),
         path=root / "resolved.yaml",
         journal_path=root / "journal.jsonl",
         latest_attempt=RunAttempt.model_construct(),
@@ -174,7 +176,14 @@ def test_failed_batch_does_not_authorize_cleanup(
     )
     monkeypatch.setattr(batch, "_load_run_spec", lambda root, path: (root / path, spec))
     monkeypatch.setattr(
-        batch, "_check_batch_plan", lambda *args: (PlanFile.model_construct(), {})
+        batch,
+        "_check_batch_plan",
+        lambda *args: (
+            PlanFile.model_construct(
+                kind="run_spec",
+            ),
+            {},
+        ),
     )
     monkeypatch.setattr(batch, "enroll_plan_inputs", lambda *args, **kwargs: None)
 
@@ -206,7 +215,8 @@ def test_queued_input_is_held_before_its_consumer_starts(
     admitted = []
     trusted = frozenset({"https://example.com/approved"})
     plans = tuple(
-        PlanFile.model_construct(sha256=identity.sha256) for identity in identities
+        PlanFile.model_construct(kind="run_spec", sha256=identity.sha256)
+        for identity in identities
     )
     monkeypatch.setattr(
         batch,
@@ -384,7 +394,9 @@ def _reference_selection(
         result=RunResult.model_construct(successful_attempt_id=1),
         plan=VerifiedRunPlan(
             run=run,
-            reference=PlanFile.model_construct(),
+            reference=PlanFile.model_construct(
+                kind="run_spec",
+            ),
             experiment=ExperimentSpec.model_construct(),
             variant=VariantSpec.model_construct(),
             benchmark=None,

@@ -494,6 +494,7 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [Library.lean](../../lean/Ontology/Library.lean) | Specify the modules, class layouts, field roles and operations of the Python package. |
 | [Mapping.lean](../../lean/Ontology/Mapping.lean) | Prove projection recovery and distinguish declarations across modules. |
 | [Minimal.lean](../../lean/Ontology/Minimal.lean) | Derive minimum representations relative to observable queries and exhibit necessary distinctions. |
+| [Reduction.lean](../../lean/Ontology/Reduction.lean) | Check total coverage, unique rules and removal of superseded classes. |
 | [Relations.lean](../../lean/Ontology/Relations.lean) | Define registry and catalog relations and certify their names. |
 | [Replay.lean](../../lean/Ontology/Replay.lean) | Bind an ordered binary64 result to its issued reference and verified worker traces. |
 | [Wire.lean](../../lean/Ontology/Wire.lean) | Define the record vocabulary and check publication and field order. |

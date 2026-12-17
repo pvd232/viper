@@ -1,5 +1,5 @@
 import Ontology.Correspondence
-import Ontology.Minimal
+import Ontology.Reduction
 import Ontology.Replay
 import Ontology.Inventory
 import Ontology.Relations
@@ -72,6 +72,12 @@ run_cmd do
     ``Ontology.Minimal.result_minimal,
     ``Ontology.Minimal.producer_required,
     ``Ontology.Minimal.fields_required,
+    ``Ontology.Reduction.deterministic,
+    ``Ontology.Reduction.total,
+    ``Ontology.Reduction.retired,
+    ``Ontology.Reduction.indexed_binary,
+    ``Ontology.Reduction.slot_injective,
+    ``Ontology.Reduction.exhaustive,
     ``Ontology.Minimal.shared_input,
     ``Ontology.Minimal.registered_context,
     ``Ontology.Minimal.receipt_projection,

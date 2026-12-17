@@ -1017,6 +1017,7 @@ def test_stored_input_reuses_verified_local_payload(
     root.mkdir()
     pointer_raw = b"pointer"
     pointer_reference = PointerFile.model_construct(
+        kind="artifact_pointer",
         sha256=hashlib.sha256(pointer_raw).hexdigest(),
         bytes=len(pointer_raw),
         stored_at=LocalFileRef.model_construct(
@@ -1063,7 +1064,9 @@ def test_stored_input_reuses_verified_local_payload(
         ),
         data_role=DataRole.TRAIN,
     )
-    producer_run = RunFile.model_construct(sha256="b" * 64, bytes=1)
+    producer_run = RunFile.model_construct(
+        kind="resolved_run", sha256="b" * 64, bytes=1
+    )
     monkeypatch.setattr(
         "viper.execution._materialization.parse_yaml_bytes",
         lambda raw: ArtifactPointer.model_construct(
@@ -1354,7 +1357,9 @@ def test_run_many_retains_one_result_per_plan(
         assert stages == {}
 
     monkeypatch.setattr(_batch, "enroll_plan_inputs", admit)
-    plan = PlanFile.model_construct()
+    plan = PlanFile.model_construct(
+        kind="run_spec",
+    )
     monkeypatch.setattr(_batch, "_check_batch_plan", lambda *args: (plan, {}))
     paths = tuple(tmp_path / f"{name}.yaml" for name in ("first", "second", "third"))
     run_ids = (
