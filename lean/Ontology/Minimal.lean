@@ -131,4 +131,53 @@ theorem receipt_projection (read : Wire.ArtifactRef → Option A) (check : A →
   rw [registered]
   rfl
 
+/-- A field reference carries both the original occurrence and its name.
+Recover both from equality of the selected paths, including repeated rows. -/
+theorem selected_field_minimal :
+    Minimal (id : Wire.ArtifactRef × String → Wire.ArtifactRef × String)
+      (fun x => select x.1 x.2) := by
+  constructor
+  · rintro ⟨⟨d,s⟩,f⟩ ⟨⟨e,t⟩,g⟩ h
+    have hd : d = e := congrArg Wire.ArtifactRef.digest h
+    have hp := congrArg (fun r : Wire.ArtifactRef => r.selector.reverse) h
+    simp [select] at hp
+    rcases hp with ⟨rfl, hst⟩
+    have hs : s = t := by simpa using congrArg List.reverse hst
+    cases hd
+    cases hs
+    rfl
+  · intro x y h
+    cases h
+    rfl
+
+/-- The signature identifies the occurrences. The fixed reader supplies
+the field values in that order, including failures on unknown references. -/
+theorem signature_minimal (read : Wire.ArtifactRef → Option A) :
+    Minimal (fun xs : List Wire.ArtifactRef => (xs, xs.map read)) id :=
+  derived (List.map read)
+
+/-- Across executions only the owner may change. Each occurrence preserves
+its full selector. Equal resolutions at those owners suffice for every
+ordered projection, including duplicates, omissions and missing outcomes. -/
+def rebind (rename : Digest → Digest) (ref : Wire.ArtifactRef) : Wire.ArtifactRef :=
+  { ref with digest := rename ref.digest }
+
+theorem rebind_injective (rename : Digest → Digest)
+    (distinct : ∀ a b, rename a = rename b → a = b)
+    (x y : Wire.ArtifactRef) (h : rebind rename x = rebind rename y) : x = y := by
+  rcases x with ⟨a,s⟩
+  rcases y with ⟨b,t⟩
+  have hd := distinct a b (congrArg Wire.ArtifactRef.digest h)
+  have hp : s = t := congrArg Wire.ArtifactRef.selector h
+  cases hd
+  cases hp
+  rfl
+
+theorem projection_parity (before after : Wire.ArtifactRef → Option A)
+    (rename : Digest → Digest) (refs : List Wire.ArtifactRef)
+    (agree : ∀ r ∈ refs, before r = after (rebind rename r)) :
+    refs.map before = (refs.map (rebind rename)).map after := by
+  rw [List.map_map]
+  exact List.map_congr_left agree
+
 end Ontology.Minimal

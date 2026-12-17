@@ -58,6 +58,13 @@ conflates two publications. Deleting the selector conflates two occurrences.
 For results, deleting the producer conflates independent executions with the
 same value. A field determined by another field adds no distinction.
 
+For cross-run comparisons, `selected_field_minimal` recovers the original
+occurrence and the field from a selected path. `rebind_injective` preserves
+distinct occurrences given an injective change of owner. `projection_parity`
+requires equal resolutions at all corresponding references before it concludes
+that the ordered views agree. The experiment checks those premises on its
+actual result set.
+
 This gives concrete rules for the Python schema.
 
 - A signature stores the ordered references to metric fields. The last selection
