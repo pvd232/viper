@@ -1,0 +1,1113 @@
+schema_version = 1
+contract_id = "portable-compiler"
+title = "Portable metric compiler"
+
+[[requirements]]
+id = "GPU-01"
+claim = "Use the original ordered, nonempty list of calls and each complete exact report as the specification. Reject an invalid batch as a unit."
+depends_on = []
+verifier_ids = ["VR-BATCH"]
+
+[[requirements]]
+id = "PROJ-01"
+claim = "Map a keyed matrix or a candidate tensor with a matching assignment matrix to typed values. Preserve each authenticated source occurrence independently of its local position."
+depends_on = []
+verifier_ids = ["VR-MAP"]
+
+[[requirements]]
+id = "CSE-01"
+claim = "Retain each immutable request and its complete ordered occurrence list. Resolve and authenticate every binding independently before permitting sharing."
+depends_on = ["PROJ-01"]
+verifier_ids = ["VR-USE"]
+
+[[requirements]]
+id = "CSE-02"
+claim = "Within one authorized workload and worker, give each structurally identical pure calculation one logical node, regardless of its consuming argument role. Require exact structural comparison on every hash hit."
+depends_on = ["CSE-01"]
+verifier_ids = ["VR-KEY"]
+
+[[requirements]]
+id = "CSE-03"
+claim = "Prove that expanding the shared graph with the use map recovers each bound request before algebraic rewrites. Prove equal exact results and rejections for every admitted operator."
+depends_on = ["CSE-02"]
+verifier_ids = ["VR-GRAPH"]
+
+[[requirements]]
+id = "CSE-04"
+claim = "Discover identical calculations across the full authorized workload before any split by shape, batch, tile or device. A batching decision may neither create equality nor limit discovery."
+depends_on = ["CSE-03", "GPU-01"]
+verifier_ids = ["VR-ORDER"]
+
+[[requirements]]
+id = "GPU-02"
+claim = "Prove that regrouping, tiling, padding removal, remapping and shared evaluation preserve every ordered call result, all original uses and the specified failure boundary."
+depends_on = ["GPU-01", "CSE-04"]
+verifier_ids = ["VR-TILE"]
+
+[[requirements]]
+id = "GPU-03"
+claim = "Choose among semantically proved plans for the original request. Integrate plan selection into both workers and retain the exact reference path for unmatched valid formulas."
+depends_on = ["GPU-02"]
+verifier_ids = ["VR-PLAN"]
+
+[[requirements]]
+id = "CSE-05"
+claim = "Each process must build and check its own graph. Bind the execution trace and each answer to the original authorization. Verify again from the original evidence on reload."
+depends_on = ["GPU-03"]
+verifier_ids = ["VR-REPLAY"]
+
+[[requirements]]
+id = "RAT-01"
+claim = "Extend the versioned language with rational literals, authenticated scalar inputs, multiplication and partial division. Preserve all seven v1 constructors, decoder behavior and saved results."
+depends_on = []
+verifier_ids = ["VR-SCALAR"]
+
+[[requirements]]
+id = "RAT-02"
+claim = "Provide typed selection, indexing, aligned coordinate operations, exact sum, product and count. Derive mean, dot product, integer powers, population variance and squared distance compositionally."
+depends_on = ["RAT-01", "PROJ-01"]
+verifier_ids = ["VR-DERIVE"]
+
+[[requirements]]
+id = "RAT-03"
+claim = "Run the new formulas through the same worker, sharing, optimization and replay checks as v1. Preserve the exact domain of definition, all input uses and the final rounding rule."
+depends_on = ["RAT-02", "CSE-05"]
+verifier_ids = ["VR-V2"]
+
+[[requirements]]
+id = "GPU-04"
+claim = "Force, disable and automatically select each supported optimization independently. Require real device traces, correct reconstruction and comparison against the reference for every enabled combination under test."
+depends_on = ["GPU-03"]
+verifier_ids = ["VR-PACK", "VR-FUSE", "VR-MEM", "VR-GRAM"]
+
+[[requirements]]
+id = "GPU-05"
+claim = "Require both a custom exact multiword GPU implementation and a certified floating-point GPU path with independently verified bounds and exact fallback."
+depends_on = ["GPU-04"]
+verifier_ids = ["VR-WIDE", "VR-FAST"]
+
+[[requirements]]
+id = "GPU-06"
+claim = "Require bitwise parity on supported execution paths, exact failure and identity parity, fresh reload and measured device and end-to-end costs."
+depends_on = ["GPU-05", "RAT-03", "BE-02", "CERT-01"]
+verifier_ids = ["VR-COST"]
+
+[[requirements]]
+id = "API-01"
+claim = "Preserve @metric, measure, stage metrics, record, plan and execution.run. Detect eligible stateless array functions automatically. Require no portability, frontend, device or optimization switches."
+depends_on = []
+verifier_ids = ["VR-ENTRY"]
+
+[[requirements]]
+id = "API-02"
+claim = "Expose portable.compile and portable.evaluate as thin calls into the managed planner and evaluator. Preserve the existing lower-level API."
+depends_on = ["API-01"]
+verifier_ids = ["VR-TOOLS"]
+
+[[requirements]]
+id = "FE-01"
+claim = "Select a frontend from the actual callable and bound types. Check a complete, pure, statically admitted expression against the original source, resolved operations and frozen inputs before portable optimization."
+depends_on = ["API-01", "PROJ-01"]
+verifier_ids = ["VR-CAPTURE"]
+
+[[requirements]]
+id = "FE-02"
+claim = "Translate the agreed PyTorch subset through torch.fx symbolic capture, preserving operator overloads, options, shapes, bindings and requested outputs."
+depends_on = ["FE-01"]
+verifier_ids = ["VR-TORCH"]
+
+[[requirements]]
+id = "FE-03"
+claim = "Translate the agreed NumPy subset using symbolic arrays with validated ufunc, array-function and method dispatch. Preserve NumPy arguments and options."
+depends_on = ["FE-01"]
+verifier_ids = ["VR-NUMPY"]
+
+[[requirements]]
+id = "FE-04"
+claim = "Read a closed JAX expression using jax.make_jaxpr with abstract shape and dtype inputs. Preserve parameters, constants, transformations and user output order."
+depends_on = ["FE-01"]
+verifier_ids = ["VR-JAX"]
+
+[[requirements]]
+id = "FE-05"
+claim = "Require the same typed mathematical expression for equivalent admitted inputs across the three frontends. Preserve separate source and extraction evidence."
+depends_on = ["FE-02", "FE-03", "FE-04", "RAT-03"]
+verifier_ids = ["VR-PARITY"]
+
+[[requirements]]
+id = "ROUTE-01"
+claim = "Before certification, classify each complete metric call as portable or native. For valid unsupported code, run the whole original callable on its original framework under the existing lifecycle and disclose the reason."
+depends_on = ["API-01"]
+verifier_ids = ["VR-NATIVE"]
+
+[[requirements]]
+id = "ROUTE-02"
+claim = "Keep admitted calculations on verified paths. An explicit capability miss can select an exact CPU implementation. Invalid inputs, failed verification or a broken compiler can never authorize native fallback."
+depends_on = ["ROUTE-01", "FE-01"]
+verifier_ids = ["VR-STOP"]
+
+[[requirements]]
+id = "ROUTE-03"
+claim = "Save and surface the actual route, guarantee, reason, runtime, revision and measured outputs in the measurement, report and exported evidence. Keep native provenance without claiming portable bits."
+depends_on = ["ROUTE-02", "API-02"]
+verifier_ids = ["VR-STATUS"]
+
+[[requirements]]
+id = "BE-01"
+claim = "Consume one checked, typed request independently of the authoring library. Select a proved plan and reconstruct every requested output with verified provenance on CPU or GPU."
+depends_on = ["FE-05", "GPU-06", "ROUTE-03", "FE-06"]
+verifier_ids = ["VR-DEVICE"]
+
+[[requirements]]
+id = "API-03"
+claim = "Run the documented examples in a clean checkout through the managed and standalone APIs. Cover direct use, pass-through, authentication, cross-library parity, old records and reported status."
+depends_on = ["BE-01"]
+verifier_ids = ["VR-ADOPTION"]
+
+[[requirements]]
+id = "FE-06"
+claim = "For every admitted binding, prove equivalence of the checked typed request and the restricted source semantics, including ordered outputs and rejection."
+depends_on = ["FE-05"]
+verifier_ids = ["VR-SOURCE"]
+
+[[requirements]]
+id = "BE-02"
+claim = "Use one CUDA C++ backend built by nvcc for custom kernels and cuBLAS for dense proposals. Bind device evidence to the compiled implementation and checked model."
+depends_on = ["GPU-05"]
+verifier_ids = ["VR-BINARY"]
+
+[[requirements]]
+id = "CERT-01"
+claim = "Rebuild ordered uses and certify every requested field in the parent and at fresh reload from authenticated operands without trusting device intervals or worker agreement."
+depends_on = ["BE-02", "RAT-03", "CSE-05"]
+verifier_ids = ["VR-INDEPENDENT"]
+
+[[requirements]]
+id = "PERF-01"
+claim = "After correctness, preserve an unchanged working reference and preregister the comparison matrix, raw measurements, timing boundaries, holdout and budgets before optimizing."
+depends_on = ["API-03"]
+verifier_ids = ["VR-MATRIX"]
+
+[[requirements]]
+id = "OPT-01"
+claim = "Run controlled optimization round 1. Require first-call and warm measurements of imports, initialization, authoring, transport, serialization and publication. Require the private reference receipt before tuning."
+depends_on = ["PERF-01"]
+verifier_ids = ["VR-HOST"]
+
+[[requirements]]
+id = "OPT-02"
+claim = "Run controlled optimization round 2. Count every occurrence, distinct node, recomputation, copy and batch. Compare sharing on and off independently of batching with matched work."
+depends_on = ["OPT-01"]
+verifier_ids = ["VR-GRAPH-COST"]
+
+[[requirements]]
+id = "OPT-03"
+claim = "Run controlled optimization round 3. Capture launches, transfers, allocation and eviction, widths, fusion, GEMM, actual accepted intervals and retry counts. Compare forceable paths and final automatic routing on the device."
+depends_on = ["OPT-02"]
+verifier_ids = ["VR-TUNE-DEVICE"]
+
+[[requirements]]
+id = "OPT-04"
+claim = "Run controlled optimization round 4. Compare parent verification and fresh reload separately with full canonical checking on the same repeated workloads and proposals. Include rejected shortcuts and exact retries. Reprofile the complete request. Include checker comparisons in the final holdout."
+depends_on = ["OPT-03"]
+verifier_ids = ["VR-VERIFY-COST"]
+
+[[requirements]]
+id = "PERF-02"
+claim = "Rerun the fastest eligible historical verified cosine implementations with matched inputs and publication, independent reload and rendering. Beat first call, repeated service and grouped throughput separately. Check the individual warm p95 too. Beat canonical parent and reload verification independently on the repeated workload. No reuse across unauthorized scopes."
+depends_on = ["OPT-04"]
+verifier_ids = ["VR-INCUMBENT"]
+
+[[requirements]]
+id = "PERF-03"
+claim = "Require independent wins against all mandatory NumPy, PyTorch and JAX contenders. Measure synchronized arithmetic and user-visible time separately, then same-deliverable studies where applicable. Keep raw native opponents even when answers differ, report bit and decision differences and distinguish timing from equivalence. No framework or workload can offset another loss."
+depends_on = ["OPT-04"]
+verifier_ids = ["VR-LIBRARIES"]
+
+[[verifiers]]
+id = "VR-BATCH"
+requirement_ids = ["GPU-01"]
+acceptance_conditions = [
+  "Prove that acceptance is equivalent to evaluating each call separately in caller order, including rejection. Replay the audited Lean theorem against serialized worker replies.",
+  "Preserve [9, 4] with equal values. Reject empty input, duplicate ordinals, mismatched formula, constants, positions, column order or fields, an invalid last call, overflow, omitted or extra replies and reordered IDs.",
+  "Define batch validity first. Prove acceptance iff the batch is structurally well formed and compatible and separate evaluation gives the proposed complete ordered reports for every call. Prove rejection of malformed batches independently. Two individually valid calls with different constants must fail as one forced batch and can be dispatched as two valid batches.",
+  "Lean 4.37.0 · GPU-01 · Portable.Certification.Batch.batch_acceptance_iff · VR-BATCH. Prove the complete claim under section 6. A batch succeeds exactly when it is nonempty, structurally valid and compatible and each individual evaluation succeeds with its requested report in caller order. Any failure rejects the batch. Premises include Core. Production check — Decode worker messages independently, compare to ordered single calls, including incompatible successes, duplicate ordinals and a bad final field. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_batch.py", symbol = "test_preserve_selection_9_4"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_batch.py", symbol = "test_invalid_batch"},
+  {repository_id = "viper", path = "tests/test_portable_batch.py", symbol = "test_swapped_equal_replies"},
+  {repository_id = "viper", path = "tests/test_portable_batch.py", symbol = "test_changed_bit"},
+  {repository_id = "viper", path = "tests/test_portable_batch.py", symbol = "test_incompatible_valid_calls"},
+]
+
+[[verifiers]]
+id = "VR-MAP"
+requirement_ids = ["PROJ-01"]
+acceptance_conditions = [
+  "Check the original producer, artifact and inventory, versioned interpretation, element format, dimensions, keys, labels and exact input bits. For tensor [R,C,D], require assignment shape [R,C]. Derive every selected (r,c) from the original assignments in source order.",
+  "Prove that each checked local index reads the declared occurrence. Preserve repeated references across uses. Reject a missing, extra, duplicate or reordered member, a swapped label, an aliased equal-valued key or a stale assignment digest before reuse.",
+  "Lean 4.37.0 · PROJ-01 · Portable.Certification.Projection.projection_preserves_occurrences · VR-MAP. Prove the complete claim under section 6. For each supported matrix or tensor and assignment pair, accepted projections enumerate exactly the requested original occurrences in source order with their identities, labels and bits. Each valid local index selects its specified occurrence. Reject invalid sources and selections. Premises include Source. Production check — Reconstruct source membership and bits from pinned bytes and compare every projected index, including equal values at distinct keys. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_projection.py", symbol = "test_matrix_and_tensor_agree"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_projection.py", symbol = "test_substitute_equal_row"},
+  {repository_id = "viper", path = "tests/test_portable_projection.py", symbol = "test_truncate_group"},
+  {repository_id = "viper", path = "tests/test_portable_projection.py", symbol = "test_change_alignment"},
+]
+
+[[verifiers]]
+id = "VR-USE"
+requirement_ids = ["CSE-01"]
+acceptance_conditions = [
+  "Rebuild the use list directly from the request and original sources. Compare the owner, authorization, execution purpose and ID, ordinal, field position and name, ordered operand path, role, member position and source occurrence.",
+  "For dot(d,d) require both child edges and both traversals of the leaves in d. Reject lost, invented or moved uses even when every numerical value agrees.",
+  "Lean 4.37.0 · CSE-01 · Portable.Certification.Sharing.uses_preserved · VR-USE. Prove the complete claim under section 6. Traversal before any sharing gives every original operand path exactly once in order, including repeated edges. Each binding has independent authentication. A missing or invalid binding prevents its use. Premises include Source. Production check — Compare recorded paths to a separate traversal and authentication log by role, ordinal and member. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_uses.py", symbol = "test_trace_both_paths"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_uses.py", symbol = "test_invalid_second_role"},
+  {repository_id = "viper", path = "tests/test_portable_uses.py", symbol = "test_dropped_repeated_use"},
+]
+
+[[verifiers]]
+id = "VR-KEY"
+requirement_ids = ["CSE-02"]
+acceptance_conditions = [
+  "Compare resolved source identities and ordered children recursively, including operation, type, dimensions, exact parameters, interpretation, arithmetic policy and schema. Retain semantic selectors. Ignore a role name only after it has resolved.",
+  "Force a hash collision. Distinct keys, memberships, coordinate order, constants, policies or child order must remain distinct. A reversed dot product requires a separate equivalence proof to share. Reject a forged merge.",
+  "Lean 4.37.0 · CSE-02 · Portable.Certification.Sharing.interning_iff · VR-KEY. Prove the complete claim under section 6. Within one authorized process with sharing enabled, two pure subterms intern to the same logical node iff their fully resolved ordered structures agree. Consumer role alone is irrelevant. No interning crosses scopes or relies on a hash hit alone. Premises include Source. Production check — Trace key comparisons, inject collisions and compare structural classes and scope boundaries with a separate traversal. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_sharing.py", symbol = "test_one_mean_two_roles"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_sharing.py", symbol = "test_collision"},
+  {repository_id = "viper", path = "tests/test_portable_sharing.py", symbol = "test_unequal_source"},
+  {repository_id = "viper", path = "tests/test_portable_sharing.py", symbol = "test_ordered_children"},
+]
+
+[[verifiers]]
+id = "VR-GRAPH"
+requirement_ids = ["CSE-03"]
+acceptance_conditions = [
+  "Check acyclicity, ordered children, node types, exact field roots and one use per original path. Audit structural reconstruction and evaluation theorems in Lean. Reject cycles, forward references in the serialized topological order, missing edges or extra roots.",
+  "Exercise repeated means, vector differences and nested scalar expressions. Compare values before rounding. Structural sharing alone never cancels a check or rewrites an operator.",
+  "Lean 4.37.0 · CSE-03 · Portable.Certification.Sharing.expansion_preserves_request · VR-GRAPH. Prove the complete claim under section 6. Expanding the checked acyclic graph along its use map reconstructs every original field tree before rewrites. For every admitted operator graph evaluation and tree evaluation agree exactly, including undefined inputs and rejection. Premises include Core. Production check — Compare decoded graphs, expanded trees and exact evaluator results before rounding. Corrupt edges, multiplicity and roots. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_sharing.py", symbol = "test_expand_every_root"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_sharing.py", symbol = "test_cycle"},
+  {repository_id = "viper", path = "tests/test_portable_sharing.py", symbol = "test_wrong_edge"},
+  {repository_id = "viper", path = "tests/test_portable_sharing.py", symbol = "test_forged_output_map"},
+]
+
+[[verifiers]]
+id = "VR-ORDER"
+requirement_ids = ["CSE-04"]
+acceptance_conditions = [
+  "Place identical means in two calls that must use different batches. Force sharing on and off independently of batching. With sufficient memory, observe one mean evaluation per worker for the two uses with sharing on and two with it off.",
+  "Trace the common logical graph before scheduling. Verify the same nodes under different partitions modulo renumbering. Count physical executions separately. Compatible but distinct inputs in one batch require distinct logical results.",
+  "Lean 4.37.0 · CSE-04 · Portable.Certification.Sharing.discovery_precedes_partition · VR-ORDER. Prove the complete claim under section 6. Global structural classes are built before scheduling and invariant up to renaming under every valid partition. Batching alone never equates distinct operands. The specified resident control realizes the required physical counts. Premises include Execution. Production check — Bind prepartition snapshots to operation traces from both workers. Vary grouping and sharing independently and reconcile spills. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_scheduling.py", symbol = "test_cross_batch_sharing"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_scheduling.py", symbol = "test_batch_local_only"},
+  {repository_id = "viper", path = "tests/test_portable_scheduling.py", symbol = "test_equal_shape_alias"},
+]
+
+[[verifiers]]
+id = "VR-TILE"
+requirement_ids = ["GPU-02"]
+acceptance_conditions = [
+  "Prove exact coverage with order restoration. Compare unsplit and 32, 32, 1 schedules, including a padded final tile. Test sizes 1, 31, 32 and 33.",
+  "Reject missing, repeated or wrong calls, padded replies and any failed tile in a batch. Preserve every consumer of a failed shared dependency. Never report a partial success for its affected batch.",
+  "Lean 4.37.0 · GPU-02 · Portable.Certification.Batch.schedule_preserves_batch · VR-TILE. Prove the complete claim under section 6. Every accepted schedule covers each live call once, discards exactly the padding, restores original uses and results and propagates every shared failure to all affected batches. Invalid schedules reject. Premises include Execution. Production check — Check actual gather, remap, tile, padding and scatter indices against the original calls, including a failed last tile. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_scheduling.py", symbol = "test_split_65_calls"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_scheduling.py", symbol = "test_failed_tile"},
+  {repository_id = "viper", path = "tests/test_portable_scheduling.py", symbol = "test_padding_as_result"},
+  {repository_id = "viper", path = "tests/test_portable_scheduling.py", symbol = "test_duplicate_call"},
+]
+
+[[verifiers]]
+id = "VR-PLAN"
+requirement_ids = ["GPU-03"]
+acceptance_conditions = [
+  "Demonstrate actual dispatch for the reference, one-dot score, five-field and seven-field plans. Keep the four individual products in the seven-field result. Validate exact score sign independently of display rounding. Include squared distance.",
+  "Vary costs without changing the set of legal plans. Match the full formula. Changing a role, output, order, column or constant must invalidate that match. A valid nonmatch uses a proved alternative or the canonical evaluator. Reject malformed input.",
+  "Prove equal exact results and failure behavior for each plan, then equal encoded reports. Reject a gap formed by subtracting separately rounded scores whenever the exact gap rounds differently.",
+  "Lean 4.37.0 · GPU-03 · Portable.Certification.Planning.selected_plan_correct · VR-PLAN. Prove the complete claim under section 6. Every selected plan is legal for the entire request independently of hardware. Reference, one-dot, five-field and seven-field plans preserve exact results, signs, encoded words and rejection. Valid nonmatches keep a proved alternative or the reference. Premises include Execution. Production check — Instrument both workers, comparing actual dispatch, field order and pre-rounding decisions with canonical evaluation after changing individual match keys. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_force_all_legal_plans"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_wrong_multiplier"},
+  {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_wrong_field_order"},
+  {repository_id = "viper", path = "tests/test_portable_planning.py", symbol = "test_premature_rounding"},
+]
+
+[[verifiers]]
+id = "VR-REPLAY"
+requirement_ids = ["CSE-05"]
+acceptance_conditions = [
+  "Forbid sharing across authorizations, owners, worker purposes or executions. With the same inputs, record one independent shared evaluation per worker. After forced eviction record all recomputations. No value survives the authorization.",
+  "Rebuild from the trusted plan in the parent and at fresh reload. Reject a missing role, wrong plan, detached trace, stale execution, reused buffer or identical one-ULP errors from both workers. Compare every field and use against the original request.",
+  "Lean 4.37.0 · CSE-05 · Portable.Certification.Sharing.isolated_replay · VR-REPLAY. Prove the complete claim under section 6. Each authorized worker constructs its own graph. Every accepted execution and reload has the original owner, use paths and answers. Cross-scope reuse, changed evidence or coordinated numerical corruption cannot pass independent checking. Premises include Execution. Production check — Trace process-local construction, caches and eviction. Reopen from original evidence and inject the same wrong bit into both replies. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_rebuild_in_fresh_process"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_stale_scope"},
+  {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_shared_worker_buffer"},
+  {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_both_workers_wrong"},
+  {repository_id = "viper", path = "tests/test_portable_sharing_replay.py", symbol = "test_swapped_occurrences"},
+]
+
+[[verifiers]]
+id = "VR-SCALAR"
+requirement_ids = ["RAT-01"]
+acceptance_conditions = [
+  "Generate the operation description from Lean. Check Python serialization, typed Lean decoding, exact denotation, interpreter agreement and existing v1 golden fixtures and reload. Admit a constant-only v2 formula.",
+  "Check signed inputs, rational factors and the exact result (1/3 + 1/6) * 2 = 1. Reject wrong shapes, noncanonical wire fractions, a zero divisor, out-of-policy inputs and unknown tags. Never synthesize a value for an invalid expression.",
+  "Lean 4.37.0 · RAT-01 · Portable.Certification.Rational.versioned_scalar_semantics · VR-SCALAR. Prove the complete claim under section 6. For each admitted version, decoding and evaluation implement its exact partial scalar semantics. All seven v1 forms and saved results retain their interpretation. Valid v2 canonical encodings round trip and malformed or undefined expressions reject. Premises include Core. Production check — Cross-check generated Python wire models and Lean with old records, exact constants, authenticated scalar inputs and malformed fractions. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_rational.py", symbol = "test_read_v1_and_v2"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_rational.py", symbol = "test_wrong_version"},
+  {repository_id = "viper", path = "tests/test_portable_rational.py", symbol = "test_invalid_fraction"},
+  {repository_id = "viper", path = "tests/test_portable_rational.py", symbol = "test_zero_divisor"},
+]
+
+[[verifiers]]
+id = "VR-DERIVE"
+requirement_ids = ["RAT-02"]
+acceptance_conditions = [
+  "Prove named operations agree with their expansions including domain checks. Compare reductions at several lengths including zero under the approved policy. Empty sum and count give zero and empty product gives one with declared shape. Singleton population variance is zero. A valid base to power zero gives one, even for zero. Validate all arguments before simplifying or counting. Test a literal-only v2 request and preserve v1 input rules. Test negatives, zero and positive integer exponents. Check scalar and coordinatewise reductions on a metric other than restart separation.",
+  "Reject mismatched labels, an invalid index, duplicate selection positions, empty mean or variance and zero raised to a negative power. Preserve every original use, including both operands of a quotient. Reject any rewrite that hides an undefined argument.",
+  "In v2 require distinct coordinate names at construction, wire decoding and binding for every named vector, including literal-only tabulations. Reject two coordinates named x even when values agree. This rule concerns coordinate names, independently of authorized repetitions of values or members. Preserve the v1 format.",
+  "Validate the structure, types, labels, effects and authenticated external bindings of map and zipWith bodies even for empty sequences. Evaluate arithmetic in the body exactly once logically per applied element, never for a missing element. In the typed language count(map(empty, x => 1/0)) is zero for a well-typed body. On a singleton the same calculation fails. An unbound or malformed body always fails. Preserve failures from strict external arguments even when a mapped sequence is empty. This rule concerns an IR body, not arbitrary Python evaluation.",
+  "Lean 4.37.0 · RAT-02 · Portable.Certification.Rational.collection_expansions · VR-DERIVE. Prove the complete claim under section 6. Every well-typed selection, index, aligned map, zip, count, reduction and derived operation equals its specified expansion with the same domain. Validate all bindings and strict arguments. Apply bodies only to actual members. Reject ambiguous names and invalid applications. Premises include Source. Production check — Exercise the decoded operations and expansions on empty and singleton inputs, powers, repeated uses, invalid labels and divisions. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_reductions.py", symbol = "test_agreement_with_expansions"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_reductions.py", symbol = "test_bad_member"},
+  {repository_id = "viper", path = "tests/test_portable_reductions.py", symbol = "test_bad_domain"},
+  {repository_id = "viper", path = "tests/test_portable_reductions.py", symbol = "test_unsafe_simplification"},
+  {repository_id = "viper", path = "tests/test_portable_reductions.py", symbol = "test_ambiguous_literal_coordinate"},
+  {repository_id = "viper", path = "tests/test_portable_reductions.py", symbol = "test_empty_map_invented_failure"},
+  {repository_id = "viper", path = "tests/test_portable_reductions.py", symbol = "test_empty_map_unbound_capture"},
+  {repository_id = "viper", path = "tests/test_portable_reductions.py", symbol = "test_ignored_applied_failure"},
+]
+
+[[verifiers]]
+id = "VR-V2"
+requirement_ids = ["RAT-03"]
+acceptance_conditions = [
+  "Force exact and optimized CPU evaluation of a non-BAMI expression with repeated scalar quotients and vector means. Rebuild its v2 expression and graph on fresh reload. Require an audited theorem for any enabled factoring, distribution or cancellation.",
+  "Exercise zero, a missing input, valid cancellation and invalid cancellation in x/x and 0*(1/x). Preserve the exact answer or original rejection. Correctly identify unsupported GPU operations and keep explicit host fallback distinct from device execution.",
+  "Lean 4.37.0 · RAT-03 · Portable.Certification.Rational.version_two_replay · VR-V2. Prove the complete claim under section 6. For every v2 request the checked workflow preserves definedness, every original occurrence, exact field values and once-rounded output through optimization, independent execution and fresh replay. Premises include Execution. Production check — Compare both workers and reloaded reports to the independent interpreter, including a non-restart expression and a domain failure. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_rational_replay.py", symbol = "test_nested_formula_shares"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_rational_replay.py", symbol = "test_hidden_failure"},
+  {repository_id = "viper", path = "tests/test_portable_rational_replay.py", symbol = "test_stale_v2_binding"},
+]
+
+[[verifiers]]
+id = "VR-PACK"
+requirement_ids = ["GPU-04"]
+acceptance_conditions = [
+  "Submit ordinary compatible and incompatible calls. Inspect automatic groups, checked input mappings, scatter order and CSE counts for mean, difference, scalar and dot operations. Compare sharing enabled and disabled on a GPU.",
+  "Verify the requested path actually ran. Reject invalid messages, device failure, substituted rows and forced paths silently bypassed. Log a numerical miss separately and use exact recovery only where permitted.",
+  "Lean 4.37.0 · GPU-04 · Portable.Certification.Device.optimization_controls · VR-PACK, VR-FUSE, VR-MEM, VR-GRAM. Prove the complete claim under section 6. For every required control combination the accepted trace realizes the selected sharing, batching, fusion, residency and dense execution modes with exact reconstruction. Every forced path runs or fails its control. Each required observation in all four rules must hold. Premises include Device. Production check — Correlate physical work and buffers with plan IDs, paired controls, launch and transfer logs. Bind one logical Gram multiplication per forced worker to its 361 raw entries and 171 recovered pairs. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_automatic_batches_and_cse"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_skip_eligible_node"},
+  {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_substitute_row"},
+]
+
+[[verifiers]]
+id = "VR-FUSE"
+requirement_ids = ["GPU-04"]
+acceptance_conditions = [
+  "Compare a real fused kernel against the same unfused operations. Require fewer launches for the designated fixture. Retain kernel names, launch counts, intermediate bytes, synchronized timings and identical verified outputs.",
+  "Fail a forced fusion test when only the unfused sequence ran, even if the rounded result agrees.",
+  "Lean 4.37.0 · GPU-04 · Portable.Certification.Device.optimization_controls · VR-PACK, VR-FUSE, VR-MEM, VR-GRAM. Prove the complete claim under section 6. For every required control combination the accepted trace realizes the selected sharing, batching, fusion, residency and dense execution modes with exact reconstruction. Every forced path runs or fails its control. Each required observation in all four rules must hold. Premises include Device. Production check — Correlate physical work and buffers with plan IDs, paired controls, launch and transfer logs. Bind one logical Gram multiplication per forced worker to its 361 raw entries and 171 recovered pairs. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_fewer_kernel_launches"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_false_fusion"},
+]
+
+[[verifiers]]
+id = "VR-MEM"
+requirement_ids = ["GPU-04"]
+acceptance_conditions = [
+  "Trace allocations, host transfers, residency, last uses, evictions and recomputations for repeated vectors and means. Force one eviction. Check a different input on a reused allocation.",
+  "A stale buffer or unverified cache hit must fail. Require observed reuse and reduced transfers on a resident control case separately from arithmetic sharing.",
+  "Lean 4.37.0 · GPU-04 · Portable.Certification.Device.optimization_controls · VR-PACK, VR-FUSE, VR-MEM, VR-GRAM. Prove the complete claim under section 6. For every required control combination the accepted trace realizes the selected sharing, batching, fusion, residency and dense execution modes with exact reconstruction. Every forced path runs or fails its control. Each required observation in all four rules must hold. Premises include Device. Production check — Correlate physical work and buffers with plan IDs, paired controls, launch and transfer logs. Bind one logical Gram multiplication per forced worker to its 361 raw entries and 171 recovered pairs. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_reuse_resident_vectors"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_stale_allocation"},
+]
+
+[[verifiers]]
+id = "VR-GRAM"
+requirement_ids = ["GPU-04"]
+acceptance_conditions = [
+  "From ordinary pair requests recognize a dense 19 by 2000 matrix X and execute one GPU matrix multiplication X times its transpose. Trace the actual multiplication. Check all 361 entries against exact references after certification or logged correction, including diagonals and symmetry. Extract the 171 unique unordered pairs in caller order and compare sparse execution.",
+  "Verify cosine separately with both exact squared norms, zero-norm policy and the existing checker. Reject reordered pairs, direct dot products substituted for cosine, or a CPU loop presented as GPU matrix multiplication.",
+  "Count exactly one logical dense multiplication per independent worker per forced dense panel, with distinct input authentication and output buffers. Distinguish internal vendor launches and exact retries from logical GEMMs. Bind every raw entry and position to its independent decision or correction. Unmodeled reduction order cannot justify a tree-dependent bound. A GEMM trace alone earns neither certified-fast nor fusion credit. Reject cross-worker result reuse.",
+  "Lean 4.37.0 · GPU-04 · Portable.Certification.Device.optimization_controls · VR-PACK, VR-FUSE, VR-MEM, VR-GRAM. Prove the complete claim under section 6. For every required control combination the accepted trace realizes the selected sharing, batching, fusion, residency and dense execution modes with exact reconstruction. Every forced path runs or fails its control. Each required observation in all four rules must hold. Premises include Device. Production check — Correlate physical work and buffers with plan IDs, paired controls, launch and transfer logs. Bind one logical Gram multiplication per forced worker to its 361 raw entries and 171 recovered pairs. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_recognize_dense_pairs"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_substitute_pair"},
+  {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_unit_norm_assumption"},
+  {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_shared_gram_output"},
+  {repository_id = "viper", path = "tests/test_portable_gpu.py", symbol = "test_unbound_raw_gram_entry"},
+]
+
+[[verifiers]]
+id = "VR-WIDE"
+requirement_ids = ["GPU-05"]
+acceptance_conditions = [
+  "For 2000 unrestricted finite binary32 products, prove a 566-bit signed raw bound. Start with 18 native 32-bit limbs. Prove separate safe bounds for signed products, partial sums, carries, differences, rational factors and collection denominators. Widen or divert before unchecked work.",
+  "Run the custom exact kernel across threads, warps and blocks on one GPU. Prove safe reordering and equivalence in Lean. Compare compiled device results against the model across schedules, extreme exponents, subnormals, cancellation, odd counts and carry chains. Retain word-layout timings, memory and correspondence evidence. Continue independent per-answer checking where correspondence remains empirical.",
+  "Lean 4.37.0 · GPU-05 · Portable.Certification.Arithmetic.accelerated_arithmetic_correct · VR-WIDE, VR-FAST. Prove the complete claim under section 6. Both arithmetic paths implement the same exact result and rejection policy. Prove safe widths and carries for every intermediate and schedule, enclosure containment and unique rounding with exact signs. Ambiguity requires exact retry. False evidence rejects. Premises include Device. Production check — Match compiled integer intermediates and floating operations to proved variants. Require distinct observed fast acceptances and exact retries, including extreme exponents and odd reductions. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_arithmetic.py", symbol = "test_reorder_exact_integer_reduction"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_arithmetic.py", symbol = "test_short_accumulator"},
+  {repository_id = "viper", path = "tests/test_portable_arithmetic.py", symbol = "test_corrupt_carry"},
+  {repository_id = "viper", path = "tests/test_portable_arithmetic.py", symbol = "test_wrong_denominator"},
+]
+
+[[verifiers]]
+id = "VR-FAST"
+requirement_ids = ["GPU-05"]
+acceptance_conditions = [
+  "Validate the enclosure against the device operations, conversions, reduction tree, rounding and fusion. Prove acceptance only when the entire interval rounds to one binary64 encoding. Check signed zero and exact ties. Establish the exact sign separately where used.",
+  "Demonstrate real GPU fast acceptances and forced ambiguous intervals that retry exactly. Reject false certificates and wrong accepted bits. Record exact retries, invalid bounds and fast acceptances separately. Zero fast acceptances cannot pass.",
+  "Lean 4.37.0 · GPU-05 · Portable.Certification.Arithmetic.accelerated_arithmetic_correct · VR-WIDE, VR-FAST. Prove the complete claim under section 6. Both arithmetic paths implement the same exact result and rejection policy. Prove safe widths and carries for every intermediate and schedule, enclosure containment and unique rounding with exact signs. Ambiguity requires exact retry. False evidence rejects. Premises include Device. Production check — Match compiled integer intermediates and floating operations to proved variants. Require distinct observed fast acceptances and exact retries, including extreme exponents and odd reductions. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_arithmetic.py", symbol = "test_certify_and_retry"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_arithmetic.py", symbol = "test_false_bound"},
+  {repository_id = "viper", path = "tests/test_portable_arithmetic.py", symbol = "test_wrong_sign"},
+]
+
+[[verifiers]]
+id = "VR-COST"
+requirement_ids = ["GPU-06"]
+acceptance_conditions = [
+  "Use identical inputs for canonical CPU, optimized CPU, exact GPU, certified GPU and automatic runs on applicable formulas. Include isolated on and off controls. Require zero discrepancies in verified outputs, owners, ordered uses or rejections.",
+  "Retain repetitions, cold and warm distributions, transfers, peak memory, synchronized device time and end-to-end time through both workers, verification, persistence and fresh reload. Include slowdowns, hardware identity, skips and fallback counts. A skipped, unsupported or CPU-only run leaves the corresponding device claim open.",
+  "Lean 4.37.0 · GPU-06 · Portable.Certification.Device.parity_cost_complete · VR-COST. Prove the complete claim under section 6. All required supported paths agree on ordered bits, failures, bindings and fresh verification. Accepted cost reports account for every specified path, repetition and timing boundary including work on recovery. A missing device case cannot pass. Premises include Device Timing. Production check — Reconcile paired CPU and device outputs, events, memory and complete wall times through publication and reload. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_gpu_parity.py", symbol = "test_cold_warm_and_reload"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_gpu_parity.py", symbol = "test_cpu_only"},
+  {repository_id = "viper", path = "tests/test_portable_gpu_parity.py", symbol = "test_false_parity"},
+]
+
+[[verifiers]]
+id = "VR-ENTRY"
+requirement_ids = ["API-01"]
+acceptance_conditions = [
+  "Run the documented restart metric with native tensors and through a real stage using authenticated groups. Preserve direct-call return type, device, dtype, exceptions and gradients. Require the unchanged decorator to return the original callable. Inspect persisted results from execution.run, including their route.",
+  "Add a versioned array signature without injecting a context. Preserve legacy context, stateful and entity signatures, config, joint rules, epoch and step. Exercise measure, signature freeze, loaded plans and record. Reject an altered signature or binding. A direct call or synthetic stub alone cannot close this rule.",
+  "Lean 4.37.0 · API-01 · Portable.Certification.Interface.ordinary_entry_preserved · VR-ENTRY. Prove the complete claim under section 6. The documented decorator preserves the callable. Valid direct and managed declarations have the specified signatures, behavior, gradients, errors and recording lifecycle. Eligible stateless functions need no user switches or injected context. Invalid declarations reject. Premises include Runtime. Production check — Exercise actual registration, signature resolution, stage binding, record and reload alongside direct controls for native tensors and legacy metrics. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_ordinary_stage_and_direct_calls"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_decorator_wraps_function"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_injected_context"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_signature_substitution"},
+]
+
+[[verifiers]]
+id = "VR-TOOLS"
+requirement_ids = ["API-02"]
+acceptance_conditions = [
+  "compile(fn, **inputs) returns an inspectable bound plan with route, frontend, reason and typed expression when available. Produce no measurement. Accept decorated or plain stateless functions. Keep evaluate(fn, **inputs) equivalent to evaluate(compile(fn, **inputs)). Revalidate every binding before use.",
+  "Compare field order, verified bits, use paths and status across standalone and managed execution for identical inputs. Use fresh owners and independent executions. Reject rebinding a frozen plan, stale inputs or source changes. Exercise a native plan without running arbitrary Python during inspection.",
+  "Lean 4.37.0 · API-02 · Portable.Certification.Interface.standalone_matches_managed · VR-TOOLS. Prove the complete claim under section 6. Compilation yields only a bound plan. Evaluation of a still-valid compiled plan agrees with direct managed planning and evaluation on route, fields, status and evidence modulo fresh ownership. Stale bindings reject. Premises include Runtime. Production check — Compare direct and compiled evaluation to the managed calls for the same bound inputs. Trace inspection side effects, source changes and owner separation. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_standalone_and_managed_agree"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_stale_compilation"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_changed_bindings"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_compile_runs_native"},
+]
+
+[[verifiers]]
+id = "VR-CAPTURE"
+requirement_ids = ["FE-01"]
+acceptance_conditions = [
+  "Pin source and helper identities, frontend and library versions, input dtypes, shapes, labels, exact constants, argument order, defaults, output names, original use paths and arithmetic version. Permit tracing only after conservative eligibility checks. Route unknown effects, data-dependent Python branches and ambiguous mixed frameworks natively before speculative execution.",
+  "Use an independent source-to-operation correspondence check and audited Lean decoding and lowering rules. Compare both against approved typed golden trees, including repeated children, specialized shape guards, closures and signed constants. Reject conflicting evidence, modified constants or dropped uses. A trace, equal sample outputs or a framework name alone gives no proof of correspondence.",
+  "Lean 4.37.0 · FE-01 · Portable.Certification.Translation.admission_before_capture · VR-CAPTURE. Prove the complete claim under section 6. Admission requires resolved identity and guarded, pure, supported source and bindings before capture. Unsupported valid cases take the native route before unsafe execution. Every admitted operation and use is accounted for and conflicts reject. Premises include Runtime Source. Production check — Observe classification and actual capture order, callable resolution, defaults and guards. Inject hidden effects, ambiguous libraries and a forged trace. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_capture.py", symbol = "test_source_trace_and_typed_tree"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_capture.py", symbol = "test_lost_operand"},
+  {repository_id = "viper", path = "tests/test_portable_capture.py", symbol = "test_hidden_constant"},
+  {repository_id = "viper", path = "tests/test_portable_capture.py", symbol = "test_effects_during_probe"},
+  {repository_id = "viper", path = "tests/test_portable_capture.py", symbol = "test_unsupported_branch_frozen"},
+]
+
+[[verifiers]]
+id = "VR-TORCH"
+requirement_ids = ["FE-02"]
+acceptance_conditions = [
+  "Exercise real torch.fx.symbolic_trace on four group means, four dot products, add, subtract and division by two. Check squared distance and the ordered seven-field diagnostic. Preserve repeated operands and exact means with unequal row counts.",
+  "Distinguish dim, keepdim, scalar constants, dtype, tensor methods, explicit casts and variance correction. Route unsupported combinations natively. Prevent proxy-dependent branching, item extraction and mutation from being certified. Verify ordinary backward still works.",
+  "For the documented restart score, observe the actual Python arguments, raw FX graph before rewrites and tensor dispatch independently. On a fresh pure capture observe four symbolic inputs, four mean calls over dimension zero, four ordered dot products, two additions, a subtraction and division by two with the exact operand edges. Observe zero numerical tensor operations on the metric data during capture. A matched final value or operator count alone is insufficient.",
+  "Use a direct call with real tensors as the positive control for the same instrumentation. Force failure on an eager probe even when its value is discarded, on graph execution during capture, on a changed operand edge with unchanged counts and on a blind observer. Distinguish capture from downstream numerical work.",
+  "Lean 4.37.0 · FE-02 · Portable.Certification.Translation.fx_translation_correct · VR-TORCH. Prove the complete claim under section 6. For the admitted PyTorch subset, validated FX capture preserves the source operators, options, dimensions, operands and output order. The screened restart trace uses proxies and the specified edges with no numerical work on the inputs. Inconsistent translations reject. Premises include Runtime. Production check — Independently observe the Python arguments, raw FX edges and actual dispatch with direct positive and blind-observer negative controls. Check four means and four ordered dots before rewriting. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_torch_frontend.py", symbol = "test_restart_and_distance_fx"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_torch_frontend.py", symbol = "test_wrong_dim"},
+  {repository_id = "viper", path = "tests/test_portable_torch_frontend.py", symbol = "test_ignored_correction"},
+  {repository_id = "viper", path = "tests/test_portable_torch_frontend.py", symbol = "test_proxy_type_branch"},
+  {repository_id = "viper", path = "tests/test_portable_torch_frontend.py", symbol = "test_eager_probe_then_capture"},
+  {repository_id = "viper", path = "tests/test_portable_torch_frontend.py", symbol = "test_run_graph_during_capture"},
+  {repository_id = "viper", path = "tests/test_portable_torch_frontend.py", symbol = "test_matched_counts_wrong_operand"},
+  {repository_id = "viper", path = "tests/test_portable_torch_frontend.py", symbol = "test_blind_capture_observer"},
+]
+
+[[verifiers]]
+id = "VR-NUMPY"
+requirement_ids = ["FE-03"]
+acceptance_conditions = [
+  "Exercise actual __array_ufunc__, __array_function__ and supported method calls. Reconstruct distance and restart formulas and ordered outputs. Check axis, dtype, keepdims, ddof, broadcasting, rank and index order.",
+  "Default an unmodeled mask, output buffer, cast, broadcasting, subclass override or forced ndarray conversion to the native route. A conflicting capture must fail verification. Reject loss of an option even when the fixture happens to give the same number.",
+  "Lean 4.37.0 · FE-03 · Portable.Certification.Translation.numpy_translation_correct · VR-NUMPY. Prove the complete claim under section 6. For every admitted NumPy expression, array dispatch preserves functions, methods, arguments, options, shapes and use order. Unsupported options route natively and contradictory captured evidence rejects. Premises include Runtime. Production check — Intercept real ufunc, array-function and method dispatch and compare arguments independently, including equal-valued axis changes and lost options. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_numpy_frontend.py", symbol = "test_distance_and_restart_dispatch"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_numpy_frontend.py", symbol = "test_lost_axis"},
+  {repository_id = "viper", path = "tests/test_portable_numpy_frontend.py", symbol = "test_out_write"},
+  {repository_id = "viper", path = "tests/test_portable_numpy_frontend.py", symbol = "test_coerced_proxy"},
+]
+
+[[verifiers]]
+id = "VR-JAX"
+requirement_ids = ["FE-04"]
+acceptance_conditions = [
+  "Exercise real make_jaxpr. Check input shape, dtype, weak types, configuration, closed constants, sub, integer_pow, reduce_sum, division and dot_general contraction and batch dimensions. Reconcile transformed means with original source cardinality. Restore declared field order from the source and verify output structure.",
+  "Unsupported effects, unmodeled nested calls, conversions and control flow must take the native route before unsafe capture. Reject stale specializations, altered constants, reordered fields and dimension substitution. Preserve direct jit and grad behavior.",
+  "Lean 4.37.0 · FE-04 · Portable.Certification.Translation.jax_translation_correct · VR-JAX. Prove the complete claim under section 6. For every admitted closed Jaxpr, interpreting the checked lowering agrees with the source under its guards, including constants, weak types, reduction and contraction dimensions and output order. Reject changed specializations. Premises include Runtime. Production check — Compare actual abstract traces, original parameter bindings, configurations and output structures. Check direct gradients and compilation independently. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_jax_frontend.py", symbol = "test_distance_and_restart_jaxpr"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_jax_frontend.py", symbol = "test_stale_specialization"},
+  {repository_id = "viper", path = "tests/test_portable_jax_frontend.py", symbol = "test_lost_contracting_dimensions"},
+  {repository_id = "viper", path = "tests/test_portable_jax_frontend.py", symbol = "test_shuffled_pytree"},
+]
+
+[[verifiers]]
+id = "VR-PARITY"
+requirement_ids = ["FE-05"]
+acceptance_conditions = [
+  "Compare independent exact references, source occurrence maps, typed trees after proved normalization, final binary64 fields, failures and reload across actual PyTorch, NumPy and JAX. Cover squared distance, restart score, the seven-field report, population variance with explicit correction zero and a rational quotient. Use both one-third and cancellation fixtures.",
+  "Distinguish sample from population variance, reductions on different axes, a scalar constant versus a rounded host expression, changed column order, broadcast rules and precision conversions. Preserve all frontend identities. One missing framework leaves that claim open.",
+  "Lean 4.37.0 · FE-05 · Portable.Certification.Translation.frontend_agreement · VR-PARITY. Prove the complete claim under section 6. For all admitted equivalent formulas with corresponding typed operands, each of the three adapters yields the same proved normal form, exact ordered results, words and failures with distinct source evidence. All agreed common cases must be covered. Premises include Runtime Source. Production check — Use all three installed frameworks and independent golden trees, exact references, occurrence maps and reload. Compare cancellation, conversion and variance cases. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_frontend_parity.py", symbol = "test_three_frontends_same_math"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_frontend_parity.py", symbol = "test_conflate_semantics"},
+  {repository_id = "viper", path = "tests/test_portable_frontend_parity.py", symbol = "test_fabricate_frontend"},
+  {repository_id = "viper", path = "tests/test_portable_frontend_parity.py", symbol = "test_missing_framework"},
+]
+
+[[verifiers]]
+id = "VR-NATIVE"
+requirement_ids = ["ROUTE-01"]
+acceptance_conditions = [
+  "Use the documented entropy function on positive p. Call the original implementation with its original inputs and options. Compare to a direct call under the same runtime. Assert native status, framework and unsupported_operation reason naming torch.log. A planning message alone is insufficient.",
+  "Exercise an unmodeled Python branch, a lawful stateful or mutating metric, live inputs without evidence and a mixed-output function. Preserve existing output validation, errors and scheduled repetitions. No speculative calls with effects, extra invocations, partial certification or invented result. An unsupported metric must leave another eligible metric portable.",
+  "Lean 4.37.0 · ROUTE-01 · Portable.Certification.Routing.native_once · VR-NATIVE. Prove the complete claim under section 6. Each valid unsupported invocation executes the complete original callable exactly once per scheduled invocation under the original lifecycle with the actual arguments, result or error and disclosed reason. Other eligible metrics remain independent. Premises include Runtime. Production check — Count invocations and effects outside production logs. Exercise entropy, stateful code, unbound live inputs, branches and a mixed-output call. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_log_and_control_flow_run"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_double_invocation"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_partial_certification"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_swallow_exception"},
+]
+
+[[verifiers]]
+id = "VR-STOP"
+requirement_ids = ["ROUTE-02"]
+acceptance_conditions = [
+  "A validated unsupported capability decision precedes the portable commitment. Fail closed on malformed declarations, authentication failures, bad signatures, stale plan guards, conflicting traces, overflow, an invalid exact domain, runtime faults and failed verification. Demonstrate zero native calls in every such case.",
+  "Test absent GPU capability on a valid formula, certified interval ambiguity, a failed launched device and a malformed device response separately. Use the exact path only for specified recoverable cases. A frozen portable request or mandatory certified workload can never complete with a native result.",
+  "Lean 4.37.0 · ROUTE-02 · Portable.Certification.Routing.no_downgrade · VR-STOP. Prove the complete claim under section 6. Every reachable transition after admission stays within the authorized checked plans or fails. A validated capability miss may select an authorized exact CPU plan before dispatch. Separately, a valid but inconclusive rounding or sign bound requires exact retry on an authorized path, including CPU where permitted, even with full device capability. Authentication failures, conflicting evidence, execution faults and failed verification must reject with zero native re-entry. Premises include Runtime Execution. Production check — With a capable GPU, force an interval spanning two rounding cells and independently check exact recovery. Contrast it with missing capability, false bounds and a failed launch. Reconcile attempts, retry identities, statuses and zero native calls. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_gpu_miss_uses_verified_cpu"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_zero_divisor_downgrade"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_altered_binding_downgrade"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_failed_checker_downgrade"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_internal_error_downgrade"},
+]
+
+[[verifiers]]
+id = "VR-STATUS"
+requirement_ids = ["ROUTE-03"]
+acceptance_conditions = [
+  "Independently reopen a mixed run. Preserve native, certified and historical status on each field through record, reload, catalog, objective, benchmark, export and chart. Display the native cause once per distinct reason. Separate recorded lineage from bitwise certification. Preserve native objectives under their existing comparison policy.",
+  "Reject a tampered status, removed reason, reused certificate or changed source, environment or policy. Never silently reinterpret a prior plan under a newer compiler. Preserve old readers and avoid a run-wide claim for mixed inputs.",
+  "Create the expected ordered inventory from the trusted invocation schedule. Reconcile every result field or failed attempt by owner, run, stage, invocation ID, attempt, epoch, step, ordinal and field address. Compare the inventory at reload and check the exact expected subset and multiplicities for each downstream selection or aggregate. Only explanatory messages may be deduplicated. Exercise equal native scores at two steps and a certified score. Reject deletion, duplication or swapped step IDs even if every value and reason agrees.",
+  "Lean 4.37.0 · ROUTE-03 · Portable.Certification.Routing.observation_history_preserved · VR-STATUS. Prove the complete claim under section 6. For every accepted run the ordered invocation and field inventory, status, evidence, policy and reasons survive every required read and export, respecting selection multiplicities and historical semantics. Only explanations may be deduplicated. Premises include Execution. Production check — Compare fresh reader, catalog, benchmark, objective and displayed/exported values to the trusted schedule. Swap identical native values at two steps. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_mixed_run_survives_reload"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_status_upgrade"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_stripped_reason"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_historical_relabel"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_stale_cache_hit"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_native_observation_collapsed"},
+  {repository_id = "viper", path = "tests/test_portable_routing.py", symbol = "test_equal_native_steps_swapped"},
+]
+
+[[verifiers]]
+id = "VR-DEVICE"
+requirement_ids = ["BE-01"]
+acceptance_conditions = [
+  "Exercise all three frontends on verified CPU and actual GPU paths for the common eligible fixtures. Include NumPy-authored GPU execution. Compare exact answers and field ordering, proof references, complete bindings and reload. Preserve independent worker records. Log requested and actual backend separately.",
+  "Separate native execution from exact CPU recovery. Reject raw Python re-evaluation as a certificate, a missing dispatch trace, a native field misrepresented as verified or an unauthorized device. Triple support needs all three installed frontend runs and device evidence.",
+  "Lean 4.37.0 · BE-01 · Portable.Certification.Planning.backend_reconstructs_request · VR-DEVICE. Prove the complete claim under section 6. Every approved backend choice implements the same authenticated request, reconstructs all ordered fields and preserves proof and route identities, failures and exact recovery independently of frontend. All required library and device combinations have real executions. Premises include Execution Device. Production check — Join adapter, plan, worker, device and fresh replay evidence and validate the requested and observed paths independently. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_frontend_backend.py", symbol = "test_three_by_two_device_matrix"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_frontend_backend.py", symbol = "test_backend_retrace"},
+  {repository_id = "viper", path = "tests/test_portable_frontend_backend.py", symbol = "test_wrong_device_label"},
+  {repository_id = "viper", path = "tests/test_portable_frontend_backend.py", symbol = "test_ignored_native_status"},
+]
+
+[[verifiers]]
+id = "VR-ADOPTION"
+requirement_ids = ["API-03"]
+acceptance_conditions = [
+  "Run the exact documented source from installation through plan, real execution.run, a mixed report and fresh reload. Include an authenticated group selection and an ordinary native calculation. Check a plain notebook function and a saved plan. Keep optional framework imports lazy.",
+  "Fail on required flags, special tensor classes in a metric body, handwritten expression trees, a missing supported adapter or a displayed guarantee different from the stored one. Repeat with each framework installed alone for its own direct and supported cases.",
+  "VIPER controls only managed measurements and explicit standalone requests. In a real PyTorch stage exercise unrecorded calls before and after a managed call. Require the original callable, gradients, devices, exceptions and training step to match the direct control. No global redirection, implicit measurement, retraining or repeated forward pass. Compare parameter updates and invocation counts. Record no observations for unrecorded direct calls.",
+  "For a certified restart score, observe zero calls of the original metric on real tensors across planning, managed execution, standalone evaluation and fresh replay. Require two isolated checked executions with independent evidence and parent validation. Check both an initial capture and reuse under unchanged guards. Revalidate on changed source or bindings. No hidden eager reference, even when discarded.",
+  "Count actual invocations independently of the production log. A valid unsupported stateless measurement runs the original once per scheduled invocation with native status and no symbolic attempt on effectful code. An inconsistent capture, failed claimed authentication or rejected certificate must fail without replay through native Python. Prove the route and invocation invariants over the modeled event sequence and test that the production event record matches independent instrumentation.",
+  "Independently observe data-bearing numerical dispatch for the whole managed and standalone request, including the gap after capture, specialization hits and fresh reload. Reconcile each operation to the approved plan, purpose, process and authorized checking or recovery step. Test tracing and real dispatch across all participating threads, child processes and asynchronous device work through completion. Reject missing observer coverage. Inject an extra FX GraphModule run on real groups and discard its output, first after capture and then on cache reuse. Reject both even with zero eager calls to the original function and identical reports.",
+  "Lean 4.37.0 · API-03 · Portable.Certification.Interface.measured_execution_boundary · VR-ADOPTION. Prove the complete claim under section 6. Every accepted study and standalone trace satisfies the documented workflow. Direct training is unaffected. All data-bearing operations belong to the authorized plan, checking or recovery. No shadow evaluation, extra forward pass, unobserved work or invalid certification is permitted. Premises include Runtime Execution Device. Production check — Use independent observers across threads, processes, caches and devices through completion. Inject discarded FX executions. Compare gradient and parameter updates, mixed reports and replay from a clean checkout. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_fresh_checkout_mixed_study"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_manual_ir_required"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_stale_documentation"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_invented_portability"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_eager_shadow_score"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_intercept_training_call"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_rerun_forward_for_evidence"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_native_after_certificate_failure"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_discarded_graph_after_capture"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_discarded_graph_on_cache_hit"},
+  {repository_id = "viper", path = "tests/test_portable_metric_api.py", symbol = "test_unobserved_dispatch_thread"},
+]
+
+[[verifiers]]
+id = "VR-SOURCE"
+requirement_ids = ["FE-06"]
+acceptance_conditions = [
+  "Independently parse and resolve the pure subset before capture. Match loaded code, helper functions, version, explicit operands, defaults, guarded shapes, dtype options, constants and named outputs. Require an occurrence witness for every source use and every captured operation, including proved expansions. Recheck at invocation. No arbitrary execution during inspection.",
+  "Prove the translation checker sound in Lean for the restricted source language. Audit axioms and exercise the actual decoder on all three adapters with mutated witnesses, including changes that preserve sampled values. Record the trusted Python binding boundary. Preserve native direct calls, exact once-only pass-through for unsupported valid code and hard failure on inconsistent evidence.",
+  "For the admitted rational subset, interpret authenticated finite input bits, supported bound floating constants and already evaluated host constants by their exact represented values. Treat integer literals as exact integers. Interpret tensor arithmetic over rationals with the declared domain checks. Ordinary implicit eager rounding is outside this denotation. Only a separately modeled and proved conversion may insert a rounding operation before final binary64 encoding. Send valid unsupported conversions to native execution before capture. Reject a dropped conversion or any conflict in a purported translation. At x = 16777216 in binary32 require exact (x + 1) - x = 1 even when eager execution gives zero.",
+  "Lean 4.37.0 · FE-06 · Portable.Certification.Translation.source_equivalence · VR-SOURCE. Prove the complete claim under section 6. For every admitted source and every binding satisfying its guards, translation validation implies equality of ordered results or the specified failure under the exact restricted semantics, including explicit rounding boundaries. Unaccounted operations and contradictory witnesses reject. Premises include Runtime Source. Production check — Check the loaded callable and independently interpreted source against captured nodes and production decoding. Mutate constants, dimensions, uses and conversions, including the binary32 cancellation case. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_source_validation.py", symbol = "test_prove_all_three_translations"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_source_validation.py", symbol = "test_stale_callable"},
+  {repository_id = "viper", path = "tests/test_portable_source_validation.py", symbol = "test_same_value_wrong_axis"},
+  {repository_id = "viper", path = "tests/test_portable_source_validation.py", symbol = "test_missing_occurrence"},
+  {repository_id = "viper", path = "tests/test_portable_source_validation.py", symbol = "test_wrong_closed_constant"},
+  {repository_id = "viper", path = "tests/test_portable_source_validation.py", symbol = "test_hidden_effect"},
+  {repository_id = "viper", path = "tests/test_portable_source_validation.py", symbol = "test_lost_rounding_boundary"},
+  {repository_id = "viper", path = "tests/test_portable_source_validation.py", symbol = "test_eager_as_mathematical_semantics"},
+]
+
+[[verifiers]]
+id = "VR-BINARY"
+requirement_ids = ["BE-02"]
+acceptance_conditions = [
+  "Pin kernel source, compiler, flags, loaded image, hardware, runtime, library build, selected algorithm, precision, buffers and launch shape. Require actual CUDA launches for all five optimization controls wherever applicable. Exercise exact multiword and certified fast paths with forced fallbacks.",
+  "Check compiled results and intermediate carries against the audited Lean arithmetic and schedule model across layouts, boundary cases and reduction trees. Reject missing correspondence or unmodeled rounding. Keep independent per-answer verification for every dispatch. State separately what is proved and what is tested.",
+  "Lean 4.37.0 · BE-02 · Portable.Certification.Device.dispatch_identified · VR-BINARY. Prove the complete claim under section 6. Every accepted dispatch binds the actual reviewed CUDA image or vendor invocation, configuration, algorithm, memory ranges and permitted operations to the inspected variant. Missing or conflicting identity rejects. Arithmetic certification remains an independent obligation. Premises include Device. Production check — Observe the loaded image and launches independently of the requested plan. Compare intermediate traces, flags and vendor configuration against pinned builds and the model. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_cuda_binary.py", symbol = "test_match_executed_kernel_and_spec"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_cuda_binary.py", symbol = "test_wrong_binary"},
+  {repository_id = "viper", path = "tests/test_portable_cuda_binary.py", symbol = "test_stale_driver"},
+  {repository_id = "viper", path = "tests/test_portable_cuda_binary.py", symbol = "test_unsupported_math_mode"},
+  {repository_id = "viper", path = "tests/test_portable_cuda_binary.py", symbol = "test_missing_launch"},
+  {repository_id = "viper", path = "tests/test_portable_cuda_binary.py", symbol = "test_unsafe_intermediate"},
+]
+
+[[verifiers]]
+id = "VR-INDEPENDENT"
+requirement_ids = ["CERT-01"]
+acceptance_conditions = [
+  "Independently derive the checked graph from the original request. Verify each distinct group sum, denominator, norm and required dot once per checking scope apart from recorded refinement, eviction and retry. Preserve both isolated executions and separate fresh replay. No cached computation across authorization boundaries.",
+  "Prove in Lean that every accepted report equals canonical fields and decisions or matches specified failure. Verify outward bounds from input bits, signed products, every denominator, ties, zero, overflow and exact sign. On ambiguity check the affected dependencies exactly. Reject conflicting proof or final bits. Include the independent cosine checker.",
+  "Compare production parent and fresh reader with the full canonical oracle. Require real bounded accepts and exact retries. Record unique work, fallbacks and costs. A copied worker interval, digest or second matching reply alone cannot certify a field.",
+  "Require a natural number shift k including zero in the block enclosure. Prove endpoint order, containment for signed coordinates with floor division and exact singleton intervals at k = 0. Reject negative k. Check a negative exact value at the half-minimum-subnormal boundary, including the separate mathematical sign even when the rounded magnitude is zero.",
+  "Lean 4.37.0 · CERT-01 · Portable.Certification.Arithmetic.independent_acceptance_iff · VR-INDEPENDENT. Prove the complete claim under section 6. The independent decision on valid evidence agrees with the canonical report and exact classifications. Invalid proofs or changed results reject. Independently derived intervals enclose the exact result for all legal shifts. Every ambiguous sign or rounding decision requires exact recovery. Premises include Source Execution. Production check — Rebuild from authenticated bytes in the parent and fresh reader. Check signed endpoints, ties, retry counts and independent work against the full oracle, including colluding workers. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_prove_checked_bounds_and_exact_retry"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_forged_narrow_interval"},
+  {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_identical_bad_workers"},
+  {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_midpoint_tie"},
+  {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_changed_sign"},
+  {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_stale_group"},
+  {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_dropped_use"},
+  {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_unguarded_denominator"},
+  {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_negative_block_shift"},
+  {repository_id = "viper", path = "tests/test_portable_independent_verification.py", symbol = "test_negative_tie_sign_lost"},
+]
+
+[[verifiers]]
+id = "VR-MATRIX"
+requirement_ids = ["PERF-01"]
+acceptance_conditions = [
+  "Cover cosine, distance, restart score, seven fields, population variance and quotient. Include single, small, repeated, disjoint, dense, cancellation and forced retry inputs where defined. Pair CPU NumPy, PyTorch and JAX and applicable GPU frameworks on identical resources. Include native eager, prepared, vectorized, dense and compiled contenders, including optimized BLAS, torch.compile and jax.jit. Test NumPy-authored GPU execution separately.",
+  "Freeze applicable cases and structural exclusions before measurements. Pin code, inputs, run order seed, precision, devices, environments, warm-up, cache, transfer and completion rules, samples, memory and cost budgets, output checks and family size. Use the decisions document as the required timing protocol. Include cold and warm baselines, optimized verified cosine, synchronized native timing, end-to-end requests and full studies. Never replace a missing required case with a skip.",
+  "Freeze a timing kind per comparison before execution. Cold rows admit exactly the first invocation from each fresh process with required compilation and synchronization. Reject mixed cold and warm samples even if their session median wins. Warm latency rows use fixed-length sequences after warm-up. Group latency uses one completed group duration per session. Throughput uses independent fixed-work sessions. Authenticate group size, counts and intervals in the original evidence.",
+  "Lean 4.37.0 · PERF-01 · Portable.Certification.Performance.matrix_frozen · VR-MATRIX. Prove the complete claim under section 6. An accepted preregistration precedes tuning and contains the unchanged correct reference and every required comparison exactly as specified, with admissible exclusions and fixed budgets, designs, holdout, boundaries and competitors. Reject omissions and later substitution. Premises include Timing Execution. Production check — Compare independently enumerated workloads and earliest recorded build, schedule, resource policy and holdout digests to the sealed manifest. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_benchmark_manifest.py", symbol = "test_freeze_complete_reference"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_benchmark_manifest.py", symbol = "test_missing_prepared_numpy"},
+  {repository_id = "viper", path = "tests/test_portable_benchmark_manifest.py", symbol = "test_omitted_jit"},
+  {repository_id = "viper", path = "tests/test_portable_benchmark_manifest.py", symbol = "test_asynchronous_timer"},
+  {repository_id = "viper", path = "tests/test_portable_benchmark_manifest.py", symbol = "test_computed_cache"},
+  {repository_id = "viper", path = "tests/test_portable_benchmark_manifest.py", symbol = "test_asymmetric_transfer"},
+  {repository_id = "viper", path = "tests/test_portable_benchmark_manifest.py", symbol = "test_changed_manifest"},
+  {repository_id = "viper", path = "tests/test_portable_benchmark_manifest.py", symbol = "test_cold_median_hides_first_call"},
+  {repository_id = "viper", path = "tests/test_portable_benchmark_manifest.py", symbol = "test_mislabeled_group_timing"},
+]
+
+[[verifiers]]
+id = "VR-HOST"
+requirement_ids = ["OPT-01"]
+acceptance_conditions = [
+  "Require first-call and warm measurements of imports, initialization, authoring, transport, serialization and publication. Require the private reference receipt before tuning.",
+  "Start from the previous best correct commit. Profile, change one attributable cause, record the diff and rerun proofs, negative controls, resource checks and paired comparisons against the previous best and the original baselines. Keep raw losses and a retention or rollback decision. A documented shift of focus needs profile evidence. Preserve untouched final inputs and sessions.",
+  "Lean 4.37.0 · OPT-01 · Portable.Certification.Performance.host_round_valid · VR-HOST. Prove the complete claim under section 6. Round one follows the private and public baseline receipts and accounts for every mandated cold and warm host interval. Its change and retention or rollback decision meet the controlled experiment policy. Premises include Timing Execution. Production check — Reconcile import, worker startup, transport and publication profiles to the actual diff, reference runs and retained revision. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_round_1_evidence"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_unrecorded_warmup"},
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_stale_round_1"},
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_discarded_loss_1"},
+]
+
+[[verifiers]]
+id = "VR-GRAPH-COST"
+requirement_ids = ["OPT-02"]
+acceptance_conditions = [
+  "Count every occurrence, distinct node, recomputation, copy and batch. Compare sharing on and off independently of batching with matched work.",
+  "Start from the previous best correct commit. Profile, change one attributable cause, record the diff and rerun proofs, negative controls, resource checks and paired comparisons against the previous best and the original baselines. Keep raw losses and a retention or rollback decision. A documented shift of focus needs profile evidence. Preserve untouched final inputs and sessions.",
+  "Lean 4.37.0 · OPT-02 · Portable.Certification.Performance.sharing_round_valid · VR-GRAPH-COST. Prove the complete claim under section 6. Round two follows round one and accounts for all original uses, unique nodes, copies, recomputations and batches. Its independent controls compare matched workloads and preserve the correct incumbent or record a justified replacement. Premises include Timing Execution. Production check — Recompute counts from matched traces with sharing and batching separately toggled. Check the candidate diff and rollback record. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_round_2_evidence"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_silently_skipped_uses"},
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_stale_round_2"},
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_discarded_loss_2"},
+]
+
+[[verifiers]]
+id = "VR-TUNE-DEVICE"
+requirement_ids = ["OPT-03"]
+acceptance_conditions = [
+  "Capture launches, transfers, allocation and eviction, widths, fusion, GEMM, actual accepted intervals and retry counts. Compare forceable paths and final automatic routing on the device.",
+  "Start from the previous best correct commit. Profile, change one attributable cause, record the diff and rerun proofs, negative controls, resource checks and paired comparisons against the previous best and the original baselines. Keep raw losses and a retention or rollback decision. A documented shift of focus needs profile evidence. Preserve untouched final inputs and sessions.",
+  "Lean 4.37.0 · OPT-03 · Portable.Certification.Performance.device_round_valid · VR-TUNE-DEVICE. Prove the complete claim under section 6. Round three follows round two and accounts for every required device path, transfer, launch, allocation, width and retry. Its decision uses actual forceable and automatic runs under the controlled experiment policy. Premises include Device Timing. Production check — Join device profiles and counters to paired workloads and released or reverted builds. Verify automatic routing independently. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_round_3_evidence"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_missing_device_control"},
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_stale_round_3"},
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_discarded_loss_3"},
+]
+
+[[verifiers]]
+id = "VR-VERIFY-COST"
+requirement_ids = ["OPT-04"]
+acceptance_conditions = [
+  "Compare parent verification and fresh reload separately with full canonical checking on the same repeated workloads and proposals. Include rejected shortcuts and exact retries. Reprofile the complete request. Include checker comparisons in the final holdout.",
+  "Start from the previous best correct commit. Profile, change one attributable cause, record the diff and rerun proofs, negative controls, resource checks and paired comparisons against the previous best and the original baselines. Keep raw losses and a retention or rollback decision. A documented shift of focus needs profile evidence. Preserve untouched final inputs and sessions.",
+  "Lean 4.37.0 · OPT-04 · Portable.Certification.Performance.verification_round_valid · VR-VERIFY-COST. Prove the complete claim under section 6. Round four follows round three, includes failed shortcuts and exact retries, compares both verification scopes against canonical checking and remeasures total cost. Its decision preserves the independent final holdout. Premises include Timing Execution. Production check — Compare original proposals, parent and fresh-reader times, exact recoveries, end-to-end work and holdout identities independently. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_round_4_evidence"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_hidden_canonical_replay"},
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_stale_round_4"},
+  {repository_id = "viper", path = "tests/test_portable_optimization_rounds.py", symbol = "test_discarded_loss_4"},
+]
+
+[[verifiers]]
+id = "VR-INCUMBENT"
+requirement_ids = ["PERF-02"]
+acceptance_conditions = [
+  "Rerun the fastest eligible historical verified cosine implementations with matched inputs and publication, independent reload and rendering. Beat first call, repeated service and grouped throughput separately. Check the individual warm p95 too. Beat canonical parent and reload verification independently on the repeated workload. No reuse across unauthorized scopes.",
+  "Use the fixed holdout after tuning, at least 32 independent randomized paired sessions per required comparison and fixed sample sizes sufficient for the frozen family. For each row require lower candidate median, one-sided paired sign test p at most 0.05 divided by total required comparisons with ties as non-wins, no p95 increase and respected resource limits. Include cold and warm cases. Preserve per-case observations, tails, budgets, skips and misses. Any mandatory loss, tie, uncertainty or missing evidence leaves the claim open.",
+  "On warm latency rows also require a lower pooled individual-request median with equal sample counts across paired sessions. Keep independent sessions as the units for inference. For throughput use separate paired measurements of completed wall time for the same fixed amount of work, including synchronization. Require lower aggregate elapsed time as well as the paired session tests. Do not derive throughput from median latency.",
+  "Lean 4.37.0 · PERF-02 · Portable.Certification.Performance.incumbent_win_iff · VR-INCUMBENT. Prove the complete claim under section 6. The incumbent gate passes exactly when all required matched historical service and canonical verification comparisons satisfy every registered speed, correctness, tail and budget rule. No single missed comparison can pass. Premises include Timing Execution. Production check — Recompute each session, request, group and fixed-work statistic from the authenticated records on matched hosts, including publication, independent reload and rendering. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_all_incumbent_wins"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_skipped_worker"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_historical_number_only"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_wrong_boundary"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_slower_verification"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_tied_incumbent"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_changed_holdout_incumbent"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_aggregate_regression_incumbent"},
+]
+
+[[verifiers]]
+id = "VR-LIBRARIES"
+requirement_ids = ["PERF-03"]
+acceptance_conditions = [
+  "Require independent wins against all mandatory NumPy, PyTorch and JAX contenders. Measure synchronized arithmetic and user-visible time separately, then same-deliverable studies where applicable. Keep raw native opponents even when answers differ, report bit and decision differences and distinguish timing from equivalence. No framework or workload can offset another loss.",
+  "Use the fixed holdout after tuning, at least 32 independent randomized paired sessions per required comparison and fixed sample sizes sufficient for the frozen family. For each row require lower candidate median, one-sided paired sign test p at most 0.05 divided by total required comparisons with ties as non-wins, no p95 increase and respected resource limits. Include cold and warm cases. Preserve per-case observations, tails, budgets, skips and misses. Any mandatory loss, tie, uncertainty or missing evidence leaves the claim open.",
+  "On warm latency rows also require a lower pooled individual-request median with equal sample counts across paired sessions. Keep independent sessions as the units for inference. For throughput use separate paired measurements of completed wall time for the same fixed amount of work, including synchronization. Require lower aggregate elapsed time as well as the paired session tests. Do not derive throughput from median latency.",
+  "Lean 4.37.0 · PERF-03 · Portable.Certification.Performance.native_wins_iff · VR-LIBRARIES. Prove the complete claim under section 6. The library gate passes exactly when every applicable frozen comparison independently meets the mandated timing, resource and correctness rules. Unequal native answers remain timed and explicitly distinguished. No missing arm, tie or pooled win suffices. Premises include Timing Runtime Device. Production check — Recompute each CPU and device result from synchronized samples, independently check eligibility and completed work and report numerical differences beside each comparison. Require replay, audit and retained evidence under section 6 (SHA-256 683ce8083c6be3dd1cd7b6492fa84db0406cf3a86f4794eeead239b3f99c5409).",
+]
+success_case = {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_all_libraries_wins"}
+rejection_cases = [
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_missing_library"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_pooled_win"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_slow_native_cell"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_mismatched_dtype"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_missing_sync"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_tied_libraries"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_changed_holdout_libraries"},
+  {repository_id = "viper", path = "tests/test_portable_performance_acceptance.py", symbol = "test_aggregate_regression_libraries"},
+]
+
+[[pair_blocks]]
+id = "W1-PB-01"
+requirement_ids = ["GPU-01", "PROJ-01"]
+depends_on = []
+repository_id = "viper"
+requirement_contribution = "W1 defines the batch result and proves the mapping from original rows to typed operands."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-02"
+requirement_ids = ["CSE-01", "CSE-02", "CSE-03"]
+depends_on = ["W1-PB-01"]
+repository_id = "viper"
+requirement_contribution = "W1 builds the graph and proves reconstruction and exact evaluation."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-03"
+requirement_ids = ["CSE-04", "GPU-02"]
+depends_on = ["W1-PB-02"]
+repository_id = "viper"
+requirement_contribution = "W1 discovers reuse before batching and proves scheduling preserves the original results."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-04"
+requirement_ids = ["GPU-03", "CSE-05"]
+depends_on = ["W1-PB-03"]
+repository_id = "viper"
+requirement_contribution = "W1 connects proved plans to both workers, verifies their traces and tests fresh reload."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-05"
+requirement_ids = ["RAT-01", "RAT-02"]
+depends_on = ["W1-PB-01"]
+repository_id = "viper"
+requirement_contribution = "W1 extends the typed language under the approved v2 domain rules. Preserve the v1 reader."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-06"
+requirement_ids = ["RAT-03"]
+depends_on = ["W1-PB-04", "W1-PB-05"]
+repository_id = "viper"
+requirement_contribution = "W1 proves and replays the v2 paths under the same sharing rules."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W2-PB-01"
+requirement_ids = ["GPU-04"]
+depends_on = ["W1-PB-04"]
+repository_id = "viper"
+requirement_contribution = "W2 executes and traces all five optimizations against published interface fixtures."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W2-PB-02"
+requirement_ids = ["GPU-05"]
+depends_on = ["W2-PB-01"]
+repository_id = "viper"
+requirement_contribution = "W2 proves the arithmetic, checks correspondence and demonstrates both GPU paths."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W2-PB-05"
+requirement_ids = ["BE-02"]
+depends_on = ["W2-PB-02"]
+repository_id = "viper"
+requirement_contribution = "W2 binds reviewed CUDA builds and vendor dispatches to hardware observations."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-14"
+requirement_ids = ["CERT-01"]
+depends_on = ["W2-PB-05", "W1-PB-06"]
+repository_id = "viper"
+requirement_contribution = "W1 proves and exercises the parent and fresh-reader decision on device and host records."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W2-PB-03"
+requirement_ids = ["GPU-06"]
+depends_on = ["W2-PB-02", "W1-PB-06", "W1-PB-14"]
+repository_id = "viper"
+requirement_contribution = "W2 verifies device parity and reports measured cost, including fallbacks."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-07"
+requirement_ids = ["API-01", "API-02", "ROUTE-01"]
+depends_on = []
+repository_id = "viper"
+requirement_contribution = "W1 freezes the public call shapes and preserves native invocation, including unsupported metrics."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-08"
+requirement_ids = ["FE-01", "ROUTE-02", "ROUTE-03"]
+depends_on = ["W1-PB-07", "W1-PB-01"]
+repository_id = "viper"
+requirement_contribution = "W1 verifies extraction, separates failures from capability decisions and preserves status through reload."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-09"
+requirement_ids = ["FE-02"]
+depends_on = ["W1-PB-08"]
+repository_id = "viper"
+requirement_contribution = "W1 connects the PyTorch frontend to the original request."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-10"
+requirement_ids = ["FE-03"]
+depends_on = ["W1-PB-08"]
+repository_id = "viper"
+requirement_contribution = "W1 connects the NumPy frontend to the same language."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-11"
+requirement_ids = ["FE-04"]
+depends_on = ["W1-PB-08"]
+repository_id = "viper"
+requirement_contribution = "W1 connects the JAX frontend with checked constants and output ordering."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-12"
+requirement_ids = ["FE-05"]
+depends_on = ["W1-PB-09", "W1-PB-10", "W1-PB-11", "W1-PB-06"]
+repository_id = "viper"
+requirement_contribution = "W1 demonstrates equivalent meaning and distinguishes incompatible semantics."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-15"
+requirement_ids = ["FE-06"]
+depends_on = ["W1-PB-12"]
+repository_id = "viper"
+requirement_contribution = "W1 proves translation under explicit source and binding assumptions and checks actual adapters."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W2-PB-04"
+requirement_ids = ["BE-01"]
+depends_on = ["W2-PB-03", "W1-PB-12", "W1-PB-15"]
+repository_id = "viper"
+requirement_contribution = "W2 exercises all three frontend paths on both real backend classes."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-13"
+requirement_ids = ["API-03"]
+depends_on = ["W2-PB-04"]
+repository_id = "viper"
+requirement_contribution = "W1 runs the documented applications and validates fresh reload. Independent review belongs to the controller."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-16"
+requirement_ids = ["PERF-01"]
+depends_on = ["W1-PB-13"]
+repository_id = "viper"
+requirement_contribution = "W1 freezes a correct integrated reference and all comparisons with controller and private application attestations."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-17"
+requirement_ids = ["OPT-01"]
+depends_on = ["W1-PB-16"]
+repository_id = "viper"
+requirement_contribution = "W1 conducts round 1 and preserves the experiment and rollback record."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-18"
+requirement_ids = ["OPT-02"]
+depends_on = ["W1-PB-17"]
+repository_id = "viper"
+requirement_contribution = "W1 conducts round 2 and preserves the experiment and rollback record."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W2-PB-06"
+requirement_ids = ["OPT-03"]
+depends_on = ["W1-PB-18"]
+repository_id = "viper"
+requirement_contribution = "W2 conducts round 3 and preserves the experiment and rollback record."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-19"
+requirement_ids = ["OPT-04"]
+depends_on = ["W2-PB-06"]
+repository_id = "viper"
+requirement_contribution = "W1 conducts round 4 and preserves the experiment and rollback record."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W1-PB-20"
+requirement_ids = ["PERF-02"]
+depends_on = ["W1-PB-19"]
+repository_id = "viper"
+requirement_contribution = "W1 scores the frozen comparisons and retains each holdout result including failures."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "W2-PB-07"
+requirement_ids = ["PERF-03"]
+depends_on = ["W1-PB-19"]
+repository_id = "viper"
+requirement_contribution = "W2 scores the frozen comparisons and retains each holdout result including failures."
+completion_evidence = ["implementation_review"]
