@@ -122,9 +122,9 @@ def python_environment() -> PythonEnvironmentSpec:
 def metric_source(metric_id: str, kind: MetricKind) -> bytes:
     """Build one decorated metric implementation matched by ``metric_spec``."""
     return (
-        "from viper.metrics import metric\n\n"
+        "from viper.metrics import MetricContext, metric\n\n"
         f'@metric(metric_id="{metric_id}", mode="stateless")\n'
-        "def compute(context):\n"
+        "def compute(context: MetricContext):\n"
         "    return 0.91\n"
     ).encode()
 

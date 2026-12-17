@@ -263,9 +263,37 @@ def test_context_name_is_not_a_fallback(tmp_path: Path) -> None:
         verify_metric_signature(spec.model_copy(update={"signature": "context"}), raw)
 
 
+@pytest.mark.parametrize("name", ["context", "ctx", "_context", "_ctx"])
+def test_context_requires_declared_type(tmp_path: Path, name: str) -> None:
+    """A parameter name alone cannot switch the calling convention."""
+    with pytest.raises(MetricError, match="signature"):
+        _declare(tmp_path, name)
+    _, spec, raw = _declare(
+        tmp_path,
+        "inputs: MetricContext",
+        change=lambda src: src.replace(
+            "from viper.metrics import metric",
+            "from viper.metrics import MetricContext, metric",
+        ),
+    )
+    assert spec.signature == "context"
+    verify_metric_signature(spec, raw)
+    with pytest.raises(VerificationError, match="signature"):
+        verify_metric_signature(
+            spec, raw.replace(b"inputs: MetricContext", name.encode())
+        )
+
+
 def test_reject_legacy_context(tmp_path: Path) -> None:
     """An old plan cannot acquire an inferred calling convention."""
-    _, spec, _ = _declare(tmp_path, "context")
+    _, spec, _ = _declare(
+        tmp_path,
+        "context: MetricContext",
+        change=lambda src: src.replace(
+            "from viper.metrics import metric",
+            "from viper.metrics import MetricContext, metric",
+        ),
+    )
     legacy = spec.model_dump()
     legacy.pop("signature")
     legacy["schema_version"] = 1

@@ -14,6 +14,11 @@ The two stateless examples show different sources for the numbers:
 
 ## Use the metric context
 
+Annotate the first parameter of a context-based stateless metric as
+`MetricContext` or `MetricContext[Config]`. VIPER uses the declared type
+to determine how to invoke the metric. Names such as `ctx` and `context`
+carry no special meaning.
+
 VIPER passes a `MetricContext` as the first argument to a stateless metric
 function, or to a stateful metric's constructor. `context.config` holds the
 metric settings selected by `measure(config=...)`.

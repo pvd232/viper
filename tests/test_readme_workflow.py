@@ -44,7 +44,13 @@ from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import RunExecutionResult
 from viper.inputs import StoredInputRef
 from viper.journals import JournalSettings
-from viper.metrics import MeasurementSink, MetricContext, MetricHandle, recorded_value
+from viper.metrics import (
+    MeasurementSink,
+    MetricContext,
+    MetricHandle,
+    RecordedMetric,
+    recorded_value,
+)
 from viper.references import (
     GitFileRef,
     GitSource,
@@ -872,20 +878,20 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
             if reference.stored_at.path.endswith("/train.mean_squared_error.jsonl")
         )
         measurements = [
-            json.loads(line)
+            RecordedMetric.model_validate_json(line)
             for line in ArtifactStore(root).read(measurement_file).splitlines()
         ]
-        assert [item["epoch"] for item in measurements] == list(range(1, 21))
-        assert [item["step"] for item in measurements] == list(range(1, 21))
+        assert [item.producer.epoch for item in measurements] == list(range(1, 21))
+        assert [item.producer.step for item in measurements] == list(range(1, 21))
         # For x=(1,2,3), y=2x, each update scales the residual by 8/15.
         expected_losses = [(56 / 3) * (8 / 15) ** (2 * epoch) for epoch in range(20)]
-        assert [item["value"] for item in measurements] == pytest.approx(
+        assert [recorded_value(item) for item in measurements] == pytest.approx(
             expected_losses, rel=1e-8, abs=1e-14
         )
         checkpoint = load_resume_state(
             _artifact(root, result_path, "train", "resume_state")
         )
-        assert checkpoint.optimizer_state["loss"] == measurements[-1]["value"]
+        assert checkpoint.optimizer_state["loss"] == recorded_value(measurements[-1])
         repeated = subprocess.run(
             (sys.executable, "examples/cpu_quickstart.py"),
             cwd=root,

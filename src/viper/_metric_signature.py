@@ -77,10 +77,10 @@ def _function(tree: ast.Module, symbol: str) -> ast.FunctionDef:
 
 
 def _context_role(param: ast.arg) -> bool:
-    """Recognize the legacy context convention without misclassifying typed slots."""
+    """Recognize a declared MetricContext independently of the parameter name."""
     annotation = param.annotation
     if annotation is None:
-        return param.arg.lstrip("_") in ("context", "ctx")
+        return False
     if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
         annotation = ast.parse(annotation.value, mode="eval").body
     if isinstance(annotation, ast.Subscript):

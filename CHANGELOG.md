@@ -5,6 +5,7 @@
 - Break the previous schema. Cite results and observations with `ArtifactRef`.
   Use `Plan.measure`, `portable.load`, `portable.value` and `portable.audit` for
   portable metrics. Decode native rows with `recorded_value`.
+- Require an explicit `MetricContext` annotation to request context injection.
 - Require selected metric fields in diagnostic signatures, exact stored files
   for inputs and an explicit execution mode. Use reuse keys v6 and catalog v3.
   Rebuild the derived index from current records. Older measurement files and

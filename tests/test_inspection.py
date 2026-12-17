@@ -646,7 +646,7 @@ def test_catalog_writers_reject_a_conflicting_refresh(tmp_path: Path) -> None:
     assert index.path.read_bytes() == before
 
 
-@pytest.mark.parametrize("version", [1, 99])
+@pytest.mark.parametrize("version", [1, 2, 99])
 def test_catalog_register_run_rejects_unknown_schema(
     tmp_path: Path, version: int
 ) -> None:

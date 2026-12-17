@@ -59,6 +59,7 @@ from viper.http import (
 from viper.keys import Train as TrainKeys
 from viper.metrics import (
     FloatComparator,
+    MetricContext,
     MetricDependency,
     measure,
     metric,
@@ -234,7 +235,7 @@ def test_python_stage_drafts_replace_yaml_authoring() -> None:
     """Keep a decorated callable and artifact handle in one Python stage draft."""
 
     @metric(metric_id="training_loss", mode="stateless")
-    def training_loss(context) -> float:
+    def training_loss(context: MetricContext) -> float:
         """Return one stable loss for the authoring boundary."""
         return 1.0
 
@@ -280,7 +281,7 @@ def _immutable_plan() -> tuple[RunPlanDraft, dict[str, VariantDraft]]:
     """Build one small plan and retain its caller-owned variant mapping."""
 
     @metric(metric_id="training_loss", mode="stateless")
-    def training_loss(context) -> float:
+    def training_loss(context: MetricContext) -> float:
         return 1.0
 
     @train(config=config.TrainConfig)
@@ -485,14 +486,14 @@ def test_workspace_source_freeze_preserves_exact_reference_fields(
     source.write_text(
         "from viper import config\n"
         "from viper.stages import build\n"
-        "from viper.metrics import metric\n"
+        "from viper.metrics import MetricContext, metric\n"
         "from viper.http import http\n"
         "class Build(config.BuildConfig):\n    count: int = 2\n"
         "class Metric(config.MetricConfig):\n    label: str = 'é'\n"
         "class Http(config.HttpConfig):\n    retries: int = 3\n"
         "@build(config=Build)\ndef compute(context):\n    pass\n"
         "@metric(metric_id='value', mode='stateless')\n"
-        "def value(context):\n    return 1.0\n"
+        "def value(context: MetricContext):\n    return 1.0\n"
         "@http(id='fetch', config=Http)\ndef fetch(context):\n    pass\n"
         "def load(path):\n    return path.read_bytes()\n",
         encoding="utf-8",
@@ -594,10 +595,10 @@ def _compiled_plan(
     source.parent.mkdir()
     source.write_text(
         "from viper import config\n"
-        "from viper.metrics import metric\n"
+        "from viper.metrics import MetricContext, metric\n"
         "from viper.stages import StageContext, train\n\n"
         "@metric(metric_id='training_loss', mode='stateless')\n"
-        "def training_loss(context):\n"
+        "def training_loss(context: MetricContext):\n"
         "    return 1.0\n\n"
         "@train(config=config.TrainConfig)\n"
         "def fit(context: StageContext[config.TrainConfig]):\n"
@@ -970,7 +971,7 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
     """Copy benchmark inputs, metrics, and optional criteria into the draft."""
 
     @metric(metric_id="accuracy", mode="stateless")
-    def accuracy(context) -> float:
+    def accuracy(context: MetricContext) -> float:
         return 0.95
 
     selected_metric = measure(

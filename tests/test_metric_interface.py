@@ -152,7 +152,7 @@ def test_metric_loader_invokes_top_level_symbol(tmp_path: Path) -> None:
         "@dataclass\n"
         "class Observation:\n"
         "    value: float\n"
-        "def compute(context):\n"
+        "def compute(context: MetricContext):\n"
         "    assert sys.modules[__name__].Observation is Observation\n"
         "    return Observation(float(context.config.value)).value\n",
         encoding="utf-8",
@@ -168,9 +168,9 @@ def test_metric_loader_invokes_top_level_symbol(tmp_path: Path) -> None:
 def test_frozen_metric_matches_decorator_metadata(tmp_path: Path) -> None:
     """Match the metric ID and mode declared in source and MetricSpec."""
     source = (
-        b"from viper.metrics import metric\n\n"
+        b"from viper.metrics import MetricContext, metric\n\n"
         b'@metric(metric_id="accuracy", mode="stateless")\n'
-        b"def compute(context):\n"
+        b"def compute(context: MetricContext):\n"
         b"    return 1.0\n"
     )
     path = tmp_path / "accuracy.py"

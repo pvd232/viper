@@ -27,12 +27,12 @@ from datetime import UTC, datetime
 
 from examples.cpu_quickstart import study
 from viper import api, execution
+from viper.artifact_values import StageArtifactRef
 from viper.authoring import plan
 from viper.catalog import ArtifactQuery, MeasurementQuery, RunQuery, catalog
 from viper.inspection import attempt_status
 from viper.knowledge import AssertionQuery, JournalAssertion, JournalEvidence, knowledge
 from viper.repository import resolve_root
-from viper.artifact_values import StageArtifactRef
 
 if __name__ == "__main__":
     root = resolve_root()
