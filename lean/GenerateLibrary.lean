@@ -16,6 +16,8 @@ def main : IO UInt32 := do
   let emitted := manifest library
   unless baseline.length == 624 && Ontology.Reduction.covers baseline emitted do
     throw (IO.userError "incomplete reduction or retired class in the runtime")
+  unless Ontology.Reduction.closed baseline emitted do
+    throw (IO.userError "unaccounted declaration or missing constituent of a reduced layout")
   IO.println (Lean.toJson (Ontology.Reduction.bindings.map (fun (k,t) => (k,render t)))).compress
   IO.println (Lean.toJson Ontology.Reduction.changes).compress
   IO.println (Lean.toJson Ontology.Relations.exportSchema).compress

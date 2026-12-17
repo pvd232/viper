@@ -78,6 +78,7 @@ run_cmd do
     ``Ontology.Minimal.fields_required,
     ``Ontology.Reduction.deterministic,
     ``Ontology.Reduction.total,
+    ``Ontology.Reduction.exact_inventory,
     ``Ontology.Reduction.retired,
     ``Ontology.Reduction.indexed_binary,
     ``Ontology.Reduction.slot_injective,

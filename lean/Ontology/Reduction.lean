@@ -3,7 +3,7 @@ import Ontology.Mapping
 
 /-! Build-time evidence only. Source names are absent from the runtime.
 The operation, tag or selection in the last column distinguishes uses of a
-shared destination. Every surviving source has the identity projection. -/
+shared destination. Retained layouts can still shed derived fields. -/
 namespace Ontology.Reduction
 open Mapping
 
@@ -113,6 +113,27 @@ theorem retired (baseline emitted : List Qualified) (ok : covers baseline emitte
   simp [covers] at ok
   rintro ⟨⟨p,n⟩,⟨q,m⟩,rule,info⟩ hr
   exact ⟨(ok.2 p n q m rule info hr).1.2, (ok.2 p n q m rule info hr).2⟩
+
+/-- A native measurement factors into a producer context and the common
+result. Other declarations each contribute one primary layout. -/
+def layouts (source : Qualified) : List Qualified :=
+  if source == ("metrics.py", "Measurement") then
+    [destination source, ("_ontology.py", "Recording")]
+  else [destination source]
+
+/-- Compare both directions so an unaccounted wrapper fails the build. -/
+def closed (baseline emitted : List Qualified) : Bool :=
+  let required := baseline.flatMap layouts
+  required.all (fun x => emitted.contains x) && emitted.all (fun x => required.contains x)
+
+theorem exact_inventory (baseline emitted : List Qualified)
+    (ok : closed baseline emitted = true) (x : Qualified) :
+    x ∈ emitted ↔ ∃ source ∈ baseline, x ∈ layouts source := by
+  rw [← List.mem_flatMap]
+  have both : (∀ y ∈ baseline.flatMap layouts, y ∈ emitted) ∧
+      (∀ y ∈ emitted, y ∈ baseline.flatMap layouts) := by
+    simpa only [closed, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] using ok
+  exact ⟨both.2 x, both.1 x⟩
 
 /-- A discriminator selects an operation on the same operand layout. -/
 theorem indexed_binary {K A B : Type} (eval : K → A → A → B) :

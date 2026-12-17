@@ -98,7 +98,11 @@ the rule used. These historical inventories are build inputs only.
 
 [Reduction.lean](../../lean/Ontology/Reduction.lean) checks that every original
 declaration has one destination, that each retired declaration has gone and that
-its replacement exists. It also specifies the typed document slots and result
+its replacement exists. The converse check, `exact_inventory`, rejects
+any emitted class outside the image of the reduction. The 624 source
+declarations contribute 561 distinct primary destinations. A native measurement
+also contributes the `Recording` context of its shared `Result`, bringing the
+total to 562. The reduction also specifies typed document slots and result
 specializations. The [library](../../lean/Ontology/Library.lean) gives each
 class a concept and each field an ordered role. The [SQL inventory](../reference/ontology-schema.csv)
 tracks the original tables. Two further tables store canonical owners and
