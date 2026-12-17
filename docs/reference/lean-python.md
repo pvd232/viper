@@ -298,3 +298,38 @@ job. The [architecture guide](../explanation/architecture.md) follows a
 metric call from the input file to the saved score. Keep the generation
 tools out of the runtime checker's imports. Give each executable its own
 `main` so a library can import both sets of definitions.
+
+## Scalar expressions and shared calls
+
+The [expression proofs](../../lean/Ontology/Expressions.lean) group the
+22 tree operations by their ordered, named operand types. The generator
+uses those 13 layouts and preserves the opcode. For example, subtraction
+and division both take two operands. Their common layout still records
+which arithmetic to perform. A coordinate name and a sequence offset
+require different lookup operations and different types.
+
+Each entry in an expression plan assigns a name to either a selection or
+an eager scalar binding. A selection supplies authenticated rows directly.
+A binding evaluates a tree over ordered selections before running the
+outer expression. An empty mean must fail even inside an empty map.
+An index refers to the selected order. A source position refers to the
+original row.
+
+| Retired declaration | Representation |
+| --- | --- |
+| SourceBinding | Name and selection in the plan |
+| IndexedBinding | Select, then index, then read the coordinate |
+| VectorReduction | Select, then reduce |
+| ReducedBinding | Read a coordinate after reduction |
+| GeometryBinding | Compare two reduced vectors in a binary expression |
+| KeyedSource | Source with an authenticated plan digest as its origin |
+
+A projected source carries the producer pin and selection in place of
+the plan digest. A node can be shared while each call retains its address
+and operand path. Ordered reads pair positions with members at equal
+length. Empty paths identify roots in caller order. The replay check
+reconstructs each use against the authenticated request.
+
+The layout bound assumes fixed named fields. The consumer examples
+identify information the implementation must preserve. They leave the
+choice of Python class representation open.

@@ -196,25 +196,20 @@ EXPRESSION_VERSION = {version}'''
     )
 
 
-# Group constructors only when operand structure and result index agree.
+# Lean partitions the constructors. Only the public name and documentation
+# of each family are chosen here, keyed by its first declared operation.
 _TREE = {
-    "Binary": (
-        ("add", "sub", "mul", "div", "dot", "squaredDistance"),
-        "Combine two scalars or compare two aligned vectors.",
-    ),
-    "Power": (("power",), "Raise a scalar to a signed integer power."),
-    "Select": (("select",), "Select source positions in request order."),
-    "Index": (("index",), "Read one element at a zero-based local offset."),
-    "VectorInput": (("vectorInput",), "Read an external or local vector."),
-    "Tabulate": (("tabulate",), "Construct one scalar expression per name."),
-    "Coordinate": (("coordinate",), "Read one named scalar from a vector."),
-    "Coordinates": (("coordinates",), "Expose the ordered coordinates of a vector."),
-    "Map": (("map",), "Bind x to the current element."),
-    "ZipWith": (("zipWith",), "Bind x and y to corresponding elements."),
-    "Reduce": (
-        ("sum", "product", "count", "mean", "populationVariance"),
-        "Reduce the entire checked sequence.",
-    ),
+    "add": ("Binary", "Combine two scalars or compare two aligned vectors."),
+    "power": ("Power", "Raise a scalar to a signed integer power."),
+    "select": ("Select", "Select source positions in request order."),
+    "index": ("Index", "Read one element at a zero-based local offset."),
+    "vectorInput": ("VectorInput", "Read an external or local vector."),
+    "tabulate": ("Tabulate", "Construct one scalar expression per name."),
+    "coordinate": ("Coordinate", "Read one named scalar from a vector."),
+    "coordinates": ("Coordinates", "Expose the ordered coordinates of a vector."),
+    "map": ("Map", "Bind x to the current element."),
+    "zipWith": ("ZipWith", "Bind x and y to corresponding elements."),
+    "sum": ("Reduce", "Reduce the entire checked sequence."),
 }
 _TREE_TYPES = {
     "Node": "Node",
@@ -237,12 +232,21 @@ def _field(declaration: str, doc: str, default: str = "") -> str:
 
 
 def _tree(
-    operations: list[_Constructor], version: int, scalars: list[_Operation]
+    operations: list[_Constructor],
+    version: int,
+    scalars: list[_Operation],
+    groups: list[list[str]],
 ) -> str:
     """Generate the recursive v2 union and reuse the two scalar leaves."""
     fields = {op["op"]: op["fields"] for op in operations}
     leaves = ("literal", "scalarInput")
-    expected = [*leaves, *(tag for tags, _ in _TREE.values() for tag in tags)]
+    expected = [tag for tags in groups for tag in tags]
+    if (
+        any(not tags for tags in groups)
+        or groups[:2] != [[tag] for tag in leaves]
+        or [tags[0] for tags in groups[2:]] != list(_TREE)
+    ):
+        raise ValueError("unreviewed tree family")
     if (
         version != 2
         or len(fields) != len(operations)
@@ -270,7 +274,10 @@ from ._schema import NonEmptyStr
 EXPRESSION_VERSION = {version}'''
     classes = [_node(op, _SCALARS) for op in scalars if op["op"] in leaves]
     rebuild = []
-    for name, (tags, description) in _TREE.items():
+    names = [_SCALARS[tag][0] for tag in leaves]
+    for tags in groups[2:]:
+        name, description = _TREE[tags[0]]
+        names.append(name)
         args = fields[tags[0]]
         if any(fields[tag] != args for tag in tags):
             raise ValueError(f"incompatible fields in {name}")
@@ -287,7 +294,6 @@ EXPRESSION_VERSION = {version}'''
         classes.append("\n".join(lines))
         if any(kind in {"Node", "List Node"} for _, kind in args):
             rebuild.append(name)
-    names = [_SCALARS[tag][0] for tag in leaves] + list(_TREE)
     union = "Node = Annotated[\n    " + "\n    | ".join(names)
     union += ',\n    Field(discriminator="op"),\n]'
     resolve = "for _model in (\n" + "".join(f"    {name},\n" for name in rebuild)
@@ -405,6 +411,7 @@ def main() -> None:
             "build",
             "Occurrence",
             "Ontology.Wire",
+            "Ontology.Expressions",
             "Portable.Expression",
             "Portable.Rational",
             "Portable.ExpressionTree",
@@ -425,7 +432,10 @@ def main() -> None:
     outputs = {
         PACKAGE / "_ontology.py": _ontology(**data["ontology"]),
         PACKAGE / "_portable_tree.py": _tree(
-            tree["operations"], tree["version"], scalar["operations"]
+            tree["operations"],
+            tree["version"],
+            scalar["operations"],
+            data["treeFamilies"],
         ),
         ROOT / "tests/golden/portable_tree_v2.json": json.dumps(
             tree, indent=2, sort_keys=True

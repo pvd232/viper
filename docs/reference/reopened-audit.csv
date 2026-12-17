@@ -103,41 +103,35 @@ _portable_resident.py,Shared,implementation,Shared,open,"Test deletion against c
 _portable_resident.py,Program,definition,Program,open,"Test deletion against callers of values, evaluate, shared, project"
 _portable_results.py,_Session,implementation,,open,"Test deletion against callers of __init__, binary, read, check, operands"
 _portable_run.py,MetricEvidence,evidence,,open,"Test deletion against callers of check_evidence, fields, exact, scalar, __getitem__"
-_portable_scalar_inputs.py,SourceBinding,application,SourceBinding,open,"Test deletion against callers of name, selection"
-_portable_scalar_inputs.py,Binding,application,Binding,open,"Test deletion against callers of name, selection, coordinate"
-_portable_scalar_inputs.py,IndexedBinding,application,IndexedBinding,open,"Test deletion against callers of positions, index"
-_portable_scalar_inputs.py,VectorReduction,value,VectorReduction,open,"Test deletion against callers of selection, positions, reduction"
-_portable_scalar_inputs.py,GeometryBinding,application,GeometryBinding,open,"Test deletion against callers of name, op, left, right"
-_portable_scalar_inputs.py,ReducedBinding,application,ReducedBinding,open,"Test deletion against callers of positions, reduction"
-_portable_scalar_inputs.py,ExpressionPlan,definition,,open,"Test deletion against callers of version, bindings, source, checker, expression"
+_portable_scalar_inputs.py,Binding,application,Binding IndexedBinding VectorReduction GeometryBinding ReducedBinding,independent observation,Match the supplied assignments against distinct names in first-use order via sources
+_portable_scalar_inputs.py,ExpressionPlan,definition,SourceBinding,independent observation,Accept only the checker pinned by the run via checker
 _portable_scheduling.py,Slot,selector,Slot,open,"Test deletion against callers of call, ordinal"
 _portable_scheduling.py,Schedule,implementation,Schedule,open,"Test deletion against callers of graph, tiles, factors, prices"
 _portable_scheduling.py,Attempt,execution,Attempt,open,"Test deletion against callers of tile, slot, node, error"
 _portable_scheduling.py,Result,result,Result,open,"Test deletion against callers of fields, failed, attempts, evictions, decision"
-_portable_sharing.py,Scope,authorization,Scope,open,"Test deletion against callers of owner, workload, authorization, purpose, execution"
-_portable_sharing.py,Request,application,Request,open,"Test deletion against callers of scope, calls, batches"
-_portable_sharing.py,Source,implementation,Source,open,"Test deletion against callers of pin, selection, members"
-_portable_sharing.py,KeyedSource,implementation,KeyedSource,open,"Test deletion against callers of plan, members"
-_portable_sharing.py,Op,implementation,Op,open,"Test deletion against callers of tag, axis, source, factor, positions, schema, policy"
-_portable_sharing.py,Address,selector,Address,open,"Test deletion against callers of scope, call, ordinal, batch, field, name"
-_portable_sharing.py,Use,provenance,Use,open,"Test deletion against callers of address, path, role, op, reads"
-_portable_sharing.py,Node,implementation,Node,open,"Test deletion against callers of op, children"
-_portable_sharing.py,Graph,implementation,Graph,open,"Test deletion against callers of uses, links, nodes, roots, sharing"
+_portable_sharing.py,Scope,authorization,Scope,independent observation,Prevent sharing across distinct worker executions via execution
+_portable_sharing.py,Request,application,Request,independent observation,Require exactly one failure boundary for each call via batches
+_portable_sharing.py,Source,implementation,Source KeyedSource,independent observation,Reject a different authenticated selection even for identical rows via origin
+_portable_sharing.py,Op,implementation,Op,independent observation,Align original positions and members without truncation via positions
+_portable_sharing.py,Address,selector,Address,independent observation,Route equal results to the original call occurrence via call
+_portable_sharing.py,Use,provenance,Use,independent observation,Emit roots only at empty paths via path
+_portable_sharing.py,Node,implementation,Node,independent observation,Keep operand order in a shared subtraction via children
+_portable_sharing.py,Graph,implementation,Graph,independent observation,Reject links outside a two-node graph via links
 _portable_trace.py,Operation,implementation,,open,"Test deletion against callers of tag, children, axis, rows, factor"
 _portable_trace.py,Trace,evidence,,open,"Test deletion against callers of route, authorization, purpose, execution, nodes, uses, roots, visits"
-_portable_tree.py,Constant,definition,Constant,open,"Test deletion against callers of op, value"
-_portable_tree.py,ScalarInput,definition,ScalarInput,open,"Test deletion against callers of op, binding"
-_portable_tree.py,Binary,definition,Binary,open,"Test deletion against callers of op, left, right"
-_portable_tree.py,Power,definition,Power,open,"Test deletion against callers of op, base, exponent"
-_portable_tree.py,Select,definition,Select,open,"Test deletion against callers of op, binding, positions"
-_portable_tree.py,Index,definition,Index,open,"Test deletion against callers of op, source, index"
-_portable_tree.py,VectorInput,definition,VectorInput,open,"Test deletion against callers of op, axis, binding"
-_portable_tree.py,Tabulate,definition,Tabulate,open,"Test deletion against callers of op, axis, cells"
-_portable_tree.py,Coordinate,definition,Coordinate,open,"Test deletion against callers of op, vector, name"
-_portable_tree.py,Coordinates,definition,Coordinates,open,"Test deletion against callers of op, vector"
-_portable_tree.py,Map,definition,Map,open,"Test deletion against callers of op, source, body"
-_portable_tree.py,ZipWith,definition,ZipWith,open,"Test deletion against callers of op, left, right, body"
-_portable_tree.py,Reduce,definition,Reduce,open,"Test deletion against callers of op, source"
+_portable_tree.py,Constant,definition,Constant,independent observation,Check that a literal can serve as a denominator via value
+_portable_tree.py,ScalarInput,definition,ScalarInput,independent observation,Resolve a scalar in the current scope via binding
+_portable_tree.py,Binary,definition,Binary,independent observation,Division by zero fails while multiplication remains defined via op
+_portable_tree.py,Power,definition,Power,independent observation,Check definedness at a zero base via exponent
+_portable_tree.py,Select,definition,Select,independent observation,Keep the original position of the first selected element via positions
+_portable_tree.py,Index,definition,Index,independent observation,Check the local offset against the projected length via index
+_portable_tree.py,VectorInput,definition,VectorInput,independent observation,Require equal ordered axes before applying a vector operator via axis
+_portable_tree.py,Tabulate,definition,Tabulate,independent observation,Require one cell per name on a two-coordinate axis via cells
+_portable_tree.py,Coordinate,definition,Coordinate,independent observation,Find a name on the vector axis via name
+_portable_tree.py,Coordinates,definition,Coordinates,independent observation,Enumerate scalars in vector order before indexing via vector
+_portable_tree.py,Map,definition,Map,independent observation,Evaluate the mapping body at a single bound element via body
+_portable_tree.py,ZipWith,definition,ZipWith,independent observation,Require a matching length for the right sequence via right
+_portable_tree.py,Reduce,definition,Reduce,independent observation,Decide whether the empty sequence has an identity via op
 _portable_types.py,Rational,representation,,open,Test deletion against callers of _reduced
 _portable_types.py,Expression,definition,,open,Test deletion against callers of __bool__
 _portable_wide.py,Dot,implementation,,open,"Test deletion against callers of calls, _block, run"

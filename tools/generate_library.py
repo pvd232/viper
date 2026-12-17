@@ -117,6 +117,26 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("_portable_scalar_inputs.py", "Binding"): (
+                    "derived",
+                    "Pair ordered source assignments with one exact scalar expression",
+                ),
+                ("_portable_sharing.py", "Source"): (
+                    "derived",
+                    "Distinguish a keyed plan from a producer pin with its selection",
+                ),
+                ("_portable_sharing.py", "Op"): (
+                    "derived",
+                    "Arithmetic and schema are fixed for every admitted operator",
+                ),
+                ("_portable_sharing.py", "Use"): (
+                    "derived",
+                    "Zip the operator positions with its ordered authenticated members",
+                ),
+                ("_portable_sharing.py", "Graph"): (
+                    "derived",
+                    "Derive root addresses and links from empty paths",
+                ),
                 ("execution/_promotion.py", "CopyRequest"): (
                     "derived",
                     "Validate ordered nonempty hosts on the copy request",
@@ -206,6 +226,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             "Ontology.Operations",
             "Ontology.Runtime",
             "Ontology.Storage",
+            "Ontology.Expressions",
             "Portable.Certification.Scientific",
         ],
         cwd=cwd,
@@ -235,7 +256,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         views,
         runtime,
         surfaces,
-        storage,
+        witnesses,
         *modules,
     ) = stream.splitlines()
     for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
@@ -257,6 +278,27 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         ):
             row["module"], row["owner"] = "stages.py", "ComputationResult"
         replacement = {
+            ("_portable_scalar_inputs.py", "SourceBinding"): (
+                "_portable_scalar_inputs.py",
+                "ExpressionPlan",
+            ),
+            ("_portable_scalar_inputs.py", "IndexedBinding"): (
+                "_portable_scalar_inputs.py",
+                "Binding",
+            ),
+            ("_portable_scalar_inputs.py", "VectorReduction"): (
+                "_portable_scalar_inputs.py",
+                "Binding",
+            ),
+            ("_portable_scalar_inputs.py", "GeometryBinding"): (
+                "_portable_scalar_inputs.py",
+                "Binding",
+            ),
+            ("_portable_scalar_inputs.py", "ReducedBinding"): (
+                "_portable_scalar_inputs.py",
+                "Binding",
+            ),
+            ("_portable_sharing.py", "KeyedSource"): ("_portable_sharing.py", "Source"),
             ("references.py", "LocalFileRef"): ("references.py", "StoredFile"),
             ("references.py", "HuggingFaceFileRef"): ("references.py", "StoredFile"),
             ("references.py", "GcsFileRef"): ("references.py", "StoredFile"),
@@ -341,7 +383,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             json.loads(views),
             json.loads(runtime),
             json.loads(surfaces),
-            json.loads(storage),
+            json.loads(witnesses),
         ),
     )
 
@@ -410,6 +452,16 @@ def signatures(source: str, endpoints: list[dict[str, Any]]) -> str:
     return "".join(lines)
 
 
+def _model_config(node: ast.stmt) -> bool:
+    """Preserve the host's validation policy when replacing generated fields."""
+    return (
+        isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "model_config"
+    )
+
+
 def link(module: Module, source: str, bindings: Bindings) -> str:
     """Replace the complete class field lists and bases with Lean's declarations."""
     path, functions, declarations = module
@@ -440,6 +492,8 @@ def link(module: Module, source: str, bindings: Bindings) -> str:
         if old and old != list(range(old[0], old[-1] + 1)):
             raise ValueError(f"{path}.{name}: interleaved attributes")
         first = old[0] if old else int(isinstance(node.body[0], ast.Expr))
+        if not old and first < len(node.body) and _model_config(node.body[first]):
+            first += 1
         node.bases = [ast.parse(b, mode="eval").body for b in bases]
         node.body[first : first + len(old)] = [_field(k, t, v) for k, _, t, v in fields]
         if not node.body:
@@ -495,6 +549,7 @@ def materialize(
         if any(
             not (
                 isinstance(member, (ast.AnnAssign, ast.Pass, ast.FunctionDef))
+                or _model_config(member)
                 or (
                     i == 0
                     and isinstance(member, ast.Expr)
@@ -575,7 +630,9 @@ def review(
     modules: list[Module], evidence: Evidence, changes: list[Reduction]
 ) -> tuple[str, str, str]:
     """Separate supported distinctions from host types still awaiting a decision."""
-    trials, tests, routes, products, _, _, views, runtime, surfaces, storage = evidence
+    trials, tests, routes, products, _, _, views, runtime, surfaces, witnesses = (
+        evidence
+    )
     roles = {role for role, _ in trials}
     if len(roles) != 19 or len(trials) != len(roles):
         raise ValueError("missing or repeated core concept")
@@ -661,11 +718,12 @@ def review(
             (path, name, layouts.pop((path, name)), slot, consumer, first, second)
         )
         rows.writerow(("runtime", name, slot, consumer, f"{first} / {second}", a, b))
-    for path, name, slot, consumer, first, second, a, b in storage:
+    for path, name, slot, consumer, first, second, a, b in witnesses:
         if a == b or first == second or (path, name) in decisions:
-            raise ValueError(f"invalid storage counterexample for {path}.{name}")
+            raise ValueError(f"invalid consumer counterexample for {path}.{name}")
         decisions[path, name] = f"{consumer} via {slot}"
-        rows.writerow(("storage", name, slot, consumer, f"{first} / {second}", a, b))
+        family = "expression" if path.startswith("_portable_") else "storage"
+        rows.writerow((family, name, slot, consumer, f"{first} / {second}", a, b))
     questions = {name: question for name, _, question, *_ in tests}
     for path, _, declarations in modules:
         for name, role, _, methods, fields in declarations:

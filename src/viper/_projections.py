@@ -119,12 +119,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_resident.Program': ('definition', (('definition', 'values'), ('definition', 'evaluate'), ('definition', 'shared'), ('definition', 'project'))),  # noqa: E501
     'viper._portable_results._Session': ('implementation', ()),  # noqa: E501
     'viper._portable_run.MetricEvidence': ('evidence', (('context', 'schema_version'), ('storage', 'path'), ('evidence', 'authorization'), ('evidence', 'calculation'), ('source', 'source'), ('evidence', 'checker'))),  # noqa: E501
-    'viper._portable_scalar_inputs.SourceBinding': ('application', (('arguments', 'name'), ('arguments', 'selection'))),  # noqa: E501
-    'viper._portable_scalar_inputs.Binding': ('application', (('arguments', 'name'), ('arguments', 'selection'), ('arguments', 'coordinate'))),  # noqa: E501
-    'viper._portable_scalar_inputs.IndexedBinding': ('application', (('arguments', 'positions'), ('arguments', 'index'))),  # noqa: E501
-    'viper._portable_scalar_inputs.VectorReduction': ('value', (('value', 'selection'), ('value', 'positions'), ('value', 'reduction'))),  # noqa: E501
-    'viper._portable_scalar_inputs.GeometryBinding': ('application', (('arguments', 'name'), ('arguments', 'op'), ('arguments', 'left'), ('arguments', 'right'))),  # noqa: E501
-    'viper._portable_scalar_inputs.ReducedBinding': ('application', (('arguments', 'positions'), ('arguments', 'reduction'))),  # noqa: E501
+    'viper._portable_scalar_inputs.Binding': ('application', (('source', 'sources'), ('definition', 'expression'))),  # noqa: E501
     'viper._portable_scalar_inputs.ExpressionPlan': ('definition', (('context', 'version'), ('arguments', 'bindings'), ('source', 'source'), ('evidence', 'checker'), ('definition', 'expression'))),  # noqa: E501
     'viper._portable_scheduling.Slot': ('selector', (('selector', 'call'), ('selector', 'ordinal'))),  # noqa: E501
     'viper._portable_scheduling.Schedule': ('implementation', (('behavior', 'graph'), ('behavior', 'tiles'), ('behavior', 'factors'), ('behavior', 'prices'))),  # noqa: E501
@@ -132,13 +127,12 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_scheduling.Result': ('result', (('fields', 'fields'), ('fields', 'failed'), ('evidence', 'attempts'), ('fields', 'evictions'), ('fields', 'decision'))),  # noqa: E501
     'viper._portable_sharing.Scope': ('authorization', (('producer', 'owner'), ('context', 'workload'), ('evidence', 'authorization'), ('context', 'purpose'), ('producer', 'execution'))),  # noqa: E501
     'viper._portable_sharing.Request': ('application', (('producer', 'scope'), ('arguments', 'calls'), ('arguments', 'batches'))),  # noqa: E501
-    'viper._portable_sharing.Source': ('implementation', (('behavior', 'pin'), ('behavior', 'selection'), ('behavior', 'members'))),  # noqa: E501
-    'viper._portable_sharing.KeyedSource': ('implementation', (('definition', 'plan'), ('behavior', 'members'))),  # noqa: E501
-    'viper._portable_sharing.Op': ('implementation', (('behavior', 'tag'), ('behavior', 'axis'), ('source', 'source'), ('behavior', 'factor'), ('behavior', 'positions'), ('behavior', 'schema'), ('constraints', 'policy'))),  # noqa: E501
+    'viper._portable_sharing.Source': ('implementation', (('source', 'origin'), ('behavior', 'members'))),  # noqa: E501
+    'viper._portable_sharing.Op': ('implementation', (('behavior', 'tag'), ('behavior', 'axis'), ('source', 'source'), ('behavior', 'factor'), ('behavior', 'positions'))),  # noqa: E501
     'viper._portable_sharing.Address': ('selector', (('producer', 'scope'), ('selector', 'call'), ('selector', 'ordinal'), ('selector', 'batch'), ('selector', 'field'), ('selector', 'name'))),  # noqa: E501
-    'viper._portable_sharing.Use': ('provenance', (('evidence', 'address'), ('storage', 'path'), ('evidence', 'role'), ('evidence', 'op'), ('evidence', 'reads'))),  # noqa: E501
+    'viper._portable_sharing.Use': ('provenance', (('evidence', 'address'), ('storage', 'path'), ('evidence', 'role'), ('evidence', 'op'))),  # noqa: E501
     'viper._portable_sharing.Node': ('implementation', (('behavior', 'op'), ('behavior', 'children'))),  # noqa: E501
-    'viper._portable_sharing.Graph': ('implementation', (('behavior', 'uses'), ('behavior', 'links'), ('behavior', 'nodes'), ('behavior', 'roots'), ('behavior', 'sharing'))),  # noqa: E501
+    'viper._portable_sharing.Graph': ('implementation', (('behavior', 'uses'), ('behavior', 'links'), ('behavior', 'nodes'), ('behavior', 'sharing'))),  # noqa: E501
     'viper._portable_trace.Operation': ('implementation', (('behavior', 'tag'), ('behavior', 'children'), ('behavior', 'axis'), ('behavior', 'rows'), ('behavior', 'factor'))),  # noqa: E501
     'viper._portable_trace.Trace': ('evidence', (('evidence', 'route'), ('evidence', 'authorization'), ('evidence', 'purpose'), ('producer', 'execution'), ('evidence', 'nodes'), ('evidence', 'uses'), ('evidence', 'roots'), ('evidence', 'visits'))),  # noqa: E501
     'viper._portable_tree.Constant': ('definition', (('definition', 'op'), ('definition', 'value'))),  # noqa: E501
@@ -565,18 +559,13 @@ PRODUCTS = frozenset((
     'viper._portable_resident.Program',
     'viper._portable_resident.Shared',
     'viper._portable_scalar_inputs.Binding',
-    'viper._portable_scalar_inputs.GeometryBinding',
-    'viper._portable_scalar_inputs.IndexedBinding',
-    'viper._portable_scalar_inputs.ReducedBinding',
-    'viper._portable_scalar_inputs.SourceBinding',
-    'viper._portable_scalar_inputs.VectorReduction',
+    'viper._portable_scalar_inputs.ExpressionPlan',
     'viper._portable_scheduling.Attempt',
     'viper._portable_scheduling.Result',
     'viper._portable_scheduling.Schedule',
     'viper._portable_scheduling.Slot',
     'viper._portable_sharing.Address',
     'viper._portable_sharing.Graph',
-    'viper._portable_sharing.KeyedSource',
     'viper._portable_sharing.Node',
     'viper._portable_sharing.Op',
     'viper._portable_sharing.Request',

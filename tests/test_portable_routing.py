@@ -258,6 +258,27 @@ def test_the_lean_product_inventory_has_no_nominal_index() -> None:
     }
 
 
+def test_expression_sources_have_one_authority() -> None:
+    """Retired binding and source classes must disappear from code and projections."""
+    for name, retired in (
+        (
+            "_portable_scalar_inputs",
+            (
+                "SourceBinding",
+                "IndexedBinding",
+                "VectorReduction",
+                "GeometryBinding",
+                "ReducedBinding",
+            ),
+        ),
+        ("_portable_sharing", ("KeyedSource",)),
+    ):
+        module = importlib.import_module("viper." + name)
+        for old in retired:
+            assert not hasattr(module, old)
+            assert f"viper.{name}.{old}" not in PRODUCTS
+
+
 def test_projection_keeps_the_interpretation() -> None:
     """An empty output tuple still has a precise type."""
     ref = o.ArtifactRef(digest="b" * 64)

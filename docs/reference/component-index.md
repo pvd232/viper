@@ -500,6 +500,7 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [Basis.lean](../../lean/Ontology/Basis.lean) | Supply distinguishing examples for the ontology concepts. |
 | [Publication.lean](../../lean/Ontology/Publication.lean) | Check the wire projections of published records. |
 | [Operations.lean](../../lean/Ontology/Operations.lean) | Define API signatures and prove which input and result distinctions callers can observe. |
+| [Expressions.lean](../../lean/Ontology/Expressions.lean) | Derive operator layouts and check ordered source binding, shared graph reconstruction and consumer evidence. |
 | [Storage.lean](../../lean/Ontology/Storage.lean) | Check authenticated selection, exact relocation, substitution rejection and storage reductions. |
 | [Runtime.lean](../../lean/Ontology/Runtime.lean) | Check which runtime decisions require independent information and which records can be erased. |
 | [Passive.lean](../../lean/Ontology/Passive.lean) | Verify every audited layout against the Python declarations emitted by Lean. |

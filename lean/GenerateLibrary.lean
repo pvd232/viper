@@ -1,3 +1,4 @@
+import Ontology.Expressions
 import Ontology.Storage
 import Ontology.Runtime
 import Ontology.Operations
@@ -57,7 +58,9 @@ def main : IO UInt32 := do
   IO.println (Lean.toJson surfaces).compress
   unless Ontology.Storage.accepts library observations do
     throw (IO.userError "unmatched storage authority, reduction or consumer")
-  IO.println (Lean.toJson Ontology.Storage.witnesses).compress
+  unless Ontology.Expressions.accepts library observations do
+    throw (IO.userError "unmatched expression, source or graph consumer")
+  IO.println (Lean.toJson (Ontology.Storage.witnesses ++ Ontology.Expressions.witnesses)).compress
   for m in library do
     IO.println (exportModule m).compress
   return 0

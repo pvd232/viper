@@ -138,3 +138,26 @@ storage,GcsProgressEvent,phase,Count a transfer once when its upload finishes,""
 storage,RestoredFile,status,Report whether this call wrote the file,"""restored"" / ""already_present""",True,False
 storage,RestoredArtifact,selector,Group the returned paths under the requested stage output,"[""fit"",""model""] / [""fit"",""state""]",True,False
 storage,RestoreResult,run,Attribute the restored selection to its sealed run,"""run1"" / ""run2""",True,False
+expression,Constant,value,Check that a literal can serve as a denominator,1 / 0,True,False
+expression,ScalarInput,binding,Resolve a scalar in the current scope,"""x"" / ""y""",True,False
+expression,Binary,op,Division by zero fails while multiplication remains defined,"""mul"" / ""div""",True,False
+expression,Power,exponent,Check definedness at a zero base,1 / -1,True,False
+expression,Select,positions,Keep the original position of the first selected element,"[1,0] / [0,1]",True,False
+expression,Index,index,Check the local offset against the projected length,0 / 1,True,False
+expression,VectorInput,axis,Require equal ordered axes before applying a vector operator,"[""x"",""y""] / [""y"",""x""]",True,False
+expression,Tabulate,cells,Require one cell per name on a two-coordinate axis,"[1,2] / [1]",True,False
+expression,Coordinate,name,Find a name on the vector axis,"""x"" / ""z""",True,False
+expression,Coordinates,vector,Enumerate scalars in vector order before indexing,"[3,5] / [5,3]",True,False
+expression,Map,body,Evaluate the mapping body at a single bound element,"""x"" / ""y""",True,False
+expression,ZipWith,right,Require a matching length for the right sequence,"[2,3] / [2]",True,False
+expression,Reduce,op,Decide whether the empty sequence has an identity,"""sum"" / ""mean""",True,False
+expression,Binding,sources,Match the supplied assignments against distinct names in first-use order,"[""x"",""y""] / [""y"",""x""]",True,False
+expression,ExpressionPlan,checker,Accept only the checker pinned by the run,"""a"" / ""b""",True,False
+expression,Scope,execution,Prevent sharing across distinct worker executions,"""w1"" / ""w2""",True,False
+expression,Request,batches,Require exactly one failure boundary for each call,"[""a"",""a""] / [""a""]",True,False
+expression,Source,origin,Reject a different authenticated selection even for identical rows,"[""p"",1] / [""p"",2]",True,False
+expression,Op,positions,Align original positions and members without truncation,"[2,0] / [2]",True,False
+expression,Address,call,Route equal results to the original call occurrence,0 / 1,True,False
+expression,Use,path,Emit roots only at empty paths,[] / [0],True,False
+expression,Node,children,Keep operand order in a shared subtraction,"[1,2] / [2,1]",True,False
+expression,Graph,links,Reject links outside a two-node graph,"[0,1] / [0,2]",True,False

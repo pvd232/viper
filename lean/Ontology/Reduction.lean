@@ -17,6 +17,12 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("_portable_scalar_inputs.py", "SourceBinding"), ("_portable_scalar_inputs.py", "ExpressionPlan"), .derived, "Assign the raw selection directly to the outer name"),
+  (("_portable_scalar_inputs.py", "IndexedBinding"), ("_portable_scalar_inputs.py", "Binding"), .derived, "Index in the selected order before reading the coordinate"),
+  (("_portable_scalar_inputs.py", "VectorReduction"), ("_portable_scalar_inputs.py", "Binding"), .derived, "Reduce rows selected from the named authenticated group"),
+  (("_portable_scalar_inputs.py", "GeometryBinding"), ("_portable_scalar_inputs.py", "Binding"), .derived, "Compare two complete vector reductions in one eager expression"),
+  (("_portable_scalar_inputs.py", "ReducedBinding"), ("_portable_scalar_inputs.py", "Binding"), .derived, "Read a named coordinate of the reduced vector"),
+  (("_portable_sharing.py", "KeyedSource"), ("_portable_sharing.py", "Source"), .derived, "Use the authenticated plan key as the origin of the ordered members"),
   (("references.py", "LocalFileRef"), ("references.py", "StoredFile"), .derived, "Pair the pinned local snapshot with the original member path"),
   (("references.py", "HuggingFaceFileRef"), ("references.py", "StoredFile"), .derived, "Pair the pinned Hugging Face snapshot with the original member path"),
   (("references.py", "GcsFileRef"), ("references.py", "StoredFile"), .derived, "Pair the pinned GCS snapshot with the original member path"),
@@ -191,7 +197,15 @@ theorem retired (baseline emitted : List Qualified) (ok : covers baseline emitte
 /-- A native measurement factors into a producer context and the common
 result. Other declarations each contribute one primary layout. -/
 def layouts (source : Qualified) : List Qualified :=
-  if source == ("inputs.py", "LocalSource") then
+  if source == ("_portable_scalar_inputs.py", "IndexedBinding") then
+    [destination source, ("_portable_tree.py", "Select"), ("_portable_tree.py", "Index"), ("_portable_tree.py", "Coordinate")]
+  else if source == ("_portable_scalar_inputs.py", "VectorReduction") then
+    [destination source, ("_portable_tree.py", "Select"), ("_portable_tree.py", "Reduce")]
+  else if source == ("_portable_scalar_inputs.py", "GeometryBinding") then
+    [destination source, ("_portable_tree.py", "Select"), ("_portable_tree.py", "Reduce"), ("_portable_tree.py", "Binary")]
+  else if source == ("_portable_scalar_inputs.py", "ReducedBinding") then
+    [destination source, ("_portable_tree.py", "Select"), ("_portable_tree.py", "Reduce"), ("_portable_tree.py", "Coordinate")]
+  else if source == ("inputs.py", "LocalSource") then
     [destination source, ("inputs.py", "ResolvedExternalInputRef")]
   else if source == ("execution/_reuse.py", "ReuseStageResult") then
     [destination source, ("references.py", "StageResultRef")]

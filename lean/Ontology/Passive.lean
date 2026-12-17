@@ -21,6 +21,17 @@ def owner (key : Qualified) : Qualified :=
 fixed, named operation can supply the interpretation of its payload. -/
 def direct (source : Layout) : List String :=
   match source.1 with
+  | ("_portable_scalar_inputs.py", "SourceBinding") => ["version", "bindings", "source", "checker", "expression"]
+  | ("_portable_scalar_inputs.py", "IndexedBinding") => ["sources", "expression"]
+  | ("_portable_scalar_inputs.py", "VectorReduction") => ["sources", "expression"]
+  | ("_portable_scalar_inputs.py", "GeometryBinding") => ["sources", "expression"]
+  | ("_portable_scalar_inputs.py", "ReducedBinding") => ["sources", "expression"]
+  | ("_portable_sharing.py", "KeyedSource") => ["origin", "members"]
+  | ("_portable_scalar_inputs.py", "Binding") => ["sources", "expression"]
+  | ("_portable_sharing.py", "Source") => ["origin", "members"]
+  | ("_portable_sharing.py", "Op") => ["tag", "axis", "source", "factor", "positions"]
+  | ("_portable_sharing.py", "Use") => ["address", "path", "role", "op"]
+  | ("_portable_sharing.py", "Graph") => ["uses", "links", "nodes", "sharing"]
   | ("references.py", "LocalFileRef") => ["snapshot", "path"]
   | ("references.py", "HuggingFaceFileRef") => ["snapshot", "path"]
   | ("references.py", "GcsFileRef") => ["snapshot", "path"]

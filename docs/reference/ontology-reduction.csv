@@ -120,12 +120,12 @@ _portable_scalar.py,Add,op left right,_portable_tree.py,Binary,definition,op=def
 _portable_scalar.py,Sub,op left right,_portable_tree.py,Binary,definition,op=definition left=definition right=definition,role_required,op=sub
 _portable_scalar.py,Mul,op left right,_portable_tree.py,Binary,definition,op=definition left=definition right=definition,role_required,op=mul
 _portable_scalar.py,Div,op left right,_portable_tree.py,Binary,definition,op=definition left=definition right=definition,role_required,op=div
-_portable_scalar_inputs.py,SourceBinding,name selection,_portable_scalar_inputs.py,SourceBinding,application,name=arguments selection=arguments,identity,
-_portable_scalar_inputs.py,Binding,name selection coordinate,_portable_scalar_inputs.py,Binding,application,name=arguments selection=arguments coordinate=arguments,identity,
-_portable_scalar_inputs.py,IndexedBinding,positions index,_portable_scalar_inputs.py,IndexedBinding,application,positions=arguments index=arguments,identity,
-_portable_scalar_inputs.py,VectorReduction,selection positions reduction,_portable_scalar_inputs.py,VectorReduction,value,selection=value positions=value reduction=value,identity,
-_portable_scalar_inputs.py,GeometryBinding,name op left right,_portable_scalar_inputs.py,GeometryBinding,application,name=arguments op=arguments left=arguments right=arguments,identity,
-_portable_scalar_inputs.py,ReducedBinding,positions reduction,_portable_scalar_inputs.py,ReducedBinding,application,positions=arguments reduction=arguments,identity,
+_portable_scalar_inputs.py,SourceBinding,name selection,_portable_scalar_inputs.py,ExpressionPlan,definition,version=context bindings=arguments source=source checker=evidence expression=definition,derived,Assign the raw selection directly to the outer name
+_portable_scalar_inputs.py,Binding,name selection coordinate,_portable_scalar_inputs.py,Binding,application,sources=source expression=definition,derived,Pair ordered source assignments with one exact scalar expression
+_portable_scalar_inputs.py,IndexedBinding,positions index,_portable_scalar_inputs.py,Binding,application,sources=source expression=definition,derived,Index in the selected order before reading the coordinate
+_portable_scalar_inputs.py,VectorReduction,selection positions reduction,_portable_scalar_inputs.py,Binding,application,sources=source expression=definition,derived,Reduce rows selected from the named authenticated group
+_portable_scalar_inputs.py,GeometryBinding,name op left right,_portable_scalar_inputs.py,Binding,application,sources=source expression=definition,derived,Compare two complete vector reductions in one eager expression
+_portable_scalar_inputs.py,ReducedBinding,positions reduction,_portable_scalar_inputs.py,Binding,application,sources=source expression=definition,derived,Read a named coordinate of the reduced vector
 _portable_scalar_inputs.py,_Plan,version bindings source checker,_portable_scalar_inputs.py,ExpressionPlan,definition,version=context bindings=arguments source=source checker=evidence expression=definition,derived,One tree with scalar result checked by Lean
 _portable_scalar_inputs.py,ScalarPlan,expression,_portable_scalar_inputs.py,ExpressionPlan,definition,version=context bindings=arguments source=source checker=evidence expression=definition,derived,One tree with scalar result checked by Lean
 _portable_scalar_inputs.py,ExpressionPlan,expression,_portable_scalar_inputs.py,ExpressionPlan,definition,version=context bindings=arguments source=source checker=evidence expression=definition,derived,Inline inherited plan fields
@@ -135,13 +135,13 @@ _portable_scheduling.py,Attempt,tile slot node error,_portable_scheduling.py,Att
 _portable_scheduling.py,Result,fields failed attempts evictions decision,_portable_scheduling.py,Result,result,fields=fields failed=fields attempts=evidence evictions=fields decision=fields,identity,
 _portable_sharing.py,Scope,owner workload authorization purpose execution,_portable_sharing.py,Scope,authorization,owner=producer workload=context authorization=evidence purpose=context execution=producer,identity,
 _portable_sharing.py,Request,scope calls batches,_portable_sharing.py,Request,application,scope=producer calls=arguments batches=arguments,identity,
-_portable_sharing.py,Source,pin selection members,_portable_sharing.py,Source,implementation,pin=behavior selection=behavior members=behavior,identity,
-_portable_sharing.py,KeyedSource,plan members,_portable_sharing.py,KeyedSource,implementation,plan=definition members=behavior,identity,
-_portable_sharing.py,Op,tag axis source factor positions schema policy,_portable_sharing.py,Op,implementation,tag=behavior axis=behavior source=source factor=behavior positions=behavior schema=behavior policy=constraints,identity,
+_portable_sharing.py,Source,pin selection members,_portable_sharing.py,Source,implementation,origin=source members=behavior,derived,Distinguish a keyed plan from a producer pin with its selection
+_portable_sharing.py,KeyedSource,plan members,_portable_sharing.py,Source,implementation,origin=source members=behavior,derived,Use the authenticated plan key as the origin of the ordered members
+_portable_sharing.py,Op,tag axis source factor positions schema policy,_portable_sharing.py,Op,implementation,tag=behavior axis=behavior source=source factor=behavior positions=behavior,derived,Arithmetic and schema are fixed for every admitted operator
 _portable_sharing.py,Address,scope call ordinal batch field name,_portable_sharing.py,Address,selector,scope=producer call=selector ordinal=selector batch=selector field=selector name=selector,identity,
-_portable_sharing.py,Use,address path role op reads,_portable_sharing.py,Use,provenance,address=evidence path=storage role=evidence op=evidence reads=evidence,identity,
+_portable_sharing.py,Use,address path role op reads,_portable_sharing.py,Use,provenance,address=evidence path=storage role=evidence op=evidence,derived,Zip the operator positions with its ordered authenticated members
 _portable_sharing.py,Node,op children,_portable_sharing.py,Node,implementation,op=behavior children=behavior,identity,
-_portable_sharing.py,Graph,uses links nodes roots sharing,_portable_sharing.py,Graph,implementation,uses=behavior links=behavior nodes=behavior roots=behavior sharing=behavior,identity,
+_portable_sharing.py,Graph,uses links nodes roots sharing,_portable_sharing.py,Graph,implementation,uses=behavior links=behavior nodes=behavior sharing=behavior,derived,Derive root addresses and links from empty paths
 _portable_summary.py,Observation,subject group metric_id exclusion,_ontology.py,Application,application,definition=definition arguments=arguments,observation_erasure,The group and ordered subject bindings retain the original value and local exclusion
 _portable_summary.py,Diagnostic,question field group_by inclusion interpretation comparison,_ontology.py,Definition,definition,purpose=definition implementation=definition inputs=arguments outputs=definition nullable=definition,question_erasure,Exact aggregate behavior with metadata and selected fields bound by the application
 _portable_summary.py,Member,observation address decision,_ontology.py,Application,application,definition=definition arguments=arguments,classification_erasure,Derive the decision from exclusion and the exact selected operand

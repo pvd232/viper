@@ -1,3 +1,4 @@
+import Ontology.Expressions
 import Ontology.Wire
 import Lean.Elab.Term
 import Lean.Data.Json
@@ -127,7 +128,13 @@ elab "reflectedSchemas" : term => do
   let scalarOps ← liftMetaM (scalars.ctors.mapM operation)
   let layers ← getConstInfoInduct ``Portable.Rational.Tree.Layer
   let nodes ← liftMetaM (layers.ctors.mapM operation)
+  let signatures ← nodes.mapM fun node => do
+    let .ok tag := node.getObjValAs? String "op" | throwError "missing tree operation"
+    let .ok shape := node.getObjValAs? Ontology.Expressions.Shape "fields"
+      | throwError "missing tree operands"
+    pure (tag, shape)
   let schemas := Json.mkObj [
+    ("treeFamilies", toJson (Ontology.Expressions.families signatures)),
     ("ontology", ← liftMetaM ontology),
     ("tree", Json.mkObj [("version", toJson 2), ("operations", toJson nodes)]),
     ("scalar", Json.mkObj [("version", toJson 2), ("operations", toJson scalarOps)]),

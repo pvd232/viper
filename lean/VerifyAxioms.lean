@@ -1,3 +1,4 @@
+import Ontology.Expressions
 import Ontology.Storage
 import Ontology.Runtime
 import Ontology.Operations
@@ -92,6 +93,21 @@ run_cmd do
     ``Ontology.Erasure.operand_selector_faithful,
     ``Ontology.Erasure.classification_erasure,
     ``Ontology.Erasure.exclusion_required,
+    ``Ontology.Expressions.covered,
+    ``Ontology.Expressions.member_iff,
+    ``Ontology.Expressions.minimal,
+    ``Ontology.Expressions.scalar_iff,
+    ``Ontology.Expressions.authenticated_scalar,
+    ``Ontology.Expressions.first_use,
+    ``Ontology.Expressions.split_groups,
+    ``Ontology.Expressions.ordered_reads,
+    ``Ontology.Expressions.roots_append,
+    ``Ontology.Expressions.rooted_use,
+    ``Ontology.Expressions.source_origin,
+    ``Ontology.Expressions.source_substitution,
+    ``Ontology.Expressions.fixed_policy,
+    ``Ontology.Expressions.unique,
+    ``Ontology.Expressions.coverage,
     ``Ontology.Storage.terminal_tag,
     ``Ontology.Storage.plain_file,
     ``Ontology.Storage.exact_resolution,

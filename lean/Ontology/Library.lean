@@ -753,42 +753,18 @@ private def m__portable_run : Module :=
 
 private def m__portable_scalar_inputs : Module :=
   ⟨"_portable_scalar_inputs.py", [
-    ⟨"SourceBinding", .application, ["ProtocolModel"], [
-      ⟨"name", .arguments, (.name "NonEmptyStr"), none⟩,
-      ⟨"selection", .arguments, (.name "Selection"), none⟩
-    ], []⟩,
     ⟨"Binding", .application, ["ProtocolModel"], [
-      ⟨"name", .arguments, (.name "NonEmptyStr"), (some "Field(description='Scalar name used in the formula.')")⟩,
-      ⟨"selection", .arguments, (.name "Selection"), (some "Field(description='Authorized source restart and keys.')")⟩,
-      ⟨"coordinate", .arguments, (.name "NonEmptyStr"), (some "Field(description='Column name on the original axis.')")⟩
-    ], []⟩,
-    ⟨"IndexedBinding", .application, ["Binding"], [
-      ⟨"positions", .arguments, (.specialize "tuple" [(.name "Natural"), (.name "...")]), (some "Field(description='Distinct authorized source columns in request order.')")⟩,
-      ⟨"index", .arguments, (.name "Natural"), (some "Field(description='Zero-based offset within the selected columns.')")⟩
-    ], []⟩,
-    ⟨"VectorReduction", .value, ["ProtocolModel"], [
-      ⟨"selection", .value, (.name "Selection"), (some "Field(description='Authorized restart and keys.')")⟩,
-      ⟨"positions", .value, (.specialize "tuple" [(.name "Natural"), (.name "...")]), (some "Field(description='Ordered source columns.')")⟩,
-      ⟨"reduction", .value, (.name "_Reduction"), (some "Field(description='Coordinatewise operation.')")⟩
-    ], []⟩,
-    ⟨"GeometryBinding", .application, ["ProtocolModel"], [
-      ⟨"name", .arguments, (.name "NonEmptyStr"), (some "Field(description='Scalar name used in the formula.')")⟩,
-      ⟨"op", .arguments, (.specialize "Literal" [(.name "'dot'"), (.name "'squaredDistance'")]), (some "Field(description='Vector operation.')")⟩,
-      ⟨"left", .arguments, (.name "VectorReduction"), (some "Field(description='First vector operand.')")⟩,
-      ⟨"right", .arguments, (.name "VectorReduction"), (some "Field(description='Second vector operand.')")⟩
-    ], []⟩,
-    ⟨"ReducedBinding", .application, ["Binding"], [
-      ⟨"positions", .arguments, (.specialize "tuple" [(.name "Natural"), (.name "...")]), (some "Field(description='Distinct authorized source columns in request order.')")⟩,
-      ⟨"reduction", .arguments, (.name "_Reduction"), (some "Field(description='Exact coordinatewise operation on the selected rows.')")⟩
+      ⟨"sources", .source, (.specialize "tuple" [(.specialize "tuple" [(.name "NonEmptyStr"), (.name "Selection")]), (.name "...")]), (some "Field(min_length=1, description='Authenticated groups in first-use order.')")⟩,
+      ⟨"expression", .definition, (.name "Node"), none⟩
     ], []⟩,
     ⟨"ExpressionPlan", .definition, ["ProtocolModel"], [
       ⟨"version", .context, (.specialize "Literal" [(.name "2")]), (some "Field(description='Scalar language version.')")⟩,
-      ⟨"bindings", .arguments, (.specialize "tuple" [(.either (.either (.either (.either (.name "GeometryBinding") (.name "ReducedBinding")) (.name "IndexedBinding")) (.name "SourceBinding")) (.name "Binding")), (.name "...")]), (some "Field(description='One entry per name in first-use order.')")⟩,
+      ⟨"bindings", .arguments, (.specialize "tuple" [(.specialize "tuple" [(.name "NonEmptyStr"), (.either (.name "Selection") (.name "Binding"))]), (.name "...")]), (some "Field(description='Name each source group or eager scalar once in first-use order.')")⟩,
       ⟨"source", .source, (.either (.name "Pin") (.name "None")), (some "Field(description='Producer identity, absent for constants.')")⟩,
       ⟨"checker", .evidence, (.name "FileIdentity"), (some "Field(description='Executable approved for this plan.')")⟩,
       ⟨"expression", .definition, (.name "Node"), none⟩
     ], []⟩
-  ], ["_selections", "_binding_fields", "evaluate"]⟩
+  ], ["evaluate"]⟩
 
 private def m__portable_scheduling : Module :=
   ⟨"_portable_scheduling.py", [
@@ -832,22 +808,15 @@ private def m__portable_sharing : Module :=
       ⟨"batches", .arguments, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩
     ], []⟩,
     ⟨"Source", .implementation, [], [
-      ⟨"pin", .behavior, (.name "Pin"), none⟩,
-      ⟨"selection", .behavior, (.name "Selection"), none⟩,
-      ⟨"members", .behavior, (.specialize "tuple" [(.name "Member"), (.name "...")]), none⟩
-    ], []⟩,
-    ⟨"KeyedSource", .implementation, [], [
-      ⟨"plan", .definition, (.name "str"), none⟩,
+      ⟨"origin", .source, (.either (.name "str") (.specialize "tuple" [(.name "Pin"), (.name "Selection")])), none⟩,
       ⟨"members", .behavior, (.specialize "tuple" [(.name "Member"), (.name "...")]), none⟩
     ], []⟩,
     ⟨"Op", .implementation, [], [
       ⟨"tag", .behavior, (.name "str"), none⟩,
       ⟨"axis", .behavior, (.either (.specialize "tuple" [(.name "str"), (.name "...")]) (.name "None")), none⟩,
-      ⟨"source", .source, (.either (.either (.name "Source") (.name "KeyedSource")) (.name "None")), (some "None")⟩,
+      ⟨"source", .source, (.either (.name "Source") (.name "None")), (some "None")⟩,
       ⟨"factor", .behavior, (.either (.name "Fraction") (.name "None")), (some "None")⟩,
-      ⟨"positions", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), (some "()")⟩,
-      ⟨"schema", .behavior, (.name "int"), (some "1")⟩,
-      ⟨"policy", .constraints, (.name "str"), (some "'exact/binary64-nearest-even'")⟩
+      ⟨"positions", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), (some "()")⟩
     ], []⟩,
     ⟨"Address", .selector, [], [
       ⟨"scope", .producer, (.name "Scope"), none⟩,
@@ -861,9 +830,8 @@ private def m__portable_sharing : Module :=
       ⟨"address", .evidence, (.name "Address"), none⟩,
       ⟨"path", .storage, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
       ⟨"role", .evidence, (.either (.name "str") (.name "None")), none⟩,
-      ⟨"op", .evidence, (.name "Op"), none⟩,
-      ⟨"reads", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "int"), (.name "Member")]), (.name "...")]), none⟩
-    ], []⟩,
+      ⟨"op", .evidence, (.name "Op"), none⟩
+    ], ["reads"]⟩,
     ⟨"Node", .implementation, [], [
       ⟨"op", .behavior, (.name "Op"), none⟩,
       ⟨"children", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩
@@ -872,9 +840,8 @@ private def m__portable_sharing : Module :=
       ⟨"uses", .behavior, (.specialize "tuple" [(.name "Use"), (.name "...")]), none⟩,
       ⟨"links", .behavior, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
       ⟨"nodes", .behavior, (.specialize "tuple" [(.name "Node"), (.name "...")]), none⟩,
-      ⟨"roots", .behavior, (.specialize "tuple" [(.specialize "tuple" [(.name "Address"), (.name "int")]), (.name "...")]), none⟩,
       ⟨"sharing", .behavior, (.name "bool"), none⟩
-    ], []⟩
+    ], ["roots"]⟩
   ], ["same", "_children", "_check_bindings", "_data", "authenticate", "_uses", "validate_formula", "_field_uses", "keyed_graph", "discover", "discover_bank", "_intern", "expand", "_reconstruct", "units", "_word", "compute", "evaluate", "evaluate_bank", "_values"]⟩
 
 private def m__portable_summary : Module :=
