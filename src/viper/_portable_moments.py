@@ -20,7 +20,7 @@ _Plan: TypeAlias = tuple[str, Callable[[], _Array]]
 _Round: TypeAlias = Callable[[_Array, int], _Array]
 
 
-def _digits(a: _Array, top: int, bits: int, count: int) -> list[_Array]:
+def digit_planes(a: _Array, top: int, bits: int, count: int) -> list[_Array]:
     # Scale by powers of two. Subtracting the nearest integer leaves an exact
     # residual in [-1/2, 1/2]. The final residual is integral by construction.
     z = np.ldexp(a.astype(np.float64, copy=False), bits - top)
@@ -34,6 +34,50 @@ def _digits(a: _Array, top: int, bits: int, count: int) -> list[_Array]:
         raise ArithmeticError("nonintegral final digit")
     planes.append(z)
     return planes
+
+
+def _restore_planes(values: _Array, bits: int) -> _Array:
+    """Horner reconstruction in unbounded integers, largest digit first."""
+    integers = values.astype(np.int64).astype(object)
+    result = integers[:, 0].copy()
+    for col in range(1, integers.shape[1]):
+        result = (result << bits) + integers[:, col]
+    return result
+
+
+def plane_sum(a: _Array, bits: int) -> _Array:
+    """The caller bounds every partial sum in integral binary64 units."""
+    return _restore_planes(np.sum(a, axis=2), bits)
+
+
+def plane_dot(a: _Array, b: _Array, bits: int) -> _Array:
+    """Contract every pair of bounded digit planes in one batched operation."""
+    rows, count, width = a.shape
+    lib = radix._LIB
+    if (
+        lib is not None
+        and count <= 6
+        and a.shape == b.shape
+        and a.dtype == b.dtype == np.float64
+        and a.flags.c_contiguous
+        and b.flags.c_contiguous
+        and rows > 0
+    ):
+        coeff = np.empty((rows, 2 * count - 1), np.int64)
+        lanes = radix.column_lanes(rows, width * count, 32768)
+        if lib.digit_products(
+            rows, width, count, lanes, a.ctypes.data, b.ctypes.data, coeff.ctypes.data
+        ):
+            return _restore_planes(coeff, bits)
+    # Each partial product and sum is an exactly representable integer.
+    products = np.einsum("rik,rjk->rij", a, b)
+    left, right = products.shape[1:]
+    inner = _restore_planes(products.reshape(rows * left, right), bits)
+    inner = inner.reshape(rows, left)
+    result = inner[:, 0].copy()
+    for col in range(1, left):
+        result = (result << bits) + inner[:, col]
+    return result
 
 
 def _integers(z: _Array) -> _Array:
@@ -52,14 +96,14 @@ def _radix(op: str, raw: list[_Array], finish: _Round) -> _Plan | None:
     precision = np.finfo(raw[0].dtype).nmant + 1
     # A difference needs one extra bit. Every partial sum, irrespective of
     # reduction order, has magnitude strictly below 2^53. Cross terms are doubled
-    # only after conversion to arbitrary-precision integers.
+    # only after conversion to integers. Six products fit each signed diagonal.
     bits = 53 - lg if op == "mean" else (53 - lg) // 2 - int(op == "squaredDistance")
     count = max(1, (top - low + precision + bits - 1) // bits)
     if count > 7:
         return None
-    digits = _digits(raw[0], top, bits, count)
+    digits = digit_planes(raw[0], top, bits, count)
     if op == "squaredDistance":
-        right = _digits(raw[1], top, bits, count)
+        right = digit_planes(raw[1], top, bits, count)
         for left, other in zip(digits, right, strict=True):
             left -= other
     active = [(i, a) for i, a in enumerate(reversed(digits)) if a.any()]
@@ -71,25 +115,41 @@ def _radix(op: str, raw: list[_Array], finish: _Round) -> _Plan | None:
         "populationVariance": width * width,
     }[op]
     denominator = divisor << max(0, shift)
+    # A dense set of active digits favors one batched contraction. Keep
+    # sparse plans when zero planes can be skipped altogether.
+    dense = (
+        2 <= count <= 6
+        and len(active) == count
+        and op != "mean"
+        and width >= 64
+        and radix._LIB is not None
+    )
+    panel = np.stack(digits, axis=1) if dense else None
     jobs = [
         (bits * (i + j) + int(i != j), a, b)
         for i, a in active
         for j, b in active
-        if j <= i and op != "mean"
+        if j <= i and op != "mean" and not dense
     ]
-    sums = [(bits * i, a) for i, a in active if op != "squaredDistance"]
+    sums = [(bits * i, a) for i, a in active if op != "squaredDistance" and not dense]
     rows = len(raw[0])
 
     def evaluate() -> _Array:
-        second = np.zeros(rows, dtype=object)
-        for weight, x, y in jobs:
-            second += _integers(np.einsum("ij,ij->i", x, y)) << weight
+        if panel is not None:
+            second = plane_dot(panel, panel, bits)
+        else:
+            second = np.zeros(rows, dtype=object)
+            for weight, x, y in jobs:
+                second += _integers(np.einsum("ij,ij->i", x, y)) << weight
         if op == "squaredDistance":
             numerator = second
         else:
-            total = np.zeros(rows, dtype=object)
-            for weight, x in sums:
-                total += _integers(np.einsum("ij->i", x)) << weight
+            if panel is not None:
+                total = plane_sum(panel, bits)
+            else:
+                total = np.zeros(rows, dtype=object)
+                for weight, x in sums:
+                    total += _integers(np.einsum("ij->i", x)) << weight
             numerator = total if op == "mean" else width * second - total * total
         if shift < 0:
             numerator <<= -shift

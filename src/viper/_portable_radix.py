@@ -107,6 +107,12 @@ def _load() -> ct.CDLL | None:
         lib.execute.restype = None
         lib.moments32.argtypes = [ct.c_size_t] * 3 + [p] * 4
         lib.moments32.restype = None
+        lib.digit_products.argtypes = [ct.c_size_t] * 4 + [p] * 3
+        lib.digit_products.restype = ct.c_int
+        lib.plane_bias.argtypes = [ct.c_size_t, ct.c_size_t, p, p]
+        lib.plane_bias.restype = ct.c_int
+        lib.planes64.argtypes = [ct.c_size_t] * 3 + [p, p, ct.c_double, p]
+        lib.planes64.restype = ct.c_int
         lib.round_columns.argtypes = (
             [ct.c_size_t] * 3 + [ct.c_int] * 2 + [ct.c_double] * 2 + [p] * 5
         )
@@ -123,6 +129,21 @@ def _load() -> ct.CDLL | None:
             p,
         ]
         lib.run_columns.restype = None
+        lib.adaptive_ready.argtypes = []
+        lib.adaptive_ready.restype = ct.c_int
+        if hasattr(lib, "adaptive_products"):
+            size, flag = ct.c_size_t, ct.c_int
+            lib.adaptive_products.argtypes = [p, p, p, size, flag, flag]
+            lib.adaptive_words.argtypes = [p, p, size, flag, flag]
+            lib.adaptive_shift.argtypes = [p, p, size, flag, ct.c_double, ct.c_double]
+            lib.adaptive_quotient.argtypes = [p, p, size, flag, p]
+            for fn in (
+                lib.adaptive_products,
+                lib.adaptive_words,
+                lib.adaptive_shift,
+                lib.adaptive_quotient,
+            ):
+                fn.restype = flag
         return lib
     except (AttributeError, OSError):
         return None

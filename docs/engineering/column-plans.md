@@ -24,6 +24,115 @@ outputs. Prepare again for changed bindings. The application schema is unchanged
    proven positive arguments admits omission of sign normalization. An unknown
    sign keeps the original branch.
 
+## Fused binary64 reductions
+
+For each row of width n, take s = ceil(log2 n). Finite nonzero inputs have
+binary exponents e with 2^(e−1) ≤ |x| < 2^e. Let top and emin be the extreme
+exponents, ignoring zeros. The native split requires 4 ≤ n ≤ 2^20, exponents
+in [−400, 400] and top−emin+2s ≤ 52. The all-zero row uses e = 1. One
+ineligible row keeps the batch on the prior path. A mean additionally requires
+a power-of-two width so scaling stays exact.
+
+With B = 1.5 × 2^(top+s), round x+B once, subtract B and call the result h.
+The entire interval stays in one binade. The subtraction is exact, and h is
+a nearest multiple of u = 2^(top+s−52). The residual x−h has magnitude at
+most u/2 and lies on the v = 2^(emin−53) grid. Each high digit in units of u
+has magnitude ≤ 2^(52−s), and each residual in units of v has magnitude
+≤ 2^(top−emin+s). Every partial sum therefore fits in 53 significant bits.
+Scale both sums by 1 or 1/n before the final rounded add. A worker that detects
+a different rounding mode rejects execution.
+
+The shared circuit evaluator processes independent rows in tiles. Its binary64
+projection computes a candidate and a retry mask together. Magnitudes use the
+previous positive encoding to obtain the inward spacing. Invalid denominators
+always trigger the original integer evaluator. On x86-64 the library checks AVX2,
+FMA and enabled XMM/YMM state before dispatch. Portable builds retain scalar
+tails and the existing fallback.
+
+[VectorPlanes.lean](../../lean/Portable/Certification/VectorPlanes.lean) proves
+the grid bounds, reconstruction, reduction-tree and lane-order results, and
+the equivalence of the projection decisions. It assumes the stated arithmetic
+model. The C compiler, hardware instruction semantics and the original circuit
+error bounds remain separate trust assumptions.
+
+## Exact intermediates and rational shifts
+
+The shared evaluator retains a member's original binary32 words until a
+consumer requires scalar coordinates. For direct coordinate sums, means and
+population variance with at least 64 coordinates it requests an exact column
+result. Dot products and squared distances use the same boundary. The parent
+receives a fraction. The reference interpreter, graph visits, admission and
+verification stay independent.
+
+The integer compiler folds chains of constants into (a x + b) / d with a
+positive denominator, reducing by the common divisor of all three coefficients.
+The compiler registers source divisor checks before simplification, including
+when the coefficient becomes zero.
+
+Wide exact products split each aligned input into at most six signed digit
+planes. For width n and s = ceil(log2 n), use k = floor((52 − s)/2) − 1 bits.
+Subtracted digits have magnitude at most 2^(k+1), so each partial dot fits
+inside 2^52. Sums use k = 51 − s. Wider inputs, unsupported scales and small
+vectors retain the previous arithmetic. The existing rounded moment route has
+its own strict 2^53 bound.
+
+The [native kernel](../../src/viper/_portable_radix.c) evaluates the digit
+products for each row, doubles mirrored entries of a square after conversion
+to integers and combines equal radix powers in signed 64-bit coefficients.
+The [moment planner](../../src/viper/_portable_moments.py) reconstructs the
+numerator in unbounded integers using Horner's rule. NumPy provides a fallback
+when the native library is absent.
+
+For a rounded scalar shift x + p/q, the compiler retains p and q. Write h
+for the nearest binary64 constant and l for the nearest binary64 residual.
+The binary32 path widens the sum around x + h. The binary64 path uses TwoSum
+to obtain s + e = x + h, then encloses e + l before the final add to s.
+With u = 2^-53, the radius is 16u times the sum of operand magnitudes in the
+corresponding step. This covers the rounded constant or tail, the sum and
+endpoint arithmetic under nearest rounding. Nonzero input and constant
+magnitudes must be in [2^-100, 2^100] and a nonzero residual must be at least
+2^-300. Equal eligible endpoint encodings release a result. Ambiguous rows
+use the original integer ratio, and unsupported inputs use the general engine.
+
+[ExactColumns.lean](../../lean/Portable/Certification/ExactColumns.lean)
+proves affine normalization, conditional endpoint agreement, digit capacity,
+bilinear contraction, diagonal reconstruction and composition. The machine
+bounds for the literal enclosure and the native implementation remain
+assumptions at the Lean boundary.
+
+## Adaptive precision
+
+Build the optional [native library](../../src/viper/_portable_radix.c) with
+`python -m viper._portable_radix` before starting the interpreter that will
+prepare plans. Its source digest selects the build. The
+[column compiler](../../src/viper/_portable_columns.py) owns immutable inputs,
+validates the typed tree and checks the output contract before choosing a route.
+
+| Eligible expression | Selected arithmetic | Refinement |
+|---|---|---|
+| Product over 1–16 floating coordinates | Separate signs and exponents. Multiply normalized magnitudes in pairs of independent rows. | Multiply all significands in 64-bit limbs when the rounded endpoints differ. Use exact fractions outside the normal scaling range. |
+| Exact product or shared product feeding another expression | Return all product limbs and restore a common binary denominator. | Keep the result rational through the next node. |
+| Scalar plus or minus a rational literal | Skip per-row screening when a common binary grid excludes all nearby target midpoints. | Retain endpoint tests and exact integer retries for ineligible shifts. |
+| A scalar multiply-add divided by a scalar sum | Check all original divisors and use a compensated quotient. The five leaves may be distinct or shared. | Reevaluate uncertain rows from the original input fractions. |
+
+The [shared evaluator](../../src/viper/_portable_rational_graph.py) uses the
+exact route for eligible coordinate products. The early rounding routes apply
+only at a requested binary32 or binary64 output. The compiler retains the
+existing general paths when a shape, bound or native capability is unavailable.
+A changed floating-point environment can invalidate a prepared screen. The
+native call then reports failure before exposing results.
+
+The [Lean model](../../lean/Portable/Certification/AdaptivePrecision.lean)
+proves the composition of local error enclosures, guarded division, the
+fixed-width carry bounds, product selection and a sufficient grid separation
+condition. If the grid is 1/T and the reduced denominator q does not divide
+pT, every relevant midpoint is at least 1/(qT) away from x + p/q. A strict
+error bound below that gap permits the whole batch to skip the screen.
+The [axiom audit](../../lean/VerifyAxioms.lean) includes these claims.
+The numerical proofs assume the specified local rounding bounds. Hardware
+modes, compiler lowering, input decoding and the emitted instructions still
+require implementation tests.
+
 ## Exact moments
 
 Let the input have width n. Use a common power of two S such that Sx has

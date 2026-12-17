@@ -534,13 +534,13 @@ typedef struct {
     unsigned char *retry;
 } RoundJob;
 
-static inline double two_sum(double a, double b, double *tail) {
+static inline __attribute__((always_inline)) double two_sum(double a, double b, double *tail) {
     double s = a + b, t = s - a;
     *tail = (a - (s - t)) + (b - t);
     return s;
 }
 
-static inline double item(const void *p, size_t i, int single) {
+static inline __attribute__((always_inline)) double item(const void *p, size_t i, int single) {
     return single ? ((const float *)p)[i] : ((const double *)p)[i];
 }
 
@@ -548,7 +548,7 @@ static inline double item(const void *p, size_t i, int single) {
  * Widen before subtraction, multiplication and accumulation.
  * The first moment is needed only for variance. */
 enum { SUM32, DOT32, DISTANCE32, VARIANCE32 };
-static inline double reduce32(const float *x, const float *y, size_t width,
+static inline __attribute__((always_inline)) double reduce32(const float *x, const float *y, size_t width,
                               int op, double *first) {
     double q[8] = {0}, a[8] = {0};
     size_t k = 0;
@@ -605,11 +605,190 @@ void moments32(size_t rows, size_t width, size_t lanes, const float *x, const fl
     each(lanes, moment_rows, &m);
 }
 
-static void rounded_rows(void *opaque, size_t lane) {
+/* Signed digit dot products. Inputs are [row, digit, coordinate].
+ * The caller proves n*maxabs(x)*maxabs(y) < 2^53 for every digit
+ * pair. Convert each dot before combining equal powers of the radix.
+ * At most six ordered products share a power, safely below INT64_MAX. */
+typedef struct {
+    size_t rows, width, count, lanes;
+    const double *a, *b;
+    int64_t *coeff;
+} DigitJob;
+
+static void digit_rows(void *opaque, size_t lane) {
+    const DigitJob *r = opaque;
+    const size_t n=r->width, p=r->count, end=(lane+1)*r->rows/r->lanes;
+    const int square=r->a==r->b;
+    for (size_t row=lane*r->rows/r->lanes; row<end; ++row) {
+        int64_t *z=r->coeff+row*(2*p-1);
+        memset(z,0,(2*p-1)*sizeof(*z));
+        for (size_t i=0; i<p; ++i) {
+            const double *x=r->a+(row*p+i)*n;
+            for (size_t j=(square ? i : 0); j<p; ++j) {
+                const double *y=r->b+(row*p+j)*n;
+                double acc[8]={0};
+                size_t k=0;
+                for (; k+8<=n; k+=8)
+                    for (size_t t=0; t<8; ++t)
+                        acc[t]+=x[k+t]*y[k+t];
+                for (; k<n; ++k) acc[0]+=x[k]*y[k];
+                for (size_t d=4; d; d/=2)
+                    for (size_t t=0; t<d; ++t) acc[t]+=acc[t+d];
+                z[i+j]+=(int64_t)acc[0]*(square && i!=j ? 2 : 1);
+            }
+        }
+    }
+}
+
+int digit_products(size_t rows, size_t width, size_t count, size_t lanes,
+                   const double *a, const double *b, int64_t *coeff) {
+    if (!count || count>6 || !width || width>(1u<<20) || !lanes || lanes>32)
+        return 0;
+    DigitJob job={rows,width,count,lanes,a,b,coeff};
+    each(lanes,digit_rows,&job);
+    return 1;
+}
+
+/* Classify the frozen rows by their binary64 encodings. Zero belongs to
+ * every grid. Reject subnormals and extreme exponents before any FP work. */
+int plane_bias(size_t rows, size_t width, const double *x, double *bias) {
+    if (width < 4 || width > (1u << 20)) return 0;
+    unsigned s = 0;
+    while ((1u << s) < width) ++s;
+    for (size_t i = 0; i < rows; ++i) {
+        unsigned lo = 2047, hi = 0;
+        for (size_t j = 0; j < width; ++j) {
+            uint64_t bits;
+            memcpy(&bits, &x[i*width+j], sizeof bits);
+            bits &= UINT64_MAX >> 1;
+            unsigned e = (unsigned)(bits >> 52);
+            if (bits && e < lo) lo = e;
+            if (e > hi) hi = e;
+        }
+        if (lo == 2047 && hi == 0) lo = hi = 1023;
+        if (lo < 622 || hi > 1422 || hi-lo+2*s > 52) return 0;
+        /* top = hi - 1022. After adding x the exponent stays top+s. */
+        bias[i] = ldexp(1.5, (int)(hi+s)-1022);
+    }
+    return 1;
+}
+
+/* Fuse the split and both reductions. In units of 2^(top+s-52) and
+ * 2^(emin-53), each partial has magnitude at most 2^52 (VectorPlanes).
+ * Eight independent lanes permit SIMD without allowing reassociation. */
+static inline __attribute__((always_inline)) double
+plane_row(const double *x, size_t n, double b, double scale) {
+    double h[8] = {0}, l[8] = {0};
+    size_t j = 0;
+    for (; j+8 <= n; j+=8) {
+        for (size_t k = 0; k < 8; ++k) {
+            double v = x[j+k], a = (v+b)-b;
+            h[k] += a;
+            l[k] += v-a;
+        }
+    }
+    for (; j < n; ++j) {
+        double v = x[j], a = (v+b)-b;
+        h[0] += a;
+        l[0] += v-a;
+    }
+    for (size_t d = 4; d; d /= 2)
+        for (size_t k = 0; k < d; ++k) {
+            h[k] += h[k+d];
+            l[k] += l[k+d];
+        }
+    return h[0]*scale + l[0]*scale;
+}
+
+#if defined(__x86_64__) && !defined(VIPER_PORTABLE_TEST)
+#include <cpuid.h>
+/* Check hardware and OS save state once at library load. This also works
+ * with Clang toolchains that omit the compiler-rt CPU model in shared libs. */
+static int vector_fma;
+__attribute__((constructor)) static void detect_vector_fma(void) {
+    unsigned a,b,c,d;
+    const unsigned required = bit_AVX | bit_OSXSAVE | bit_FMA;
+    if (!__get_cpuid(1,&a,&b,&c,&d) || (c & required) != required) return;
+    __asm__ volatile ("xgetbv" : "=a"(a), "=d"(d) : "c"(0));
+    if ((a & 6) != 6 || !__get_cpuid_count(7,0,&a,&b,&c,&d)) return;
+    vector_fma = (b & bit_AVX2) != 0;
+}
+
+__attribute__((target("avx2")))
+static double plane_avx2(const double *x, size_t n, double b, double scale) {
+    return plane_row(x,n,b,scale);
+}
+#endif
+
+typedef struct {
+    size_t rows, width, lanes;
+    const double *x, *bias;
+    double scale, *out;
+    unsigned char failed[32];
+} PlaneJob;
+
+static void plane_rows(void *opaque, size_t lane) {
+    PlaneJob *r = opaque;
+    if (fegetround() != FE_TONEAREST) {
+        r->failed[lane] = 1;
+        return;
+    }
+    size_t begin = lane*r->rows/r->lanes, end = (lane+1)*r->rows/r->lanes;
+#if defined(__x86_64__) && !defined(VIPER_PORTABLE_TEST)
+    if (vector_fma) {
+        for (size_t i = begin; i < end; ++i)
+            r->out[i] = plane_avx2(r->x+i*r->width, r->width, r->bias[i], r->scale);
+        return;
+    }
+#endif
+    for (size_t i = begin; i < end; ++i)
+        r->out[i] = plane_row(r->x+i*r->width, r->width, r->bias[i], r->scale);
+}
+
+int planes64(size_t rows, size_t width, size_t lanes, const double *x,
+             const double *bias, double scale, double *out) {
+    if (!lanes || lanes > 32) return 0;
+    PlaneJob job = {rows, width, lanes, x, bias, scale, out, {0}};
+    each(lanes, plane_rows, &job);
+    for (size_t i = 0; i < lanes; ++i) if (job.failed[i]) return 0;
+    return 1;
+}
+
+static inline __attribute__((always_inline)) void rounded_rows_impl(void *opaque, size_t lane) {
     const RoundJob *r = opaque;
     size_t start = lane * r->rows / r->lanes, stop = (lane + 1) * r->rows / r->lanes;
     if (fegetround() != FE_TONEAREST) {
         memset(r->retry + start, 1, stop - start);
+        return;
+    }
+    if (r->kind == 4) {
+        /* Exact shift c = h + tail. l is the nearest binary64 to tail.
+         * The caller bounds nonzero inputs and h within [2^-100, 2^100]
+         * in magnitude, and nonzero tail above 2^-300. Include endpoint
+         * rounding in the allowance of 16 binary64 units of roundoff.
+         * A zero interval result is retried to canonicalize signed zero. */
+        const double h = r->error, l = r->coarse;
+        unsigned char *restrict retry = r->retry;
+        if (r->single) {
+            const float *x = r->x;
+            float *restrict out = r->out;
+            for (size_t i=start; i<stop; i++) {
+                double a=x[i], s=a+h, radius=(fabs(a)+fabs(h))*0x1p-49;
+                float lower=(float)(s-radius), upper=(float)(s+radius);
+                out[i]=lower;
+                retry[i]=(lower!=upper) | (fabsf(lower)<0x1p-125f);
+            }
+        } else {
+            const double *x = r->x;
+            double *restrict out = r->out;
+            for (size_t i=start; i<stop; i++) {
+                double e, s=two_sum(x[i],h,&e), v=e+l;
+                double radius=(fabs(e)+fabs(l))*0x1p-49;
+                double lower=s+(v-radius), upper=s+(v+radius);
+                out[i]=lower;
+                retry[i]=(lower!=upper) | (lower==0);
+            }
+        }
         return;
     }
     if (r->kind == 3) {
@@ -714,6 +893,23 @@ static void rounded_rows(void *opaque, size_t lane) {
     }
 }
 
+#if defined(__x86_64__) && !defined(VIPER_PORTABLE_TEST)
+__attribute__((target("avx2,fma")))
+static void rounded_rows_avx2(void *job, size_t lane) {
+    rounded_rows_impl(job, lane);
+}
+#endif
+
+static void rounded_rows(void *job, size_t lane) {
+#if defined(__x86_64__) && !defined(VIPER_PORTABLE_TEST)
+    if (vector_fma) {
+        rounded_rows_avx2(job, lane);
+        return;
+    }
+#endif
+    rounded_rows_impl(job, lane);
+}
+
 void round_columns(size_t rows, size_t width, size_t lanes, int single, int kind,
                    double error, double coarse, const void *x, const void *y, const void *z,
                    void *out, unsigned char *retry) {
@@ -736,7 +932,7 @@ typedef struct {
     unsigned char *retry;
 } Circuit;
 
-static inline Pair64 combine64(int op, Pair64 a, Pair64 b) {
+static inline __attribute__((always_inline)) Pair64 combine64(int op, Pair64 a, Pair64 b) {
     double p, t, e;
     if (op == 2) {
         p = a.h * b.h;
@@ -750,33 +946,39 @@ static inline Pair64 combine64(int op, Pair64 a, Pair64 b) {
     return z;
 }
 
-static inline int project64(const Circuit *c, size_t i, Pair64 a, Pair64 b) {
-    double scale = fabs(b.h) - (fabs(b.l) + c->ed);
-    if (!(scale > fabs(b.h)*0.5)) return 1;
-    double q = a.h / b.h;
-    double corr = fma(-q, b.h, a.h) + (a.l - q*b.l);
-    double z = q + corr / b.h;
-    double step;
-    ((double *)c->out)[i] = z;
-    step = fabs(z - nextafter(z, 0));
-    if (z == 0) {
-        if (a.h != 0 || a.l != 0 || c->en >= 0.5) return 1;
-        ((double *)c->out)[i] = 0;
-        return 0;
-    }
-    /* Enclose the residual of the proposed output against the original
-       integer units. The smaller adjacent spacing handles powers of two. */
-    double r = fma(-z,b.h,a.h), s = z*b.l;
+/* Make the projection lane-local, including the retry decision. Use the
+ * preceding positive binary64 encoding to get the same inward spacing as
+ * nextafter(z, 0). Invalid denominators use a harmless speculative divisor
+ * and always retry. The caller bounds all integer intermediates by 2^400. */
+static inline __attribute__((always_inline)) unsigned char
+project64(double en, double ed, double *out, Pair64 a, Pair64 b) {
+    double scale = fabs(b.h) - (fabs(b.l) + ed);
+    int valid = scale > fabs(b.h)*0.5;
+    double d = valid ? b.h : 1.0;
+    double q = a.h / d;
+    double corr = fma(-q, d, a.h) + (a.l - q*b.l);
+    double z = q + corr / d;
+    int zero = z == 0;
+    *out = zero ? 0.0 : z;
+    double mag = zero ? 1.0 : fabs(z), prev;
+    uint64_t bits;
+    memcpy(&bits, &mag, sizeof bits);
+    --bits;
+    memcpy(&prev, &bits, sizeof prev);
+    double step = mag - prev;
+    double r = fma(-z,d,a.h), s = z*b.l;
     double residual = r + (a.l-s);
     double error = 0x1p-48 * (fabs(r)+fabs(a.l)+fabs(s))
-                    + 2*(c->en + fabs(z)*c->ed);
-    return !(fabs(residual)+error < step*scale*(0.5-0x1p-46));
+                    + 2*(en + fabs(z)*ed);
+    int exact_zero = (a.h == 0) & (a.l == 0) & (en < 0.5);
+    int inside = fabs(residual)+error < step*scale*(0.5-0x1p-46);
+    return !(valid & ((zero & exact_zero) | ((!zero) & inside)));
 }
 
 /* For a binary32 destination a single binary64 estimate often determines
  * the unique rounding bin. Compare both interval endpoints
  * at the requested width. Ambiguous rows use exact integers. */
-static void single_rows(const Circuit *c, size_t start, size_t stop) {
+static inline __attribute__((always_inline)) void single_rows(const Circuit *c, size_t start, size_t stop) {
     enum { TILE=128 };
     double r[64][TILE];
     for (size_t i=start;i<stop;i+=TILE) {
@@ -819,7 +1021,7 @@ static void single_rows(const Circuit *c, size_t start, size_t stop) {
 }
 
 /* Group 32 adjacent rows per instruction to keep dispatch outside the SIMD loop. */
-static void circuit_rows(void *opaque,size_t lane) {
+static inline __attribute__((always_inline)) void circuit_rows_impl(void *opaque,size_t lane) {
     const Circuit *c=opaque;
     size_t start=lane*c->rows/c->lanes, stop=(lane+1)*c->rows/c->lanes;
     if (fegetround()!=FE_TONEAREST) {
@@ -847,9 +1049,30 @@ static void circuit_rows(void *opaque,size_t lane) {
                 for (size_t v=0;v<n;v++) dst[v]=combine64(0,a[v],b[v]);
             }
         }
+        double *restrict out = (double *)c->out+i;
+        unsigned char *restrict retry = c->retry+i;
+        const Pair64 *num = r[c->num], *den = r[c->den];
+        const double en = c->en, ed = c->ed;
         for (size_t v=0;v<n;v++)
-            c->retry[i+v]=(unsigned char)project64(c,i+v,r[c->num][v],r[c->den][v]);
+            retry[v]=project64(en,ed,out+v,num[v],den[v]);
     }
+}
+
+#if defined(__x86_64__) && !defined(VIPER_PORTABLE_TEST)
+__attribute__((target("avx2,fma")))
+static void circuit_rows_avx2(void *job, size_t lane) {
+    circuit_rows_impl(job, lane);
+}
+#endif
+
+static void circuit_rows(void *job, size_t lane) {
+#if defined(__x86_64__) && !defined(VIPER_PORTABLE_TEST)
+    if (vector_fma) {
+        circuit_rows_avx2(job, lane);
+        return;
+    }
+#endif
+    circuit_rows_impl(job, lane);
 }
 
 void run_columns(const size_t *dims,const int32_t *code,const double *const *columns,
@@ -857,3 +1080,196 @@ void run_columns(const size_t *dims,const int32_t *code,const double *const *col
     Circuit c={dims[0],dims[1],dims[2],dims[3],dims[4],dims[5],code,columns,en,ed,relative,single,out,retry};
     each(c.lanes,circuit_rows,&c);
 }
+
+
+/* AdaptivePrecision.lean models normalized products, lattice-separated
+ * shifts and quotient projections. The caller supplies immutable inputs and
+ * exact fallback operands. Never issue a certificate in a non-IEEE mode. */
+#if defined(__clang__) && __has_builtin(__builtin_elementwise_fma)
+typedef double V __attribute__((ext_vector_type(2)));
+typedef float F __attribute__((ext_vector_type(2)));
+#define INLINE static inline __attribute__((always_inline))
+#define MA(a,b,c) __builtin_elementwise_fma((a),(b),(c))
+#define ABS(x) __builtin_elementwise_abs(x)
+#define TOV(f) __builtin_convertvector(f,V)
+#define TOF(v) __builtin_convertvector(v,F)
+#define BOTH(x) ((V){x,x})
+INLINE V get(const double *a) {V t; memcpy(&t,a,sizeof t); return t;}
+INLINE V load(const void *a,size_t j,int single) {
+  if (!single) return get((const double *)a+j);
+  F t; memcpy(&t,(const float *)a+j,sizeof t); return TOV(t);
+}
+INLINE void put(void *z,size_t j,int single,V a) {
+  if(single) { F t=TOF(a); memcpy((float *)z+j,&t,sizeof t); }
+  else memcpy((double *)z+j,&a,sizeof a);
+}
+INLINE void put1(void *z,size_t j,int single,double a) {
+  if(single) ((float*)z)[j]=(float)a; else ((double*)z)[j]=a;
+}
+static inline int badEnv(void) {
+#if defined(__aarch64__)
+  uint64_t fpcr;
+  __asm__ volatile ("mrs %0, fpcr":"=r"(fpcr));
+  if (fpcr & ((1ull<<24)|(1ull<<19)|(1ull<<0))) return 1;
+#elif defined(__x86_64__)
+  uint32_t mxcsr;
+  __asm__ volatile ("stmxcsr %0":"=m"(mxcsr));
+  if(mxcsr & 0xE040) return 1;
+#endif
+  return fegetround()!=FE_TONEAREST;
+}
+
+int adaptive_ready(void) { return !badEnv(); }
+// 16*53 bits require at most 14 words. Every nonzero factor has p bits.
+// No intermediate floating-point rounding, including the guard/sticky test.
+static size_t multiply_words(const double *x, size_t n, int k, int p, W *a) {
+  a[0]=1;
+  size_t len=1;
+  double grow=p==53?0x1p53:0x1p24;
+  for(int j=0;j<k;j++){
+    W m=(W)(x[n*j]*grow), carry=0;
+    for(size_t i=0;i<len;i++){
+      U z=(U)a[i]*m+carry;
+      a[i]=(W)z; carry=(W)(z>>64);
+    }
+    if(carry) a[len++]=carry;
+  }
+  return len;
+}
+
+// A zero exponent scale marks a zero row or one queued for exact refinement.
+// The exact-output entry also serves intermediate nodes of the shared evaluator.
+int adaptive_words(const double *x, W *words, size_t n, int k, int single) {
+  if (k<1 || k>16 || badEnv()) return -1;
+  int p=single?24:53;
+  size_t stride=(k*p+63)/64;
+  for (size_t i=0; i<n; i++) {
+    W *row=words+i*stride;
+    memset(row,0,stride*sizeof(W));
+    multiply_words(x+i,n,k,p,row);
+  }
+  return 0;
+}
+
+static double exact(const double *x,size_t n,int k,int p,double scale) {
+  if(!scale) return 0;
+  W a[14]={1};
+  size_t len=multiply_words(x,n,k,p,a);
+  int bits=(int)(64*len)-__builtin_clzll(a[len-1]);
+  int shift=bits-p, word=shift>>6, off=shift&63;
+  W q=a[word]>>off;
+  if(off && (size_t)(word+1)<len) q|=a[word+1]<<(64-off);
+  if(shift) {
+    int g=(shift-1)>>6;
+    W bit=1ULL<<((shift-1)&63), sticky=a[g]&(bit-1);
+    for(int i=0;i<g;i++) sticky|=a[i];
+    if((a[g]&bit) && (sticky || (q&1))) ++q;
+  }
+  return ldexp((double)q,shift-p*k)*scale;
+}
+
+// Adaptive route. The view is [factor, row], each entry in [1/2,1).
+// Scale is a signed power of two or zero. Only normal final results enter here.
+INLINE size_t product(const double *x,const double *s,void *out,size_t n,int k,int single) {
+  size_t i=0, retries=0;
+  for(;i+1<n;i+=2) {
+    V h=get(x+i), l=BOTH(0.0);
+    for(int j=1;j<k;j++) {
+      V y=get(x+j*n+i), z=h*y;
+      if(!single) l=MA(l,y,MA(h,y,-z));
+      h=z;
+    }
+    V scale=get(s+i), lo, hi;
+    if(single) {
+      // Absolute error <= 16*2^-53. Include endpoint rounding.
+      lo=TOV(TOF(h-0x1p-47)); hi=TOV(TOF(h+0x1p-47));
+    } else {
+      // AdaptivePrecision.productWindow. This radius is 8192*U^2.
+      lo=h+(l-0x1p-93); hi=h+(l+0x1p-93);
+    }
+    put(out,i,single,lo*scale);
+    if(__builtin_expect((lo[0]!=hi[0]) | (lo[1]!=hi[1]),0)) {
+      for(int r=0;r<2;r++) if(lo[r]!=hi[r]) {
+        put1(out,i+r,single,exact(x+i+r,n,k,single?24:53,s[i+r])); retries++;
+      }
+    }
+  }
+  if(i<n) put1(out,i,single,exact(x+i,n,k,single?24:53,s[i]));
+  return retries;
+}
+// All product widths have the same rule. Constant loop bounds allow unrolling.
+#define WIDTH(k) case k:return (int)product(x,s,out,n,k,S);
+#define DISPATCH(one) { const int S=one; switch(k){WIDTH(1) WIDTH(2) WIDTH(3) WIDTH(4) \
+ WIDTH(5) WIDTH(6) WIDTH(7) WIDTH(8) WIDTH(9) WIDTH(10) WIDTH(11) WIDTH(12) WIDTH(13) \
+ WIDTH(14) WIDTH(15) WIDTH(16) default:return -1;}}
+int adaptive_products(const double *x,const double *s,void *out,size_t n,int k,int single) {
+  if(k<1||k>16||badEnv())return -1;
+
+  if(single) DISPATCH(1)
+  DISPATCH(0)
+}
+INLINE V twosum(V a,V b,V *tail) {
+  V s=a+b, z=s-a;
+  *tail=(a-(s-z))+(b-z);
+  return s;
+}
+// Fused projection (a*b+c)/(d+e). Admission checks all five columns and
+// the denominator before this function runs. Return uncertain row indices.
+INLINE int quotient(const void *const *args, void *out, size_t n, int single,
+                    uint32_t *idx) {
+  int count=0;
+  size_t i=0;
+  for(;i+1<n;i+=2) {
+    V x=load(args[0],i,single), y=load(args[1],i,single);
+    V z=load(args[2],i,single), d=load(args[3],i,single), e=load(args[4],i,single);
+    V lo,hi;
+    if(single) {
+      V q=MA(x,y,z)/(d+e), w=ABS(q)*0x1p-48;
+      lo=TOV(TOF(q-w)); hi=TOV(TOF(q+w));
+    } else {
+      V nl,dl,p=x*y, pe=MA(x,y,-p);
+      V nh=twosum(p,z,&nl),dh=twosum(d,e,&dl);
+      V inv=BOTH(1.)/dh, q=nh*inv;
+      V r=MA(-q,dh,nh)+MA(-q,dl,nl+pe);
+      V t=r*inv, w=ABS(inv)*0x1p-90;
+      lo=q+(t-w); hi=q+(t+w);
+    }
+    put(out,i,single,lo);
+    double cut=single?0x1p-125:0x1p-1021;
+    if(__builtin_expect((lo[0]!=hi[0]) | (lo[1]!=hi[1]) |
+                        (fabs(lo[0])<cut) | (fabs(lo[1])<cut),0)) {
+      for(int j=0;j<2;j++) if(lo[j]!=hi[j] || fabs(lo[j])<cut)idx[count++]=(uint32_t)(i+j);
+    }
+  }
+  if(i<n) idx[count++]=(uint32_t)i;
+  return count;
+}
+int adaptive_quotient(const void *const *args, void *out, size_t n, int single,
+                      uint32_t *idx) {
+  if(badEnv() || n>INT_MAX) return -1;
+  if(single) return quotient(args,out,n,1,idx);
+  return quotient(args,out,n,0,idx);
+}
+
+// q does not divide p*T. The estimate is too close to the exact answer for
+// an output midpoint to lie between them. See AdaptivePrecision.skipScreen.
+int adaptive_shift(const void *x,void *out,size_t n,int single,double h,double l) {
+  if(badEnv())return -1;
+  if(single) {
+    const float *restrict a=x;
+    float *restrict z=out;
+    for(size_t i=0;i<n;i++) z[i]=(float)((double)a[i]+h);
+  } else {
+    const double *restrict a=x;
+    double *restrict z=out;
+    for(size_t i=0;i<n;i++){
+      double s=a[i]+h, t=s-a[i], e=(a[i]-(s-t))+(h-t);
+      z[i]=s+(e+l);
+    }
+  }
+  return 0;
+}
+
+#else
+int adaptive_ready(void) { return 0; }
+#endif

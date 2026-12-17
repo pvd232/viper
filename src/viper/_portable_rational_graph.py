@@ -52,7 +52,12 @@ _Group = tuple[Member, ...]
 class _Series:
     # An empty sequence still has an element type and possibly a vector width.
     axis: Axis | None
-    values: tuple[_Item, ...]
+    items: tuple[_Item, ...]
+    coordinates: _Row | None = None
+
+    @property
+    def values(self) -> tuple[_Item, ...]:
+        return self.coordinates.values if self.coordinates is not None else self.items
 
 
 _Value = _Item | _Series
@@ -90,6 +95,20 @@ def _read(axis: Axis, m: Member) -> _Row:
     return _Row(axis, member=m)
 
 
+def _column(axis: Axis, member: Member) -> columns.Column:
+    return columns.Column(
+        np.asarray([member.words], np.uint32).view(np.float32), axis=axis
+    )
+
+
+def _exact(expr: tree.Node, args: dict[str, columns.Column]) -> Fraction:
+    # The next node may depend on arbitrarily small residuals.
+    out = columns.prepare(expr, args).run()
+    if not isinstance(out, columns.Exact):
+        raise VerificationError("VR-V2 missing exact result")
+    return out.fractions()[0]
+
+
 def _geometry(op: str, a: _Row, b: _Row) -> Fraction:
     """Use the same column compiler at a verified vector operation boundary."""
     if a.member is None or b.member is None:
@@ -97,18 +116,10 @@ def _geometry(op: str, a: _Row, b: _Row) -> Fraction:
     x = tree.VectorInput(binding="left", axis=a.axis)
     y = tree.VectorInput(binding="right", axis=b.axis)
     expr = tree.Binary(op="dot" if op == "dot" else "squaredDistance", left=x, right=y)
-    args = {
-        x.binding: columns.Column(
-            np.asarray([a.member.words], np.uint32).view(np.float32), axis=a.axis
-        ),
-        y.binding: columns.Column(
-            np.asarray([b.member.words], np.uint32).view(np.float32), axis=b.axis
-        ),
-    }
-    out = columns.prepare(expr, args).run()
-    if not isinstance(out, columns.Exact):
-        raise VerificationError("VR-V2 missing exact result")
-    return out.fractions()[0]
+    return _exact(
+        expr,
+        {x.binding: _column(a.axis, a.member), y.binding: _column(b.axis, b.member)},
+    )
 
 
 def _select(axis: Axis, group: _Group, positions: tuple[int, ...]) -> _Series:
@@ -117,6 +128,18 @@ def _select(axis: Axis, group: _Group, positions: tuple[int, ...]) -> _Series:
 
 
 def _reduce(op: str, series: _Series) -> _Item:
+    row = series.coordinates
+    if (
+        row is not None
+        and row.member is not None
+        and (
+            (len(row.axis) >= 64 and op in ("sum", "mean", "populationVariance"))
+            or (1 <= len(row.axis) <= 16 and op == "product")
+        )
+    ):
+        vector = tree.VectorInput(binding="input", axis=row.axis)
+        expr = tree.Reduce(op=op, source=tree.Coordinates(vector=vector))
+        return _exact(expr, {vector.binding: _column(row.axis, row.member)})
     values = series.values
     if op == "count":
         return Fraction(len(values))
@@ -306,7 +329,11 @@ def compute_bound(
                     row = _row(get(edges[0]))
                     return row.values[row.axis.index(node.name)]
                 case tree.Coordinates():
-                    return _Series(None, _row(get(edges[0])).values)
+                    row = _row(get(edges[0]))
+                    if mode == "shared" and row.member is not None:
+                        # Preserve this visit. Expand only if a consumer needs scalars.
+                        return _Series(None, (), row)
+                    return _Series(None, row.values)
                 case tree.Index():
                     return _series(get(edges[0])).values[node.index]
                 case tree.Reduce():
