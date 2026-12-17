@@ -1,3 +1,4 @@
+import Portable.Certification.Admission
 import Portable.Certification.Source
 import Portable.Certification.Fallback
 import Portable.Certification.ColumnAudit
@@ -61,6 +62,7 @@ run_cmd do
     ``Portable.Certification.Translation.source_equivalence,
     ``Portable.Certification.Translation.release_iff,
     ``Portable.Certification.Translation.accepted_iff,
+    ``Portable.Certification.Translation.admission_before_capture,
     ``Portable.Certification.Translation.literal_nearest,
     ``Portable.Certification.Translation.unroll_iff,
     ``Portable.Certification.Translation.numpy_translation_correct,
