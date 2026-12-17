@@ -35,7 +35,6 @@ from viper.repository import read_source, resolve_root
 from viper.resume import ResumeState
 from viper.roles import DataRole
 from viper.runtime import (
-    CPUComputeSpec,
     CUDAComputeSpec,
     JaxReproducibilitySpec,
     LocalEnvSpec,
@@ -275,7 +274,7 @@ if __name__ == "__main__":
         python_env=observe_python_env(),
         compute=CUDAComputeSpec(model=os.environ["VIPER_JAX_CUDA_MODEL"], count=1)
         if "VIPER_JAX_CUDA_MODEL" in os.environ
-        else CPUComputeSpec(),
+        else "cpu",
     )
     reproducibility = JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})
     result = execution.run(

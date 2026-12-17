@@ -1,3 +1,4 @@
+import Ontology.Runtime
 import Ontology.Operations
 import Portable.Certification.Scientific
 import Ontology.Erasure
@@ -46,6 +47,9 @@ def main : IO UInt32 := do
     throw (IO.userError "missing API consumer or ambiguous operation")
   IO.println (Lean.toJson Ontology.Operations.endpoints).compress
   IO.println (Lean.toJson Ontology.Operations.witnesses).compress
+  unless Ontology.Runtime.accepts library do
+    throw (IO.userError "runtime obligation and declared boundary differ")
+  IO.println (Lean.toJson Ontology.Runtime.witnesses).compress
   for m in library do
     IO.println (exportModule m).compress
   return 0

@@ -43,3 +43,48 @@ api,InitWorkspaceSuccess,files,Identify files actually initialized,vary files,[a
 api,LocalRunPath,path,Confine a local run under the workspace,vary path,left.yaml,right.yaml
 api,ViperCloudRunReference,uri,Resolve a sealed remote document,vary uri,viper://a/b@0000000000000000000000000000000000000000000000000000000000000000/left.yaml,viper://a/b@0000000000000000000000000000000000000000000000000000000000000000/right.yaml
 api,ArtifactPolicySuccess,preference,Recover the chosen policy for an exact artifact,vary preference,keep,offload
+runtime,GCEProvisioningRef,kind,Resolve an image name in the boot image namespace,"""boot_image"" / ""machine_image""",True,False
+runtime,PythonDistributionObservation,root,Locate the installed distribution at the interpreter root,"""/venv"" / ""/system""",True,False
+runtime,PythonEnvironmentDiagnosis,distributions,Detect conflicting versions of one normalized package,"[""1"",""2""] / [""1"",""1""]",True,False
+runtime,PythonEnvironmentError,__init__,Handle an ambiguous interpreter as a diagnosed failure,"""ambiguous"" / ""unrelated""",True,False
+runtime,CUDAComputeSpec,count,Can one observed L4 satisfy the request,1 / 2,True,False
+runtime,NumPyRandomnessSpec,capture_legacy_global,Initialize the global MT19937 stream alongside named generators,true / false,True,False
+runtime,TorchDeterminismSpec,deterministic_warn_only,Raise on an unsupported deterministic operation,false / true,True,False
+runtime,TorchPrecisionSpec,autocast_dtype,Enter a mixed precision region,"""bfloat16"" / null",True,False
+runtime,ParallelismSpec,torch_interop_threads,Match a worker with one inter-op thread,1 / 2,True,False
+runtime,ReproducibilitySpec,jax_keys,Initialize an explicit JAX key in a Torch run,"[""sampling""] / []",True,False
+runtime,NumPyReproducibilitySpec,threads,Require one BLAS thread in a NumPy worker,1 / 4,True,False
+runtime,JaxReproducibilitySpec,enable_x64,Enable double precision in JAX before compilation,true / false,True,False
+runtime,GeneratorInitializationReceipt,seed,Match the planned seed for this generator,7 / 8,True,False
+runtime,PythonEnvSpec,distributions,Match the planned NumPy version,"[[""numpy"",""2.5.5""]] / [[""numpy"",""2.5.4""]]",True,False
+runtime,GCEEnvironment,machine_type,Match the provisioned machine type,"""n2-standard-2"" / ""n2-standard-4""",True,False
+runtime,LocalEnvironment,compute,Select a local CPU worker with a fixed lock,"null / [""L4"",1]",True,False
+runtime,TorchCUDAControls,nvidia_tf32_override,Detect an external override disabling TF32,"""0"" / null",True,False
+runtime,RuntimeControlsReceipt,autocast_enabled,Compare actual autocast mode with a disabled request,false / true,True,False
+runtime,JaxRuntimeControlsReceipt,random_seed_offset,Reject a nonzero JAX seed offset at invocation,0 / 1,True,False
+runtime,ProcessStartupReceipt,env,Check the child process hash seed,"[[""PYTHONHASHSEED"",""7""]] / [[""PYTHONHASHSEED"",""8""]]",True,False
+runtime,GCEHostContext,zone,Locate an observed machine in the requested audit zone,"""asia-east1-a"" / ""asia-east1-b""",True,False
+runtime,LocalHostContext,operating_system,Identify a local Linux host,"""Linux"" / ""Darwin""",True,False
+runtime,CPUContext,instruction_features,Determine availability of AVX2 at dispatch,"[""avx"",""avx2""] / [""avx""]",True,False
+runtime,CUDADeviceContext,ordinal,Detect a repeated device ordinal when appending to device zero,1 / 0,True,False
+runtime,CUDABackendContext,gpu_devices,Check observed device multiplicity for a two-device request,"[""L4"",""L4""] / [""L4""]",True,False
+runtime,NativeLibraryContext,version,Compare BLAS builds independently of thread count,"""0.3.28"" / ""0.3.29""",True,False
+runtime,NativeThreadPoolContext,threads,Identify oversubscription at a fixed BLAS version,4 / 1,True,False
+runtime,NumericalRuntimeContext,numpy_version,Verify the imported NumPy build against the package lock,"""2.5.5"" / ""2.5.4""",True,False
+runtime,ExecutionContext,backend,Compare the observed backend with a CPU request,"null / [""L4""]",True,False
+runtime,RuntimeInitialization,numpy_generators,Bind a live generator for a stage parameter,"[""training""] / []",True,False
+runtime,PythonRNGState,gaussian_cache,Return a cached Python Gaussian without advancing the stream,0 / null,True,False
+runtime,PCG64GeneratorState,uinteger,Read the buffered low bit with a pending 32-bit draw,7 / 8,True,False
+runtime,LegacyNumPyRNGState,position,Twist the MT19937 array before the next draw,624 / 623,True,False
+runtime,JaxKeyState,implementation,Restore a four-word key under the requested RBG algorithm,"""rbg"" / ""unsafe_rbg""",True,False
+runtime,MainProcessRNGState,numpy_generators,Check the complete set of named checkpoint streams,"[""training""] / [""training"",""sampling""]",True,False
+runtime,VerificationError,raise,Route invalid evidence separately from an unrelated value error,"""invalid_evidence"" / ""unrelated""",True,False
+runtime,VerificationPolicy,trusted_source_repositories,Permit execution for the canonical source repository,"[""example/model""] / []",True,False
+runtime,MetricExecutionReceipt,purpose,Admit only a production worker in the measurement position,"""measurement"" / ""verification""",True,False
+runtime,MetricVerificationReceipt,recomputation,Compare an independent result to zero under exact equality,0 / 1,True,False
+runtime,VerifiedSnapshotFile,content,Use memory or read the verified local file,"""payload"" / null",True,False
+runtime,VerifiedArtifact,data_role,Match a training dependency on identical bytes,"""train"" / ""test""",True,False
+runtime,VerifiedRunPlan,stages,Resolve a planned stage before any attempt,"[""train""] / [""evaluate""]",True,False
+runtime,VerifiedProducerRun,resolved_stages,Resolve a completed producer in a run with two planned stages,"[""train"",""evaluate""] / [""evaluate""]",True,False
+runtime,VerifiedRunResult,measurements,Locate the measured loss after payload verification,"[""loss""] / []",True,False
+runtime,VerifiedBenchmarkResult,confirmation_measurements,Compare the independent confirmation with a primary value of seven,[7] / [8],True,False

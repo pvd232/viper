@@ -53,6 +53,7 @@ Evidence = tuple[
     list[tuple[str, bool]],
     list[dict[str, Any]],
     list[dict[str, str]],
+    list[tuple[str, str, str, str, str, str, bool, bool]],
 ]
 GATE = REFERENCE / "counterexamples.csv"
 REVIEW = REFERENCE / "reopened-audit.csv"
@@ -188,6 +189,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             "Ontology.Correspondence",
             "Ontology.Erasure",
             "Ontology.Operations",
+            "Ontology.Runtime",
             "Portable.Certification.Scientific",
         ],
         cwd=cwd,
@@ -215,6 +217,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
         summary_schema,
         signatures,
         views,
+        runtime,
         *modules,
     ) = stream.splitlines()
     for row, (owner, _) in zip(audit, json.loads(decisions), strict=True):
@@ -283,6 +286,7 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             json.loads(summary_schema),
             json.loads(signatures),
             json.loads(views),
+            json.loads(runtime),
         ),
     )
 
@@ -516,7 +520,7 @@ def review(
     modules: list[Module], evidence: Evidence, changes: list[Reduction]
 ) -> tuple[str, str]:
     """Separate supported distinctions from host types still awaiting a decision."""
-    trials, tests, routes, products, _, _, views = evidence
+    trials, tests, routes, products, _, _, views, runtime = evidence
     roles = {role for role, _ in trials}
     if len(roles) != 19 or len(trials) != len(roles):
         raise ValueError("missing or repeated core concept")
@@ -585,6 +589,12 @@ def review(
                 item["second"],
             )
         )
+    decisions = {}
+    for path, name, slot, consumer, first, second, a, b in runtime:
+        if a == b or first == second or (path, name) in decisions:
+            raise ValueError(f"invalid runtime counterexample for {path}.{name}")
+        decisions[path, name] = f"{consumer} via {slot}"
+        rows.writerow(("runtime", name, slot, consumer, f"{first} / {second}", a, b))
     questions = {name: question for name, _, question, *_ in tests}
     for path, _, declarations in modules:
         for name, role, _, methods, fields in declarations:
@@ -599,6 +609,9 @@ def review(
                     "projection witnessed",
                     example["consumer"] + " via " + example["field"],
                 )
+            elif (path, name) in decisions:
+                decision = "independent observation"
+                reason = decisions.pop((path, name))
             elif len(prior) > 1:
                 decision, reason = (
                     "shared carrier",
@@ -610,6 +623,8 @@ def review(
                     ", ".join(methods) or ", ".join(f[0] for f in fields) or name
                 )
             audit.writerow((path, name, role, " ".join(prior), decision, reason))
+    if decisions:
+        raise ValueError(f"unassigned runtime obligations {decisions}")
     if owners:
         raise ValueError(f"unassigned original source rows {owners}")
     return buf.getvalue(), inventory.getvalue()

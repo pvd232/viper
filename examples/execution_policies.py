@@ -33,7 +33,6 @@ if __name__ == "__main__":
             precision=TorchPrecisionSpec(
                 float32_matmul_precision="highest",
                 cudnn_allow_tf32=False,
-                autocast_enabled=False,
                 autocast_dtype=None,
             ),
             parallelism=ParallelismSpec(

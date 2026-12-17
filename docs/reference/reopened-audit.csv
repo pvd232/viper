@@ -249,16 +249,16 @@ config.py,MetricConfig,policy,,open,Test deletion against callers of MetricConfi
 config.py,HttpConfig,policy,,open,Test deletion against callers of HttpConfig
 config.py,DiagnosticConfig,policy,,open,Test deletion against callers of DiagnosticConfig
 config.py,ConfigTypeRef,signature,ConfigTypeRef,open,"Test deletion against callers of owner, path, symbol, sha256, bytes, definition_sha256, schema_sha256"
-evidence.py,VerificationError,failure,,open,Test deletion against callers of VerificationError
-evidence.py,VerificationPolicy,verification,,open,Test deletion against callers of permits_source
-evidence.py,MetricExecutionReceipt,evidence,MetricExecutionReceipt,open,"Test deletion against callers of schema_version, run_id, attempt_id, metric_id, stage_id, purpose, implementation, config_type, config, dependencies, startup, execution_context, python_env, value, started_at, completed_at, outcome"
-evidence.py,MetricVerificationReceipt,verification,,open,Test deletion against callers of validate_execution_ownership
-evidence.py,VerifiedSnapshotFile,evidence,,open,Test deletion against callers of __post_init__
-evidence.py,VerifiedArtifact,evidence,VerifiedArtifact VerifiedInput,shared carrier,"One product used by VerifiedArtifact, VerifiedInput"
-evidence.py,VerifiedRunPlan,evidence,VerifiedRunPlan,open,"Test deletion against callers of run, reference, experiment, variant, benchmark, stages"
-evidence.py,VerifiedProducerRun,evidence,VerifiedProducerRun,open,"Test deletion against callers of result, plan, attempts, resolved_stages"
-evidence.py,VerifiedRunResult,evidence,VerifiedRunResult,open,"Test deletion against callers of measurements, measurement_references, inputs, reuse, attempt_stages, attempt_inputs, attempt_reuse"
-evidence.py,VerifiedBenchmarkResult,evidence,VerifiedBenchmarkResult,open,"Test deletion against callers of result, run, confirmation, confirmation_stages, confirmation_measurements"
+evidence.py,VerificationError,failure,,independent observation,Route invalid evidence separately from an unrelated value error via raise
+evidence.py,VerificationPolicy,verification,,independent observation,Permit execution for the canonical source repository via trusted_source_repositories
+evidence.py,MetricExecutionReceipt,evidence,MetricExecutionReceipt,independent observation,Admit only a production worker in the measurement position via purpose
+evidence.py,MetricVerificationReceipt,verification,,independent observation,Compare an independent result to zero under exact equality via recomputation
+evidence.py,VerifiedSnapshotFile,evidence,,independent observation,Use memory or read the verified local file via content
+evidence.py,VerifiedArtifact,evidence,VerifiedArtifact VerifiedInput,independent observation,Match a training dependency on identical bytes via data_role
+evidence.py,VerifiedRunPlan,evidence,VerifiedRunPlan,independent observation,Resolve a planned stage before any attempt via stages
+evidence.py,VerifiedProducerRun,evidence,VerifiedProducerRun,independent observation,Resolve a completed producer in a run with two planned stages via resolved_stages
+evidence.py,VerifiedRunResult,evidence,VerifiedRunResult,independent observation,Locate the measured loss after payload verification via measurements
+evidence.py,VerifiedBenchmarkResult,evidence,VerifiedBenchmarkResult,independent observation,Compare the independent confirmation with a primary value of seven via confirmation_measurements
 execution/_attempt.py,_AttemptAllocation,authorization,_AttemptAllocation,open,"Test deletion against callers of plan, stages, previous_run, previous_reference, verified_previous, previous_attempts, established_downloads, attempt_id, workspace, journal"
 execution/_export.py,_RecordingFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read_executable_source, read, _retain_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
 execution/_export.py,_BundleFetcher,implementation,,open,"Test deletion against callers of __init__, __call__, read, read_executable_source, _read_local, read_viper_source, read_plan_source, read_external_executable, read_external_executable_spec, list_snapshot_files, observe_snapshot"
@@ -387,11 +387,11 @@ outputs.py,OutputDraft,signature,,open,Test deletion against callers of validate
 outputs.py,OutputSpec,signature,,open,Test deletion against callers of validate_storage_path
 preflight.py,PreflightCheck,verification,,open,"Test deletion against callers of code, status, target, message"
 preflight.py,PreflightReport,view,,open,Test deletion against callers of ready
-randomness.py,PythonRNGState,value,,open,Test deletion against callers of validate_restorable
-randomness.py,PCG64GeneratorState,value,PCG64InternalState PCG64GeneratorState,shared carrier,"One product used by PCG64InternalState, PCG64GeneratorState"
-randomness.py,LegacyNumPyRNGState,value,LegacyNumPyRNGState,open,"Test deletion against callers of keys, position, has_gaussian, cached_gaussian"
-randomness.py,JaxKeyState,value,,open,Test deletion against callers of validate_word_count
-randomness.py,MainProcessRNGState,value,NumPyRNGState,open,Test deletion against callers of validate_torch_state
+randomness.py,PythonRNGState,value,,independent observation,Return a cached Python Gaussian without advancing the stream via gaussian_cache
+randomness.py,PCG64GeneratorState,value,PCG64InternalState PCG64GeneratorState,independent observation,Read the buffered low bit with a pending 32-bit draw via uinteger
+randomness.py,LegacyNumPyRNGState,value,LegacyNumPyRNGState,independent observation,Twist the MT19937 array before the next draw via position
+randomness.py,JaxKeyState,value,,independent observation,Restore a four-word key under the requested RBG algorithm via implementation
+randomness.py,MainProcessRNGState,value,NumPyRNGState,independent observation,Check the complete set of named checkpoint streams via numpy_generators
 references.py,GitSource,locator,,open,Test deletion against callers of normalize_ssh_repository
 references.py,GitFileRef,locator,,open,Test deletion against callers of path
 references.py,HuggingFaceFileRef,locator,HuggingFaceFileRef,open,"Test deletion against callers of kind, repository, commit, path, repo_type"
@@ -434,36 +434,36 @@ runs.py,RunAttempt,execution,,open,Test deletion against callers of validate_com
 runs.py,RunStageRef,reference,,open,Test deletion against callers of resolve
 runs.py,RunPlan,definition,,open,Test deletion against callers of validate_common_invariants
 runs.py,RunResult,result,,open,Test deletion against callers of validate_common_invariants
-runtime.py,GCEProvisioningRef,reference,GCEProvisioningRef,open,"Test deletion against callers of kind, project, name, id"
-runtime.py,PythonDistributionObservation,observation,PythonDistributionObservation,open,"Test deletion against callers of name, version, root"
-runtime.py,PythonEnvironmentDiagnosis,policy,PythonDistributionConflict,open,"Test deletion against callers of conflicts, violations, healthy"
-runtime.py,PythonEnvironmentError,failure,,open,Test deletion against callers of __init__
-runtime.py,CUDAComputeSpec,definition,CUDAComputeSpec,open,"Test deletion against callers of model, count"
-runtime.py,NumPyRandomnessSpec,definition,NumPyRandomnessSpec,open,"Test deletion against callers of generators, capture_legacy_global"
-runtime.py,TorchDeterminismSpec,definition,TorchDeterminismSpec,open,"Test deletion against callers of deterministic_algorithms, deterministic_warn_only, cudnn_deterministic, cudnn_benchmark, cublas_workspace_config"
-runtime.py,TorchPrecisionSpec,definition,,open,"Test deletion against callers of float32_matmul_precision, cudnn_allow_tf32, autocast_dtype"
-runtime.py,ParallelismSpec,definition,ParallelismSpec,open,"Test deletion against callers of process_count, torch_intraop_threads, torch_interop_threads, dataloader"
-runtime.py,ReproducibilitySpec,policy,ReproducibilitySpec,open,"Test deletion against callers of determinism, precision, parallelism, numpy_randomness, jax_keys, framework"
-runtime.py,NumPyReproducibilitySpec,policy,NumPyReproducibilitySpec,open,"Test deletion against callers of framework, threads, numpy_randomness, jax_keys"
-runtime.py,JaxReproducibilitySpec,policy,JaxReproducibilitySpec,open,"Test deletion against callers of framework, deterministic_algorithms, matmul_precision, enable_x64, threefry_partitionable, threads, numpy_randomness, jax_keys"
-runtime.py,GeneratorInitializationReceipt,evidence,,open,Test deletion against callers of validate_identity_fields
-runtime.py,PythonEnvSpec,definition,PythonDistributionSpec,open,Test deletion against callers of validate_distribution_order
-runtime.py,GCEEnvironment,definition,GCEEnvSpec ResolvedGCEEnv,shared carrier,"One product used by GCEEnvSpec, ResolvedGCEEnv"
-runtime.py,LocalEnvironment,definition,CPUComputeSpec LocalEnvSpec ResolvedLocalEnv,shared carrier,"One product used by CPUComputeSpec, LocalEnvSpec, ResolvedLocalEnv"
-runtime.py,TorchCUDAControls,policy,TorchCUDAControls,open,"Test deletion against callers of linalg_library, blas_library, nvidia_tf32_override, torch_allow_tf32_cublas_override"
-runtime.py,RuntimeControlsReceipt,evidence,RuntimeControlsReceipt,open,"Test deletion against callers of backend, cuda, deterministic_algorithms, deterministic_warn_only, cudnn_deterministic, cudnn_benchmark, cudnn_allow_tf32, float32_matmul_precision, torch_intraop_threads, torch_interop_threads, autocast_enabled, autocast_dtype"
-runtime.py,JaxRuntimeControlsReceipt,evidence,JaxRuntimeControlsReceipt,open,"Test deletion against callers of framework, backend, matmul_precision, enable_x64, threefry_partitionable, default_prng_impl, random_seed_offset, disable_jit, enable_compilation_cache"
-runtime.py,ProcessStartupReceipt,execution,NumPyRuntimeControlsReceipt ProcessStartupReceipt,shared carrier,"One product used by NumPyRuntimeControlsReceipt, ProcessStartupReceipt"
-runtime.py,GCEHostContext,execution,GCEHostContext,open,"Test deletion against callers of provider, project_id, provisioning, machine_type, zone, guest_os_name, guest_os_version, kernel_release"
-runtime.py,LocalHostContext,execution,LocalHostContext,open,"Test deletion against callers of provider, operating_system, release, architecture"
-runtime.py,CPUContext,execution,CPUContext,open,"Test deletion against callers of architecture, model, instruction_features"
-runtime.py,CUDADeviceContext,execution,CUDADeviceContext,open,"Test deletion against callers of ordinal, model, compute_capability_major, compute_capability_minor, memory_bytes"
-runtime.py,CUDABackendContext,execution,,open,Test deletion against callers of validate_unique_device_ordinals
-runtime.py,NativeLibraryContext,execution,NativeLibraryContext,open,"Test deletion against callers of implementation, version"
-runtime.py,NativeThreadPoolContext,execution,NativeThreadPoolContext,open,Test deletion against callers of threads
-runtime.py,NumericalRuntimeContext,execution,,open,Test deletion against callers of validate_framework
-runtime.py,ExecutionContext,execution,CPUBackendContext ExecutionContext,shared carrier,"One product used by CPUBackendContext, ExecutionContext"
-runtime.py,RuntimeInitialization,execution,RuntimeInitialization,open,"Test deletion against callers of numpy_generators, jax_keys, generators"
+runtime.py,GCEProvisioningRef,reference,GCEProvisioningRef,independent observation,Resolve an image name in the boot image namespace via kind
+runtime.py,PythonDistributionObservation,observation,PythonDistributionObservation,independent observation,Locate the installed distribution at the interpreter root via root
+runtime.py,PythonEnvironmentDiagnosis,policy,PythonDistributionConflict,independent observation,Detect conflicting versions of one normalized package via distributions
+runtime.py,PythonEnvironmentError,failure,,independent observation,Handle an ambiguous interpreter as a diagnosed failure via __init__
+runtime.py,CUDAComputeSpec,definition,CUDAComputeSpec,independent observation,Can one observed L4 satisfy the request via count
+runtime.py,NumPyRandomnessSpec,definition,NumPyRandomnessSpec,independent observation,Initialize the global MT19937 stream alongside named generators via capture_legacy_global
+runtime.py,TorchDeterminismSpec,definition,TorchDeterminismSpec,independent observation,Raise on an unsupported deterministic operation via deterministic_warn_only
+runtime.py,TorchPrecisionSpec,definition,,independent observation,Enter a mixed precision region via autocast_dtype
+runtime.py,ParallelismSpec,definition,ParallelismSpec,independent observation,Match a worker with one inter-op thread via torch_interop_threads
+runtime.py,ReproducibilitySpec,policy,ReproducibilitySpec,independent observation,Initialize an explicit JAX key in a Torch run via jax_keys
+runtime.py,NumPyReproducibilitySpec,policy,NumPyReproducibilitySpec,independent observation,Require one BLAS thread in a NumPy worker via threads
+runtime.py,JaxReproducibilitySpec,policy,JaxReproducibilitySpec,independent observation,Enable double precision in JAX before compilation via enable_x64
+runtime.py,GeneratorInitializationReceipt,evidence,,independent observation,Match the planned seed for this generator via seed
+runtime.py,PythonEnvSpec,definition,PythonDistributionSpec,independent observation,Match the planned NumPy version via distributions
+runtime.py,GCEEnvironment,definition,GCEEnvSpec ResolvedGCEEnv,independent observation,Match the provisioned machine type via machine_type
+runtime.py,LocalEnvironment,definition,CPUComputeSpec LocalEnvSpec ResolvedLocalEnv,independent observation,Select a local CPU worker with a fixed lock via compute
+runtime.py,TorchCUDAControls,policy,TorchCUDAControls,independent observation,Detect an external override disabling TF32 via nvidia_tf32_override
+runtime.py,RuntimeControlsReceipt,evidence,RuntimeControlsReceipt,independent observation,Compare actual autocast mode with a disabled request via autocast_enabled
+runtime.py,JaxRuntimeControlsReceipt,evidence,JaxRuntimeControlsReceipt,independent observation,Reject a nonzero JAX seed offset at invocation via random_seed_offset
+runtime.py,ProcessStartupReceipt,execution,NumPyRuntimeControlsReceipt ProcessStartupReceipt,independent observation,Check the child process hash seed via env
+runtime.py,GCEHostContext,execution,GCEHostContext,independent observation,Locate an observed machine in the requested audit zone via zone
+runtime.py,LocalHostContext,execution,LocalHostContext,independent observation,Identify a local Linux host via operating_system
+runtime.py,CPUContext,execution,CPUContext,independent observation,Determine availability of AVX2 at dispatch via instruction_features
+runtime.py,CUDADeviceContext,execution,CUDADeviceContext,independent observation,Detect a repeated device ordinal when appending to device zero via ordinal
+runtime.py,CUDABackendContext,execution,,independent observation,Check observed device multiplicity for a two-device request via gpu_devices
+runtime.py,NativeLibraryContext,execution,NativeLibraryContext,independent observation,Compare BLAS builds independently of thread count via version
+runtime.py,NativeThreadPoolContext,execution,NativeThreadPoolContext,independent observation,Identify oversubscription at a fixed BLAS version via threads
+runtime.py,NumericalRuntimeContext,execution,,independent observation,Verify the imported NumPy build against the package lock via numpy_version
+runtime.py,ExecutionContext,execution,CPUBackendContext ExecutionContext,independent observation,Compare the observed backend with a CPU request via backend
+runtime.py,RuntimeInitialization,execution,RuntimeInitialization,independent observation,Bind a live generator for a stage parameter via numpy_generators
 serialization.py,UniqueKeySafeLoader,representation,,open,Test deletion against callers of UniqueKeySafeLoader
 serialization.py,_UniqueKeyCSafeLoader,representation,,open,Test deletion against callers of _UniqueKeyCSafeLoader
 stages.py,StageContext,execution,,open,"Test deletion against callers of input_file, input_dir"

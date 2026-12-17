@@ -1,3 +1,4 @@
+import Ontology.Runtime
 import Ontology.Operations
 import Ontology.Erasure
 import Ontology.Passive
@@ -90,6 +91,18 @@ run_cmd do
     ``Ontology.Erasure.operand_selector_faithful,
     ``Ontology.Erasure.classification_erasure,
     ``Ontology.Erasure.exclusion_required,
+    ``Ontology.Runtime.necessary,
+    ``Ontology.Runtime.cannot_erase,
+    ``Ontology.Runtime.singleton_erasure,
+    ``Ontology.Runtime.backend_distinction,
+    ``Ontology.Runtime.derived_diagnosis,
+    ``Ontology.Runtime.autocast_erasure,
+    ``Ontology.Runtime.pcg_roundtrip,
+    ``Ontology.Runtime.checkpoint_roundtrip,
+    ``Ontology.Runtime.binding_erasure,
+    ``Ontology.Runtime.structure_projection,
+    ``Ontology.Runtime.unique,
+    ``Ontology.Runtime.coverage,
     ``Ontology.Operations.request_erasure,
     ``Ontology.Operations.response_erasure,
     ``Ontology.Operations.projection_required,
