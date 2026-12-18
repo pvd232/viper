@@ -1,0 +1,48 @@
+{
+  "original": "fcf86f6236029e08e8e02b4da98fdd6f78c1abb4",
+  "direct": "c2863912e58bc643aeb3d3d8154d6fac234a88f9",
+  "command": "LEAN_NUM_THREADS=4 make check-lean",
+  "platform": "macOS 26.6.2 arm64",
+  "python": "3.14.10",
+  "lean": "Lean (version 4.37.0, arm64-apple-darwin24.6.0, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)",
+  "warm_lake_cache": true,
+  "modules_manifest_sha256": "ec4360a4375428337e43b7a66ecf9480c13e2ffc0ee9747dd22598f7e72aa86f",
+  "runs": [
+    {
+      "run": "original-1",
+      "wall_ns": 138221152958,
+      "exit_code": 0,
+      "modules": 120,
+      "distinct": 120,
+      "names_sha256": "1264e31e500a439c13570f6c9a41591bffbe9682a711d634bdbee3403a70ec33",
+      "log_sha256": "b9ba2d83a1aac5834d4418d8c8123e4e70a7ac3b537cc1de9fc0906923fe32f2"
+    },
+    {
+      "run": "direct-1",
+      "wall_ns": 65140503584,
+      "exit_code": 0,
+      "modules": 120,
+      "distinct": 120,
+      "names_sha256": "1264e31e500a439c13570f6c9a41591bffbe9682a711d634bdbee3403a70ec33",
+      "log_sha256": "e2060a08ef10a99349d7fc7fd582ac3826df95b88d2015485d3ff31747ee5556"
+    },
+    {
+      "run": "direct-2",
+      "wall_ns": 52001723583,
+      "exit_code": 0,
+      "modules": 120,
+      "distinct": 120,
+      "names_sha256": "1264e31e500a439c13570f6c9a41591bffbe9682a711d634bdbee3403a70ec33",
+      "log_sha256": "3f50bc29c618ce0913b937213fab9a9debac1cb7f4d354c77ba63b4eb91f1423"
+    },
+    {
+      "run": "original-2",
+      "wall_ns": 123468198333,
+      "exit_code": 0,
+      "modules": 120,
+      "distinct": 120,
+      "names_sha256": "1264e31e500a439c13570f6c9a41591bffbe9682a711d634bdbee3403a70ec33",
+      "log_sha256": "b9ba2d83a1aac5834d4418d8c8123e4e70a7ac3b537cc1de9fc0906923fe32f2"
+    }
+  ]
+}
