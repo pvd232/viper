@@ -30,7 +30,7 @@ from ._storage_registry import StorageRegistryError
 from ._verification.paths import run_root
 from .artifact_values import ArtifactPointer
 from .evidence import VerificationError
-from .references import FileIdentity, ResolvedFileRef
+from .references import ResolvedFileRef, _FileIdentity
 from .repository import resolve_path
 from .runs import RunAttempt, RunPlan
 from .storage import ArtifactStore, LocalStoreError
@@ -48,7 +48,7 @@ def result_path(owner: Origin, run: RunPlan | None = None) -> str:
     )
 
 
-def _matches(reference: ResolvedFileRef, identity: FileIdentity) -> bool:
+def _matches(reference: ResolvedFileRef, identity: _FileIdentity) -> bool:
     """Compare content independently of the current storage location."""
     return (reference.sha256, reference.bytes) == (identity.sha256, identity.bytes)
 
@@ -109,7 +109,7 @@ class MetricEvidence(ProtocolModel):
             raise VerificationError("expected original metric input")
         plan = record.plan
         execution.check_bindings(plan, self.authorization, record)
-        if not _matches(self.source, plan.source.identity) or not _matches(
+        if not _matches(self.source, plan.source._identity()) or not _matches(
             self.checker, plan.checker
         ):
             raise VerificationError("different portable audit dependencies")
@@ -169,7 +169,7 @@ def decode_result(document: object) -> MetricEvidence:
     return MetricEvidence.model_validate_json(json.dumps(document))
 
 
-def _read_dependency(path: Path, identity: FileIdentity) -> bytes:
+def _read_dependency(path: Path, identity: _FileIdentity) -> bytes:
     """Capture the verified bytes even if the original path later disappears."""
     with open_file(path, expected=identity) as stream:
         return stream.read()
@@ -220,11 +220,11 @@ def _execute(
 
         # Archive verified dependencies before making a result discoverable.
         # Identical file bytes reuse the store's existing content-addressed cache.
-        source_name = f"portable/inputs/{plan.source.identity.sha256}.npz"
+        source_name = f"portable/inputs/{plan.source.artifact_sha256}.npz"
         checker_name = f"portable/checkers/{plan.checker.sha256}"
         deps = store.write(
             {
-                source_name: _read_dependency(artifact, plan.source.identity),
+                source_name: _read_dependency(artifact, plan.source._identity()),
                 checker_name: _read_dependency(checker, plan.checker),
             }
         )
@@ -356,7 +356,7 @@ def installed_checker() -> Path:
     )
 
 
-def _trusted_checker(identity: FileIdentity) -> None:
+def _trusted_checker(identity: _FileIdentity) -> None:
     """Require independent approval before executing any stored program bytes."""
     approved = os.environ.get("VIPER_CHECKER_SHA256")
     if approved is None:
@@ -375,7 +375,7 @@ def trusted_binary(checker: ResolvedFileRef) -> Iterator[Path]:
         binary = Path(folder) / "verifyPortableOutput"
         binary.write_bytes(ArtifactStore().read(checker))
         identify_path(
-            binary, expected=FileIdentity(sha256=checker.sha256, bytes=checker.bytes)
+            binary, expected=_FileIdentity(sha256=checker.sha256, bytes=checker.bytes)
         )
         binary.chmod(0o700)
         yield binary
@@ -399,7 +399,7 @@ _locator = TypeAdapter(
 
 def fingerprint(app: o.Application, checker: ResolvedFileRef) -> str:
     """Authorize the complete argument order and the exact checker."""
-    return FileIdentity.from_bytes(
+    return _FileIdentity._from_bytes(
         canonical_json_bytes(app) + canonical_json_bytes(checker)
     ).sha256
 
@@ -416,7 +416,7 @@ def _request(
         data = o.Data(format="viper/portable-plan/1", content=plan.to_bytes())
         definition = o.Definition(
             purpose="metric",
-            implementation=FileIdentity.from_bytes(formula).sha256,
+            implementation=_FileIdentity._from_bytes(formula).sha256,
             inputs=("request",),
             outputs=tuple(f.name for f in plan.fields),
         )

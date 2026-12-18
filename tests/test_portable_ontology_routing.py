@@ -437,7 +437,8 @@ def test_complete_library_has_consumer_evidence() -> None:
     }
     with (directory / "counterexamples.csv").open(newline="", encoding="utf-8") as file:
         cases = [r for r in csv.DictReader(file) if r["scope"] == "behavior"]
-    assert len(cases) == len({r["name"] for r in cases}) == 284
+    # The original library decisions and the additional compiler/reader cohort.
+    assert len(cases) == len({r["name"] for r in cases}) == 242 + 55
     for case in cases:
         assert decisions[case["name"]] == "independent observation"
         assert case["answer A"] != case["answer B"]

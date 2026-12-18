@@ -37,6 +37,7 @@ from ..references import (
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     RunFile,
+    RunKey,
     SnapshotFileRef,
     StorageRef,
     resolve_snapshot_file_ref,
@@ -336,7 +337,7 @@ def _copied_file(
 
 def promote_run_to_cloud(
     repository_root: Path,
-    source: Path | RunFile,
+    source: RunKey,
     destination: ViperCloudDestination,
 ) -> RunFile:
     """Copy a completed run and preserve its original provenance bytes."""

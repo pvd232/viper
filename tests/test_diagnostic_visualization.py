@@ -39,7 +39,7 @@ def test_original_occurrences(
         record.measurement.origin.run,
         record.measurement.execution,
         record.plan.policy,
-        record.plan.source.identity.sha256,
+        record.plan.source.artifact_sha256,
     ):
         assert text in svg
     rows = root.findall("{*}g")

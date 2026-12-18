@@ -9,7 +9,7 @@ import pytest
 
 from viper._source import RunFetcher
 from viper._workers.objects import LiveOutputObjects, local_object
-from viper.artifact_values import FileObject
+from viper.artifact_values import _FileObject
 from viper.execution._recovery import (
     read_abandoned_attempts,
     reconcile_abandoned_attempts,
@@ -200,7 +200,7 @@ def test_stage_inputs_are_read_only_objects(tmp_path: Path) -> None:
     second.write_bytes(b"same")
     a = local_object(first, input_identity("data", DataRole.TRAIN, first).files)
     b = local_object(second, input_identity("data", DataRole.TRAIN, second).files)
-    assert isinstance(a, FileObject) and isinstance(b, FileObject)
+    assert isinstance(a, _FileObject) and isinstance(b, _FileObject)
     assert a == b
     with a.open() as stream:
         assert stream.read() == b"same"
@@ -210,7 +210,7 @@ def test_stage_inputs_are_read_only_objects(tmp_path: Path) -> None:
     bundle = local_object(
         tmp_path, input_identity("data", DataRole.TRAIN, tmp_path).files
     )
-    assert not isinstance(bundle, FileObject)
+    assert not isinstance(bundle, _FileObject)
     assert tuple(bundle) == ("a.bin", "b.bin")
     assert bundle["b.bin"].read_bytes() == b"same"
 
@@ -220,7 +220,7 @@ def test_scientific_input_rejects_path_coercion(tmp_path: Path) -> None:
     path = tmp_path / "data.bin"
     path.write_bytes(b"data")
     value = local_object(path, input_identity("data", DataRole.TRAIN, path).files)
-    assert isinstance(value, FileObject)
+    assert isinstance(value, _FileObject)
     assert not hasattr(value, "path")
     assert not hasattr(value, "__fspath__")
     with pytest.raises(TypeError):
@@ -237,7 +237,7 @@ def test_live_output_value_rejects_changed_bytes(tmp_path: Path) -> None:
     target.write_bytes(b"before")
     outputs = LiveOutputObjects({"value": target})
     value = outputs["value"]
-    assert isinstance(value, FileObject)
+    assert isinstance(value, _FileObject)
     with value.open() as stream:
         assert stream.read() == b"before"
         assert stream.seek(0) == 0
@@ -246,7 +246,7 @@ def test_live_output_value_rejects_changed_bytes(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="live output bytes differ"):
         value.read_bytes()
     selected = outputs["value"]
-    assert isinstance(selected, FileObject)
+    assert isinstance(selected, _FileObject)
     assert selected.read_bytes() == b"after!"
     assert value.identity != selected.identity
 
@@ -262,7 +262,7 @@ def test_live_bundle_member_rejects_rewrite_and_symlink(tmp_path: Path) -> None:
     second.write_bytes(b"two")
     outputs = LiveOutputObjects({"bundle": bundle})
     selected = outputs["bundle"]
-    assert not isinstance(selected, FileObject)
+    assert not isinstance(selected, _FileObject)
     assert tuple(selected) == ("a.bin", "nested/b.bin")
     assert selected["nested/b.bin"].read_bytes() == b"two"
     second.write_bytes(b"new")

@@ -18,9 +18,9 @@ from tests import test_portable_torch_frontend as fx
 from tests.test_portable_metric_api import _numpy_groups
 from tests.test_portable_numpy_frontend import NAMES, _reference, _restart
 from viper._metric_call import PortableObservation
-from viper.artifact_values import FileObject
+from viper.artifact_values import _FileObject
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 
 def _vector(x, y):
@@ -30,7 +30,7 @@ def _vector(x, y):
 def _vectors():
     data = np.array([[3, 1], [1, 2]], dtype="<f4")
     raw = data.tobytes()
-    file = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    file = _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
     return [portable.Group(file, ("p", "q"), (i,), row) for i, row in enumerate(data)]
 
 
@@ -130,7 +130,7 @@ def _ratio(s, t):
 def test_scalar_quotient(convert):
     """Read actual zero-dimensional operands and reject a denominator of zero."""
     raw = np.array([1, 3, 0], dtype="<f4").tobytes()
-    source = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    source = _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
 
     def scalar(i):
         """Bind a scalar to one physical coordinate on a singleton axis."""

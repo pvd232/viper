@@ -16,7 +16,7 @@ from viper._file_identity import identify_path
 from viper._portable_batch import Call, evaluate_batch, verify_batch
 from viper._portable_plan import _request, _run_checker
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 
 @pytest.fixture(scope="module")
@@ -50,7 +50,7 @@ def _call(
     value = portable.add(dot, dot) if changed else dot
     plan = portable.plan(
         source=_source(file),
-        inventory=FileIdentity.from_bytes(b"inventory"),
+        inventory=_FileIdentity._from_bytes(b"inventory"),
         checker=identify_path(checker)[0],
         fields={
             "dot": dot,

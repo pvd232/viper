@@ -5,14 +5,17 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
 from tests.git_repository import REPOSITORY, run_git
+from tests.test_documentation_workflows import run_documented_script
 from tests.test_run_execution import _freeze_retry_plan
 from tests.test_storage import _git_origin
 from tests.test_verification_acceptance import POLICY, build_complete_fixture
+from viper._source import RunFetcher
 from viper.artifact_values import ArtifactPointer
 from viper.config import Config, ConfigTypeRef
 from viper.evidence import VerificationError, VerificationPolicy
@@ -34,6 +37,7 @@ from viper.references import (
     StorageRef,
 )
 from viper.serialization import parse_yaml_bytes
+from viper.storage import ArtifactStore, workflow
 from viper.verification import verify_run_result
 
 
@@ -125,14 +129,14 @@ def test_bundle_loader_must_match_authoritative_git(
     file.parent.mkdir(parents=True)
     root_entry = _entry("root/resolved.yaml", {"kind": "root_run"}, b"run")
 
-    def reader(raw):
+    def reader(raw, *, local_only=False):
         """Build a valid manifest for the supplied source bytes."""
         file.write_bytes(raw)
         manifest = RunBundleManifest(
             root_run=root_entry.path,
             entries=(_entry(relative, source, raw), root_entry),
         )
-        return _BundleFetcher(bundle, manifest, checkout)
+        return _BundleFetcher(bundle, manifest, checkout, local_only=local_only)
 
     assert reader(original).read_executable_source(location, policy) == original
     with pytest.raises(VerificationError, match="differs from Git"):
@@ -146,6 +150,8 @@ def test_bundle_loader_must_match_authoritative_git(
 
     monkeypatch.setattr("viper.execution._export.fetch_git_file_bytes", absent)
     checkout.rename(tmp_path / "removed")
+    with pytest.raises(VerificationError, match="pinned local Git history"):
+        reader(original, local_only=True).read_executable_source(location, policy)
     with pytest.raises(VerificationError, match="Git source unavailable"):
         reader(original).read_executable_source(location, policy)
 
@@ -410,7 +416,7 @@ def test_export_retains_distinct_executable_versions(tmp_path: Path) -> None:
     second_path = tmp_path / "second"
     first_path.write_bytes(first_raw)
     second_path.write_bytes(second_raw)
-    recording = _RecordingFetcher(None)  # type: ignore[arg-type]
+    recording = _RecordingFetcher(RunFetcher(tmp_path, ArtifactStore(tmp_path), ""))
 
     for path, raw in ((first_path, first_raw), (second_path, second_raw)):
         recording.read_external_executable(
@@ -425,3 +431,171 @@ def test_export_retains_distinct_executable_versions(tmp_path: Path) -> None:
 
     assert len(recording.payloads) == 2
     assert {raw for _, raw in recording.payloads.values()} == {first_raw, second_raw}
+
+
+def test_metric_bundle_reconstructs_only_its_own_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify repeated native and checked occurrences without the source registry."""
+    run_documented_script(
+        tmp_path,
+        "recorded",
+        """
+import numpy as np
+from numpy.typing import NDArray
+from viper import execution, metrics
+from viper.authoring import stage, plan, input
+from viper.config import BuildConfig
+from viper.outputs import output
+from viper.roles import DataRole
+from viper.stages import build, StageContext
+from examples.workflow_functions import load_text
+
+@metrics.metric
+def pair_score(x: NDArray[np.float32], y: NDArray[np.float32]):
+    a,b=x.mean(axis=0), y.mean(axis=0)
+    return {"dot": a @ b, "twice": (a @ b)*2}
+
+@metrics.metric
+def reading(value):
+    return float(value)
+
+@build(config=BuildConfig)
+def calculate(context: StageContext[BuildConfig]) -> None:
+    raw=context.input_file("source").read_bytes()
+    rows=metrics.select_rows((raw[:4],raw[4:]),columns=("x",),
+        selections={"x":(0,),"y":(1,)},source="source")
+    ref=context.metrics[pair_score].record(**rows,step=3)
+    assert metrics.load(ref).exact("dot")==4
+    for _ in range(2):
+        context.metrics[reading].record(1.5,step=3)
+    context.outputs["score"].write_text(ref.model_dump_json())
+
+selected=stage(calculate,stage_id="measure",file_access="declared",
+    inputs=(input("source",path="source.bin",data_role=DataRole.TRAIN),),
+    outputs={"score":output(relative_path="score.txt",
+                           loader=load_text,data_role=DataRole.TRAIN)},
+    metrics=(metrics.measure(pair_score),metrics.measure(reading)))
+""",
+        """
+from pathlib import Path
+from viper.metrics import RecordedMetric,stage_recording
+result=execution.run(plan(stage=selected))
+assert result.status=="succeeded",str(result.latest_attempt)[-2000:]
+for file in result.latest_attempt.measurement_files:
+    row = RecordedMetric.model_validate_json(
+        Path(file.stored_at.path).read_bytes().splitlines()[0])
+    entry=stage_recording(row)
+    if entry.metric_id=="pair_score":
+        assert metrics.audit(entry.ref).fields.decision=="passed"
+other=metrics.evaluate(reading,12.0)
+Path("unrelated").write_text(other.digest)
+Path("terminal").write_text(str(result.path))
+""",
+        files={"source.bin": "\x00\x00\x00@" * 2},
+    )
+    root = tmp_path / "recorded"
+    trusted = frozenset({"https://github.com/example/workspace"})
+    bundle = tmp_path / "bundle"
+    terminal = Path((root / "terminal").read_text())
+    with monkeypatch.context() as local:
+        local.chdir(root / "examples")
+        exported = export_run(terminal, bundle)
+        with pytest.raises(VerificationError, match="approval|trusted|approved"):
+            export_run(
+                terminal, tmp_path / "denied", trusted_source_repositories=frozenset()
+            )
+    manifest_path = bundle / "manifest.json"
+    original = manifest_path.read_bytes()
+    manifest = json.loads(original)
+    entries = [
+        e for e in manifest["entries"] if e["source"].get("kind") == "metric_evidence"
+    ]
+    assert len(entries) == 2
+    refs = [d for entry in entries for d in entry["source"]["results"]]
+    assert len(set(refs)) == len(refs) == 3
+    assert (root / "unrelated").read_text() not in refs
+    (certified,) = (e for e in entries if len(e["source"]["results"]) == 1)
+    path = bundle / certified["path"]
+    evidence = path.read_bytes()
+    documents = evidence.splitlines()
+    assert sum(json.loads(raw)[2] == "verification" for raw in documents) == 2
+
+    def verify(checkout, expected=None):
+        return verify_run_bundle(
+            bundle,
+            root=checkout,
+            trusted_source_repositories=trusted,
+            expected_manifest_sha256=expected,
+        )
+
+    # Remove the entry entirely while the source workspace still exists.
+    # A missed bundle dependency must never fall through to the ambient database.
+    path.unlink()
+    manifest["entries"].remove(certified)
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(RunExportError, match="graph is invalid"):
+        verify(root)
+    path.write_bytes(evidence)
+    manifest_path.write_bytes(original)
+
+    # Only the authoritative Git history travels separately. No live registry.
+    checkout = tmp_path / "git-only"
+    shutil.copytree(root / ".git", checkout / ".git")
+    shutil.copyfile(root / "viper.toml", checkout / "viper.toml")
+    root.rename(tmp_path / "archived")
+
+    def forbid_fetch(*args, **kwargs):
+        raise AssertionError("offline verification accessed the network")
+
+    monkeypatch.setattr("viper.execution._export.fetch_git_file_bytes", forbid_fetch)
+    assert verify(checkout, exported.manifest_sha256).file_count == exported.file_count
+    nested = checkout / "research"
+    nested.mkdir()
+    with monkeypatch.context() as local:
+        local.chdir(nested)
+        assert verify_run_bundle(bundle).file_count == exported.file_count
+        with pytest.raises(RunExportError, match="graph is invalid"):
+            verify_run_bundle(bundle, trusted_source_repositories=frozenset())
+    run_git(
+        checkout, "remote", "set-url", "origin", "https://github.com/example/foreign"
+    )
+    with pytest.raises(RunExportError, match="graph is invalid"):
+        verify_run_bundle(bundle, root=checkout)
+    run_git(checkout, "remote", "set-url", "origin", next(iter(trusted)))
+    assert not (checkout / ".viper").exists()
+    with workflow(checkout, destination="local"):
+        assert verify_run_bundle(bundle).file_count == exported.file_count
+
+    # Metric evidence is meaningful only for the cited original occurrences.
+    extra = {
+        "kind": "metric_evidence",
+        "results": [(tmp_path / "archived" / "unrelated").read_text()],
+    }
+    key = _source_key(extra)
+    relative = f"objects/{key[:2]}/{key}"
+    orphan = bundle / relative
+    orphan.parent.mkdir(exist_ok=True, parents=True)
+    orphan.write_bytes(evidence)
+    manifest = json.loads(original)
+    manifest["entries"].append(
+        _entry(relative, extra, evidence).model_dump(mode="json")
+    )
+    manifest["entries"].sort(key=lambda e: e["path"])
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(RunExportError, match="graph is invalid"):
+        verify(checkout)
+    orphan.unlink()
+
+    # Remove a required dependency and rehash the untrusted manifest. The
+    # evidence graph itself must reject the omission even in unpinned mode.
+    changed = b"\n".join(documents[1:])
+    path.write_bytes(changed)
+    manifest = json.loads(original)
+    item = next(e for e in manifest["entries"] if e["path"] == certified["path"])
+    item.update(bytes=len(changed), sha256=hashlib.sha256(changed).hexdigest())
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(RunExportError, match="manifest SHA-256"):
+        verify(checkout, exported.manifest_sha256)
+    with pytest.raises(RunExportError, match="graph is invalid"):
+        verify(checkout)

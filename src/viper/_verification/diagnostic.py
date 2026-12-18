@@ -23,7 +23,7 @@ from .._entity_probe import Probe
 from .._entity_resolution import packed_source
 from .._file_identity import identify_path, open_file
 from ..evidence import VerificationError
-from ..references import FileIdentity
+from ..references import _FileIdentity
 
 Binding = tuple[tuple[str, int, int], ...]
 Scores = tuple[int, int | None, int | None]
@@ -37,7 +37,7 @@ def _certify_cosine(
 ) -> None:
     """Send original rows and both outcomes, including explicit zero-norm claims."""
     if isinstance(raw, Path):
-        with open_file(raw, expected=plan.source.identity) as stream:
+        with open_file(raw, expected=plan.source._identity()) as stream:
             raw = stream.read()
     source = packed_source(plan.source, raw)
     claims = bytearray()
@@ -101,7 +101,10 @@ def verify_records(
             raise VerificationError("diagnostic binding or invocation differs")
         _worker(plan, auth, record.measurement, "measurement")
         _worker(plan, auth, record.verification, "verification")
-    if isinstance(raw, bytes) and FileIdentity.from_bytes(raw) != plan.source.identity:
+    if (
+        isinstance(raw, bytes)
+        and _FileIdentity._from_bytes(raw) != plan.source._identity()
+    ):
         raise VerificationError("diagnostic binding points to changed producer bytes")
     state = current.get()
     if state is not None and state.workers is not None:
@@ -120,7 +123,7 @@ def verify_records(
         ):
             if isinstance(raw, Path):
                 try:
-                    identify_path(raw, expected=plan.source.identity)
+                    identify_path(raw, expected=plan.source._identity())
                 except (OSError, ValueError) as exc:
                     raise VerificationError(
                         "diagnostic binding points to changed producer bytes"
@@ -133,7 +136,7 @@ def verify_records(
     source = (
         BytesIO(raw)
         if isinstance(raw, bytes)
-        else open_file(raw, expected=plan.source.identity)
+        else open_file(raw, expected=plan.source._identity())
     )
     try:
         with source as stream, np.load(stream) as archive:

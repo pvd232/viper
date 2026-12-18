@@ -42,7 +42,7 @@ from ._portable_sharing import units
 from ._portable_types import Binary64, ExactFields
 from ._schema import SHA256, ProtocolModel
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 _Answer = tuple[str, tuple[Binary64, StrictBool], StrictInt, StrictInt]
 _answers = TypeAdapter(tuple[_Answer, ...])
@@ -55,7 +55,7 @@ class _Request(ProtocolModel):
     scalars: tuple[str, ...] = ()
     inputs: Projection
     fields: tuple[tuple[str, tree.Node], ...]
-    checker: FileIdentity
+    checker: _FileIdentity
 
 
 @dataclass(frozen=True)
@@ -342,7 +342,7 @@ class _Call(ProtocolModel):
     frontend_version: str
 
 
-def _checker_pin() -> FileIdentity | None:
+def _checker_pin() -> _FileIdentity | None:
     binary = installed_checker()
     if not binary.is_file():
         return None
@@ -352,7 +352,7 @@ def _checker_pin() -> FileIdentity | None:
     return pin
 
 
-_service: ContextVar[tuple[FileIdentity | None, subprocess.Popen[bytes]] | None] = (
+_service: ContextVar[tuple[_FileIdentity | None, subprocess.Popen[bytes]] | None] = (
     ContextVar("numpy_service", default=None)
 )
 
@@ -441,7 +441,7 @@ def execute_call(call: _Call) -> Result:
             or evidence.numpy_version != call.numpy_version
             or evidence.framework != call.framework
             or evidence.frontend_version != call.frontend_version
-            or evidence.checker != call.request.checker
+            or evidence.checker_sha256 != call.request.checker.sha256
             or evidence.fields != tuple(k for k, _ in call.request.fields)
         ):
             raise VerificationError("VR-STOP stale stage reply")
@@ -489,7 +489,7 @@ def _calculate(call: _Call) -> PortableObservation:
         fields=fields,
         source_sha256=call.source_sha256,
         numpy_version=call.numpy_version,
-        checker=request.checker,
+        checker_sha256=request.checker.sha256,
         executions=ids,
         traces=(shared.trace, separate.trace),
         exact=exact,

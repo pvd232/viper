@@ -25,12 +25,12 @@ from .metrics import (
 )
 from .references import (
     CallableRef,
-    FileIdentity,
     PlanFile,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
     StorageRef,
+    _FileIdentity,
     same_git_repository,
 )
 from .reuse import (
@@ -248,7 +248,7 @@ def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
 
 def _normalized_environment(
     env: EnvSpec,
-    lockfile: FileIdentity | None,
+    lockfile: _FileIdentity | None,
 ) -> dict[str, object]:
     """Separate immutable lockfile content from its Git storage address."""
     if lockfile is None:
@@ -279,7 +279,7 @@ def build_stage_reuse_key(
     env: EnvSpec,
     reproducibility: RuntimeSpec,
     metrics: Mapping[MetricId, MetricSpec],
-    lockfile: FileIdentity | None,
+    lockfile: _FileIdentity | None,
 ) -> StageReuseKey:
     """Build a reuse key from stage settings, inputs, seed, environment and metrics."""
     names = tuple(item.input_name for item in inputs)

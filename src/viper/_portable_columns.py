@@ -26,7 +26,7 @@ from . import _portable_sharing as sharing
 from . import _portable_tree as tree
 from ._portable_tree import Constant, ScalarInput
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 _Array: TypeAlias = np.ndarray
 _Axis: TypeAlias = tuple[str, ...]
@@ -1592,7 +1592,7 @@ def checked_run(
     output: str,
     *,
     binary: Path,
-    expected: FileIdentity,
+    expected: _FileIdentity,
     rows: int | None = None,
 ) -> _Array:
     """Run one binary output and recheck every word against the original rows.

@@ -83,12 +83,12 @@ from .metrics import (
 from .outputs import OutputSpec
 from .references import (
     BenchmarkFile,
-    FileIdentity,
     PlanFile,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    _FileIdentity,
     storage_file,
 )
 from .reuse import (
@@ -673,7 +673,7 @@ def _rebuilt_reuse_key(
     plan: VerifiedRunPlan,
     stage_id: StageId,
     inputs: Sequence[ReuseInputIdentity],
-    lockfile: FileIdentity,
+    lockfile: _FileIdentity,
 ) -> StageReuseKey:
     """Rebuild one stage key from its verified plan values and input files."""
     stage = plan.stages.get(stage_id)

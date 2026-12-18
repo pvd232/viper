@@ -10,7 +10,7 @@ from tests import test_portable_plan as examples
 from tests.test_entity_resolution import _fit, _source
 from viper import _portable_execution, diagnostics
 from viper._file_identity import identify_path
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 from viper.storage import ArtifactStore
 
 checker = examples.checker
@@ -37,7 +37,7 @@ def _comparison(checker: Path, path: Path) -> portable.Plan:
     swapped = portable.scale(half, portable.add(ad, bc))
     return portable.plan(
         source=_source(bank),
-        inventory=FileIdentity.from_bytes(b"seven-field example"),
+        inventory=_FileIdentity._from_bytes(b"seven-field example"),
         checker=identify_path(checker)[0],
         fields={
             "a_r_a_s": ac,

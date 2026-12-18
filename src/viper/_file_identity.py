@@ -11,10 +11,10 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import BinaryIO
 
-from .references import FileIdentity
+from .references import _FileIdentity
 
 FileObservation = tuple[int, int, int, int]
-VerifiedFiles = dict[Path, tuple[FileObservation, FileIdentity]]
+VerifiedFiles = dict[Path, tuple[FileObservation, _FileIdentity]]
 _CHECKED_FILES: ContextVar[VerifiedFiles | None] = ContextVar(
     "viper_checked_files", default=None
 )
@@ -63,8 +63,8 @@ def _unchanged(path: Path, stream: BinaryIO, observed: FileObservation) -> bool:
 
 
 def _identify(
-    path: Path, stream: BinaryIO, status: os.stat_result, expected: FileIdentity | None
-) -> tuple[FileIdentity, FileObservation]:
+    path: Path, stream: BinaryIO, status: os.stat_result, expected: _FileIdentity | None
+) -> tuple[_FileIdentity, FileObservation]:
     """Only reuse a digest for the exact unchanged file in the active scope."""
     observed = file_observation(status)
     checked = _CHECKED_FILES.get()
@@ -76,7 +76,7 @@ def _identify(
     else:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()  # type: ignore[arg-type]
         stream.seek(0)
-        identity = FileIdentity(sha256=digest, bytes=status.st_size)
+        identity = _FileIdentity(sha256=digest, bytes=status.st_size)
     if not _unchanged(path, stream, observed):
         raise ValueError("payload changed during verification")
     if expected is not None and identity.sha256 != expected.sha256:
@@ -87,8 +87,8 @@ def _identify(
 
 
 def identify_path(
-    path: Path, *, expected: FileIdentity | None = None
-) -> tuple[FileIdentity, FileObservation]:
+    path: Path, *, expected: _FileIdentity | None = None
+) -> tuple[_FileIdentity, FileObservation]:
     """Obtain or check a digest against a stable, regular file."""
     with _reader(path) as (stream, status):
         return _identify(path, stream, status, expected)
@@ -98,7 +98,7 @@ def identify_path(
 def open_file(
     path: Path,
     *,
-    expected: FileIdentity | None = None,
+    expected: _FileIdentity | None = None,
     observation: FileObservation | None = None,
 ) -> Iterator[BinaryIO]:
     """Open checked bytes, binding a worker to its supplied observation."""

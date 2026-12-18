@@ -6,17 +6,16 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from ._offload import current_session
 from ._schema import ArtifactName
 from ._source import RunFetcher
-from ._terminal import resolve_benchmark_reference, resolve_run_reference
+from ._terminal import resolve_benchmark_reference, resolve_run_reference, run_key
 from ._verification.paths import run_root
 from ._verification.storage import RecordResolver
 from .artifact_values import ArtifactPointer, StageArtifactRef
 from .catalog import CatalogArtifact
 from .evidence import VerificationPolicy, VerifiedProducerRun
 from .ids import StageId
-from .references import BenchmarkFile, RunFile
+from .references import BenchmarkFile, RunFile, RunKey
 from .repository import RootError, read_source, resolve_execution_path, resolve_root
 from .storage import ArtifactStore, workflow
 from .verification import VerificationSession
@@ -44,7 +43,7 @@ def select_artifact(
 
 @contextmanager
 def saved_artifact_selection(
-    source: RunFile | CatalogArtifact | Path | str,
+    source: RunKey | CatalogArtifact,
     stage_id: StageId | None,
     artifact_name: ArtifactName | None,
     repository_root: Path | None,
@@ -63,17 +62,12 @@ def saved_artifact_selection(
     elif stage_id is not None and artifact_name is not None:
         selection = StageArtifactRef(stage_id=stage_id, artifact_name=artifact_name)
 
-    if isinstance(source, RunFile):
-        owner = current_session()
-        root = resolve_root(
-            owner.root
-            if repository_root is None and owner is not None
-            else repository_root,
-            require_git=False,
-        )
-    else:
+    root, source = run_key(source, repository_root)
+    if not isinstance(source, Path):
+        root = resolve_root(root, require_git=False)
+    elif repository_root is not None:
         root, source = resolve_execution_path(
-            Path(source), repository_root, require_git=False, operation="write"
+            source, repository_root, require_git=False, operation="write"
         )
     with workflow(root):
         yield root, resolve_run_reference(source, root=root), selection

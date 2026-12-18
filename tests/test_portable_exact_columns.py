@@ -12,7 +12,7 @@ from viper import _portable_rational_graph as graph
 from viper import _portable_tree as t
 from viper._portable_projection import Member, Projection, Selection
 from viper._portable_types import Rational
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 _X = t.ScalarInput(binding="x")
 
@@ -215,7 +215,7 @@ def test_shared_graph(operation, monkeypatch):
         version=2,
         bindings=(("u", sel),),
         source=None,
-        checker=FileIdentity.from_bytes(b"graph test"),
+        checker=_FileIdentity._from_bytes(b"graph test"),
         expression=root,
     )
     original = c.prepare

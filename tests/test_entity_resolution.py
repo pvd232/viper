@@ -17,10 +17,10 @@ from viper import _entity_resolution as er
 from viper import _subprocess as subprocess
 from viper._entity_probe import Probe, ResolutionError
 from viper._file_identity import identify_path
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable, _FileObject
 from viper.authoring import _freeze_output
 from viper.outputs import EntitySpec, OutputSpec, output
-from viper.references import FileIdentity, SnapshotFileRef
+from viper.references import SnapshotFileRef, _FileIdentity
 from viper.roles import DataRole
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +51,7 @@ class _Bank:
     rows: NDArray[np.float32]
 
 
-def _load(file: FileObject) -> _Bank:
+def _load(file: Readable) -> _Bank:
     """Return data with independent immutable owners."""
     with file.open() as stream, np.load(stream) as data:
         rows = data["rows"]
@@ -62,7 +62,7 @@ def _load(file: FileObject) -> _Bank:
         )
 
 
-def _mutable(file: FileObject) -> _Bank:
+def _mutable(file: Readable) -> _Bank:
     """Return a read-only view onto mutable storage."""
     bank = _load(file)
     rows = bank.rows.copy().view()
@@ -74,7 +74,7 @@ def _fit(
     keys: tuple[int, ...] = KEYS,
     words: NDArray[np.uint32] = WORDS,
     genes: tuple[str, ...] = GENES,
-) -> FileObject:
+) -> _FileObject:
     """Write an in-memory archive with an independently identified payload."""
     stream = BytesIO()
     np.savez(
@@ -84,10 +84,10 @@ def _fit(
         rows=words.view("<f4"),
     )
     raw = stream.getvalue()
-    return FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    return _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
 
 
-def _source(file: FileObject, *, mutable: bool = False) -> er.EntitySource:
+def _source(file: _FileObject, *, mutable: bool = False) -> er.EntitySource:
     """Freeze the test loader and columns for one producing occurrence."""
     entity = EntitySpec(
         profile="control-fit/v1",
@@ -111,7 +111,8 @@ def _source(file: FileObject, *, mutable: bool = False) -> er.EntitySource:
         attempt=1,
         stage="fit",
         output="centers",
-        identity=file.identity,
+        artifact_sha256=file.identity.sha256,
+        artifact_bytes=file.identity.bytes,
         declaration=pinned,
     )
 
@@ -354,8 +355,11 @@ def test_reuse_index_within_worker(worker: er.EntityWorker, probe: Probe) -> Non
         inputs = worker.resolve(other, file, other, PAIR)
         assert validate.call_count == 3
         assert all(s.source == other for s in inputs)
-        assert source.identity == other.identity and source.scope() != other.scope()
-        clone = FileObject(file.identity, file.open)
+        assert (
+            source.artifact_sha256 == other.artifact_sha256
+            and source.scope() != other.scope()
+        )
+        clone = _FileObject(file.identity, file.open)
         worker.resolve(source, clone, source, PAIR)
         assert validate.call_count == 4
         changed = _fit(words=WORDS[::-1])
@@ -401,7 +405,7 @@ def test_source_and_interpretation_pins(worker: er.EntityWorker) -> None:
     other = source.model_copy(update={"attempt": 2})
     with pytest.raises(ResolutionError, match="foreign source"):
         worker.resolve(source, file, other, PAIR)
-    forged = FileObject(file.identity, lambda: BytesIO(b"changed"))
+    forged = _FileObject(file.identity, lambda: BytesIO(b"changed"))
     with pytest.raises(ResolutionError, match="file identity"):
         worker.resolve(source, forged, source, PAIR)
     spec = source.declaration.entity
@@ -423,7 +427,7 @@ def test_full_size_checked_snapshot(worker: er.EntityWorker) -> None:
     stream = BytesIO()
     np.savez(stream, genes=np.array(genes), keys=np.array(keys, dtype="<i4"), rows=rows)
     raw = stream.getvalue()
-    file = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    file = _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
     source = _source(file)
     selected = worker.resolve(source, file, source, PAIR)
     assert [metric_input.row for metric_input in selected] == [7, 8]

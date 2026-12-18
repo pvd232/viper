@@ -7,7 +7,7 @@ SummaryField = Literal['denominator', 'ties', 'mean', 'reversal_fraction']  # no
 SUMMARY_FIELDS = ('denominator', 'ties', 'mean', 'reversal_fraction')  # noqa: E501
 SUMMARY_NULLABLE = ('mean', 'reversal_fraction')  # noqa: E501
 OUTPUT_KIND: dict[str, str] = {'metric': 'metric', 'stage': 'references', 'verification': 'verification', 'diagnostic': 'references', 'report': 'references'}  # noqa: E501
-WIRE_SHAPES: dict[str, str] = {'ArtifactRef': 'reference', 'Definition': 'definition', 'Application': 'application', 'Assignment': 'authorization', 'Execution': 'execution', 'Data': 'representation', 'Verdict': 'verification', 'Recording': 'provenance', 'Result': 'result', 'History': 'representation'}  # noqa: E501
+WIRE_SHAPES: dict[str, str] = {'ArtifactRef': 'reference', 'Definition': 'definition', 'Application': 'application', 'Assignment': 'authorization', 'Execution': 'execution', 'Data': 'representation', 'Verdict': 'verification', 'Recording': 'provenance', 'Result': 'result', 'MetricResult': 'result', 'VerificationResult': 'result', 'History': 'representation'}  # noqa: E501
 STORAGE = ('CREATE TABLE payloads ( sha256 TEXT NOT NULL, bytes INTEGER NOT NULL CHECK (bytes >= 0), PRIMARY KEY (sha256, bytes) )', 'CREATE TABLE snapshots ( key TEXT PRIMARY KEY NOT NULL, inventory BLOB NOT NULL )', 'CREATE TABLE snapshot_members ( snapshot_key TEXT NOT NULL REFERENCES snapshots(key), path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (snapshot_key, path), FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes) )', "CREATE TABLE local_bindings ( path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, custody TEXT NOT NULL CHECK (custody IN ('output', 'cache', 'external')), retired INTEGER NOT NULL CHECK (retired IN (0, 1)), PRIMARY KEY (path, sha256, bytes), FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes) )", 'CREATE INDEX members_by_payload ON snapshot_members(sha256, bytes)', 'CREATE INDEX bindings_by_payload ON local_bindings(sha256, bytes)', 'CREATE UNIQUE INDEX active_binding_by_path ON local_bindings(path) WHERE retired = 0')  # noqa: E501
 RETENTION = ("CREATE TABLE IF NOT EXISTS artifact_versions ( key TEXT PRIMARY KEY, snapshot_key TEXT NOT NULL, preference TEXT NOT NULL DEFAULT 'inherit' CHECK (preference IN ('inherit', 'keep', 'offload')), UNIQUE (key, snapshot_key), FOREIGN KEY (snapshot_key) REFERENCES snapshots(key) )", 'CREATE TABLE IF NOT EXISTS artifact_members ( artifact_key TEXT NOT NULL, snapshot_key TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (artifact_key, path), FOREIGN KEY (artifact_key, snapshot_key) REFERENCES artifact_versions(key, snapshot_key), FOREIGN KEY (snapshot_key, path) REFERENCES snapshot_members(snapshot_key, path) )', 'CREATE INDEX IF NOT EXISTS subscribers_by_member ON artifact_members(snapshot_key, path)')  # noqa: E501
 PUBLICATION = ('CREATE TABLE IF NOT EXISTS cloud_backings ( snapshot_key TEXT NOT NULL REFERENCES snapshots(key), copy_key TEXT NOT NULL, proof_path TEXT NOT NULL, proof_sha256 TEXT NOT NULL, PRIMARY KEY (snapshot_key, copy_key) )', 'CREATE TABLE IF NOT EXISTS verified_files ( key TEXT PRIMARY KEY, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, proof_path TEXT NOT NULL, proof_sha256 TEXT NOT NULL, FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes) )', 'CREATE TABLE IF NOT EXISTS publication_sources ( key TEXT PRIMARY KEY, snapshot_key TEXT NOT NULL REFERENCES snapshots(key) )', 'CREATE TABLE IF NOT EXISTS frozen_plans ( path TEXT PRIMARY KEY NOT NULL, snapshot_key TEXT NOT NULL, FOREIGN KEY (snapshot_key, path) REFERENCES snapshot_members(snapshot_key, path) )', 'CREATE INDEX IF NOT EXISTS verified_files_by_payload ON verified_files(sha256, bytes)')  # noqa: E501
@@ -15,6 +15,8 @@ CATALOG = ('CREATE TABLE sources ( source_key TEXT PRIMARY KEY, reference_json T
 RECORDS = ('CREATE TABLE IF NOT EXISTS records ( digest TEXT PRIMARY KEY NOT NULL, document BLOB NOT NULL ) WITHOUT ROWID', 'CREATE TABLE IF NOT EXISTS bindings ( relation TEXT NOT NULL, owner TEXT NOT NULL, position INTEGER NOT NULL, digest TEXT NOT NULL REFERENCES records(digest), PRIMARY KEY (relation, owner, position) ) WITHOUT ROWID')  # noqa: E501
 
 PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
+    'viper._array_formula._Formula': ('representation', (('definition', '_node'), ('constraints', '_axis'))),  # noqa: E501
+    'viper._batch_publication.Publication': ('execution', (('storage', '_records'), ('evidence', 'verification'), ('fields', 'measurements'), ('fields', '_results'), ('fields', '_diagnostics'))),  # noqa: E501
     'viper._cloud.ViperCloudError': ('failure', ()),  # noqa: E501
     'viper._cloud.CloudRateLimitError': ('failure', ()),  # noqa: E501
     'viper._cloud.ViperCloudDestination': ('locator', (('context', 'kind'), ('producer', 'owner'), ('storage', 'workspace'))),  # noqa: E501
@@ -29,13 +31,13 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._config.validation.ConfigValidationError': ('failure', ()),  # noqa: E501
     'viper._diagnostic.Runtime': ('execution', (('context', 'viper'), ('context', 'python'), ('context', 'numpy'), ('context', 'platform'), ('context', 'numpy_config'), ('context', 'controls'))),  # noqa: E501
     'viper._diagnostic.Invocation': ('application', (('arguments', 'field'), ('arguments', 'request'))),  # noqa: E501
-    'viper._diagnostic.DiagnosticPlan': ('definition', (('source', 'source'), ('source', 'inventory'), ('definition', 'metric'), ('evidence', 'checker'), ('definition', 'runtime'), ('constraints', 'policy'), ('definition', 'domain'), ('arguments', 'calls'))),  # noqa: E501
+    'viper._diagnostic.DiagnosticPlan': ('definition', (('source', 'source'), ('source', 'inventory_sha256'), ('definition', 'metric'), ('evidence', 'checker_sha256'), ('evidence', 'checker_bytes'), ('definition', 'runtime'), ('constraints', 'policy'), ('definition', 'domain'), ('arguments', 'calls'))),  # noqa: E501
     'viper._diagnostic.Origin': ('provenance', (('producer', 'run'), ('producer', 'attempt'), ('producer', 'stage'), ('storage', 'file'))),  # noqa: E501
     'viper._diagnostic.Authorization': ('authorization', (('producer', 'origin'), ('definition', 'plan'), ('evidence', 'measurement'), ('evidence', 'verification'))),  # noqa: E501
     'viper._diagnostic.Outcome': ('observation', (('fields', 'value'), ('fields', 'reason'))),  # noqa: E501
     'viper._diagnostic.Execution': ('execution', (('producer', 'execution'), ('context', 'purpose'), ('producer', 'origin'), ('definition', 'plan'), ('context', 'runtime'), ('source', 'source'), ('fields', 'observations'))),  # noqa: E501
     'viper._diagnostic.DiagnosticRecord': ('result', (('definition', 'plan'), ('evidence', 'measurement'), ('evidence', 'verification'), ('source', 'citation'))),  # noqa: E501
-    'viper._diagnostic.DiagnosticReceipt': ('evidence', (('evidence', 'authorization'), ('source', 'identity'), ('evidence', 'bitwise_anchor'))),  # noqa: E501
+    'viper._diagnostic.DiagnosticReceipt': ('evidence', (('evidence', 'authorization'), ('evidence', 'record_sha256'), ('evidence', 'bitwise_anchor'))),  # noqa: E501
     'viper._diagnostic.Job': ('application', (('storage', 'root'), ('storage', 'path'), ('arguments', 'binary'), ('arguments', 'checked_file'), ('definition', 'plan'), ('evidence', 'authorizations'), ('arguments', 'purpose'))),  # noqa: E501
     'viper._diagnostic.ZeroNorm': ('failure', ()),  # noqa: E501
     'viper._diagnostic_session.Session': ('implementation', ()),  # noqa: E501
@@ -43,7 +45,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._discovery.MissingDiscoveryBacking': ('failure', ()),  # noqa: E501
     'viper._entity_probe.ResolutionError': ('failure', ()),  # noqa: E501
     'viper._entity_probe.Probe': ('implementation', ()),  # noqa: E501
-    'viper._entity_resolution.EntitySource': ('value', (('producer', 'run'), ('producer', 'attempt'), ('producer', 'stage'), ('value', 'output'), ('source', 'identity'), ('value', 'declaration'))),  # noqa: E501
+    'viper._entity_resolution.EntitySource': ('value', (('producer', 'run'), ('producer', 'attempt'), ('producer', 'stage'), ('value', 'output'), ('evidence', 'artifact_sha256'), ('evidence', 'artifact_bytes'), ('value', 'declaration'))),  # noqa: E501
     'viper._entity_resolution.MetricInput': ('value', (('source', 'source'), ('value', 'role'), ('value', 'key'), ('value', 'row'), ('value', 'value'))),  # noqa: E501
     'viper._entity_resolution._Table': ('implementation', (('behavior', 'genes'), ('behavior', 'keys'), ('behavior', 'rows'))),  # noqa: E501
     'viper._entity_resolution._Index': ('implementation', (('producer', 'owner'), ('source', 'source'), ('storage', 'file'), ('behavior', 'reference'), ('behavior', 'positions'), ('behavior', 'genes'), ('behavior', 'rows'), ('behavior', 'value_type'))),  # noqa: E501
@@ -53,19 +55,27 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._graph._ReadBudget': ('implementation', ()),  # noqa: E501
     'viper._graph.PromotionInventory': ('evidence', (('context', 'schema_version'), ('evidence', 'roots'), ('evidence', 'supporting_roots'), ('evidence', 'required_files'))),  # noqa: E501
     'viper._graph.RunGraphReader': ('implementation', ()),  # noqa: E501
+    'viper._metric_access.MetricAccess': ('view', ()),  # noqa: E501
+    'viper._metric_access.VerificationAccess': ('view', ()),  # noqa: E501
     'viper._metric_call.NativeObservation': ('observation', (('context', 'route'), ('context', 'status'), ('context', 'framework'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('fields', 'fields'))),  # noqa: E501
-    'viper._metric_call.Arithmetic': ('evidence', (('context', 'route'), ('context', 'status'), ('context', 'framework'), ('context', 'frontend_version'), ('context', 'backend'), ('context', 'guarantee'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('fields', 'fields'), ('evidence', 'source_sha256'), ('context', 'numpy_version'), ('evidence', 'checker'), ('evidence', 'executions'), ('fields', 'exact'), ('fields', 'words'))),  # noqa: E501
+    'viper._metric_call.WorkerTrace': ('evidence', (('producer', 'job'), ('behavior', 'mode'), ('definition', 'nodes'), ('arguments', 'occurrences'), ('evidence', 'visits'))),  # noqa: E501
+    'viper._metric_call.Arithmetic': ('evidence', (('context', 'route'), ('context', 'status'), ('context', 'framework'), ('context', 'frontend_version'), ('context', 'backend'), ('context', 'guarantee'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('fields', 'fields'), ('evidence', 'source_sha256'), ('context', 'numpy_version'), ('evidence', 'checker_sha256'), ('evidence', 'executions'), ('evidence', 'traces'), ('fields', 'exact'), ('fields', 'words'))),  # noqa: E501
     'viper._metric_call.PortableObservation': ('observation', (('evidence', 'receipt'),)),  # noqa: E501
-    'viper._metric_call.Group': ('representation', (('source', 'file'), ('selector', 'columns'), ('selector', 'rows'), ('value', 'value'))),  # noqa: E501
+    'viper._metric_call.Group': ('representation', (('source', 'file'), ('selector', 'columns'), ('selector', 'rows'), ('value', 'value'), ('source', 'origin'))),  # noqa: E501
+    'viper._metric_call._Rows': ('selector', (('source', '_group'),)),  # noqa: E501
+    'viper._metric_call._Preview': ('view', (('definition', '_plan'),)),  # noqa: E501
     'viper._metric_call.BoundPlan': ('application', (('context', 'route'), ('value', 'frontend'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('definition', 'expression'), ('source', 'sources'), ('value', 'digest'), ('value', '_fn'), ('value', '_args'), ('value', '_kwargs'))),  # noqa: E501
-    'viper._metric_call.Result': ('result', (('fields', 'fields'), ('evidence', 'evidence'))),  # noqa: E501
+    'viper._metric_call.Result': ('result', (('fields', 'fields'), ('evidence', 'evidence'), ('definition', 'named'))),  # noqa: E501
     'viper._metric_numpy._Request': ('application', (('value', 'names'), ('value', 'scalars'), ('arguments', 'inputs'), ('fields', 'fields'), ('evidence', 'checker'))),  # noqa: E501
     'viper._metric_numpy.Admission': ('authorization', (('evidence', 'trace'), ('value', 'request'), ('value', 'fingerprint'))),  # noqa: E501
+    'viper._metric_numpy.CheckerUnavailable': ('failure', ()),  # noqa: E501
     'viper._metric_numpy._Job': ('execution', (('producer', 'owner'), ('definition', 'plan'), ('producer', 'execution'), ('behavior', 'mode'), ('value', 'request'))),  # noqa: E501
-    'viper._metric_numpy._Reply': ('result', (('value', 'job'), ('fields', 'exact'))),  # noqa: E501
-    'viper._metric_numpy._Call': ('application', (('value', 'request'), ('definition', 'program'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('evidence', 'source_sha256'), ('context', 'numpy_version'), ('context', 'framework'), ('context', 'frontend_version'))),  # noqa: E501
+    'viper._metric_numpy._Reply': ('result', (('evidence', 'trace'), ('fields', 'exact'))),  # noqa: E501
+    'viper._metric_numpy._Call': ('application', (('producer', 'starts'), ('value', 'request'), ('definition', 'program'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('evidence', 'source_sha256'), ('context', 'numpy_version'), ('context', 'framework'), ('context', 'frontend_version'))),  # noqa: E501
     'viper._metric_signature.MetricSignature': ('signature', (('constraints', 'names'), ('constraints', 'positional_only'), ('constraints', 'value_type'), ('constraints', 'result'), ('constraints', 'joint'))),  # noqa: E501
     'viper._metric_signature.ArraySignature': ('signature', (('context', 'version'), ('value', 'names'), ('value', 'positional_only'), ('value', 'keyword_only'), ('value', 'optional'), ('value', 'annotated'))),  # noqa: E501
+    'viper._modules._SourceLoader': ('implementation', ()),  # noqa: E501
+    'viper._modules._WorkspaceImports': ('implementation', ()),  # noqa: E501
     'viper._occurrence.ObservationModel': ('observation', (('selector', 'ordinal'), ('selector', 'field'), ('fields', 'binding'), ('fields', 'outcome'))),  # noqa: E501
     'viper._offload.PublicationError': ('failure', ()),  # noqa: E501
     'viper._offload.PublicationRetryError': ('failure', ()),  # noqa: E501
@@ -83,6 +93,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._ontology.Verdict': ('verification', (('evidence', 'decision'), ('fields', 'reason'))),  # noqa: E501
     'viper._ontology.Recording': ('provenance', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('producer', 'measured_at'), ('producer', 'epoch'), ('producer', 'step'), ('evidence', 'evidence'))),  # noqa: E501
     'viper._ontology.Result': ('result', (('producer', 'producer'), ('fields', 'fields'))),  # noqa: E501
+    'viper._ontology.MetricResult': ('result', ()),  # noqa: E501
+    'viper._ontology.VerificationResult': ('result', ()),  # noqa: E501
     'viper._ontology.History': ('representation', (('producer', 'scope'), ('value', 'observations'))),  # noqa: E501
     'viper._packed_diagnostics.Grouping': ('selector', (('selector', 'offsets'), ('selector', 'indices'), ('selector', 'complement'), ('selector', 'lengths'))),  # noqa: E501
     'viper._portable_bank.Demand': ('authorization', (('context', 'ordinal'), ('context', 'pin'), ('storage', 'root'), ('context', 'fields'), ('arguments', 'bindings'))),  # noqa: E501
@@ -119,8 +131,6 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_numpy.Observed': ('observation', (('arguments', 'inputs'), ('value', 'named'), ('value', 'events'), ('fields', 'outputs'), ('value', 'specialization'), ('value', 'eager'))),  # noqa: E501
     'viper._portable_numpy.Capture': ('evidence', (('evidence', 'source_sha256'), ('value', 'named'), ('context', 'numpy_version'), ('context', 'framework'), ('context', 'frontend_version'), ('value', 'specialization'), ('arguments', 'inputs'), ('value', 'axis'), ('value', 'operations'), ('fields', 'outputs'), ('fields', 'fields'), ('value', 'observed'))),  # noqa: E501
     'viper._portable_numpy._Array': ('representation', ()),  # noqa: E501
-    'viper._portable_numpy._Difference': ('implementation', (('value', 'left'), ('value', 'right'))),  # noqa: E501
-    'viper._portable_numpy._Squares': ('implementation', (('value', 'difference'),)),  # noqa: E501
     'viper._portable_plan.Formula': ('definition', (('definition', 'name'), ('definition', 'expression'))),  # noqa: E501
     'viper._portable_plan.InputUse': ('selector', (('selector', 'field'), ('selector', 'role'), ('selector', 'key'), ('selector', 'row'))),  # noqa: E501
     'viper._portable_plan.Plan': ('definition', (('context', 'version'), ('definition', 'rounding'), ('source', 'source'), ('source', 'inventory'), ('evidence', 'checker'), ('definition', 'fields'), ('arguments', 'keys'))),  # noqa: E501
@@ -231,7 +241,10 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.artifact_values.ArtifactPointer': ('reference', (('context', 'schema_version'), ('producer', 'run'), ('source', 'artifact'), ('source', 'benchmark_result'))),  # noqa: E501
     'viper.artifact_values.ResolvedSingleFileArtifact': ('evidence', (('context', 'kind'), ('evidence', 'relative_path'), ('storage', 'file'))),  # noqa: E501
     'viper.artifact_values.ResolvedBundleArtifact': ('evidence', (('context', 'kind'), ('evidence', 'relative_path'), ('evidence', 'members'))),  # noqa: E501
-    'viper.artifact_values.FileObject': ('evidence', (('source', 'identity'), ('evidence', '_opener'))),  # noqa: E501
+    'viper.artifact_values.Readable': ('signature', ()),  # noqa: E501
+    'viper.artifact_values._FileObject': ('evidence', (('source', 'identity'), ('evidence', '_opener'))),  # noqa: E501
+    'viper.artifact_values._Reader': ('view', (('source', '_file'),)),  # noqa: E501
+    'viper.artifact_values.ReadInputs': ('view', ()),  # noqa: E501
     'viper.artifacts.ArtifactLocalCopy': ('locator', (('storage', 'location'), ('storage', 'state'))),  # noqa: E501
     'viper.artifacts.ArtifactMemberStorage': ('locator', (('storage', 'file'), ('storage', 'offload_allowed_by_policy'), ('storage', 'local'), ('storage', 'remote'))),  # noqa: E501
     'viper.artifacts.ArtifactStorageStatus': ('view', (('storage', 'workspace'), ('source', 'artifact'), ('fields', 'preference'), ('fields', 'default_offload'), ('fields', 'members'))),  # noqa: E501
@@ -258,7 +271,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.catalog.CatalogRun': ('view', (('producer', 'run'), ('producer', 'run_id'), ('fields', 'experiment_id'), ('fields', 'variant_id'), ('fields', 'replicate_id'), ('fields', 'status'), ('fields', 'source_commit'), ('fields', 'env_sha256'), ('fields', 'reproducibility_sha256'), ('fields', 'benchmark_id'), ('evidence', 'verification'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.catalog.CatalogFile': ('selector', (('source', 'snapshot'), ('storage', 'file'))),  # noqa: E501
     'viper.catalog.CatalogArtifact': ('view', (('producer', 'run'), ('producer', 'run_id'), ('producer', 'stage_id'), ('selector', 'artifact_name'), ('context', 'kind'), ('fields', 'data_role'), ('storage', 'files'), ('source', 'citation'))),  # noqa: E501
-    'viper.catalog.CatalogMeasurement': ('observation', (('producer', 'run'), ('evidence', 'measurement'), ('source', 'citation'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('definition', 'metric_id'), ('fields', 'value'), ('producer', 'epoch'), ('producer', 'step'), ('producer', 'origin'), ('producer', 'measured_at'), ('evidence', 'observation'))),  # noqa: E501
+    'viper.catalog.CatalogMeasurement': ('observation', (('producer', 'run'), ('evidence', 'measurement'), ('source', 'citation'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('definition', 'metric_id'), ('fields', 'value'), ('selector', 'position'), ('producer', 'epoch'), ('producer', 'step'), ('producer', 'origin'), ('producer', 'measured_at'), ('evidence', 'observation'))),  # noqa: E501
     'viper.catalog.CatalogBenchmark': ('view', (('fields', 'result'), ('producer', 'run'), ('fields', 'benchmark_id'), ('fields', 'status'), ('fields', 'metrics'))),  # noqa: E501
     'viper.catalog._RunQueryContext': ('execution', (('context', 'experiment_id'), ('context', 'variant_ids'), ('context', 'run_ids'), ('context', 'limit'), ('context', 'cursor'))),  # noqa: E501
     'viper.catalog.RunQuery': ('application', (('arguments', 'replicate_ids'), ('arguments', 'statuses'), ('arguments', 'source_commit'), ('arguments', 'env_sha256'), ('arguments', 'reproducibility_sha256'), ('arguments', 'benchmark_id'), ('arguments', 'input_sha256'), ('arguments', 'artifact_sha256'))),  # noqa: E501
@@ -343,7 +356,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.http.ResolvedHttpRetrieval': ('value', (('value', 'input_name'), ('arguments', 'request'), ('value', 'http'), ('value', 'response'), ('value', 'body'), ('producer', 'started_at'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.http.HttpRetrievalError': ('failure', ()),  # noqa: E501
     'viper.http.HttpContext': ('execution', (('arguments', 'request'), ('context', 'credential'), ('storage', 'workspace'), ('storage', 'destination'), ('constraints', 'policy'), ('arguments', 'config'), ('context', 'executables'))),  # noqa: E501
-    'viper.http.HttpResult': ('result', (('fields', 'body'), ('fields', 'response'), ('source', 'identity'))),  # noqa: E501
+    'viper.http.HttpResult': ('result', (('fields', 'body'), ('fields', 'response'))),  # noqa: E501
     'viper.http.CustomHttpDraft': ('definition', (('definition', 'implementation'), ('arguments', 'config'), ('definition', 'executables'))),  # noqa: E501
     'viper.http.HttpDefinition': ('definition', (('definition', 'id'), ('definition', 'config_type'), ('definition', 'executables'))),  # noqa: E501
     'viper.http.HttpCallable': ('implementation', ()),  # noqa: E501
@@ -393,8 +406,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.metrics.MetricDependency': ('signature', (('source', 'source'), ('constraints', 'name'), ('constraints', 'data_role'))),  # noqa: E501
     'viper.metrics.MetricSpec': ('definition', (('context', 'schema_version'), ('definition', 'signature'), ('definition', 'metric_id'), ('definition', 'implementation'), ('definition', 'config_type'), ('arguments', 'config'), ('definition', 'mode'), ('arguments', 'dependencies'), ('constraints', 'comparator'))),  # noqa: E501
     'viper.metrics.ResolvedMetricDependency': ('evidence', (('evidence', 'dependency'), ('storage', 'files'))),  # noqa: E501
+    'viper.metrics._StageRecording': ('evidence', (('definition', 'metric_id'), ('source', 'ref'), ('evidence', 'observation'), ('selector', 'position'), ('definition', 'named'))),  # noqa: E501
     'viper.metrics.MetricError': ('failure', ()),  # noqa: E501
-    'viper.metrics.MetricContext': ('execution', (('arguments', 'config'), ('arguments', 'inputs'), ('fields', 'artifacts'))),  # noqa: E501
+    'viper.metrics._MetricInputs': ('execution', (('arguments', 'config'), ('arguments', 'inputs'), ('fields', 'artifacts'))),  # noqa: E501
     'viper.metrics.MetricDefinition': ('definition', (('definition', 'metric_id'), ('definition', 'mode'), ('definition', 'joint'))),  # noqa: E501
     'viper.metrics.StatefulMetric': ('implementation', ()),  # noqa: E501
     'viper.metrics.MetricHandle': ('implementation', ()),  # noqa: E501
@@ -421,7 +435,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.references.HuggingFaceStageResultSnapshotRef': ('locator', (('context', 'kind'), ('storage', 'repository'), ('storage', 'commit'), ('storage', 'repo_type'))),  # noqa: E501
     'viper.references.GcsStageResultSnapshotRef': ('locator', (('context', 'kind'), ('storage', 'bucket'), ('storage', 'prefix'), ('producer', 'owner'), ('storage', 'workspace'), ('storage', 'revision'))),  # noqa: E501
     'viper.references.StoredFile': ('locator', (('storage', 'snapshot'), ('selector', 'path'))),  # noqa: E501
-    'viper.references.FileIdentity': ('representation', (('source', 'sha256'), ('value', 'bytes'))),  # noqa: E501
+    'viper.references._FileIdentity': ('representation', (('source', 'sha256'), ('value', 'bytes'))),  # noqa: E501
     'viper.references.CallableRef': ('reference', (('storage', 'path'), ('source', 'symbol'), ('source', 'sha256'), ('source', 'bytes'))),  # noqa: E501
     'viper.references.ResolvedFileRef': ('locator', (('storage', 'stored_at'),)),  # noqa: E501
     'viper.references.SnapshotFileRef': ('locator', (('storage', 'path'),)),  # noqa: E501
@@ -485,6 +499,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runtime.ExecutionContext': ('execution', (('context', 'host'), ('context', 'cpu'), ('context', 'backend'), ('context', 'numerical_runtime'))),  # noqa: E501
     'viper.runtime.RuntimeInitialization': ('execution', (('context', 'numpy_generators'), ('context', 'jax_keys'), ('context', 'generators'))),  # noqa: E501
     'viper.serialization.UniqueKeySafeLoader': ('representation', ()),  # noqa: E501
+    'viper.stages._StageMetrics': ('view', ()),  # noqa: E501
     'viper.stages.StageContext': ('execution', (('arguments', 'config'), ('arguments', 'inputs'), ('fields', 'outputs'), ('context', 'metrics'), ('context', 'numpy_generators'), ('context', 'jax_keys'))),  # noqa: E501
     'viper.stages.StageImplementationRef': ('reference', (('arguments', 'dependencies'),)),  # noqa: E501
     'viper.stages.StageContextBinding': ('evidence', (('context', 'schema_version'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('evidence', 'config_type'), ('evidence', 'config_digest'), ('arguments', 'inputs'), ('evidence', 'outputs'), ('evidence', 'metric_ids'), ('evidence', 'numpy_generator_names'), ('evidence', 'jax_key_names'))),  # noqa: E501
@@ -656,11 +671,11 @@ PRODUCTS = frozenset((
     'viper.knowledge.JournalEncoding',
     'viper.knowledge.JournalVectorView',
     'viper.knowledge.KnowledgeManifest',
-    'viper.metrics.MetricContext',
     'viper.metrics.MetricDefinition',
     'viper.metrics.MetricDependency',
     'viper.metrics.MetricObjectiveSpec',
     'viper.metrics.ResolvedMetricDependency',
+    'viper.metrics._MetricInputs',
     'viper.randomness.LegacyNumPyRNGState',
     'viper.randomness.MainProcessRNGState',
     'viper.randomness.PCG64GeneratorState',

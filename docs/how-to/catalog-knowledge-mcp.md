@@ -105,6 +105,24 @@ shows how to pass a selected row directly to `viper.artifacts.artifact()`.
 
 ## Inspect artifact storage
 
+The Python functions below accept the same run key (`viper.references.RunKey`).
+Pass the manifest path, full indexed run ID, cloud URI or saved reference directly.
+For a completed run named `result`, both
+`execution.resolve_run_reference(result.path)` and
+`execution.resolve_run_reference(result.run_id)` select the same immutable
+reference when the run has a single indexed publication. Use the manifest
+path when the ID identifies multiple publications or the catalog is unavailable.
+
+Pass the same key to `artifact(result.run_id)` to read the estimator or
+`artifact(result.run_id, "train", "model")` to select an exact output.
+Use `run_artifact(result.run_id, "train", "model")` to declare it as an input
+to another run. From a nested directory, VIPER resolves `experiments/…` paths
+from the workspace root. An absolute manifest path also works outside the
+workspace. A local saved reference carries its original workspace when none
+is active. For ID lookup from elsewhere, supply `root=workspace`.
+See the [artifact reader](cloud-storage.md#execute-with-cloud-publication)
+for file and bundle access.
+
 Inspect several outputs by name, or use a full run ID to select one output.
 The ID below belongs to the small documentation fixture; replace it with your
 selected run ID in your workspace.

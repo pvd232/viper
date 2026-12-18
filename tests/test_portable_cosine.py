@@ -1,5 +1,6 @@
 """Exercise exact cosine certification across the actual worker boundary."""
 
+import hashlib
 import json
 import struct
 import sys
@@ -174,7 +175,7 @@ def test_forged_reload_in_new_process(tmp_path: Path) -> None:
         row["outcome"]["value"] = 0.6000000000000001
     raw = json.dumps(payload).encode()
     path.write_bytes(raw)
-    forged = proof.model_copy(update={"identity": proof.identity.from_bytes(raw)})
+    forged = proof.model_copy(update={"record_sha256": hashlib.sha256(raw).hexdigest()})
     process = _reload(plan, ref, paths)
     assert process.returncode and b"file changed" in process.stderr
     with (

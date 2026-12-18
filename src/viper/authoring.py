@@ -114,12 +114,12 @@ from .outputs import (
 )
 from .references import (
     CallableRef,
-    FileIdentity,
     GitFileRef,
     GitSource,
     PlanFile,
     PointerFile,
-    RunFile,
+    RunKey,
+    _FileIdentity,
     is_local_file,
     output_pointer_path,
 )
@@ -193,7 +193,7 @@ def _callable_reference(
     if outside is not None and not path.is_relative_to(root):
         raise ValueError(outside)
     relative = path.relative_to(root).as_posix()
-    identity = FileIdentity.from_bytes(path.read_bytes())
+    identity = _FileIdentity._from_bytes(path.read_bytes())
     return CallableRef(
         path=relative,
         symbol=value.__name__,
@@ -213,7 +213,7 @@ def _config_reference(
         return type_ref(config_type)
     if not path.is_relative_to(root):
         raise ValueError(f"{domain} config type is outside the workspace root")
-    identity = FileIdentity.from_bytes(path.read_bytes())
+    identity = _FileIdentity._from_bytes(path.read_bytes())
     return ConfigTypeRef(
         owner="workspace",
         path=path.relative_to(root).as_posix(),
@@ -1039,7 +1039,7 @@ def _stage_inputs(
 
 
 def run_artifact(
-    run: Path | str | RunFile,
+    run: RunKey,
     stage_id: StageId | None = None,
     artifact_name: OutputName | None = None,
     *,
@@ -1050,6 +1050,7 @@ def run_artifact(
 ) -> RunArtifactDraft:
     """Select a saved artifact without loading its payload.
 
+    Pass a resolved.yaml path, full indexed run ID, cloud URI or run reference.
     Omit the names to select the run's terminal artifact. Use both names for
     another output. The producer supplies the data role and default input path.
     """

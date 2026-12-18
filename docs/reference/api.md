@@ -59,8 +59,13 @@ in the existing plan schema. With a committed `uv.lock` and the dependencies
 required by the selected execution policy, run a standalone download with
 `execution.run(plan(stage=download_stage))`.
 
-`read_source()` finds the workspace from the current directory and returns its
-checked-out commit and normalized repository identity of `origin`. Select
+Omit `root=` to use the active workflow, a scoped workspace, or the nearest
+ancestor with a `viper.toml`, in that order. A saved manifest path can identify
+its own workspace. Paths starting with `experiments/` resolve from the workspace
+even when you run Python in a subdirectory.
+
+`read_source()` returns the checked-out commit and normalized repository
+identity of `origin`. Select
 another remote with
 `read_source(remote="mirror")` or another workspace with `read_source(root)`.
 `execution.run(draft)` uses the same discovery; supply `root=root`
@@ -99,7 +104,7 @@ notes from the completed result. Run completion invokes capture automatically;
 | --- | --- | --- |
 | `input()` | `ExternalInputDraft` or `InputBinding` | Name a local file with `path=`, or an upstream artifact with `source=`. |
 | `download()` | `StageDraft` | Declare a runner-owned HTTP retrieval stage. |
-| `run_artifact()` | `RunArtifactDraft` | Select a saved run's terminal or named artifact by path. |
+| `run_artifact()` | `RunArtifactDraft` | Select an output by manifest, run ID, URI or run reference. |
 | `stage()` | `StageDraft` | Connect a decorated function to config, inputs, outputs, metrics, an objective, and an optional input-root policy. |
 | `factor()` | `FactorDraft` | Declare the permitted levels of one experimental factor. |
 | `FactorDraft.level()` | `tuple[FactorId, LevelId]` | Select a permitted level while retaining its factor's name. |
@@ -297,11 +302,14 @@ its [setup](../../tests/test_bound_measurement.py) show the complete call.
 
 1. **Identify the input file.** Check the saved list of outputs (the
    inventory) against the producing run, attempt and stage. Pass those
-   identifiers, the workspace root, run directory, output name, file
-   identity and output declaration to `diagnostics.source`. A file
-   identity records its byte count and SHA-256 hash.
-2. **Specify the calculation.** Pass the workspace root, source, inventory identity,
-   `measure(...)` draft, checker identity and calls to `diagnostics.plan`.
+   identifiers, run directory, output name, output
+   declaration and the approved file as `artifact=path` or `artifact=data`
+   to `diagnostics.source`. VIPER checks the file again before execution.
+2. **Specify the calculation.** Pass the source, `measure(...)`
+   draft and calls to `diagnostics.plan`. Supply the approved inventory as a
+   path or bytes and the checker as an executable path. VIPER binds their
+   contents when it creates the plan. Keep any independently approved
+   digests in the study adapter and verify them before execution.
    The call `Invocation(field="pair_9", request=(("left", 13), ("right", 9)))`
    gives program 13 to `left` and program 9 to `right`. `pair_9` names
    the result. Each call needs a unique name, even for a repeated pair.
@@ -323,12 +331,20 @@ its [setup](../../tests/test_bound_measurement.py) show the complete call.
    [`diagnostic_svg`](../../src/viper/visualization.py) to display every
    measurement, including undefined results.
 
-Both `execute` and `reload` take the following four paths. In the examples,
+VIPER finds the workspace containing the metric and loader code from the active
+workflow or the nearest `viper.toml` above the working directory. To work from
+outside that workspace, pass `root=workspace` as a keyword to `source`, `plan`,
+`execute` or `reload`. Keep the artifact, binary and destination explicit.
+
+Batch operations use the same workspace by default. Use `issue_batch(...)`,
+`publish_batch(execution, ...)` and `read_batch()` together. To publish into a
+separate report workspace, pass the same `root=destination` to all three calls.
+
+Both `execute` and `reload` take the following three paths. In the examples,
 `paths` is a dictionary mapping each argument name to a `pathlib.Path`.
 
 | Argument | What it points to |
 | --- | --- |
-| `root` | The workspace containing the metric and loader code |
 | `artifact` | The saved input file with the programs |
 | `binary` | The compiled Lean checker named in the plan |
 | `store` | The directory in which VIPER saves and reads diagnostic records |
@@ -494,23 +510,42 @@ members `TRAIN`, `VALIDATION`, `TEST`, and `BENCHMARK`. The roles form
 an ordered restriction hierarchy; output roles preserve at least the
 restrictions of their inputs.
 
-Import `artifact` from `viper.artifacts`:
+### Reopen a run or select a saved output
 
-| Selection | Source of the identity |
+Import `artifact` from `viper.artifacts` for immediate reads. Use
+`run_artifact` from `viper.authoring` to declare an input. Both accept the same
+run key as `execution.resolve_run_reference()`. The type alias
+`viper.references.RunKey` covers the key forms below. Pass the value directly.
+
+| Run key | How VIPER finds the result |
 | --- | --- |
-| `artifact(result.path)` | The run result returned by `execution.run()`. |
-| `artifact(saved_yaml_path)` | The printed path to the run's canonical `resolved.yaml`. |
-| `artifact(selected_catalog_row)` | An item returned by `catalog().artifacts(ArtifactQuery(...))`. |
-| `artifact(run_ref, stage_id, artifact_name)` | An exact named output in the selected run. |
+| `result.path` or its string form | Opens the run's canonical `resolved.yaml`. |
+| `result.run_id` | Looks up the full ID in the workspace catalog. |
+| `result.reference` | Uses the immutable reference returned with the run. |
+| A supported cloud URI | Resolves the saved publication through the configured provider. |
 
-The run forms select the frozen estimator when both names are omitted. A
-benchmarked estimator requires passed benchmark evidence. The accessor discovers the
-registered canonical result when available; otherwise supply its exact reference. Open a
-file with `.open()`; bundle members use their exact relative names. Immutable
-value types live in `viper.artifact_values`. The advanced `artifact_reference()`
-and `artifact_path()` helpers live in `viper.artifacts`. The path helper requires
-an active storage workflow. Stage contexts and metric readers use the same
-file values; output sinks remain paths.
+An ID must select exactly one publication. Use the manifest path when the ID
+has several matches or lacks an index entry. Supply `root=workspace` for an
+ID in another workspace. A `Path` always denotes a file, even if its name
+looks like an ID.
+
+| Call | Selection |
+| --- | --- |
+| `artifact(result.run_id)` | The run's frozen estimator. |
+| `artifact(result.path, "train", keys.MODEL)` | The model from the training stage. |
+| `artifact(selected_catalog_row)` | The exact output identified by a catalog row. |
+| `run_artifact(result.run_id, "train", keys.RESUME_STATE)` | The saved checkpoint as an input to a later stage. |
+
+Import standard output names with `from viper import keys`. Supply both the
+stage and output names for a specific output. A benchmarked estimator requires
+passed benchmark evidence. VIPER discovers the registered canonical result
+when available. You may also supply its exact reference.
+
+Open a file with `.open()` or read it with `.read_bytes()` or `.read_text()`.
+Select bundle members by their exact relative names. Stage contexts and
+metric readers expose the same read operations. Output sinks remain paths.
+The advanced `artifact_reference()` and `artifact_path()` helpers live in
+`viper.artifacts`. The path helper requires an active storage workflow.
 
 See the [complete training, publication, and inference programs](../how-to/cloud-storage.md#execute-with-cloud-publication)
 for the source of every input and the storage lifetime.
@@ -649,8 +684,7 @@ proofs. Publication independently verifies the graph in a temporary workspace;
 it preserves the source workspace and retention settings. To verify and import
 complete copies explicitly, use `storage.import_publication_copies()`.
 
-`artifact()` accepts a discoverable canonical result path or an exact original
-run reference. `catalog().sync()` verifies and indexes newly discovered runs
+`artifact()` accepts the same [run keys](#reopen-a-run-or-select-a-saved-output) for cloud-backed runs. `catalog().sync()` verifies and indexes newly discovered runs
 and benchmarks, preserving existing entries. The CLI equivalent is
 `catalog-sync`; MCP exposes `catalog_sync` in execute mode.
 New native cloud-managed runs use direct queued publication.
@@ -686,8 +720,11 @@ verified publication. The worker rechecks current retention, readers and exact o
 
 The [cloud guide](../how-to/cloud-storage.md) shows provider setup, ordinary
 publication, promotion, restoration, and explicitly requested local eviction.
-The [portable export program](../../examples/export_run.py) demonstrates
-the local `export_run()` and `verify_run_bundle()` workflow.
+The [run export example](../../examples/export_run.py) demonstrates
+the local `export_run()` and `verify_run_bundle()` workflow. Bundled
+stage metrics carry their own verification evidence. Use the [transfer
+instructions](../how-to/retry-restore-compare.md) to verify a run with a
+fresh checkout.
 
 ## Select observing tests
 

@@ -30,7 +30,7 @@ from .evidence import VerificationPolicy
 from .references import (
     GitSource,
     ResolvedFileRef,
-    RunFile,
+    RunKey,
     StageResultSnapshotRef,
     snapshot_for,
 )
@@ -237,7 +237,7 @@ def set_artifact_retention(
 
 
 def set_artifact_policy(
-    run: RunFile | CatalogArtifact | Path | str,
+    run: RunKey | CatalogArtifact,
     preference: RetentionPreference,
     *,
     artifact: StageArtifactRef | ArtifactName | None = None,

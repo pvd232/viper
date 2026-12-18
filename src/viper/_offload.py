@@ -35,12 +35,12 @@ from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationPolicy
 from .references import (
     BenchmarkFile,
-    FileIdentity,
     GitSource,
     ResolvedFileRef,
     RunFile,
     StageResultSnapshotRef,
     TerminalFile,
+    _FileIdentity,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -322,7 +322,7 @@ class PublicationSession:
 
     def hold(
         self,
-        reference: FileIdentity,
+        reference: _FileIdentity,
         repository_root: Path | None = None,
         store: RelPath = ".viper/store",
     ) -> None:

@@ -14,7 +14,7 @@ from ._portable_plan import Formula, Plan, _request, _requirements
 from ._portable_projection import BoundPin, Selection, verify_projection
 from ._portable_types import FieldBits
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 Ordinal = Annotated[int, Field(strict=True, ge=0)]
 Replies = tuple[tuple[Ordinal, FieldBits], ...]
@@ -82,7 +82,7 @@ Calls = tuple[Call | ProjectedCall, ...]
 Requests = list[tuple[int, dict[str, object]]]
 
 
-def _requests(calls: Calls, checker: Path) -> tuple[FileIdentity, Requests]:
+def _requests(calls: Calls, checker: Path) -> tuple[_FileIdentity, Requests]:
     """Resolve every source before running the first arithmetic operation."""
     expected = None
     requests: Requests = []
@@ -110,7 +110,7 @@ def _requests(calls: Calls, checker: Path) -> tuple[FileIdentity, Requests]:
 
 
 def _verify(
-    expected: FileIdentity, requests: Requests, reply: bytes, checker: Path
+    expected: _FileIdentity, requests: Requests, reply: bytes, checker: Path
 ) -> Replies:
     """Reject ambiguous JSON numbers, then run the typed Lean decision."""
     if type(reply) is not bytes:

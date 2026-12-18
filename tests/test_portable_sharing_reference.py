@@ -21,7 +21,7 @@ from viper._portable_batch import evaluate_batch, verify_batch
 from viper._portable_projection import BoundPin, Selection, project
 from viper._portable_sharing import Op, Request, compute, discover, evaluate, expand
 from viper._portable_types import Rational
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 _setup = _sharing_cases.sharing_environment
 
@@ -138,7 +138,7 @@ def test_tensor_assignments_and_subnormals():
             update=dict(
                 interpretation="tensor-v1",
                 shape=bits.shape,
-                artifact=FileIdentity.from_bytes(raw),
+                artifact=_FileIdentity._from_bytes(raw),
                 labels_sha256=hashlib.sha256(labels.tobytes()).hexdigest(),
                 values_sha256=hashlib.sha256(bits.tobytes()).hexdigest(),
             )

@@ -18,7 +18,7 @@ from viper import _portable_execution, _portable_plan, diagnostics
 from viper import _portable_scheduling as sc
 from viper import _portable_sharing as cs
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 checker = examples.checker
 
@@ -67,7 +67,7 @@ def test_both_workers_wrong(
     # Update the digest so the numerical check must detect the forgery.
     data = json.dumps(record).encode()
     path.write_bytes(data)
-    forged = ref.model_copy(update={"identity": FileIdentity.from_bytes(data)})
+    forged = ref.model_copy(update={"identity": _FileIdentity._from_bytes(data)})
 
     with ProcessPoolExecutor(
         max_workers=1, mp_context=multiprocessing.get_context("spawn")
@@ -113,7 +113,7 @@ def publication(tmp_path_factory: pytest.TempPathFactory, checker: Path):
         )
 
     # The editable result directory never supplies the expected identity.
-    expected = FileIdentity.model_validate_json(trusted.read_bytes())
+    expected = _FileIdentity.model_validate_json(trusted.read_bytes())
     return store, plan, reference, expected
 
 
@@ -193,7 +193,7 @@ def _replace_record(store, reference, record):
     """Let the attacker replace the file and update its editable digest."""
     data = json.dumps(record).encode()
     (store / reference.authorization.origin.file).write_bytes(data)
-    return reference.model_copy(update={"identity": FileIdentity.from_bytes(data)})
+    return reference.model_copy(update={"identity": _FileIdentity._from_bytes(data)})
 
 
 def test_untrusted_receipt(saved, tmp_path: Path) -> None:
@@ -215,7 +215,7 @@ def test_untrusted_receipt(saved, tmp_path: Path) -> None:
         _portable_execution.load(plan, forged, expected=expected, store=tmp_path)
     with pytest.raises(VerificationError, match="owning run"):
         _portable_execution.load(
-            plan, forged, expected=FileIdentity.from_bytes(b""), store=tmp_path
+            plan, forged, expected=_FileIdentity._from_bytes(b""), store=tmp_path
         )
 
 
@@ -228,7 +228,7 @@ def test_changed_inputs_require_audit(saved, tmp_path: Path, checker: Path) -> N
     result = _portable_execution.load(
         plan, reference, expected=expected, store=tmp_path
     )
-    assert result.plan.source.identity == FileIdentity.from_bytes(data)
+    assert result.plan.source._identity() == _FileIdentity._from_bytes(data)
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         _portable_execution.audit(
             plan, reference, artifact=artifact, checker=checker, store=tmp_path

@@ -9,7 +9,7 @@ from typing import Literal
 from . import _subprocess as subprocess
 from ._file_identity import file_observation, identify_path
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 
 def _run(
@@ -27,7 +27,7 @@ def _run(
         "VR-WORDS",
     ],
     checker: Path,
-    expected: FileIdentity,
+    expected: _FileIdentity,
     request: object,
     reply: bytes | None,
 ) -> bytes:
@@ -97,7 +97,7 @@ def _run(
 def replay(
     rule: Literal["VR-BATCH", "VR-MAP"],
     checker: Path,
-    expected: FileIdentity,
+    expected: _FileIdentity,
     request: object,
     reply: bytes,
 ) -> None:
@@ -107,18 +107,18 @@ def replay(
     _run(rule, checker, expected, request, reply)
 
 
-def evaluate(checker: Path, expected: FileIdentity, request: object) -> bytes:
+def evaluate(checker: Path, expected: _FileIdentity, request: object) -> bytes:
     """Return the compiled Lean evaluator's whole ordered reply."""
     return _run("VR-BATCH", checker, expected, request, None)
 
 
-def evaluate_scalar(checker: Path, expected: FileIdentity, request: object) -> bytes:
+def evaluate_scalar(checker: Path, expected: _FileIdentity, request: object) -> bytes:
     """Run the scalar evaluator under the same executable identity checks."""
     return _run("VR-SCALAR", checker, expected, request, None)
 
 
 def evaluate_exact(
-    checker: Path, expected: FileIdentity, request: object, *, source: bool = False
+    checker: Path, expected: _FileIdentity, request: object, *, source: bool = False
 ) -> bytes:
     """Evaluate one V2 root or check all roots against the original source."""
     return _run("VR-SOURCE" if source else "VR-V2", checker, expected, request, None)
@@ -134,7 +134,7 @@ def confirm(
         "VR-WORDS",
     ],
     binary: Path,
-    expected: FileIdentity,
+    expected: _FileIdentity,
     packet: object,
 ) -> None:
     """Only a literal affirmative response from the pinned checker can release."""

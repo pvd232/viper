@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 import tempfile
 import unittest
 from collections.abc import Mapping
+from contextlib import closing
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
@@ -36,8 +38,9 @@ from tests.fixtures import (
     verification_policy,
 )
 from tests.git_repository import run_git
+from viper import _metric_records, config, keys, metrics
 from viper import _subprocess as subprocess
-from viper import config, keys, metrics
+from viper import ontology as o
 from viper._schema import NonEmptyStr
 from viper._source import RunFetcher
 from viper._verification.attempt import (
@@ -1672,6 +1675,43 @@ def test_stage_receipts_require_the_original_occurrences(
             _verify_measurement_stream(
                 rows[:1], metric_spec("loss", "evaluation"), location, fetcher
             )
+    # Reissue the identical payload under a different producer. Each copied
+    # result is valid by itself and still must match its invocation receipt.
+    detail = metrics.stage_recording(rows[0])
+    assert detail is not None
+    obs = detail.observation
+    with o.Records.transaction(ArtifactStore(workspace).registry) as source:
+        original = source.read(first, o.MetricResult)
+        app = source.read(original.producer, o.Application)
+        arguments = tuple(
+            (key, source.read(data, o.Data)) for key, data in app.arguments
+        )
+    for scope, implementation, workers in (
+        ("substitute", obs.plan, ("worker",)),
+        (obs.owner, "f" * 64, ("worker",)),
+        (obs.owner, obs.plan, ("worker", "second")),
+    ):
+        with closing(sqlite3.connect(":memory:")) as db:
+            registry = o.Records(db, initialize=True)
+            issued = registry.begin_call(
+                "metric",
+                implementation,
+                tuple((key, registry.publish(data)) for key, data in arguments),
+                obs.fields,
+                scope,
+                workers,
+            )
+            fake = registry.complete(
+                o.MetricResult(producer=issued, fields=original.fields)
+            )
+            row = metrics.RecordedMetric.model_validate_json(
+                rows[0].model_dump_json().replace(first.digest, fake.digest)
+            )
+            with pytest.raises(o.PublicationError, match="different native"):
+                _metric_records.validate_recording(
+                    registry, row, metrics.stage_recording(row)
+                )
+
     with RunFetcher(tmp_path, ArtifactStore(tmp_path), "") as other:
         with pytest.raises(VerificationError, match="stage metric registry"):
             _verify_measurement_stream(rows, spec, location, other)

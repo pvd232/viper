@@ -30,6 +30,7 @@ from .references import (
     BenchmarkFile,
     ResolvedFileRef,
     RunFile,
+    RunKey,
     resolve_snapshot_file_ref,
 )
 from .repository import PathError, resolve_path
@@ -226,7 +227,7 @@ def artifact_storage_many(
 
 
 def artifact(
-    source: RunFile | CatalogArtifact | Path | str,
+    source: RunKey | CatalogArtifact,
     stage_id: StageId | None = None,
     artifact_name: ArtifactName | None = None,
     *,
@@ -236,7 +237,8 @@ def artifact(
 ) -> InputValue:
     """Open the declared estimator or a selected artifact from a saved run.
 
-    Accept a catalog artifact, a run reference, or a local or discoverable result path.
+    Accept a catalog artifact, a run reference, a full indexed run ID,
+    a cloud URI or a resolved.yaml path.
     The catalog row supplies its own selection. For a run, omit both names to
     select its frozen estimator; supply both to select another output. Missing
     payloads are restored when a file is opened. A benchmarked estimator requires

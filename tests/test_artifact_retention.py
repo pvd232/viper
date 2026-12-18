@@ -16,10 +16,10 @@ from viper.artifact_values import (
     StageArtifactRef,
 )
 from viper.references import (
-    FileIdentity,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
+    _FileIdentity,
     is_local_file,
 )
 from viper.retention import set_artifact_retention
@@ -70,7 +70,7 @@ def _bundle(
 
 def _permission(
     registry: StorageRegistry,
-    identity: FileIdentity,
+    identity: _FileIdentity,
     *,
     default_offload: bool,
 ) -> bool:

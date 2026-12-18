@@ -10,9 +10,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import ontology as o
+from ._local_scope import local_scope_root
 from ._metric_batch import _issued, _Values, _words, evidence
 from .evidence import VerificationError
-from .repository import ROOT_FILES
+from .repository import ROOT_FILES, resolve_root
 from .storage import ArtifactStore
 
 _Inputs = Iterable[Mapping[str, o.Data | o.ArtifactRef]]
@@ -53,9 +54,17 @@ def _start(
 
 
 def issue(
-    root: Path, metric: o.Definition, arguments: _Inputs, workers: int
+    root: Path | None, metric: o.Definition, arguments: _Inputs, workers: int
 ) -> o.ArtifactRef:
     """Commit every argument, occurrence and worker identity before dispatch."""
+    if root is None:
+        root = resolve_root(require_git=False)
+    else:
+        scope = local_scope_root()
+        if scope is not None and root.resolve() != scope:
+            raise VerificationError(
+                "batch destination differs from the scoped workspace"
+            )
     root.mkdir(exist_ok=True, parents=True)
     marker = root / "viper.toml"
     if not marker.exists():
@@ -206,7 +215,7 @@ class Publication:
 
 @contextmanager
 def publish(
-    root: Path,
+    root: Path | None,
     execution: o.ArtifactRef,
     values: Iterable[_Values],
     checker: str,
@@ -214,12 +223,13 @@ def publish(
     reason: str,
 ) -> Iterator[Publication]:
     """Commit dependent results together and retain dispatch on failure."""
+    store = ArtifactStore(root)
     rows, scope = _checked(values, verify)
-    with o.Records.transaction(ArtifactStore(root).registry, write=True) as records:
+    with o.Records.transaction(store.registry, write=True) as records:
         proof, refs = _complete(records, execution, rows, checker, scope, reason)
         yield Publication(records, proof, refs)
 
 
-def read(root: Path):
+def read(root: Path | None):
     """Open an authenticated read-only snapshot for independent policy replay."""
     return o.Records.transaction(ArtifactStore(root).registry)

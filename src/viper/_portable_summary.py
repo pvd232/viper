@@ -16,7 +16,7 @@ from . import ontology as o
 from ._projections import SUMMARY_FIELDS, SUMMARY_NULLABLE
 from ._schema import NonEmptyStr
 from .evidence import VerificationError
-from .references import ArtifactRef, FileIdentity
+from .references import ArtifactRef, _FileIdentity
 
 # The group is bound once. A reason distinguishes an exclusion from an
 # included measurement. Only the excluded form permits a missing source.
@@ -70,7 +70,7 @@ def validate(groups: Mapping[str, Members]) -> dict[str, Members]:
 def _definition(names: tuple[str, ...]) -> o.Definition:
     return o.Definition(
         purpose="metric",
-        implementation=FileIdentity.from_bytes(
+        implementation=_FileIdentity._from_bytes(
             b"viper/exact-mean-negative-fraction/2"
         ).sha256,
         inputs=names,

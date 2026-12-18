@@ -16,7 +16,7 @@ from viper import _portable_tree as tree
 from viper import diagnostics
 from viper._file_identity import identify_path
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 checker = test_portable_plan.checker
 AXIS = ("p", "q")
@@ -110,7 +110,7 @@ def test_distance_and_restart_dispatch(tmp_path: Path, checker: Path, full: bool
         _restart if full else _gap,
         source=_source(bank),
         artifact=file,
-        inventory=FileIdentity.from_bytes(b"dispatch"),
+        inventory=_FileIdentity._from_bytes(b"dispatch"),
         checker=identify_path(checker)[0],
         keys=dict(zip(names, ((10,), (11, 12), (13,), (14, 15, 16)), strict=True)),
     )

@@ -26,9 +26,9 @@ from ._schema import (
 from .ids import StageId
 from .references import (
     BenchmarkFile,
-    FileIdentity,
     RunFile,
     SnapshotFileRef,
+    _FileIdentity,
 )
 
 
@@ -137,14 +137,14 @@ class Readable(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class FileObject:
+class _FileObject:
     """Expose an immutable file value through a scoped, read-only stream.
 
     Its identity excludes the producing occurrence and storage address.
     The runtime supplies an opener that resolves the payload on access.
     """
 
-    identity: FileIdentity
+    identity: _FileIdentity
     _opener: Callable[[], AbstractContextManager[BinaryIO]] = field(
         repr=False, compare=False
     )
@@ -166,7 +166,7 @@ class FileObject:
 ObservedPath = tuple[Path, FileObservation]
 
 
-ArtifactObject = FileObject | Mapping[RelPath, FileObject]
+_ArtifactObject = _FileObject | Mapping[RelPath, _FileObject]
 InputValue = Readable | Mapping[RelPath, Readable]
 
 
@@ -174,7 +174,7 @@ InputValue = Readable | Mapping[RelPath, Readable]
 class _Reader:
     """Restrict stage and loader access to the managed read operations."""
 
-    _file: FileObject = field(repr=False)
+    _file: _FileObject = field(repr=False)
 
     def open(self) -> AbstractContextManager[BinaryIO]:
         return self._file.open()
@@ -188,7 +188,7 @@ class _Reader:
 
 def _reader(value: Readable) -> Readable:
     """Hide the managed file identity while preserving existing readers."""
-    return _Reader(value) if isinstance(value, FileObject) else value
+    return _Reader(value) if isinstance(value, _FileObject) else value
 
 
 def readable(value: InputValue) -> InputValue:
@@ -214,17 +214,17 @@ class ReadInputs(Mapping):
         return len(self._values)
 
 
-_File = TypeVar("_File", bound=FileIdentity)
+_File = TypeVar("_File", bound=_FileIdentity)
 
 
-def artifact_value(
+def _artifact_value(
     members: Mapping[RelPath | None, _File],
     opener: Callable[[_File], AbstractContextManager[BinaryIO]],
-) -> ArtifactObject:
+) -> _ArtifactObject:
     """Build a read-only value whose opener resolves its payload on demand."""
     values = {
-        name: FileObject(
-            FileIdentity(sha256=file.sha256, bytes=file.bytes), partial(opener, file)
+        name: _FileObject(
+            _FileIdentity(sha256=file.sha256, bytes=file.bytes), partial(opener, file)
         )
         for name, file in members.items()
     }

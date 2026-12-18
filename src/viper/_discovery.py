@@ -23,7 +23,6 @@ from ._storage_registry import StorageRegistry
 from .cloud import PublicationTarget, ViperCloud
 from .references import (
     BenchmarkFile,
-    FileIdentity,
     GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
@@ -31,6 +30,7 @@ from .references import (
     RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    _FileIdentity,
     is_local_file,
     resolve_snapshot_file_ref,
     snapshot_for,
@@ -132,7 +132,7 @@ def git_proof_backing(
     """Find a verified proof and its source file in the same cloud snapshot."""
     metadata = SnapshotFileRef(
         path=proof_member_path(proof.reference),
-        **FileIdentity.from_bytes(canonical_json_bytes(proof)).model_dump(),
+        **_FileIdentity._from_bytes(canonical_json_bytes(proof)).model_dump(),
     )
     reference = proof.reference
     for copies in (

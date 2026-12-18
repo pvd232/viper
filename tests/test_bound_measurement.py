@@ -64,7 +64,13 @@ def score(left: Center,right: Center)->float:
 """
 
 
-def make_job(root: Path, *, zero: bool = False, fixture: str = FIXTURE) -> Job:
+def make_job(
+    root: Path,
+    *,
+    zero: bool = False,
+    fixture: str = FIXTURE,
+    infer_workspace: bool = False,
+) -> Job:
     """Compile an independent two-key declaration with three original occurrences."""
     module = root / "workspace.py"
     module.write_text(fixture)
@@ -78,8 +84,9 @@ def make_job(root: Path, *, zero: bool = False, fixture: str = FIXTURE) -> Job:
     path = root / "bank.npz"
     path.write_bytes(file.read_bytes())
     run = "01J00000000000000000000000"
+    workspace = None if infer_workspace else root
     source = d.source(
-        root,
+        root=workspace,
         run_root=f"runs/{run}",
         run=run,
         attempt=1,
@@ -98,7 +105,7 @@ def make_job(root: Path, *, zero: bool = False, fixture: str = FIXTURE) -> Job:
                 row_field="rows",
             ),
         ),
-        identity=file.identity,
+        artifact=path,
     )
     calls = tuple(
         d.Invocation(field=field, request=(("left", left), ("right", right)))
@@ -109,12 +116,12 @@ def make_job(root: Path, *, zero: bool = False, fixture: str = FIXTURE) -> Job:
         )
     )
     plan = d.plan(
-        root,
+        root=workspace,
         producer=source,
-        inventory=file.identity,
+        inventory=file.read_bytes(),
         metric=measure(score),
         calls=calls,
-        checker=identify_path(binary)[0],
+        checker=binary,
         domain="zero_norm",
     )
     auth = Authorization(
@@ -131,6 +138,33 @@ def make_job(root: Path, *, zero: bool = False, fixture: str = FIXTURE) -> Job:
         authorizations=(auth,),
         purpose="measurement",
     )
+
+
+def test_diagnostic_inputs_hide_storage_protocols(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Author, execute and reload from a nested directory with no root argument."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    nested = tmp_path / "analysis" / "figures"
+    nested.mkdir(parents=True)
+    monkeypatch.chdir(nested)
+    job = make_job(tmp_path, infer_workspace=True)
+    source = job.plan.source
+    raw = job.path.read_bytes()
+    assert (source.artifact_bytes, source.artifact_sha256) == (
+        len(raw),
+        hashlib.sha256(raw).hexdigest(),
+    )
+    assert job.plan.inventory_sha256 == hashlib.sha256(raw).hexdigest()
+    assert (
+        job.plan.checker_sha256 == hashlib.sha256(job.binary.read_bytes()).hexdigest()
+    )
+    assert "identity" not in type(source).model_fields
+    assert {"inventory", "checker"}.isdisjoint(type(job.plan).model_fields)
+    paths = dict(artifact=job.path, binary=job.binary, store=tmp_path / "results")
+    ref = d.execute(job.plan, origin=d.new_origin("analysis"), **paths)
+    record = d.reload(job.plan, ref, **paths)
+    assert record.plan == job.plan and record.citation == ref
 
 
 def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
@@ -168,6 +202,14 @@ def test_roundtrip_bound_measurements(tmp_path: Path) -> None:
         binary=job.binary,
         origin=job.authorizations[0].origin,
         store=tmp_path,
+    )
+    receipt = d.receipt(ref, store=tmp_path)
+    assert "identity" not in type(receipt).model_fields
+    assert (
+        receipt.record_sha256
+        == hashlib.sha256(
+            (tmp_path / receipt.authorization.origin.file).read_bytes()
+        ).hexdigest()
     )
     saved = d.ArtifactRef.model_validate_json(ref.model_dump_json())
     assert job.plan.runtime.viper == version("viper-provenance")
@@ -264,7 +306,7 @@ def test_reject_duplicate_invocation(tmp_path: Path) -> None:
                 job.authorizations[0],
                 job.path.read_bytes(),
                 bad,
-                Probe(job.binary, job.plan.checker),
+                Probe(job.binary, job.plan._checker()),
             )
 
 
@@ -354,7 +396,9 @@ def test_checked_executable_lifetime(tmp_path: Path) -> None:
     binary = tmp_path / "probe"
     binary.write_bytes(b"pinned")
     identity = identify_path(binary)[0]
-    plan = job.plan.model_copy(update={"checker": identity})
+    plan = job.plan.model_copy(
+        update={"checker_sha256": identity.sha256, "checker_bytes": identity.bytes}
+    )
     auth = job.authorizations[0].model_copy(update={"plan": digest(plan)})
     with patch("hashlib.file_digest", wraps=hashlib.file_digest) as hashing:
         with d.session():
@@ -636,7 +680,7 @@ def test_session_reload_authenticates_latest_record(tmp_path: Path, fault: str) 
                 d.reload(job.plan, ref, **paths)
             proof = d.receipt(ref, store=tmp_path)
             forged = proof.model_copy(
-                update={"identity": proof.identity.from_bytes(raw)}
+                update={"record_sha256": hashlib.sha256(raw).hexdigest()}
             )
             with (
                 patch("viper._diagnostic_history.receipt", return_value=forged),
@@ -784,7 +828,7 @@ def test_bitwise_session_anchor_on_reload(tmp_path: Path) -> None:
     raw = record.model_copy(update=edits).model_dump_json().encode()
     proof = d.receipt(saved, store=tmp_path)
     (tmp_path / proof.authorization.origin.file).write_bytes(raw)
-    forged = proof.model_copy(update={"identity": proof.identity.from_bytes(raw)})
+    forged = proof.model_copy(update={"record_sha256": hashlib.sha256(raw).hexdigest()})
     with (
         patch("viper._diagnostic_history.receipt", return_value=forged),
         pytest.raises(VerificationError, match="drift"),

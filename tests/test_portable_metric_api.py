@@ -26,7 +26,7 @@ from viper._file_identity import identify_path
 from viper._metric_call import Group, PortableObservation
 from viper._metric_signature import ArraySignature
 from viper._verification.plan import verify_metric_signature
-from viper.artifact_values import FileObject
+from viper.artifact_values import _FileObject
 from viper.authoring import _compile_metric
 from viper.config import BuildConfig, MetricConfig
 from viper.evidence import VerificationError
@@ -44,7 +44,7 @@ from viper.metrics import (
     recorded_observation,
     recorded_value,
 )
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 from viper.stages import StageContext
 
 checker = test_portable_plan.checker
@@ -94,7 +94,7 @@ def _registration(root: Path, source: str = SOURCE) -> tuple[Any, MetricSpec]:
 def _groups() -> dict[str, Group]:
     data = torch.tensor([[2.0], [0.0], [2.0], [0.0]])
     raw = data.numpy().tobytes()
-    file = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    file = _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
     return {
         name: Group(file, ("x",), (i,), data[i : i + 1]) for i, name in enumerate(NAMES)
     }
@@ -446,7 +446,7 @@ def test_unread_group_checked_before_native_entry(
 ) -> None:
     """Reject invalid source membership even for unused native parameters."""
     raw = torch.tensor(data, dtype=torch.float32).numpy().tobytes()
-    file = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    file = _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
     y = Group(file, ("x",), indices, torch.tensor(data).reshape(2, 1))
     events = []
 
@@ -926,7 +926,7 @@ def _numpy_groups():
         dtype="<f4",
     )
     raw = data.tobytes()
-    file = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    file = _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
     return [
         portable.Group(file, ("p", "q"), rows, data[list(rows)])
         for rows in ((0,), (1, 2), (3,), (4, 5, 6))
@@ -944,7 +944,7 @@ def test_numpy_bound_execution(tmp_path: Path, checker: Path) -> None:
     assert isinstance(result.evidence, PortableObservation)
     assert result.evidence.exact[-1] == ("same_minus_swapped", Fraction(1, 2))
     assert result.fields[-1] == ("same_minus_swapped", 0.5)
-    assert result.evidence.checker == identify_path(checker)[0]
+    assert result.evidence.checker_sha256 == identify_path(checker)[0].sha256
     assert result.evidence.executions[0] != result.evidence.executions[1]
     path = tmp_path / "numpy"
     handle = MetricHandle(_gap, sink(path), _MetricInputs(MetricConfig()))

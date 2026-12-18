@@ -86,8 +86,13 @@ def _require_git_work_tree(root: Path) -> None:
 
 
 def resolve_root(root: Path | None = None, *, require_git: bool = True) -> Path:
-    """Validate a workspace marker; require a Git root for execution by default."""
-    resolved = find_root(root if root is not None else Path.cwd())
+    """Choose an explicit workspace, active workflow, scope or nearest marker."""
+    if root is None:
+        from .storage import storage_root  # noqa: PLC0415
+
+        resolved = storage_root()
+    else:
+        resolved = find_root(root)
     marker = resolved / "viper.toml"
     try:
         data = tomllib.loads(marker.read_text(encoding="utf-8"))
@@ -108,8 +113,22 @@ def resolve_execution_path(
     operation: PathOperation = "read",
 ) -> tuple[Path, Path]:
     """Resolve a saved execution record and infer its enclosing workspace."""
-    workspace = resolve_root(path if root is None else root, require_git=require_git)
-    selected = path if path.is_absolute() or root is None else workspace / path
+    # Canonical run paths are relative to the workspace even in a nested shell.
+    # Ordinary paths can also name a manifest in a different checkout.
+    relative_to_workspace = root is not None
+    if root is None and not path.is_absolute():
+        from ._local_scope import local_scope_root  # noqa: PLC0415
+        from ._offload import current_session  # noqa: PLC0415
+
+        relative_to_workspace = (
+            path.parts[:1] == ("experiments",)
+            or current_session() is not None
+            or local_scope_root() is not None
+        )
+    workspace = resolve_root(
+        root if relative_to_workspace else path, require_git=require_git
+    )
+    selected = workspace / path if relative_to_workspace else path
     absolute = Path(os.path.abspath(selected))
     if absolute.is_relative_to(workspace):
         relative = absolute.relative_to(workspace)

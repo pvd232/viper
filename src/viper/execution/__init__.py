@@ -14,12 +14,14 @@ import viper._subprocess as subprocess
 from .._cloud import ViperCloudRepository
 from .._graph import PromotionInventory, enroll_run
 from .._terminal import resolve_run_reference
+from .._terminal import run_key as _run_key
 from ..authoring import RunPlanDraft, freeze_run_plan, freeze_stage_plan
 from ..cloud import ViperCloud
 from ..references import (
     BenchmarkFile,
     ResolvedFileRef,
     RunFile,
+    RunKey,
     StageResultRef,
     is_cloud_file,
     is_gcs_file,
@@ -50,7 +52,7 @@ from .results import (
 
 @overload
 def promote_run_to_cloud(
-    source: Path | RunFile,
+    source: RunKey,
     destination: ViperCloudDestination,
     *,
     root: Path | None = None,
@@ -59,7 +61,7 @@ def promote_run_to_cloud(
 
 @overload
 def promote_run_to_cloud(
-    source: Path | RunFile | tuple[RunFile, ...],
+    source: RunKey | tuple[RunFile, ...],
     destination: ViperCloudDestination,
     *,
     root: Path | None = None,
@@ -75,7 +77,7 @@ def promote_run_to_cloud(
 
 
 def promote_run_to_cloud(
-    source: Path | RunFile | tuple[RunFile, ...],
+    source: RunKey | tuple[RunFile, ...],
     destination: ViperCloudDestination,
     *,
     root: Path | None = None,
@@ -99,12 +101,10 @@ def promote_run_to_cloud(
     under .viper/promotion. Discovery records preserve original dependencies
     at the cloud destination.
     """
-    if root is None and isinstance(source, Path):
-        root, source = resolve_execution_path(
-            source, require_git=False, operation="write"
-        )
-    else:
+    if isinstance(source, tuple):
         root = storage_root(root)
+    else:
+        root, source = _run_key(source, root)
     if hosts is None:
         if (
             isinstance(source, tuple)

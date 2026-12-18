@@ -37,7 +37,6 @@ from viper.knowledge import (
 from viper.metrics import FloatComparator, MetricDependency, MetricSpec
 from viper.references import (
     CallableRef,
-    FileIdentity,
     GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
@@ -45,6 +44,7 @@ from viper.references import (
     ResolvedFileRef,
     SnapshotFileRef,
     StoredFile,
+    _FileIdentity,
 )
 from viper.reuse import (
     ReusedStageFile,
@@ -84,10 +84,10 @@ GIT_COMMIT = "a" * 40
 def test_callable_identity_and_canonical_snapshot_order() -> None:
     """Keep callable bytes stable and use the shared snapshot order for dependencies."""
     raw = b"def load(path): return path.read_bytes()"
-    identity = FileIdentity.from_bytes(raw)
+    identity = _FileIdentity._from_bytes(raw)
     assert identity.bytes == len(raw)
     assert identity.sha256 == hashlib.sha256(raw).hexdigest()
-    assert FileIdentity.from_bytes(b"").bytes == 0
+    assert _FileIdentity._from_bytes(b"").bytes == 0
     expected = {
         "path": "project/loaders/bytes_file.py",
         "symbol": "load",
@@ -156,9 +156,9 @@ def test_file_reference_types_share_exact_byte_identity() -> None:
     snapshot = SnapshotFileRef(path="value.bin", sha256=SHA_A, bytes=7)
     reuse = ReuseFileIdentity(relative_path="value.bin", sha256=SHA_A, bytes=7)
 
-    assert isinstance(resolved, FileIdentity)
-    assert isinstance(snapshot, FileIdentity)
-    assert isinstance(reuse, FileIdentity)
+    assert isinstance(resolved, _FileIdentity)
+    assert isinstance(snapshot, _FileIdentity)
+    assert isinstance(reuse, _FileIdentity)
     assert resolved.model_dump() == {
         "sha256": SHA_A,
         "bytes": 7,

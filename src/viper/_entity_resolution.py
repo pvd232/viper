@@ -21,11 +21,11 @@ from ._cloud import canonical_json_bytes
 from ._entity_probe import Probe, ResolutionError, envelope, label, u32
 from ._file_identity import identify_path
 from ._modules import load_module, verify_artifact_loader_bytes
-from ._schema import ProtocolModel
-from .artifact_values import FileObject, readable
+from ._schema import SHA256, ProtocolModel
+from .artifact_values import _FileObject, readable
 from .ids import OutputName, RunId, StageId
 from .outputs import EntitySpec, OutputSpec
-from .references import FileIdentity
+from .references import _FileIdentity
 from .repository import resolve_path
 
 Request = tuple[tuple[str, int], ...]
@@ -38,22 +38,27 @@ class EntitySource(ProtocolModel):
     attempt: int = Field(strict=True, gt=0)
     stage: StageId
     output: OutputName
-    identity: FileIdentity
+    artifact_sha256: SHA256
+    artifact_bytes: int = Field(ge=0)
     declaration: OutputSpec
+
+    def _identity(self) -> _FileIdentity:
+        """Restore the internal check for a candidate artifact at any location."""
+        return _FileIdentity(sha256=self.artifact_sha256, bytes=self.artifact_bytes)
 
     def scope(self) -> tuple[str, str, int, str, str, str, str]:
         """Commit the loader, fields, concrete types and dependencies together."""
         spec = self.declaration.entity
         if spec is None or self.declaration.loader is None:
             raise ResolutionError("missing interpretation")
-        digest = FileIdentity.from_bytes(canonical_json_bytes(self.declaration))
+        digest = _FileIdentity._from_bytes(canonical_json_bytes(self.declaration))
         return (
             spec.profile,
             self.run,
             self.attempt,
             self.stage,
             self.output,
-            self.identity.sha256,
+            self.artifact_sha256,
             digest.sha256,
         )
 
@@ -199,7 +204,7 @@ class _Index:
 
     owner: object
     source: EntitySource
-    file: FileObject
+    file: _FileObject
     reference: _Table
     positions: Mapping[int, int]
     genes: tuple[str, ...]
@@ -224,7 +229,7 @@ def _admit(
     root: Path,
     owner: object,
     source: EntitySource,
-    file: FileObject,
+    file: _FileObject,
     raw: bytes,
     argument_type: type[Any] | None = None,
 ) -> tuple[_Index, bool]:
@@ -240,7 +245,7 @@ def _admit(
         identify_path(resolve_path(root, dep.path, operation="read"), expected=dep)
     with load_module(path, root=root) as (module, _):
         bank = getattr(module, loader.symbol)(
-            readable(FileObject(file.identity, lambda: BytesIO(raw)))
+            readable(_FileObject(file.identity, lambda: BytesIO(raw)))
         )
         if type(bank) is not getattr(module, spec.bank_type):
             raise ResolutionError("wrong bank type")
@@ -333,7 +338,7 @@ class EntityWorker:
         self._owner = object()
         self._cache: dict[EntitySource, _Index] = {}
 
-    def _index(self, source: EntitySource, file: FileObject) -> _Index:
+    def _index(self, source: EntitySource, file: _FileObject) -> _Index:
         """Reuse a verified snapshot only in its owning process and worker."""
         if os.getpid() != self._pid:
             self._cache.clear()
@@ -347,8 +352,8 @@ class EntityWorker:
             del self._cache[source]
         raw = file.read_bytes()
         if (
-            source.identity != file.identity
-            or FileIdentity.from_bytes(raw) != source.identity
+            source._identity() != file.identity
+            or _FileIdentity._from_bytes(raw) != source._identity()
         ):
             raise ResolutionError("file identity mismatch")
         index, reusable = _admit(
@@ -361,7 +366,7 @@ class EntityWorker:
     def resolve(
         self,
         source: EntitySource,
-        file: FileObject,
+        file: _FileObject,
         expected: EntitySource,
         request: Request,
         *,
@@ -373,7 +378,7 @@ class EntityWorker:
     def prepare(
         self,
         source: EntitySource,
-        file: FileObject,
+        file: _FileObject,
         expected: EntitySource,
         request: Request | None,
         *,
@@ -434,7 +439,7 @@ class EntityWorker:
             raise ResolutionError("invalid artifact or observation") from exc
 
     def certify(
-        self, source: EntitySource, file: FileObject, expected: EntitySource
+        self, source: EntitySource, file: _FileObject, expected: EntitySource
     ) -> Mapping[int, MetricInput]:
         """Check all rows once and expose the same slots to ordered metric calls."""
         slots, args = self.prepare(source, file, expected, None, full=True)
@@ -448,7 +453,7 @@ class EntityWorker:
     def collect(
         self,
         source: EntitySource,
-        file: FileObject,
+        file: _FileObject,
         expected: EntitySource,
         request: Request,
     ) -> Callable[[int], Any | None]:

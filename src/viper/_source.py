@@ -28,7 +28,6 @@ from .artifact_values import FileObservation, open_file
 from .cloud import CloudReference, ViperCloud
 from .evidence import VerificationError, VerificationPolicy, VerifiedProducerRun
 from .references import (
-    FileIdentity,
     GitFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
@@ -37,6 +36,7 @@ from .references import (
     StageResultSnapshotRef,
     StorageRef,
     StoredFile,
+    _FileIdentity,
     is_local_file,
     same_git_repository,
 )
@@ -393,7 +393,7 @@ class RunFetcher:
         assert isinstance(path, Path)
         return path
 
-    def observe_path(self, reference: FileIdentity, path: Path) -> FileObservation:
+    def observe_path(self, reference: _FileIdentity, path: Path) -> FileObservation:
         """Reuse verification within this fetcher's active reader lifetime."""
         with verification_scope(self._checked_files):
             return VerifiedObjectCache.observe_path(reference, path)

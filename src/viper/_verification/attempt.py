@@ -637,6 +637,13 @@ def _verify_measurement_stream(
     if stage_recording(stream[0]) is None:
         raise VerificationError("missing stage metric receipt")
     try:
+        # Bundles supply their own authenticated record snapshot. An absent
+        # record must fail even if this machine still holds the original run.
+        metric_records = getattr(fetcher, "metric_records", None)
+        if metric_records is not None:
+            with metric_records(citations(stream, metric)) as records:
+                citations(stream, metric, records)
+            return
         # A cloud file has no local workspace address. Prefer the verifier's
         # workspace even for local files when restoring a run elsewhere.
         root = getattr(fetcher, "repository_root", None)

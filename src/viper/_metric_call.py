@@ -25,8 +25,8 @@ from pydantic import Field, model_validator
 
 from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
-from .artifact_values import FileObject, _Reader
-from .references import FileIdentity
+from .artifact_values import _FileObject, _Reader
+from .references import _FileIdentity
 
 if TYPE_CHECKING:
     from ._metric_numpy import Admission
@@ -110,7 +110,7 @@ class Arithmetic(ProtocolModel):
     fields: tuple[str, ...] = Field(min_length=1)
     source_sha256: SHA256
     numpy_version: str
-    checker: FileIdentity
+    checker_sha256: SHA256
     executions: tuple[str, str]
     traces: tuple[WorkerTrace, WorkerTrace] | None = Field(
         default=None, exclude_if=lambda x: x is None
@@ -169,7 +169,7 @@ Observation = NativeObservation | PortableObservation
 class Group:
     """Bind unique rows in source order to a little-endian binary32 file."""
 
-    file: FileObject | tuple[bytes, ...]
+    file: _FileObject | tuple[bytes, ...]
     columns: tuple[str, ...]
     rows: tuple[int, ...]
     value: Any = field(repr=False, compare=False)
@@ -215,7 +215,7 @@ class Group:
                 verified = (None, digest.hexdigest())
             else:
                 raw = self.file.read_bytes()
-                if FileIdentity.from_bytes(raw) != self.file.identity:
+                if _FileIdentity._from_bytes(raw) != self.file.identity:
                     raise _failure("VR-ENTRY: invalid group source or selection")
                 verified = (raw, self.file.identity.sha256)
             if cache is not None:

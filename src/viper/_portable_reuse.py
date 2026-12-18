@@ -22,7 +22,7 @@ from ._portable_plan import Formula
 from ._portable_projection import BoundPin, Pin, Selection
 from ._portable_types import Rational
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 # Only closed v1 records may enter the copy and validation boundary.
 _RECORDS = (
@@ -32,7 +32,7 @@ _RECORDS = (
     BoundPin,
     Pin,
     Selection,
-    FileIdentity,
+    _FileIdentity,
     Formula,
     ex.Input,
     ex.Mean,

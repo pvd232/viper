@@ -18,7 +18,7 @@ from ._portable_summary import Members, summarize
 from ._projections import SUMMARY_FIELDS, SummaryField
 from ._storage_registry import StorageRegistryError
 from .evidence import VerificationError
-from .references import FileIdentity, ResolvedFileRef
+from .references import ResolvedFileRef, _FileIdentity
 from .storage import ArtifactStore
 
 View = Literal["table", "figure"]
@@ -73,7 +73,7 @@ def _groups(
 def _definition(arguments: Bindings, count: int) -> o.Definition:
     return o.Definition(
         purpose="diagnostic",
-        implementation=FileIdentity.from_bytes(b"viper/portable-diagnostic/3").sha256,
+        implementation=_FileIdentity._from_bytes(b"viper/portable-diagnostic/3").sha256,
         inputs=tuple(k for k, _ in arguments),
         outputs=tuple(f"group_{i}" for i in range(count)),
     )
@@ -120,7 +120,7 @@ def _presentation(count: int) -> o.Definition:
     """Describe a possible rendering. Saving its inputs performs no execution."""
     return o.Definition(
         purpose="report",
-        implementation=FileIdentity.from_bytes(b"viper/portable-report/3").sha256,
+        implementation=_FileIdentity._from_bytes(b"viper/portable-report/3").sha256,
         inputs=("title", "kind", "field", *(f"diagnostic_{i}" for i in range(count))),
         outputs=("view",),
     )
@@ -302,7 +302,7 @@ def diagnose(
         if first is None or session.expression(first) is not None:
             # Standalone calls retain the checker identity with the request.
             data = run.installed_checker().read_bytes()
-            identity = FileIdentity.from_bytes(data)
+            identity = _FileIdentity._from_bytes(data)
             run._trusted_checker(identity)
             key = f"portable/checkers/{identity.sha256}"
             checker = ArtifactStore().write({key: data})[key]

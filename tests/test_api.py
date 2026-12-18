@@ -1,12 +1,21 @@
 """Tests for VIPER's typed Python API."""
 
+import inspect
 import json
 import sqlite3
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Literal, cast, get_type_hints
+from typing import (
+    Any,
+    Literal,
+    cast,
+    get_args,
+    get_origin,
+    get_overloads,
+    get_type_hints,
+)
 
 import pytest
 from mcp import types
@@ -15,7 +24,24 @@ from pydantic import TypeAdapter
 from tests.fixtures import catalog_artifact
 from tests.test_verification_acceptance import POLICY, build_complete_fixture
 from viper import _subprocess as subprocess
-from viper import api
+from viper import (
+    api,
+    artifact_values,
+    artifacts,
+    authoring,
+    benchmark,
+    catalog,
+    diagnostics,
+    execution,
+    http,
+    metrics,
+    ontology,
+    outputs,
+    references,
+    stages,
+)
+from viper._batch_publication import Publication, _Inputs, _Verifier
+from viper._metric_batch import _Values
 from viper.api import (
     HANDLER_REGISTRY,
     REQUEST_REGISTRY,
@@ -52,6 +78,7 @@ from viper.evidence import VerificationError
 from viper.execution._stage import StageExecutionError
 from viper.execution.errors import (
     BenchmarkExecutionError,
+    RestoreError,
     RunError,
 )
 from viper.execution.results import (
@@ -619,6 +646,22 @@ def test_restore_result_matches_python_api_and_cli(
     assert foreign.is_error
     assert foreign.structured_content["origin"] == "request"
     assert len(calls) == previous
+
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    monkeypatch.chdir(nested)
+    manifest = Path("experiments/example/resolved.yaml")
+    target = tmp_path / manifest
+    target.parent.mkdir(parents=True)
+    target.touch()
+    for path in (Path("..") / manifest, manifest, target):
+        restore_artifacts(
+            run_reference=LocalRunPath(path=path),
+            artifacts=(selector,),
+            output=Path("model.bin"),
+        )
+        assert calls[-1] == (tmp_path, target, (selector,), Path("model.bin"))
 
 
 def test_run_many_result_matches_python_api_and_cli(
@@ -1539,6 +1582,8 @@ def test_artifact_status_rejects_multiple_run_records_for_one_id(
     assert result.operation == operation
     assert result.code == "invalid_request"
     assert "multiple indexed run records" in result.message
+    with pytest.raises(RestoreError, match="ambiguous"):
+        execution.resolve_run_reference(item.run_id, root=tmp_path)
 
 
 @pytest.mark.parametrize("invalid", [False, True])
@@ -1755,3 +1800,107 @@ def test_artifact_status_rejects_mixed_selection_modes(payload) -> None:
     result = dispatch("artifact_status", payload)
     assert isinstance(result, ViperFailure)
     assert result.code == "invalid_request"
+
+
+def _annotation_classes(hint: Any) -> set[type]:
+    """Expand unions, generics and callable argument lists after alias resolution."""
+    target = get_origin(hint) or hint
+    found: set[type] = set()
+    if inspect.isclass(target) and target.__module__.startswith("viper."):
+        found.add(target)
+    for arg in hint if isinstance(hint, list) else get_args(hint):
+        found.update(_annotation_classes(arg))
+    return found
+
+
+def _public_classes(entry: Any) -> set[type]:
+    """Inspect fields, overloads, inherited methods and properties."""
+    members = [entry]
+    if inspect.isclass(entry):
+        for name, member in inspect.getmembers_static(entry):
+            if name.startswith("_") and name not in {"__init__", "__call__"}:
+                continue
+            if isinstance(member, property):
+                member = member.fget
+            if isinstance(member, (classmethod, staticmethod)):
+                member = member.__func__
+            if inspect.isfunction(member) and member.__module__.startswith("viper."):
+                members.append(member)
+    # Deferred imports in these modules keep the worker dependency set small.
+    imports = {
+        diagnostics.__name__: dict(
+            o=ontology,
+            Publication=Publication,
+            _Inputs=_Inputs,
+            _Values=_Values,
+            _Verifier=_Verifier,
+        ),
+        "viper._metric_access": dict(ArtifactRef=ontology.ArtifactRef),
+    }
+    classes: set[type] = set()
+    for member in members:
+        for fn in (member, *get_overloads(member)):
+            hints = get_type_hints(
+                inspect.unwrap(fn), localns=imports.get(fn.__module__)
+            )
+            for name, hint in hints.items():
+                if not name.startswith("_"):
+                    classes.update(_annotation_classes(hint))
+    return classes
+
+
+def test_no_storage_types_in_authoring() -> None:
+    """Keep storage implementation types out of calls and directly reached objects."""
+    assert not hasattr(artifact_values, "FileObject")
+    assert not hasattr(artifact_values, "ArtifactObject")
+    assert not hasattr(artifact_values, "artifact_value")
+    assert not hasattr(references, "FileIdentity")
+    entry_points = (
+        authoring.input,
+        authoring.run_artifact,
+        authoring.download,
+        authoring.stage,
+        authoring.plan,
+        authoring.experiment,
+        authoring.variant,
+        authoring.replicate,
+        authoring.factor,
+        authoring.matrix,
+        execution.run,
+        execution.run_many,
+        execution.stage,
+        execution.retry,
+        execution.benchmark,
+        execution.resolve_run_reference,
+        execution.restore,
+        execution.export_run,
+        execution.verify_run_bundle,
+        outputs.output,
+        benchmark.benchmark,
+        stages.StageContext,
+        artifact_values.Readable,
+        *(getattr(artifacts, name) for name in artifacts.__all__),
+        http.http,
+        http.invoke_http,
+        http.HttpContext,
+        http.HttpResult,
+        metrics.metric,
+        metrics.measure,
+        metrics.select_rows,
+        metrics.compile,
+        metrics.evaluate,
+        metrics.load,
+        metrics.audit,
+        metrics.MetricHandle,
+        catalog.CatalogMeasurement,
+        *(getattr(diagnostics, name) for name in diagnostics.__all__),
+    )
+    forbidden = {artifact_values._FileObject, references._FileIdentity}
+    direct: set[type] = set()
+    for entry in entry_points:
+        assert entry not in forbidden
+        classes = _public_classes(entry)
+        assert classes.isdisjoint(forbidden), entry
+        direct.update(classes)
+    for cls in direct:
+        assert _public_classes(cls).isdisjoint(forbidden), cls

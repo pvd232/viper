@@ -11,7 +11,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from threading import Thread
@@ -45,7 +45,7 @@ from ._schema import (
 )
 from .config import Config, ConfigTypeRef, HttpConfig
 from .ids import HumanId, InputName
-from .references import CallableRef, FileIdentity, SnapshotFileRef, mismatch
+from .references import CallableRef, SnapshotFileRef, _FileIdentity, mismatch
 
 HttpHeaderName = Annotated[
     str,
@@ -323,7 +323,6 @@ class HttpResult:
 
     body: Path
     response: ObservedHttpResponse
-    identity: FileIdentity | None = None
 
 
 class CustomHttpDraft(BaseModel, Generic[HttpConfigT]):
@@ -488,7 +487,7 @@ def _resolve_credential(
     return value
 
 
-def _observe_executable(command: str) -> tuple[Path, FileIdentity]:
+def _observe_executable(command: str) -> tuple[Path, _FileIdentity]:
     """Locate and fingerprint one external executable."""
     selected = shutil.which(command)
     if selected is None:
@@ -862,21 +861,42 @@ def invoke_http(
     workspace: Path,
     destination: Path,
     *,
-    env: Mapping[str, str] | None = None,
     environment: Mapping[str, str] | None = None,
-    _transport: httpx.HTTPTransport | None = None,
 ) -> HttpResult:
-    """Invoke the selected HTTP implementation and verify its result."""
+    """Return the checked body and response of one HTTP request."""
+    result, _ = _invoke_http(
+        repository_root,
+        implementation,
+        request,
+        policy,
+        workspace,
+        destination,
+        environment=environment,
+    )
+    return result
+
+
+def _invoke_http(
+    repository_root: Path,
+    implementation: ResolvedHttpImplementation,
+    request: HttpRequestSpec,
+    policy: HttpRetrievalPolicy,
+    workspace: Path,
+    destination: Path,
+    *,
+    environment: Mapping[str, str] | None = None,
+    transport: httpx.HTTPTransport | None = None,
+) -> tuple[HttpResult, _FileIdentity]:
+    """Verify once and retain the trusted digest for run materialization."""
     root = repository_root.resolve()
     try:
         validate_transport_policy(implementation.spec, policy)
     except ValueError as exc:
         raise HttpRetrievalError(str(exc)) from exc
     validate_request_policy(request, policy)
-    selected_env = env if environment is None else environment
     credential = _resolve_credential(
         request.credentials,
-        os.environ if selected_env is None else selected_env,
+        os.environ if environment is None else environment,
     )
     resolved_workspace = workspace.resolve()
     resolved_destination = destination.resolve()
@@ -890,7 +910,7 @@ def invoke_http(
         function: HttpCallable[Any] = (
             _aria2_request
             if implementation.spec.id == "aria2"
-            else partial(_httpx_request, transport=_transport)
+            else partial(_httpx_request, transport=transport)
         )
     else:
         workspace_spec = implementation.spec
@@ -951,4 +971,4 @@ def invoke_http(
         and identity.sha256 != request.expected_body_sha256
     ):
         raise HttpRetrievalError("HTTP body SHA-256 differs from frozen request")
-    return replace(result, identity=identity)
+    return HttpResult(body=result.body, response=result.response), identity

@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 import hashlib
 import re
+from pathlib import Path
 from typing import (
     Annotated,
     Generic,
@@ -283,16 +284,16 @@ def mismatch(
     return None
 
 
-class FileIdentity(ProtocolModel):
+class _FileIdentity(ProtocolModel):
     """Identify one exact byte sequence independently of its location."""
 
     sha256: SHA256 = Field(description="SHA-256 digest of the file bytes.")
     bytes: int = Field(ge=0, description="Number of bytes in the file.")
 
     @staticmethod
-    def from_bytes(raw: builtins.bytes) -> FileIdentity:
+    def _from_bytes(raw: builtins.bytes) -> _FileIdentity:
         """Identify an exact byte sequence."""
-        return FileIdentity(
+        return _FileIdentity(
             sha256=hashlib.sha256(raw).hexdigest(),
             bytes=len(raw),
         )
@@ -310,7 +311,7 @@ class CallableRef(ProtocolModel):
 _Address = TypeVar("_Address", bound=StorageRef, default=StorageRef, covariant=True)
 
 
-class ResolvedFileRef(FileIdentity, Generic[_Address]):
+class ResolvedFileRef(_FileIdentity, Generic[_Address]):
     """Identify exact file bytes and the reference used to retrieve them."""
 
     stored_at: _Address
@@ -322,7 +323,7 @@ class ResolvedFileRef(FileIdentity, Generic[_Address]):
         )
 
 
-class SnapshotFileRef(FileIdentity):
+class SnapshotFileRef(_FileIdentity):
     """Relative path, expected size, and SHA-256 of one file in a snapshot.
 
     Pair this with a ``StageResultSnapshotRef`` to locate and verify the file.
@@ -382,6 +383,9 @@ PlanFile = Document[Literal["run_spec"]]
 
 RunFile = Document[Literal["resolved_run"]]
 
+# A run key selects an immutable publication by manifest, indexed ID, URI or pin.
+RunKey = Path | str | RunFile
+
 
 BenchmarkSpecFile = Document[Literal["benchmark_spec"]]
 
@@ -409,6 +413,7 @@ __all__ = [
     "BenchmarkSpecFile",
     "ResolvedFileRef",
     "RunFile",
+    "RunKey",
     "PlanFile",
     "InvocationFile",
     "StageResultRef",

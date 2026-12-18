@@ -18,7 +18,7 @@ from .._metric_signature import ArraySignature
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from .._verification.paths import experiment_spec_path, run_root
-from ..artifact_values import ArtifactObject
+from ..artifact_values import _ArtifactObject
 from ..config import MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
 from ..experiments import ExperimentSpec
@@ -142,7 +142,7 @@ def _stage_metric_handles(
     experiment: ExperimentSpec,
     stage: ComputationApplication,
     binding: StageContextBinding,
-    inputs: Mapping[str, ArtifactObject],
+    inputs: Mapping[str, _ArtifactObject],
     artifact_paths: Mapping[str, Path],
     function: Callable[..., None],
 ) -> dict[DecoratedMetric, MetricHandle]:

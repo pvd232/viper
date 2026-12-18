@@ -119,6 +119,7 @@ from .repository import (
     InitConflict,
     InitError,
     PathError,
+    resolve_execution_path,
     resolve_path,
     resolve_root,
     workspace_package_name,
@@ -1541,17 +1542,21 @@ def restore_artifacts(
     Specify stage_id and artifact_name, and an optional output destination.
     """
     selected = run_reference
-    repository_root = _root(
-        repository_root
-        or (selected.path.absolute() if isinstance(selected, LocalRunPath) else None),
-        "restore",
-    )
-    if isinstance(selected, LocalRunPath):
-        source = selected.path.absolute() if repository_root is None else selected.path
-    elif isinstance(selected, ViperCloudRunReference):
-        source = selected.uri
+    if isinstance(selected, LocalRunPath) and repository_root is None:
+        with _errors("restore", path=selected.path):
+            repository_root, source = resolve_execution_path(
+                selected.path,
+                require_git=requires_git_root("restore"),
+                operation="write",
+            )
     else:
-        source = selected
+        repository_root = _root(repository_root, "restore")
+        if isinstance(selected, LocalRunPath):
+            source = selected.path
+        elif isinstance(selected, ViperCloudRunReference):
+            source = selected.uri
+        else:
+            source = selected
     with _errors(
         "restore",
         path=selected.path if isinstance(selected, LocalRunPath) else repository_root,

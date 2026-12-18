@@ -24,7 +24,7 @@ from ._ontology import ArtifactRef
 from ._schema import SHA256, ProtocolModel, RelPath, Symbol
 from .ids import HumanId, RunId, StageId
 from .metrics import MetricSpec
-from .references import FileIdentity
+from .references import _FileIdentity
 
 Policy = Literal["bitwise", "absolute", "attribution", "checked_cosine"]
 Purpose = Literal["measurement", "verification"]
@@ -34,7 +34,7 @@ Token = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
 
 def digest(value: DiagnosticPlan) -> str:
     """Commit every field in this library version's diagnostic schema order."""
-    return FileIdentity.from_bytes(value.model_dump_json().encode()).sha256
+    return _FileIdentity._from_bytes(value.model_dump_json().encode()).sha256
 
 
 @lru_cache(maxsize=1)
@@ -98,13 +98,18 @@ class DiagnosticPlan(ProtocolModel):
     """Freeze one authenticated input, one typed metric and all requested calls."""
 
     source: EntitySource
-    inventory: FileIdentity
+    inventory_sha256: SHA256
     metric: MetricSpec
-    checker: FileIdentity
+    checker_sha256: SHA256
+    checker_bytes: int = Field(ge=0)
     runtime: Runtime
     policy: Policy
     domain: Literal["finite", "zero_norm"]
     calls: tuple[Invocation, ...] = Field(min_length=1)
+
+    def _checker(self) -> _FileIdentity:
+        """Keep the executable binding independent of its runtime path."""
+        return _FileIdentity(sha256=self.checker_sha256, bytes=self.checker_bytes)
 
     @model_validator(mode="after")
     def validate_profile(self) -> Self:
@@ -252,7 +257,7 @@ class DiagnosticReceipt(ProtocolModel):
     """Retain separately with the owning run, including across reuse."""
 
     authorization: Authorization
-    identity: FileIdentity
+    record_sha256: SHA256
     bitwise_anchor: tuple[Token, SHA256] | None
 
 
@@ -262,7 +267,7 @@ class Job(ProtocolModel):
     root: Path
     path: Path
     binary: Path
-    checked_file: tuple[FileObservation, FileIdentity] | None = None
+    checked_file: tuple[FileObservation, _FileIdentity] | None = None
     plan: DiagnosticPlan
     authorizations: tuple[Authorization, ...] = Field(min_length=1)
     purpose: Purpose

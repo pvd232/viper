@@ -27,6 +27,8 @@ wire,Data,representation,Decode bytes 01 00,Same payload with two byte orders,1,
 wire,Verdict,verification,May the subject pass?,Failed and passed checks can cite the same evidence,1,0
 wire,Recording,provenance,Select step 3,Two training observations in the same epoch,1,0
 wire,Result,result,Authenticate the result of the first call,Two equal scores from different positions,1,0
+wire,MetricResult,result,Select the named score,One value at two different field names,1,0
+wire,VerificationResult,result,Identify the verdict's producing call,An equal verdict from two different checks,1,0
 wire,History,representation,Follow a previously published owner,"Same scope and row, inline versus independently issued",0,1
 api,SuccessModel,warnings,Display a partial publication warning on success,vary warnings,[],[publication pending]
 api,Response,operation,Choose observation or retry of the same publication,vary operation,publication_status,retry_publication
@@ -192,7 +194,7 @@ computation,_portable_scheduling.Attempt,error,Propagate a failed shared operati
 computation,_portable_scheduling.Result,failed,Withhold the entire failed batch even if some fields succeeded,"[""b""] / [""a"",""b""]",True,False
 lifecycle,_diagnostic.Invocation,request,Bind the left operand of a directional comparison to key 13,"[13,15] / [15,13]",True,False
 lifecycle,_diagnostic.Execution,purpose,Accept a verification reply only in the verifier slot,"""verification"" / ""measurement""",True,False
-lifecycle,_diagnostic.DiagnosticReceipt,identity,Authenticate the saved diagnostic before resolving a field,"""digest-a"" / ""digest-b""",True,False
+lifecycle,_diagnostic.DiagnosticReceipt,record_sha256,Authenticate the saved diagnostic before resolving a field,"""digest-a"" / ""digest-b""",True,False
 lifecycle,_entity_resolution.MetricInput,row,Check original row 7 even when two programs have identical weights,7 / 8,True,False
 lifecycle,_occurrence.ObservationModel,ordinal,Bind the reply to the second requested occurrence of a repeated call,1 / 0,True,False
 lifecycle,benchmark.MetricCriterion,comparison,Apply a threshold of 3 to a measured score of 4,"""ge"" / ""le""",True,False
@@ -224,7 +226,7 @@ lifecycle,knowledge.JournalVectorView,dimensions,Admit a two-coordinate vector i
 lifecycle,knowledge.KnowledgeManifest,previous,Follow the previous publication when reconstructing the record chain,"""parent"" / null",True,False
 lifecycle,metrics.MetricDependency,source,Choose between same-named stage input and output,"""input"" / ""artifact""",True,False
 lifecycle,metrics.ResolvedMetricDependency,files,Authenticate the ordered files used to recompute the metric,"[""a"",""b""] / [""b"",""a""]",True,False
-lifecycle,metrics.MetricContext,inputs,Supply the named holdout input to a user metric,"[[""test"",1]] / [[""test"",2]]",True,False
+lifecycle,metrics._MetricInputs,inputs,Deliver the named holdout input to its declared metric argument,"[[""test"",1]] / [[""test"",2]]",True,False
 lifecycle,metrics.MetricDefinition,mode,Allow a file dependency with a comparator only for a stateless implementation,"""stateless"" / ""stateful""",True,False
 lifecycle,metrics.MetricObjectiveSpec,metric_id,Require the selected objective in the stage metric IDs,"""loss"" / ""accuracy""",True,False
 lifecycle,repository.RepositorySettings,schema_version,Admit a workspace marker at the supported version and reject another version,2 / 3,True,False
@@ -361,7 +363,7 @@ behavior,_verification.storage._ExecutableSourceReader,read_executable_source,Re
 behavior,_verification.storage._FilePathReader,path,Select the member accessible through a local filesystem path,"""model.bin"" / ""state.bin""",True,False
 behavior,artifact_loaders.ArtifactLoaderWorkerContext,validate_paths,Confine the result path to the disposable worker root,"[""work"",""out""] / [""else"",""out""]",True,False
 behavior,artifact_values.ResolvedBundleArtifact,validate_member_paths,Reject colliding bundle member names,"[""a"",""b""] / [""a"",""a""]",True,False
-behavior,artifact_values.FileObject,identity,Compare exact content independently of the occurrence that opened it,"""digest-a"" / ""digest-b""",True,False
+behavior,artifact_values._FileObject,identity,Compare exact content independently of the occurrence that opened it,"""digest-a"" / ""digest-b""",True,False
 behavior,cloud.PublicationTarget,require_attached_identity_configuration,Require a matching service identity for the configured cloud target,"""account-a"" / ""account-b""",True,False
 behavior,execution._metric.MetricWorkerContext,purpose,Prevent a verifier reply from filling the measurement slot,"""measurement"" / ""verification""",True,False
 behavior,execution._restore._PlannedFile,destination,Check two selected artifacts for overlapping destinations before writes,"[""a"",""b""] / [""a"",""a""]",True,False
@@ -388,7 +390,7 @@ behavior,inputs.VerifiedDownloadSource,validate_stage_receipt,Bind receipt to th
 behavior,inputs.DownloadSourceClosureReceipt,roots,Check the terminal download root for the original input name,"[[""x"",1]] / [[""x"",2]]",True,False
 behavior,references.GitSource,normalize_ssh_repository,Identify the authenticated upstream repository for a workspace,"""owner/a"" / ""owner/b""",True,False
 behavior,references.GitFileRef,path,Select an exact member at a fixed commit,"""train.py"" / ""eval.py""",True,False
-behavior,references.FileIdentity,bytes,Reject a length mismatch against the expected identity,3 / 4,True,False
+behavior,references._FileIdentity,bytes,Reject a length mismatch against the expected identity,3 / 4,True,False
 behavior,references.Document,kind,Reject a substituted terminal role at the run slot,"""resolved_run"" / ""benchmark_result""",True,False
 behavior,resume.DataLoaderConfiguration,validate_worker_configuration,Require at least one worker when prefetch is requested,1 / 0,True,False
 behavior,resume.ResumeState,validate_resume_state,Accept exactly one of a loader position and application-owned data,"[true,false] / [true,true]",True,False
@@ -480,6 +482,21 @@ behavior,verification._ProofWalk,walk,Reject reentry on an active owner even wit
 behavior,verification.VerificationSession,verify_producer,Keep structural producer proofs separate from execution results,"""structural proof"" / ""execution proof""",True,False
 behavior,workspace.RunWorkspaceLock,acquire,Prevent simultaneous run ownership across different attempts,false / true,True,False
 behavior,workspace.AttemptWorkspace,resolve,Reject a resolved path outside this attempt even if its name matches,"[""attempt-1"",""logs""] / [""attempt-2"",""logs""]",True,False
+behavior,_array_formula._Formula,_axis,Reject elementwise operations on reordered coordinate axes,"[""x"",""y""] / [""y"",""x""]",True,False
+behavior,_batch_publication.Publication,verification,Bind a summary to the verification of its own batch,"""batch-A"" / ""batch-B""",True,False
+behavior,_metric_access.MetricAccess,exact,Require authenticated exact evidence before exposing a rational value,"""certified"" / ""native""",True,False
+behavior,_metric_access.VerificationAccess,subject,Resolve the occurrence selected by the verification,"""first"" / ""second""",True,False
+behavior,_metric_call.WorkerTrace,visits,Distinguish repeated evaluation from a single shared evaluation,"[1,1] / [1,2]",True,False
+behavior,_metric_call._Preview,eligible,Expose the eligibility decision before evaluation,true / false,True,False
+behavior,_metric_call._Rows,_group,Bind equal row bytes to the original selection within their source,"[0,1] / [0,2]",True,False
+behavior,_metric_numpy.CheckerUnavailable,@exception,A missing required checker stops exact evaluation,"""available"" / ""unavailable""",True,False
+behavior,_modules._SourceLoader,get_code,Use current source bytes after a same-length edit at the same timestamp,"""x+1"" / ""x-1""",True,False
+behavior,_modules._WorkspaceImports,find_spec,Confine the source loader to modules in the selected workspace,"[""workspace"",""module""] / [""other"",""module""]",True,False
+behavior,artifact_values.ReadInputs,__getitem__,Resolve the file belonging to the named input,"[[""x"",1]] / [[""x"",2]]",True,False
+behavior,artifact_values.Readable,read_text,Use the declared decoding for the same bytes,"""utf-8"" / ""latin-1""",True,False
+behavior,artifact_values._Reader,open,Require a scoped opener before reading the selected payload,true / false,True,False
+behavior,metrics._StageRecording,position,Preserve distinct occurrences when identical values share an epoch and step,0 / 1,True,False
+behavior,stages._StageMetrics,__getitem__,Reject a different callable registered under an equal metric ID,"[""loss"",1] / [""loss"",2]",True,False
 behavior,_metric_call.NativeObservation,reason,Distinguish an unsupported operator from an unsupported shape,"""unsupported_operation"" / ""unsupported_shape""",True,False
 behavior,_metric_call.Arithmetic,executions,Require two different worker execution IDs,"[""m"",""v""] / [""m"",""m""]",True,False
 behavior,_metric_call.PortableObservation,receipt,Check the claimed receipt against the recomputed checksum,"""matching"" / ""changed""",True,False
@@ -489,7 +506,7 @@ behavior,_metric_call.Result,fields,Allow scalar extraction only from a single f
 behavior,_metric_numpy._Request,names,Check the order of bindings against the callable parameters,"[""x"",""y""] / [""y"",""x""]",True,False
 behavior,_metric_numpy.Admission,fingerprint,Match the admitted capture to the requested plan,"""admitted"" / ""changed""",True,False
 behavior,_metric_numpy._Job,mode,Choose sharing or independent occurrence evaluation,"""shared"" / ""reference""",True,False
-behavior,_metric_numpy._Reply,job,Bind a reply to the current worker execution,"""current"" / ""previous""",True,False
+behavior,_metric_numpy._Reply,trace,Bind a reply to the current worker execution,"""current"" / ""previous""",True,False
 behavior,_metric_numpy._Call,program,Require the second use of a repeated operand in the checked request,"[0,0] / [0]",True,False
 behavior,_metric_signature.ArraySignature,positional_only,Determine whether the first argument can be supplied by keyword,0 / 1,True,False
 behavior,_portable_columns.Column,denominator,Require a positive integral denominator for every prepared column,1 / 0,True,False
@@ -505,8 +522,6 @@ behavior,_portable_numpy.Event,shape,Check that a requested reduction actually r
 behavior,_portable_numpy.Observed,eager,Reject eager execution during symbolic capture,0 / 1,True,False
 behavior,_portable_numpy.Capture,outputs,Preserve user field order after tracing,"[""b"",""a""] / [""a"",""b""]",True,False
 behavior,_portable_numpy._Array,__array_ufunc__,Distinguish multiplication from an unsupported transcendental,"""multiply"" / ""log""",True,False
-behavior,_portable_numpy._Difference,right,Keep the right argument of a squared distance distinct from the left,1 / 0,True,False
-behavior,_portable_numpy._Squares,difference,Check that both squared operands refer to the same difference,"[1,1] / [1,2]",True,False
 behavior,_portable_rational_graph._Row,axis,Reject a coordinate swap even when the stored cells agree,"[""p"",""q""] / [""q"",""p""]",True,False
 behavior,_portable_rational_graph._Series,items,Reject an out-of-range index into an empty series,[0] / [],True,False
 behavior,_portable_rational_graph.Graph,occurrences,Keep both paths when an expression shares one node,"[0,1] / [0]",True,False

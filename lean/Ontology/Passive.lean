@@ -23,6 +23,8 @@ def direct (source : Layout) : List String :=
   match source.1 with
   | ("catalog.py", "CatalogBenchmarkSource") => ["result", "run", "benchmark_id", "status", "metrics"]
   | ("experiments.py", "ReplicateSpec") => ["schema_version", "experiment_id", "factors", "variant_ids", "replicates", "metrics"]
+  | ("http.py", "HttpResult") => ["body", "response"]
+  | ("_diagnostic.py", "DiagnosticReceipt") => ["authorization", "record_sha256", "bitwise_anchor"]
   | ("http.py", "ResolvedExternalExecutable") => ["spec", "executable_paths"]
   | ("http.py", "RuntimeHttpCredential") => ["request", "credential", "workspace", "destination", "policy", "config", "executables"]
   | ("keys.py", "Train") => ["kind", "metric_ids", "objective", "config"]

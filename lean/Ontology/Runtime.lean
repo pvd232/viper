@@ -272,7 +272,7 @@ def surface (lib : List Mapping.Module) (d : Declaration) : List String :=
   | "StageExecutionError" => ["message", "invocation", "stdout", "stderr"]
   | "StageProcessInterrupted" => ["outcome"]
   | _ =>
-    let parents := ["VerifiedProducerRun", "NativeLibraryContext", "FileIdentity", "StageResult"]
+    let parents := ["VerifiedProducerRun", "NativeLibraryContext", "_FileIdentity", "StageResult"]
     let inherited := if d.bases.any (parents.contains ·) then
       (lib.flatMap Mapping.Module.declarations).filterMap fun base =>
         if d.bases.contains base.name then some (fields base) else none

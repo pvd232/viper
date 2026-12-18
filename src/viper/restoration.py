@@ -60,13 +60,10 @@ class RestoreResult(ProtocolModel):
     )
 
 
-RestoreRunReference = Path | ViperCloudRunUri | RunFile
-
 __all__ = [
     "RestoredArtifact",
     "RestoredFile",
     "RestoreResult",
-    "RestoreRunReference",
     "ViperCloudRunUri",
     "validate_viper_cloud_run_uri",
 ]

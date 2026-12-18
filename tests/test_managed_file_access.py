@@ -32,10 +32,10 @@ from viper.execution._stage import (
 from viper.metrics import MetricDependency, MetricSpec, ResolvedMetricDependency
 from viper.outputs import OutputSpec
 from viper.references import (
-    FileIdentity,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     StoredFile,
+    _FileIdentity,
 )
 from viper.reuse import ReuseFileIdentity, ReuseInputIdentity
 from viper.stages import StageApplication, StageContextBinding
@@ -55,9 +55,9 @@ def _output() -> OutputSpec:
     )
 
 
-def _identity(raw: bytes) -> FileIdentity:
+def _identity(raw: bytes) -> _FileIdentity:
     """Identify the exact bytes protected by a child reader."""
-    return FileIdentity(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
+    return _FileIdentity(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
 
 
 def test_attempt_outputs_preserve_previous_original_and_logical_address(

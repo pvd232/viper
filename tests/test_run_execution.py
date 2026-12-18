@@ -60,16 +60,17 @@ from viper._cloud import (
 )
 from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._graph import PromotionInventory, RunGraphReader
+from viper._local_scope import scoped_local_resolution
 from viper._modules import load_module
 from viper._source import RunFetcher
 from viper._verification.storage import read_attempt_reference
 from viper._workers.objects import reference_object
 from viper.artifact_values import (
     ArtifactPointer,
-    FileObject,
     Readable,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
+    _FileObject,
 )
 from viper.authoring import (
     ComputationDraft,
@@ -1273,8 +1274,8 @@ def test_stage_does_not_materialize_unused_bound_input(
         observed.assert_not_called()
         used = values["used"]
         unused = values["unused"]
-        assert isinstance(used, FileObject)
-        assert isinstance(unused, FileObject)
+        assert isinstance(used, _FileObject)
+        assert isinstance(unused, _FileObject)
         assert used.read_bytes() == b"used"
         observed.assert_called_once_with(references["used"][0])
         with pytest.raises(LocalStoreError, match="unavailable"):
@@ -2006,9 +2007,11 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
     )
     destination = ViperCloudDestination(owner="machina", workspace="models")
 
-    promoted = execution_module.promote_run_to_cloud(
-        result.path, destination, root=root
-    )
+    with monkeypatch.context() as lookup:
+        lookup.chdir(root / "project" if download_rooted else tmp_path)
+        promoted = execution_module.promote_run_to_cloud(
+            result.run_id if download_rooted else str(result.path), destination
+        )
 
     assert is_gcs_file(promoted.stored_at)
     assert promoted.stored_at.snapshot.owner == destination.owner
@@ -2783,6 +2786,39 @@ def test_stage_runs_are_complete_independent_runs(
     selected = run_artifact(build.path)
     assert selected.run == build.reference
     assert selected.artifact.artifact_name == "features"
+    # The same key selects the producer in lookup, consumption and authoring.
+    run_id = build.run_id
+    assert run_id == verified.plan.run.run_id
+    assert execution_module.resolve_run_reference(str(build.path)) == build.reference
+    assert execution_module.resolve_run_reference(run_id, root=root) == build.reference
+    assert run_artifact(run_id, root=root) == selected
+    reader = artifact_access.artifact(run_id, "prepare", "features", root=root)
+    assert isinstance(reader, Readable)
+    assert reader.read_bytes() == b"features"
+    assert not hasattr(reader, "identity")
+    relative_manifest = build.path.relative_to(root)
+    # An absolute manifest or local reference also works outside the project.
+    assert execution_module.resolve_run_reference(build.reference) == build.reference
+    assert run_artifact(build.reference) == selected
+    restored = execution_module.restore(build.reference, output=Path("lookup.bin"))
+    assert restored.run == build.reference
+    assert (root / "lookup.bin").read_bytes() == b"features"
+    with scoped_local_resolution(root):
+        assert run_artifact(run_id) == selected
+        assert run_artifact(relative_manifest) == selected
+    with monkeypatch.context() as lookup:
+        lookup.chdir(root / "project")
+        assert (
+            execution_module.resolve_run_reference(relative_manifest) == build.reference
+        )
+        assert run_artifact(str(relative_manifest)) == selected
+        restored = execution_module.restore(run_id, output=Path("by-id.bin"))
+        assert restored.run == build.reference
+        assert (root / "by-id.bin").read_bytes() == b"features"
+        default = artifact_access.artifact(run_id)
+        assert isinstance(default, Readable)
+        assert default.read_bytes() == b"features"
+        assert execution_module.resolve_run_reference(run_id) == build.reference
     selector = StageArtifactRef(stage_id="prepare", artifact_name="features")
     snapshot = build.record.attempts[-1]
     with RunFetcher(root, ArtifactStore(root), REPOSITORY) as fetcher:

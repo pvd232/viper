@@ -17,7 +17,7 @@ from ._portable_plan import InputUse, Plan, _run_checker, resolve
 from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 
 class _Job(ProtocolModel):
@@ -82,7 +82,7 @@ class Record(ProtocolModel):
 
 def fingerprint(plan: Plan) -> str:
     """Use the same identity the caller retains for Plan.restore."""
-    return FileIdentity.from_bytes(plan.to_bytes()).sha256
+    return _FileIdentity._from_bytes(plan.to_bytes()).sha256
 
 
 def run_worker(data: bytes) -> bytes:
@@ -221,14 +221,14 @@ def compute_verified(
     return record.model_copy(update={"numerical": audit})
 
 
-def receipt_identity(reference: DiagnosticReceipt) -> FileIdentity:
+def receipt_identity(reference: DiagnosticReceipt) -> _FileIdentity:
     """Pin the reference returned by execute before it leaves the owning run.
 
     The authorization identifies the owner, both executions and the exact plan.
     The plan in turn fixes the input bytes, formula, row selections and checker.
     The other half of the reference identifies every byte of the published record.
     """
-    return FileIdentity.from_bytes(
+    return _FileIdentity._from_bytes(
         b"viper.portable.verified.v1\x00" + canonical_json_bytes(reference)
     )
 
@@ -253,7 +253,7 @@ def load(
     plan: Plan,
     reference: DiagnosticReceipt,
     *,
-    expected: FileIdentity,
+    expected: _FileIdentity,
     store: Path,
 ) -> Record:
     """Read a verified result without the input artifact or the Lean executable.

@@ -27,7 +27,7 @@ from examples.jax_training import (
 )
 from tests.fixtures import resume_state
 from viper._workers.objects import local_object
-from viper.artifact_values import FileObject
+from viper.artifact_values import _FileObject
 from viper.randomness import (
     JaxKeyState,
     PythonRNGState,
@@ -299,7 +299,7 @@ def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:
     saved = resume_state()
     save_resume_state(path, saved)
     value = local_object(path, input_identity("state", DataRole.TRAIN, path).files)
-    assert isinstance(value, FileObject)
+    assert isinstance(value, _FileObject)
     with value.open() as stream:
         assert stream.seek(0) == 0
         assert load_resume_state(stream) == saved
@@ -308,7 +308,7 @@ def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:
 
     torch.save({"schema_version": 999}, path)
     invalid = local_object(path, input_identity("state", DataRole.TRAIN, path).files)
-    assert isinstance(invalid, FileObject)
+    assert isinstance(invalid, _FileObject)
     with (
         invalid.open() as stream,
         pytest.raises(ValidationError, match="schema_version"),
@@ -319,7 +319,7 @@ def test_resume_state_from_scoped_checkpoint(tmp_path: Path) -> None:
     saved.dataloader.state_dict["objects"] = np.array([1], dtype=object)
     save_resume_state(path, saved)
     unsafe = local_object(path, input_identity("state", DataRole.TRAIN, path).files)
-    assert isinstance(unsafe, FileObject)
+    assert isinstance(unsafe, _FileObject)
     with unsafe.open() as stream, pytest.raises(pickle.UnpicklingError):
         load_resume_state(stream)
 

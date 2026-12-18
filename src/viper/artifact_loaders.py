@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from . import _modules, keys
 from ._schema import ArtifactName
-from .artifact_values import ObservedPath, artifact_value, open_file, readable
+from .artifact_values import ObservedPath, _artifact_value, open_file, readable
 from .references import CallableRef
 from .resume import ResumeState, resume_state_load_context
 from .reuse import ReuseFileIdentity
@@ -83,7 +83,7 @@ def _load_artifact_value(context: ArtifactLoaderWorkerContext) -> object:
 
         return load(
             readable(
-                artifact_value(
+                _artifact_value(
                     {member.relative_path: member for member in paths}, opener
                 )
             )

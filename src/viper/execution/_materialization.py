@@ -28,8 +28,8 @@ from ..artifact_values import (
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
+    _artifact_value,
     artifact_members,
-    artifact_value,
     readable,
 )
 from ..evidence import (
@@ -43,7 +43,7 @@ from ..http import (
     BuiltinHttpImplementationSpec,
     HttpRetrievalError,
     ResolvedHttpRetrieval,
-    invoke_http,
+    _invoke_http,
     resolve_http,
 )
 from ..ids import InputName, RunId, StageId
@@ -378,14 +378,14 @@ def retrieve_download_inputs(
         destination = retrieval_workspace / "body"
         started_at = datetime.now(UTC)
         try:
-            result = invoke_http(
+            result, identity = _invoke_http(
                 root,
                 implementation,
                 request,
                 stage.policy,
                 retrieval_workspace,
                 destination,
-                _transport=transport,
+                transport=transport,
             )
         except (HttpRetrievalError, OSError) as exc:
             raise RunError(f"HTTP input {input_name!r} failed retrieval") from exc
@@ -393,11 +393,10 @@ def retrieve_download_inputs(
         declaration = stage.outputs[input_name]
         if declaration.kind != "file":
             raise RunError("download artifact must be a single file")
-        assert result.identity is not None
         body = SnapshotFileRef(
             path=declaration.path,
-            sha256=result.identity.sha256,
-            bytes=result.identity.bytes,
+            sha256=identity.sha256,
+            bytes=identity.bytes,
         )
         if established is not None and body != established.retrievals[input_name].body:
             raise RunError(f"HTTP input {input_name!r} differs from sealed acquisition")
@@ -555,4 +554,4 @@ def bind_artifact(
         benchmark_result,
         trusted_source_repositories,
     )
-    return readable(artifact_value(members, partial(_open_object, root, repository)))
+    return readable(_artifact_value(members, partial(_open_object, root, repository)))

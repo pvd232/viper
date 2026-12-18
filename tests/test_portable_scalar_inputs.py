@@ -13,7 +13,7 @@ from viper._file_identity import identify_path
 from viper._portable_projection import Selection
 from viper._portable_types import Rational
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 checker = sources.checker
 
@@ -85,7 +85,7 @@ def _evaluate(
     """Supply an approved test plan and independent archive bytes."""
     return inputs.evaluate(
         wire,
-        expected=FileIdentity.from_bytes(wire),
+        expected=_FileIdentity._from_bytes(wire),
         binary=binary,
         artifact=data,
         inventory=inventory,
@@ -146,7 +146,7 @@ def test_equal_values_different_keys(checker: Path) -> None:
     with pytest.raises(VerificationError, match="plan identity"):
         inputs.evaluate(
             changed,
-            expected=FileIdentity.from_bytes(approved),
+            expected=_FileIdentity._from_bytes(approved),
             binary=checker,
             artifact=data,
             inventory=sources.INVENTORY,
@@ -189,7 +189,7 @@ def test_no_source_for_literals(checker: Path) -> None:
     )
     wire = canonical_json_bytes(plan)
     assert inputs.evaluate(
-        wire, expected=FileIdentity.from_bytes(wire), binary=checker
+        wire, expected=_FileIdentity._from_bytes(wire), binary=checker
     ) == (2**63, True)
 
 
@@ -265,7 +265,7 @@ def test_invalid_indexed_source(
 def test_indexed_plan_identity(checker: Path) -> None:
     """A permutation and compensating index still change the approved request."""
     plan, data = _indexed_plan(checker)
-    approved = FileIdentity.from_bytes(canonical_json_bytes(plan))
+    approved = _FileIdentity._from_bytes(canonical_json_bytes(plan))
     changed = ("x", _indexed(_first(plan).sources[0][1], (0, 2), 1))
     wire = canonical_json_bytes(plan.model_copy(update={"bindings": (changed,)}))
     with pytest.raises(VerificationError, match="plan identity"):
@@ -480,7 +480,7 @@ def test_geometry_plan_identity(checker: Path) -> None:
     with pytest.raises(VerificationError, match="plan identity"):
         inputs.evaluate(
             wire,
-            expected=FileIdentity.from_bytes(canonical_json_bytes(plan)),
+            expected=_FileIdentity._from_bytes(canonical_json_bytes(plan)),
             binary=checker,
             artifact=data,
             inventory=sources.INVENTORY,

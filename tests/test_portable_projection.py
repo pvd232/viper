@@ -25,9 +25,9 @@ from viper._portable_projection import (
     project,
     verify_projection,
 )
-from viper.artifact_values import FileObject
+from viper.artifact_values import _FileObject
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 INVENTORY = b"approved inventory"
 AXIS = ("a", "b")
@@ -74,8 +74,8 @@ def _fixture(
         attempt=1,
         stage="fit",
         output="vectors",
-        artifact=FileIdentity.from_bytes(raw),
-        inventory=FileIdentity.from_bytes(INVENTORY),
+        artifact=_FileIdentity._from_bytes(raw),
+        inventory=_FileIdentity._from_bytes(INVENTORY),
         checker=identify_path(checker)[0],
         interpretation="tensor-v1" if tensor else "matrix-v1",
         axis_field="axis",
@@ -242,7 +242,7 @@ def test_change_alignment(checker: Path) -> None:
 def test_producer_to_typed_batch(checker: Path) -> None:
     """Check a noncontiguous group before feeding local rows to the v1 mean."""
     spec, raw = _fixture(checker)
-    producer = _source(FileObject(spec.artifact, lambda: BytesIO(raw)))
+    producer = _source(_FileObject(spec.artifact, lambda: BytesIO(raw)))
     pin = Pin.from_producer(
         producer,
         spec.inventory,

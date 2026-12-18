@@ -238,6 +238,13 @@ if __name__ == "__main__":
     print(f"result: {resolved_run.path}")
 ```
 
+To reopen the model later, pass the saved manifest to
+`artifact(resolved_run.path)`. In the same workspace, you can also use
+`artifact(resolved_run.run_id)` for a uniquely indexed run. Use
+`artifact(resolved_run.run_id, "train", "model")` to select a specific output.
+The [catalog guide](docs/how-to/catalog-knowledge-mcp.md#inspect-artifact-storage)
+covers lookup by ID and reuse in another experiment.
+
 The complete [policy example](examples/execution_policies.py) runs the same
 experiment with `reproducible`, `relaxed`, or `custom` settings. Relaxed permits
 nondeterministic algorithms. Verification checks each run against its own plan;

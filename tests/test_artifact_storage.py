@@ -36,11 +36,11 @@ from viper.catalog import CatalogArtifact, CatalogFile
 from viper.cli import main
 from viper.cloud import ViperCloud
 from viper.references import (
-    FileIdentity,
     GcsStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
+    _FileIdentity,
 )
 from viper.retention import set_artifact_retention
 from viper.storage import ArtifactStore
@@ -370,7 +370,10 @@ def test_storage_observes_each_shared_identity_once(
     observe_local = artifact_module._observe_local_copy
 
     def observed_policy(
-        connection: sqlite3.Connection, identity: FileIdentity, *, default_offload: bool
+        connection: sqlite3.Connection,
+        identity: _FileIdentity,
+        *,
+        default_offload: bool,
     ) -> bool:
         """Count the authoritative shared-byte policy evaluation."""
         counts["policy"] += 1

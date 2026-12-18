@@ -19,7 +19,7 @@ from ._occurrence import Natural
 from ._portable_types import ExactFields
 from ._schema import NonEmptyStr, ProtocolModel
 from .evidence import VerificationError
-from .references import ArtifactRef, FileIdentity
+from .references import ArtifactRef, _FileIdentity
 
 
 class Formula(ProtocolModel):
@@ -86,8 +86,10 @@ class Plan(ProtocolModel):
     source: EntitySource = Field(
         description="Producer, file identity and column mapping."
     )
-    inventory: FileIdentity = Field(description="Inventory approved for this producer.")
-    checker: FileIdentity = Field(description="Exact verifyPortableOutput executable.")
+    inventory: _FileIdentity = Field(
+        description="Inventory approved for this producer."
+    )
+    checker: _FileIdentity = Field(description="Exact verifyPortableOutput executable.")
     fields: tuple[Formula, ...] = Field(
         min_length=1, description="Ordered named results."
     )
@@ -126,9 +128,9 @@ class Plan(ProtocolModel):
         return canonical_json_bytes(self)
 
     @classmethod
-    def restore(cls, data: bytes, *, expected: FileIdentity) -> Self:
+    def restore(cls, data: bytes, *, expected: _FileIdentity) -> Self:
         """Check the identity retained by the caller before parsing the saved plan."""
-        if FileIdentity.from_bytes(data) != expected:
+        if _FileIdentity._from_bytes(data) != expected:
             raise VerificationError("portable plan differs from the original")
         restored = cls.model_validate_json(data)
         if restored.to_bytes() != data:
@@ -139,8 +141,8 @@ class Plan(ProtocolModel):
 def plan(
     *,
     source: EntitySource,
-    inventory: FileIdentity,
-    checker: FileIdentity,
+    inventory: _FileIdentity,
+    checker: _FileIdentity,
     fields: Mapping[str, expr.ScalarExpr],
     keys: Mapping[str, int | tuple[int, ...]],
 ) -> Plan:
@@ -180,7 +182,7 @@ Rows = tuple[tuple[int, list[int]], ...]
 
 def resolve(original: Plan, artifact: Path) -> tuple[bytes, tuple[InputUse, ...], Rows]:
     """Produce the Lean request and graph inputs from the same authenticated bytes."""
-    with open_file(artifact, expected=original.source.identity) as stream:
+    with open_file(artifact, expected=original.source._identity()) as stream:
         raw = stream.read()
     columns, rows = selected_rows(original.source, raw, original.keys)
     inputs = []

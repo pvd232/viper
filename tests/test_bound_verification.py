@@ -21,7 +21,7 @@ def verify(job: Job, record: DiagnosticRecord) -> None:
         job.authorizations[0],
         job.path.read_bytes(),
         record,
-        Probe(job.binary, job.plan.checker),
+        Probe(job.binary, job.plan._checker()),
     )
 
 
@@ -180,7 +180,7 @@ def test_allowed_equivalence(
 def test_binary64_wire(tmp_path: Path) -> None:
     """Check signed zeros, subnormals, finite range and malformed domains."""
     job = make_job(tmp_path)
-    probe = Probe(job.binary, job.plan.checker)
+    probe = Probe(job.binary, job.plan._checker())
 
     def check(policy: bytes, flag: int, x: int, y: int) -> None:
         """Exercise the compiled executable directly."""
@@ -205,7 +205,7 @@ def test_one_comparison_per_unchanged_assignment(tmp_path: Path) -> None:
     """Repeat one score, then perturb only the last verifier's binary64 word."""
     job = make_job(tmp_path)
     record = paired(job)
-    probe = Probe(job.binary, job.plan.checker)
+    probe = Probe(job.binary, job.plan._checker())
     auth = job.authorizations[0]
     with patch.object(probe, "check", wraps=probe.check) as compare:
         verify_record(job.plan, auth, job.path.read_bytes(), record, probe)
@@ -238,7 +238,7 @@ def test_compare_group_only_after_final_binding(tmp_path: Path) -> None:
         }
     )
     second = paired(job.model_copy(update={"authorizations": (auth,)}))
-    probe = Probe(job.binary, job.plan.checker)
+    probe = Probe(job.binary, job.plan._checker())
     raw = job.path.read_bytes()
 
     def compare(record: DiagnosticRecord) -> None:
@@ -279,7 +279,7 @@ def test_session_comparison_reuse(tmp_path: Path) -> None:
     """Only a successful identical decision survives within a session."""
     job = make_job(tmp_path)
     record = paired(job)
-    probe = Probe(job.binary, job.plan.checker)
+    probe = Probe(job.binary, job.plan._checker())
     raw = job.path.read_bytes()
 
     def check(item: DiagnosticRecord) -> None:

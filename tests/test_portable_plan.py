@@ -17,7 +17,7 @@ from viper import _portable_execution, diagnostics
 from viper import _subprocess as subprocess
 from viper._file_identity import identify_path
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 ONE = 0x3F800000
 THIRD = 0x3FD5555555555555
@@ -53,7 +53,7 @@ def _example(
     delta = portable.vsub(c, b) if reverse else portable.vsub(b, c)
     return portable.plan(
         source=_source(file),
-        inventory=FileIdentity.from_bytes(b"test inventory"),
+        inventory=_FileIdentity._from_bytes(b"test inventory"),
         checker=identify_path(checker)[0],
         fields={
             "separation": restart_separation(a, b, c, d),
@@ -71,7 +71,7 @@ def _answers(score: int = THIRD) -> bytes:
 
 
 def _reload(
-    saved: Path, expected: FileIdentity, artifact: Path, checker: Path
+    saved: Path, expected: _FileIdentity, artifact: Path, checker: Path
 ) -> tuple[portable.InputUse, ...]:
     """Reconstruct everything from saved data and the separately retained identity."""
     original = portable.Plan.restore(saved.read_bytes(), expected=expected)
@@ -85,7 +85,7 @@ def test_verify_in_fresh_process(tmp_path: Path, checker: Path) -> None:
     data = original.to_bytes()
     saved = tmp_path / "plan.json"
     saved.write_bytes(data)
-    expected = FileIdentity.from_bytes(data)
+    expected = _FileIdentity._from_bytes(data)
     with ProcessPoolExecutor(
         max_workers=1, mp_context=multiprocessing.get_context("spawn")
     ) as pool:
@@ -113,7 +113,7 @@ def test_equal_scores_different_plans(tmp_path: Path, checker: Path) -> None:
     other = _example(checker, artifact, reverse=True)
     assert first.source == other.source
     portable.verify(other, _answers(), artifact=artifact, checker=checker)
-    expected = FileIdentity.from_bytes(first.to_bytes())
+    expected = _FileIdentity._from_bytes(first.to_bytes())
     with pytest.raises(VerificationError, match="original"):
         portable.Plan.restore(other.to_bytes(), expected=expected)
 
@@ -137,7 +137,7 @@ def test_replaced_plan_field(tmp_path: Path, checker: Path, change: str) -> None
         obj[change]["sha256"] = "0" * 64
     changed = portable.Plan.model_validate_json(json.dumps(obj)).to_bytes()
     with pytest.raises(VerificationError, match="original"):
-        portable.Plan.restore(changed, expected=FileIdentity.from_bytes(data))
+        portable.Plan.restore(changed, expected=_FileIdentity._from_bytes(data))
 
 
 def test_swapped_equal_rows(tmp_path: Path, checker: Path) -> None:
@@ -318,7 +318,7 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
                 child["trace"]["purpose"] = "measurement"
         data = json.dumps(obj).encode()
         path.write_bytes(data)
-        forged = ref.model_copy(update={"identity": FileIdentity.from_bytes(data)})
+        forged = ref.model_copy(update={"identity": _FileIdentity._from_bytes(data)})
         with pytest.raises(
             VerificationError, match="verification failed|uses|execution"
         ):
@@ -350,7 +350,7 @@ def test_bad_worker_never_publishes(
     origin = diagnostics.new_origin("portable")
     prior = diagnostics.new_origin("previous")
     prior_auth = diagnostics._authorize(
-        prior, FileIdentity.from_bytes(plan.to_bytes()).sha256
+        prior, _FileIdentity._from_bytes(plan.to_bytes()).sha256
     )
 
     def response(job: _portable_execution._Job, *options: str) -> bytes:

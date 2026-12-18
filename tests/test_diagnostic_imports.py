@@ -19,10 +19,10 @@ before = set(sys.modules)
 from viper._modules import verify_artifact_loader_bytes
 from viper._workers import diagnostic
 from viper.diagnostics import ZeroNorm, plan, source
-from viper.references import CallableRef, FileIdentity
+from viper.references import CallableRef, _FileIdentity
 
 raw = b"def load(file): return file"
-identity = FileIdentity.from_bytes(raw)
+identity = _FileIdentity._from_bytes(raw)
 loader = CallableRef(path="loader.py", symbol="load", **identity.model_dump())
 verify_artifact_loader_bytes(loader, raw)
 

@@ -94,7 +94,7 @@ def diagnostic_svg(
         measured.execution,
         f"{owner.run}  ·  {owner.stage}  ·  attempt {owner.attempt}",
         f"{source.run} / {source.attempt} / {source.stage} / {source.output}",
-        source.identity.sha256,
+        source.artifact_sha256,
         plan.policy,
         record.citation,
         "INPUT KEYS (ROW)",

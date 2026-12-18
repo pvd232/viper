@@ -12,7 +12,7 @@ from ._portable_tree import Node
 from ._portable_types import Binary64
 from ._schema import NonEmptyStr, ProtocolModel
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 
 class Binding(ProtocolModel):
@@ -33,7 +33,7 @@ class ExpressionPlan(ProtocolModel):
         description="Name each source group or eager scalar once in first-use order."
     )
     source: Pin | None = Field(description="Producer identity, absent for constants.")
-    checker: FileIdentity = Field(description="Executable approved for this plan.")
+    checker: _FileIdentity = Field(description="Executable approved for this plan.")
 
     expression: Node
 
@@ -45,13 +45,13 @@ _answer = TypeAdapter(tuple[Binary64, StrictBool])
 def resolve(
     wire: bytes,
     *,
-    expected: FileIdentity,
+    expected: _FileIdentity,
     binary: Path,
     artifact: bytes | None = None,
     inventory: bytes | None = None,
 ) -> tuple[ExpressionPlan, Projection | None, list[object]]:
     """Bind both arithmetic routes to one authenticated source interpretation."""
-    if FileIdentity.from_bytes(wire) != expected:
+    if _FileIdentity._from_bytes(wire) != expected:
         raise VerificationError("VR-SCALAR plan identity mismatch")
     plan = _request.validate_json(wire)
     if canonical_json_bytes(plan) != wire:
@@ -103,7 +103,7 @@ def resolve(
 def evaluate(
     wire: bytes,
     *,
-    expected: FileIdentity,
+    expected: _FileIdentity,
     binary: Path,
     artifact: bytes | None = None,
     inventory: bytes | None = None,

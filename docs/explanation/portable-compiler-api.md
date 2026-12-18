@@ -149,8 +149,9 @@ verdict together. Each source occurrence stays tied to its producer and
 selector. Every stage recording returns a whole result reference, including
 scalar and stateful measurements. The catalog keeps the original position,
 epoch and step. Run verification authenticates the ordered result references
-against the producing registry before catalog indexing. Moving only the
-measurement file leaves that registry behind.
+against the producing registry before catalog indexing. For transfer, use
+`execution.export_run()` to include the records and audits needed for
+verification on another machine. Keep the expected manifest digest separately.
 
 ### Which result owns the numbers?
 

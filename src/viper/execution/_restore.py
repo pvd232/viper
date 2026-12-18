@@ -18,20 +18,21 @@ from .._terminal import (
     read_local_run_terminal,
     read_verified_bytes,
     resolve_run_reference,
+    run_key,
 )
 from .._verification.attempt import verify_stage_application
 from ..artifact_values import FileObservation, StageArtifactRef, artifact_members
 from ..evidence import StorageFetcher, VerificationError
 from ..references import (
     ResolvedFileRef,
+    RunKey,
     resolve_snapshot_file_ref,
 )
-from ..repository import PathError, resolve_execution_path, resolve_path
+from ..repository import PathError, resolve_path
 from ..restoration import (
     RestoredArtifact,
     RestoredFile,
     RestoreResult,
-    RestoreRunReference,
 )
 from ..runs import RunAttempt, RunPlan, RunResult
 from ..serialization import (
@@ -40,7 +41,6 @@ from ..serialization import (
     parse_yaml_bytes,
     synchronized_writer,
 )
-from ..storage import storage_root
 from .errors import RestoreError
 
 
@@ -258,19 +258,14 @@ def _restore_files(
 
 
 def restore(
-    run_reference: RestoreRunReference,
+    run_reference: RunKey,
     *,
     root: Path | None = None,
     artifacts: tuple[StageArtifactRef, ...] = (),
     output: Path | None = None,
 ) -> RestoreResult:
     """Restore selected verified artifacts from one successful immutable run."""
-    if root is None and isinstance(run_reference, Path):
-        root, run_reference = resolve_execution_path(
-            run_reference, require_git=False, operation="write"
-        )
-    else:
-        root = storage_root(root)
+    root, run_reference = run_key(run_reference, root)
     with local_terminal_fetcher(root) as fetcher:
         if isinstance(run_reference, Path):
             reference, run = read_local_run_terminal(

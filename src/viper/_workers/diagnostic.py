@@ -26,9 +26,9 @@ from .._entity_probe import Probe, ResolutionError
 from .._entity_resolution import EntityWorker, Request
 from .._file_identity import verification_scope
 from .._metric_signature import MetricSignature
-from ..artifact_values import FileObject
+from ..artifact_values import _FileObject
 from ..metrics import load_metric_object, validate_assignments
-from ..references import FileIdentity
+from ..references import _FileIdentity
 from ..repository import resolve_path
 
 
@@ -88,10 +88,10 @@ def _initialize(job: Job) -> dict[Request, _Call]:
     if not isinstance(signature, MetricSignature):
         raise ResolutionError("missing signature")
     raw = job.path.read_bytes()
-    file = FileObject(plan.source.identity, lambda: BytesIO(raw))
+    file = _FileObject(plan.source._identity(), lambda: BytesIO(raw))
     for ref in (spec.implementation, signature.value_type):
         path = resolve_path(job.root, ref.path, operation="read")
-        if FileIdentity.from_bytes(path.read_bytes()) != FileIdentity(
+        if _FileIdentity._from_bytes(path.read_bytes()) != _FileIdentity(
             sha256=ref.sha256, bytes=ref.bytes
         ):
             raise ResolutionError("metric source changed")
@@ -106,7 +106,7 @@ def _initialize(job: Job) -> dict[Request, _Call]:
     # file independently and rehashes if its file observation has changed.
     checked = {job.binary: job.checked_file} if job.checked_file else {}
     with verification_scope(checked):
-        device = Probe(job.binary, plan.checker)
+        device = Probe(job.binary, plan._checker())
     with device as probe:
         validate_assignments(job.root, spec, fn, requests, probe)
         worker = EntityWorker(job.root, probe, argument_type=first)

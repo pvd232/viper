@@ -16,7 +16,7 @@ from typing import Literal, Self
 import viper._subprocess as subprocess
 
 from ._file_identity import FileObservation, file_observation, identify_path
-from .references import FileIdentity
+from .references import _FileIdentity
 
 _TIMEOUT = 30.0
 _LIMIT = 8 * 1024 * 1024
@@ -62,7 +62,7 @@ _VERSION = label("VIPER-PACK-1")
 class Probe:
     """Share one checker process within a single worker's initialization."""
 
-    def __init__(self, path: Path, identity: FileIdentity) -> None:
+    def __init__(self, path: Path, identity: _FileIdentity) -> None:
         """Verify the binary once and retain VIPER's file observation."""
         self._path = path.absolute()
         self._owner = os.getpid(), get_ident()
@@ -76,7 +76,7 @@ class Probe:
             raise ResolutionError("invalid checker executable") from exc
 
     @property
-    def checked_file(self) -> tuple[FileObservation, FileIdentity]:
+    def checked_file(self) -> tuple[FileObservation, _FileIdentity]:
         """Share the pinned executable observation only with private child jobs."""
         self._guard()
         return self._observed, self._identity

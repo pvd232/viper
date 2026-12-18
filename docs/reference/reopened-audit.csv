@@ -1,4 +1,6 @@
 module,current,concept,passive sources,decision,question or next obligation
+_array_formula.py,_Formula,representation,,independent observation,Reject elementwise operations on reordered coordinate axes via _axis
+_batch_publication.py,Publication,execution,,independent observation,Bind a summary to the verification of its own batch via verification
 _cloud.py,ViperCloudError,failure,,independent observation,Handle a provider failure separately from invalid local input via @exception
 _cloud.py,CloudRateLimitError,failure,,independent observation,Permit the first retry at five seconds when the provider delay has elapsed via __init__
 _cloud.py,ViperCloudDestination,locator,ViperCloudDestination,independent observation,Route the run to the requested logical workspace via workspace
@@ -19,7 +21,7 @@ _diagnostic.py,Authorization,authorization,,independent observation,Reject coinc
 _diagnostic.py,Outcome,observation,,independent observation,Rule out a value paired with an undefined reason via exclusive
 _diagnostic.py,Execution,execution,Execution,independent observation,Accept a verification reply only in the verifier slot via purpose
 _diagnostic.py,DiagnosticRecord,result,,independent observation,Resolve a named field at its original history position via select
-_diagnostic.py,DiagnosticReceipt,evidence,DiagnosticReceipt,independent observation,Authenticate the saved diagnostic before resolving a field via identity
+_diagnostic.py,DiagnosticReceipt,evidence,DiagnosticReceipt,independent observation,Authenticate the saved diagnostic before resolving a field via record_sha256
 _diagnostic.py,Job,application,,independent observation,Reject a repeated execution ID anywhere in a batch via check
 _diagnostic.py,ZeroNorm,failure,,independent observation,Classify undefined cosine separately from invalid input via @exception
 _diagnostic_session.py,Session,implementation,,independent observation,Choose whether this scope retains a worker pair via __init__
@@ -37,19 +39,27 @@ _git_proof.py,GitFileProof,evidence,,independent observation,Require the next Gi
 _graph.py,_ReadBudget,implementation,,independent observation,Fail discovery once the read budget is exceeded via check
 _graph.py,PromotionInventory,evidence,PromotionInventory,independent observation,Ensure all dependencies are present at publication via required_files
 _graph.py,RunGraphReader,implementation,,independent observation,Reject a second identity for a previously discovered file of the same size via _record_file
+_metric_access.py,MetricAccess,view,,independent observation,Require authenticated exact evidence before exposing a rational value via exact
+_metric_access.py,VerificationAccess,view,,independent observation,Resolve the occurrence selected by the verification via subject
 _metric_call.py,NativeObservation,observation,,independent observation,Distinguish an unsupported operator from an unsupported shape via reason
+_metric_call.py,WorkerTrace,evidence,,independent observation,Distinguish repeated evaluation from a single shared evaluation via visits
 _metric_call.py,Arithmetic,evidence,,independent observation,Require two different worker execution IDs via executions
 _metric_call.py,PortableObservation,observation,,independent observation,Check the claimed receipt against the recomputed checksum via receipt
 _metric_call.py,Group,representation,,independent observation,Preserve selected row order under an unchanged file identity via rows
+_metric_call.py,_Rows,selector,,independent observation,Bind equal row bytes to the original selection within their source via _group
+_metric_call.py,_Preview,view,,independent observation,Expose the eligibility decision before evaluation via eligible
 _metric_call.py,BoundPlan,application,,independent observation,Reject a stale request when the callable is unchanged via digest
 _metric_call.py,Result,result,,independent observation,Allow scalar extraction only from a single field via fields
 _metric_numpy.py,_Request,application,,independent observation,Check the order of bindings against the callable parameters via names
 _metric_numpy.py,Admission,authorization,,independent observation,Match the admitted capture to the requested plan via fingerprint
+_metric_numpy.py,CheckerUnavailable,failure,,independent observation,A missing required checker stops exact evaluation via @exception
 _metric_numpy.py,_Job,execution,,independent observation,Choose sharing or independent occurrence evaluation via mode
-_metric_numpy.py,_Reply,result,,independent observation,Bind a reply to the current worker execution via job
+_metric_numpy.py,_Reply,result,,independent observation,Bind a reply to the current worker execution via trace
 _metric_numpy.py,_Call,application,,independent observation,Require the second use of a repeated operand in the checked request via program
 _metric_signature.py,MetricSignature,signature,,independent observation,Reject a positional prefix longer than the declared argument list via validate_roles
 _metric_signature.py,ArraySignature,signature,,independent observation,Determine whether the first argument can be supplied by keyword via positional_only
+_modules.py,_SourceLoader,implementation,,independent observation,Use current source bytes after a same-length edit at the same timestamp via get_code
+_modules.py,_WorkspaceImports,implementation,,independent observation,Confine the source loader to modules in the selected workspace via find_spec
 _occurrence.py,ObservationModel,observation,ObservationModel,independent observation,Bind the reply to the second requested occurrence of a repeated call via ordinal
 _offload.py,PublicationError,failure,,independent observation,Map failed publication to the publication error code via @exception
 _offload.py,PublicationRetryError,failure,,independent observation,Classify rejected retries before the broader publication handler via @exception
@@ -67,6 +77,8 @@ _ontology.py,Data,representation,,wire distinction witnessed,Decode bytes 01 00
 _ontology.py,Verdict,verification,Verdict,wire distinction witnessed,May the subject pass?
 _ontology.py,Recording,provenance,Recording,wire distinction witnessed,Select step 3
 _ontology.py,Result,result,Result,wire distinction witnessed,Authenticate the result of the first call
+_ontology.py,MetricResult,result,,wire distinction witnessed,Select the named score
+_ontology.py,VerificationResult,result,,wire distinction witnessed,Identify the verdict's producing call
 _ontology.py,History,representation,History,wire distinction witnessed,Follow a previously published owner
 _packed_diagnostics.py,Grouping,selector,,independent observation,Use a complement for a strict majority of four observations via __init__
 _portable_bank.py,Demand,authorization,Demand,independent observation,Verify a disclosure against the independently retained bank root via root
@@ -103,8 +115,6 @@ _portable_numpy.py,Event,execution,,independent observation,Check that a request
 _portable_numpy.py,Observed,observation,,independent observation,Reject eager execution during symbolic capture via eager
 _portable_numpy.py,Capture,evidence,,independent observation,Preserve user field order after tracing via outputs
 _portable_numpy.py,_Array,representation,,independent observation,Distinguish multiplication from an unsupported transcendental via __array_ufunc__
-_portable_numpy.py,_Difference,implementation,,independent observation,Keep the right argument of a squared distance distinct from the left via right
-_portable_numpy.py,_Squares,implementation,,independent observation,Check that both squared operands refer to the same difference via difference
 _portable_plan.py,Formula,definition,Formula,independent observation,Preserve unique output names in a multi-field calculation via name
 _portable_plan.py,InputUse,selector,InputUse,independent observation,Verify the original row even when the adjacent row has equal bits via row
 _portable_plan.py,Plan,definition,Argument,independent observation,Cover every selection required by the formula via keys
@@ -215,7 +225,10 @@ artifact_values.py,StageArtifactRef,reference,StageArtifactRef FutureInputRef,in
 artifact_values.py,ArtifactPointer,reference,ArtifactPointer,independent observation,Require both checkpoint components to belong to one immutable run via run
 artifact_values.py,ResolvedSingleFileArtifact,evidence,ResolvedSingleFileArtifact ResolvedBundleMember,independent observation,Prevent two members from materializing at overlapping paths via relative_path
 artifact_values.py,ResolvedBundleArtifact,evidence,,independent observation,Reject colliding bundle member names via validate_member_paths
-artifact_values.py,FileObject,evidence,,independent observation,Compare exact content independently of the occurrence that opened it via identity
+artifact_values.py,Readable,signature,,independent observation,Use the declared decoding for the same bytes via read_text
+artifact_values.py,_FileObject,evidence,,independent observation,Compare exact content independently of the occurrence that opened it via identity
+artifact_values.py,_Reader,view,,independent observation,Require a scoped opener before reading the selected payload via open
+artifact_values.py,ReadInputs,view,,independent observation,Resolve the file belonging to the named input via __getitem__
 artifacts.py,ArtifactLocalCopy,locator,,independent observation,Decide whether stat metadata remains unchanged via state
 artifacts.py,ArtifactMemberStorage,locator,,independent observation,Distinguish absent policy from explicit permission via offload_allowed_by_policy
 artifacts.py,ArtifactStorageStatus,view,,independent observation,Select whether this version should be retained locally via effective_policy
@@ -377,8 +390,9 @@ metrics.py,FloatComparator,verification,,independent observation,Require zero to
 metrics.py,MetricDependency,signature,MetricDependency,independent observation,Choose between same-named stage input and output via source
 metrics.py,MetricSpec,definition,,independent observation,Match a stateful metric signature to its implementation mode via validate_lifecycle
 metrics.py,ResolvedMetricDependency,evidence,ResolvedMetricDependency,independent observation,Authenticate the ordered files used to recompute the metric via files
+metrics.py,_StageRecording,evidence,,independent observation,Preserve distinct occurrences when identical values share an epoch and step via position
 metrics.py,MetricError,failure,,independent observation,Separate metric contract failures from storage errors via @exception
-metrics.py,MetricContext,execution,MetricContext,independent observation,Supply the named holdout input to a user metric via inputs
+metrics.py,_MetricInputs,execution,MetricContext,independent observation,Deliver the named holdout input to its declared metric argument via inputs
 metrics.py,MetricDefinition,definition,MetricDefinition,independent observation,Allow a file dependency with a comparator only for a stateless implementation via mode
 metrics.py,StatefulMetric,implementation,,independent observation,A summing implementation must account for every update before compute via update
 metrics.py,MetricHandle,implementation,,independent observation,Reject new positional values when recording accumulated state via record
@@ -405,7 +419,7 @@ references.py,LocalStageResultSnapshotRef,locator,LocalStageResultSnapshotRef,in
 references.py,HuggingFaceStageResultSnapshotRef,locator,HuggingFaceStageResultSnapshotRef,independent observation,Choose the dataset namespace even when repository and commit agree via repo_type
 references.py,GcsStageResultSnapshotRef,locator,GcsStageResultSnapshotRef,independent observation,Require the sealed object generation in the selected workspace via revision
 references.py,StoredFile,locator,HuggingFaceFileRef LocalFileRef GcsFileRef,independent observation,Select the original member even if two files have the same digest via path
-references.py,FileIdentity,representation,,independent observation,Reject a length mismatch against the expected identity via bytes
+references.py,_FileIdentity,representation,,independent observation,Reject a length mismatch against the expected identity via bytes
 references.py,CallableRef,reference,CallableRef,independent observation,Resolve the requested callable from a single pinned module via symbol
 references.py,ResolvedFileRef,locator,ResolvedGitFileRef,independent observation,Require Git origin evidence for an executable source via stored_at
 references.py,SnapshotFileRef,locator,SnapshotFileRef,independent observation,Check inventory membership before trusting the payload via path
@@ -469,6 +483,7 @@ runtime.py,NumericalRuntimeContext,execution,,independent observation,Verify the
 runtime.py,ExecutionContext,execution,CPUBackendContext ExecutionContext,independent observation,Compare the observed backend with a CPU request via backend
 runtime.py,RuntimeInitialization,execution,RuntimeInitialization,independent observation,Bind a live generator for a stage parameter via numpy_generators
 serialization.py,UniqueKeySafeLoader,representation,,independent observation,Reject repeated YAML keys for either safe backend via @base
+stages.py,_StageMetrics,view,,independent observation,Reject a different callable registered under an equal metric ID via __getitem__
 stages.py,StageContext,execution,,independent observation,Permit a file read for a single file rather than an artifact directory via input_file
 stages.py,StageImplementationRef,reference,StageDependencyRef StageImplementationRef,independent observation,Verify a frozen transitive source file when the entry point is unchanged via dependencies
 stages.py,StageContextBinding,evidence,StageContextBinding,independent observation,Reject the same stage context replayed outside its attempt via attempt_id

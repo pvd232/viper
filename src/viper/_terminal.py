@@ -7,6 +7,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TypeVar
 
+from pydantic import TypeAdapter, ValidationError
 from yaml import YAMLError
 
 from ._cloud import ViperCloudError
@@ -17,19 +18,28 @@ from ._verification.storage import read_resolved_file
 from .benchmark import BenchmarkResult
 from .cloud import ViperCloud
 from .evidence import StorageFetcher, VerificationError
+from .ids import RunId
 from .references import (
     BenchmarkFile,
     GcsStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     RunFile,
+    RunKey,
     StoredFile,
     is_cloud_file,
+    is_local_file,
     snapshot_for,
     snapshot_location,
 )
-from .repository import RootError, read_source, resolve_execution_path, resolve_path
-from .restoration import RestoreRunReference, validate_viper_cloud_run_uri
+from .repository import (
+    RootError,
+    read_source,
+    resolve_execution_path,
+    resolve_path,
+    resolve_root,
+)
+from .restoration import validate_viper_cloud_run_uri
 from .runs import RunPlan, RunResult
 from .serialization import parse_yaml_bytes, serialize_document
 from .storage import (
@@ -279,25 +289,74 @@ def _cloud_run_reference(root: Path, uri: str) -> RunFile:
     )
 
 
+_RUN_ID = TypeAdapter(RunId)
+
+
+def run_key(selected: RunKey, root: Path | None) -> tuple[Path, RunKey]:
+    """Resolve the workspace once for a run ID, manifest, URI or reference.
+
+    A Path always names a file. A full ID string always selects a catalog entry.
+    A local reference supplies its original workspace when no workspace is active.
+    """
+    if isinstance(selected, str) and "://" not in selected:
+        try:
+            selected = _RUN_ID.validate_python(selected, strict=True)
+        except ValidationError:
+            selected = Path(selected)
+    if root is None and isinstance(selected, Path):
+        return resolve_execution_path(selected, require_git=False, operation="write")
+    try:
+        workspace = storage_root(root)
+    except RootError:
+        if (
+            root is not None
+            or not isinstance(selected, RunFile)
+            or not is_local_file(selected.stored_at)
+        ):
+            raise
+        workspace = selected.stored_at.snapshot.workspace
+        if resolve_root(workspace, require_git=False) != workspace:
+            raise RestoreError("local run reference must name an exact workspace")
+    return workspace, selected
+
+
 def resolve_run_reference(
-    selected: RestoreRunReference,
+    selected: RunKey,
     *,
     root: Path | None = None,
-    fetcher: RunFetcher | None = None,
 ) -> RunFile:
-    """Find the immutable run reference for a path or cloud URI.
+    """Resolve a saved manifest, indexed run ID, cloud URI or immutable reference.
 
-    The returned reference can connect artifacts from an existing run to a new
-    run plan through the public restoration boundary.
+    Pass a full run ID to require a unique verified catalog entry. Use the
+    resolved.yaml path to select a specific publication directly.
     """
-    if root is None and isinstance(selected, Path):
-        root, selected = resolve_execution_path(
-            selected, require_git=False, operation="write"
-        )
-    else:
-        root = storage_root(root)
+    root, selected = run_key(selected, root)
     if isinstance(selected, RunFile):
         return selected
     if isinstance(selected, Path):
-        return read_local_run_terminal(root, selected, fetcher=fetcher)[0]
-    return _cloud_run_reference(root, selected)
+        return read_local_run_terminal(root, selected)[0]
+    if "://" in selected:
+        return _cloud_run_reference(root, selected)
+
+    from .catalog import Catalog, RunQuery  # noqa: PLC0415
+
+    try:
+        matches = Catalog(root).runs(RunQuery(run_ids=(selected,), limit=2))
+    except FileNotFoundError as exc:
+        raise RestoreError(
+            "catalog unavailable. Supply the resolved.yaml path"
+        ) from exc
+    if not matches.items:
+        raise RestoreError(f"run ID {selected} is absent from the catalog")
+    if len(matches.items) > 1 or matches.next_cursor is not None:
+        raise RestoreError(
+            f"run ID {selected} is ambiguous. Supply the resolved.yaml path"
+        )
+    item = matches.items[0]
+    expected = run_root(item)
+    if (
+        item.run_id != selected
+        or item.run.stored_at.path != f"{expected}/resolved.yaml"
+    ):
+        raise RestoreError("indexed run differs from its canonical manifest")
+    return item.run

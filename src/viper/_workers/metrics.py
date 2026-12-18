@@ -12,7 +12,7 @@ from .._config.validation import config_type_path, instantiate_config
 from .._metric_signature import MetricSignature
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
-from ..artifact_values import ArtifactObject
+from ..artifact_values import _ArtifactObject
 from ..config import MetricConfig
 from ..evidence import MetricExecutionReceipt
 from ..execution._metric import MetricWorkerContext
@@ -100,8 +100,8 @@ def main(argv: list[str] | None = None) -> int:
             ArtifactStore(root, context.reader_store, targets=context.targets),
             str(context.run.source.repository),
         )
-        inputs: dict[str, ArtifactObject] = {}
-        artifacts: dict[str, ArtifactObject] = {}
+        inputs: dict[str, _ArtifactObject] = {}
+        artifacts: dict[str, _ArtifactObject] = {}
         for binding, names in zip(
             context.dependencies, context.member_names, strict=True
         ):

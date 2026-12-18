@@ -19,7 +19,7 @@ from viper._portable_projection import Selection
 from viper._portable_tree import Constant, ScalarInput
 from viper._portable_types import Rational
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 checker = sources.checker
 
@@ -43,7 +43,7 @@ def _run(binary: Path, root: tree.Node, *names: str) -> tuple[int, bool]:
     wire = canonical_json_bytes(plan)
     return inputs.evaluate(
         wire,
-        expected=FileIdentity.from_bytes(wire),
+        expected=_FileIdentity._from_bytes(wire),
         binary=binary,
         artifact=data,
         inventory=sources.INVENTORY if names else None,

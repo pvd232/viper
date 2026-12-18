@@ -6,15 +6,22 @@ December 17, 2026 · dev/metric-api-1217 · CPU
 
 The follow-up checks include 1,978 comparisons, 13,846 exact fields and 64
 summaries. Publication and replay matched the exact reference. Timings below
-come from the initial preview. Separate review findings cover the lower-level
-diagnostic and HTTP APIs, where file identity remains visible.
+come from the initial preview. The follow-up also covers three issues from
+the public API review.
 
-The full library generation check stops on ten module
-differences. The Lean inventory still contains the retired public module and
-omits nine Python modules. Synchronize the inventory, declarations, lifecycle
-examples and projections before shipping. The saved numerical evidence
-covers the checked BAMI expressions. It leaves Python API correspondence
-and distribution as separate release work.
+- HTTP and diagnostic authors supply ordinary inputs. VIPER computes the
+  file fingerprints internally. A regression test follows declared argument
+  and result types through one level of public methods and fields.
+- Run bundles carry the evidence for their metric streams. The recipient
+  supplies the trusted manifest digest and Git source history. Validation
+  reconstructs the necessary records in an isolated registry.
+- The Lean generator now links 161 Python modules, 519 classes and 1,821
+  fields. The 259 original passive declarations remain in the audit.
+
+For an existing run, use `artifact(result.path)` or `artifact(result.run_id)`.
+An ID requires one indexed publication. If several match, use its
+`resolved.yaml` path. Both forms also work with `run_artifact` when declaring
+the input to a later stage.
 
 ## Write a metric
 

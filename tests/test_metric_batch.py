@@ -8,6 +8,7 @@ import pytest
 
 from viper import compiler, diagnostics, metrics
 from viper import ontology as o
+from viper._local_scope import scoped_local_resolution
 from viper.evidence import VerificationError
 from viper.storage import ArtifactStore
 
@@ -122,20 +123,25 @@ def _dispatch(root):
         purpose="metric", implementation="a" * 64, inputs=("x",), outputs=("q",)
     )
     return diagnostics.issue_batch(
-        root, metric=definition, arguments=[{"x": descriptor}] * 2, workers=2
+        root=root, metric=definition, arguments=[{"x": descriptor}] * 2, workers=2
     )
 
 
 def _publish(root, owner, values, verify):
     return diagnostics.publish_batch(
-        root, owner, values=values, checker="b" * 64, reason="checked", verify=verify
+        owner,
+        root=root,
+        values=values,
+        checker="b" * 64,
+        reason="checked",
+        verify=verify,
     )
 
 
 def test_atomic_batch(tmp_path: Path) -> None:
     """Durable starts survive rejected verification and a failed dependent report."""
     owner = _dispatch(tmp_path)
-    with diagnostics.read_batch(tmp_path) as r:
+    with diagnostics.read_batch(root=tmp_path) as r:
         execution = r.read(owner, o.Execution)
         assert len(set(execution.starts)) == 2
         request = execution.assignment.digest
@@ -162,7 +168,7 @@ def test_atomic_batch(tmp_path: Path) -> None:
             batch.report(
                 implementation="d" * 64, diagnostics={"all": diagnostic}, views={}
             )
-    with diagnostics.read_batch(tmp_path) as r:
+    with diagnostics.read_batch(root=tmp_path) as r:
         assert r.lookup("execution", request) == owner
         assert r.lookup("result", request) is None
         assert r.lookup("result", request, 1) is None
@@ -184,7 +190,7 @@ def test_atomic_batch(tmp_path: Path) -> None:
                 sources=(("x", second.select("q")), ("y", first.select("q"))),
             )
 
-    with diagnostics.read_batch(tmp_path) as r:
+    with diagnostics.read_batch(root=tmp_path) as r:
         assert r.checks(owner) == (proof,)
         assert compiler.exact_batch(r, owner, proof) == values
         assert r.lookup("result", request) == first
@@ -192,3 +198,39 @@ def test_atomic_batch(tmp_path: Path) -> None:
     with pytest.raises(VerificationError, match="already published"):
         with _publish(tmp_path, owner, values, verify):
             pytest.fail("duplicate verdict")
+
+
+def test_batch_infers_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resolve issue, publication and replay against the same enclosing workspace."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    monkeypatch.chdir(nested)
+    definition = o.Definition(
+        purpose="metric", implementation="a" * 64, inputs=("x",), outputs=("q",)
+    )
+    owner = diagnostics.issue_batch(
+        metric=definition,
+        arguments=[{"x": o.Data(format="input", content=b"sample")}],
+        workers=1,
+    )
+    values = ((("q", Fraction(1, 3)),),)
+    with diagnostics.publish_batch(
+        owner,
+        values=values,
+        checker="b" * 64,
+        reason="checked",
+        verify=lambda rows: o.Data(format="scope", content=b"ok"),
+    ) as batch:
+        proof = batch.verification
+    with diagnostics.read_batch() as records:
+        assert records.checks(owner) == (proof,)
+    assert not (nested / ".viper").exists()
+    with (
+        scoped_local_resolution(tmp_path),
+        pytest.raises(VerificationError, match="scoped workspace"),
+    ):
+        _dispatch(tmp_path / "other")
+    assert not (tmp_path / "other").exists()

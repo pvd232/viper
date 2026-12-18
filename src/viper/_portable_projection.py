@@ -20,7 +20,7 @@ from ._portable_checker import replay
 from ._schema import SHA256, NonEmptyStr, ProtocolModel
 from .evidence import VerificationError
 from .ids import OutputName, RunId, StageId
-from .references import FileIdentity
+from .references import _FileIdentity
 
 
 class Pin(ProtocolModel):
@@ -31,9 +31,9 @@ class Pin(ProtocolModel):
     attempt: Natural
     stage: StageId
     output: OutputName
-    artifact: FileIdentity
-    inventory: FileIdentity
-    checker: FileIdentity
+    artifact: _FileIdentity
+    inventory: _FileIdentity
+    checker: _FileIdentity
     interpretation: Literal["matrix-v1", "tensor-v1"]
     axis_field: NonEmptyStr
     label_field: NonEmptyStr
@@ -49,7 +49,7 @@ class Pin(ProtocolModel):
     def from_producer(
         cls,
         producer: EntitySource,
-        inventory: FileIdentity,
+        inventory: _FileIdentity,
         *,
         checker: Path,
         interpretation: Literal["matrix-v1", "tensor-v1"],
@@ -61,7 +61,7 @@ class Pin(ProtocolModel):
         labels_sha256: str,
         values_sha256: str,
         label_dtype: str = "<i4",
-        expected_checker: FileIdentity | None = None,
+        expected_checker: _FileIdentity | None = None,
     ) -> BoundPin:
         """Bind the independently recovered producer and publication identity once."""
         _, run, attempt, stage, output, _, declaration = producer.scope()
@@ -74,7 +74,7 @@ class Pin(ProtocolModel):
                 stage=stage,
                 output=output,
                 declaration_sha256=declaration,
-                artifact=producer.identity,
+                artifact=producer._identity(),
                 inventory=inventory,
                 checker=identity,
                 interpretation=interpretation,
@@ -159,12 +159,12 @@ class _Source(ProtocolModel):
 _selection = TypeAdapter(tuple[Selection, ...])
 
 
-def _source(pin: Pin, artifact: bytes, inventory: FileIdentity) -> _Source:
+def _source(pin: Pin, artifact: bytes, inventory: _FileIdentity) -> _Source:
     """Read named NPY members once from the exact pinned archive."""
     if (
         type(artifact) is not bytes
         or pin.attempt < 1
-        or FileIdentity.from_bytes(artifact) != pin.artifact
+        or _FileIdentity._from_bytes(artifact) != pin.artifact
         or inventory != pin.inventory
     ):
         raise ValueError("producer or file identity mismatch")
@@ -200,7 +200,7 @@ def _source(pin: Pin, artifact: bytes, inventory: FileIdentity) -> _Source:
     if not tensor:
         labels, values = labels[None], values[None]
     return _Source(
-        identity=FileIdentity.from_bytes(canonical_json_bytes(pin)).sha256,
+        identity=_FileIdentity._from_bytes(canonical_json_bytes(pin)).sha256,
         tensor=tensor,
         axis=pin.axis,
         width=values.shape[1],
@@ -220,7 +220,7 @@ def _checked(
     """Compare Python enumeration and the independent Lean source-order scan."""
     try:
         publication = (
-            FileIdentity.from_bytes(inventory) if inventory is not None else None
+            _FileIdentity._from_bytes(inventory) if inventory is not None else None
         )
         if isinstance(pin, BoundPin):
             checker = checker or pin.checker

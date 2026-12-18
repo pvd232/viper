@@ -99,8 +99,22 @@ def validate_recording(records, row, detail):
             raise o.PublicationError("different verified metric occurrence")
     else:
         saved = records.read(app.arguments[0][1], o.Data)
+        owner = o.ArtifactRef(digest=metric.producer.digest)
+        execution = records.read(owner, o.Execution)
+        assignment = records.read(execution.assignment, o.Assignment)
         if (
-            app.arguments[0][0] != "observation"
+            assignment.scope != obs.owner
+            or assignment.calls != (app,)
+            or metric.producer != owner.select(0)
+            or len(execution.starts) != 1
+            or records.lookup("assignment", obs.owner) != execution.assignment
+            or records.lookup("execution", execution.assignment.digest) != owner
+            or records.lookup("worker", execution.starts[0]) != owner
+            or records.lookup("result", execution.assignment.digest) != ref
+            or records.read(app.definition, o.Definition).implementation != obs.plan
+            or records.lookup("authorization", ref.digest) is not None
+            or records.checks(ref)
+            or app.arguments[0][0] != "observation"
             or saved.format != _NATIVE
             or NativeObservation.model_validate_json(saved.content) != obs
         ):
@@ -120,7 +134,7 @@ def _verdict(
     )
     producer = records.begin_call(
         "verification",
-        observation.checker.sha256,
+        observation.checker_sha256,
         (("subject", subject), ("scope", scope), ("evidence", evidence)),
         ("verdict",),
         uuid4().hex,
@@ -212,7 +226,7 @@ def _check(records, ref, metric, app, proof):
         or obs.plan != call.plan
         or obs.source_sha256 != call.source_sha256
         or obs.sources != call.sources
-        or obs.checker != call.request.checker
+        or obs.checker_sha256 != call.request.checker.sha256
         or obs.framework != call.framework
         or obs.frontend_version != call.frontend_version
         or obs.numpy_version != call.numpy_version
@@ -244,7 +258,7 @@ def _check(records, ref, metric, app, proof):
             ("evidence", proof),
         )
         or records.read(checked.definition, o.Definition).implementation
-        != obs.checker.sha256
+        != obs.checker_sha256
     ):
         raise VerificationError("invalid verification subject")
     if any(

@@ -17,7 +17,7 @@ from viper._portable_plan import Formula
 from viper._portable_projection import BoundPin, Pin, Selection, project
 from viper._portable_sharing import Request, Scope
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 AX = ("x", "y")
 SCOPE = Scope("author", "study", "grant", "worker-a", "run-1")
@@ -40,9 +40,9 @@ def sharing_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @cache
-def _checker_identity() -> FileIdentity:
+def _checker_identity() -> _FileIdentity:
     """Pin once and let projection replay detect later changes."""
-    return FileIdentity.from_bytes(CHECKER.read_bytes())
+    return _FileIdentity._from_bytes(CHECKER.read_bytes())
 
 
 def call(ordinal, fields, bindings, *, axis=AX, rows=ROWS, labels=LABELS):
@@ -59,8 +59,8 @@ def call(ordinal, fields, bindings, *, axis=AX, rows=ROWS, labels=LABELS):
             stage="fit",
             output="vectors",
             declaration_sha256="b" * 64,
-            artifact=FileIdentity.from_bytes(raw),
-            inventory=FileIdentity.from_bytes(b"synthetic publication"),
+            artifact=_FileIdentity._from_bytes(raw),
+            inventory=_FileIdentity._from_bytes(b"synthetic publication"),
             checker=_checker_identity(),
             interpretation="matrix-v1",
             axis_field="axis",

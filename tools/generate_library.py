@@ -266,9 +266,25 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
                     "derived",
                     "Field selection supplies the metric name and resolves the value",
                 ),
+                ("_diagnostic.py", "DiagnosticPlan"): (
+                    "derived",
+                    "Authenticate the inventory and checker from supplied inputs",
+                ),
+                ("_diagnostic.py", "DiagnosticReceipt"): (
+                    "derived",
+                    "Verify the saved diagnostic against its record digest",
+                ),
+                ("_entity_resolution.py", "EntitySource"): (
+                    "derived",
+                    "Bind the verified payload to its producing run and output",
+                ),
+                ("http.py", "HttpResult"): (
+                    "derived",
+                    "Verify the response body once at the retrieval boundary",
+                ),
                 ("catalog.py", "CatalogMeasurement"): (
                     "derived",
-                    "The original position is in the citation",
+                    "Keep the original stream position with its result citation",
                 ),
                 ("_portable_scalar_inputs.py", "ExpressionPlan"): (
                     "derived",
@@ -834,14 +850,14 @@ def review(
     # The reviewed keys are frozen independently of regenerated CSVs.
     # Lean proves that the final group follows Reduction.compiler exactly.
     # Pin both inventories so compiler additions cannot hide an original omission.
-    compiler = {(p, n) for p, n, *_ in behavior[-42:]}
+    compiler = {(p, n) for p, n, *_ in behavior[-55:]}
     additions = "\n".join(f"{p}:{n}" for p, n in sorted(compiler))
     if hashlib.sha256(additions.encode()).hexdigest() != (
-        "b7d8e331117daa0cf4be8607e960f3d0bb3551b8e127820b20e7a16d7583cef5"
+        "1a050d51975956d7f9f1c983da27598a8e4ce5d39d3cf60216aca93c25f9fa56"
     ):
         raise ValueError("changed compiler decision coverage")
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(extra - compiler))
-    expected = "d1b9582bdee2455a0c448d6028ff430a2ccb1ab2a87b4e7da7ecf38e43d634bf"
+    expected = "6cc327c4a8ba915a57c28848a55dcfa299e0d1ef88d500226b634a91bf78eb64"
     if hashlib.sha256(reviewed.encode()).hexdigest() != expected:
         raise ValueError("changed library decision coverage")
     if decisions:

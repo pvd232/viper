@@ -22,7 +22,7 @@ from ._diagnostic import (
 )
 from ._file_identity import FileObservation
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 _TIMEOUT = 300
 current: ContextVar[Session | None] = ContextVar("diagnostic_workers", default=None)
@@ -94,7 +94,7 @@ class Workers:
         self._closed = False
         self._pool = ThreadPoolExecutor(max_workers=2)
         self.published: dict[bytes, DiagnosticRecord] = {}
-        self.checker: tuple[FileObservation, FileIdentity] | None = None
+        self.checker: tuple[FileObservation, _FileIdentity] | None = None
 
     def reserve(self, job: Job, store: Path) -> None:
         """Require Batch.permit across the concatenated history."""

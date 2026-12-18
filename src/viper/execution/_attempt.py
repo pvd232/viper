@@ -39,7 +39,6 @@ from ..journals import capture_completed_journal
 from ..metrics import is_recomputed_metric
 from ..preflight import preflight_plan
 from ..references import (
-    FileIdentity,
     GcsStageResultSnapshotRef,
     GitFileRef,
     GitSource,
@@ -49,6 +48,7 @@ from ..references import (
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    _FileIdentity,
     is_local_file,
     resolve_snapshot_file_ref,
     same_git_repository,
@@ -633,8 +633,8 @@ def execute_attempt(
             )
             experiment = ExperimentSpec.model_validate(parse_yaml_bytes(experiment_raw))
             metric_specs = {metric.metric_id: metric for metric in experiment.metrics}
-            plan_identity = FileIdentity(sha256=plan.sha256, bytes=plan.bytes)
-            experiment_identity = FileIdentity.from_bytes(experiment_raw)
+            plan_identity = _FileIdentity(sha256=plan.sha256, bytes=plan.bytes)
+            experiment_identity = _FileIdentity._from_bytes(experiment_raw)
             if (
                 retry
                 and verified_previous is not None
@@ -820,7 +820,7 @@ def execute_attempt(
                             active_stage_id = None
                             continue
                     reader_files = tuple(
-                        FileIdentity(sha256=file.sha256, bytes=file.bytes)
+                        _FileIdentity(sha256=file.sha256, bytes=file.bytes)
                         for input_identity in reuse_input_identities
                         for file in input_identity.files
                     )

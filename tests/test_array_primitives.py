@@ -13,15 +13,15 @@ import torch
 from tests import _compiler as legacy
 from viper import _metric_numpy, _portable_numpy, compiler, metrics
 from viper import _portable_tree as tree
-from viper.artifact_values import FileObject
+from viper.artifact_values import _FileObject
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 
 
 def _groups(convert, data=((3, 4), (2, 1))):
     matrix = np.asarray(data, dtype="<f4")
     raw = matrix.tobytes()
-    file = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    file = _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
     return tuple(
         legacy.Group(file, ("p", "q"), (i,), convert(row))
         for i, row in enumerate(matrix)

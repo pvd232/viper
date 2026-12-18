@@ -17,6 +17,9 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("metrics.py", "MetricContext"), ("metrics.py", "_MetricInputs"), .registered_context, "Bind config and named dependencies internally before invoking the declared callable"),
+  (("artifact_values.py", "FileObject"), ("artifact_values.py", "_FileObject"), .derived, "Resolve a read-only input through its private verified file opener"),
+  (("references.py", "FileIdentity"), ("references.py", "_FileIdentity"), .derived, "Keep authenticated byte count and SHA-256 at the storage boundary"),
   (("catalog.py", "KnowledgeCatalog"), ("catalog.py", "Catalog"), .derived, "Read knowledge through the same derived database as other indexed observations"),
   (("ontology.py", "Catalog"), ("ontology.py", "Records"), .derived, "Open the registry transaction on Records and keep its cache scoped to that connection"),
   (("_packed_diagnostics.py", "Source"), ("_portable_radix.py", "Batch"), .derived, "Supply the denominator and producer directly to the shared projection. Only planned batches can narrow the bound"),
@@ -181,7 +184,7 @@ def changes : List Reduction := [
   (("knowledge.py", "KnowledgePage"), ("catalog.py", "CatalogPage"), .derived, "CatalogKnowledgeRecord"),
   (("knowledge.py", "SimilarityPage"), ("catalog.py", "CatalogPage"), .derived, "SimilarityMatch"),
   (("metrics.py", "MeasurementAddress"), ("_ontology.py", "ArtifactRef"), .citation_minimal, "Registered producer and original selector"),
-  (("metrics.py", "Measurement"), ("_ontology.py", "Result"), .registered_context, "Result[Recording, one finite named binary64]"),
+  (("metrics.py", "Measurement"), ("_ontology.py", "Result"), .registered_context, "Result[Recording, ordered finite binary64 fields] and the original stage occurrence when issued"),
   (("references.py", "ArtifactPointerRef"), ("references.py", "Document"), .role_required, "PointerFile with required digest and length"),
   (("references.py", "ResolvedStageInvocationRef"), ("references.py", "Document"), .role_required, "InvocationFile"),
   (("references.py", "ResolvedArtifactPointerRef"), ("references.py", "Document"), .role_required, "PointerFile"),
@@ -201,6 +204,21 @@ def changes : List Reduction := [
 /-- Independently enumerate post-baseline compiler types. The original 624
 declarations and their mandatory reductions remain fixed. -/
 def compiler : List Qualified := [
+  ("_array_formula.py", "_Formula"),
+  ("_batch_publication.py", "Publication"),
+  ("_metric_access.py", "MetricAccess"),
+  ("_metric_access.py", "VerificationAccess"),
+  ("_metric_call.py", "WorkerTrace"),
+  ("_metric_call.py", "_Preview"),
+  ("_metric_call.py", "_Rows"),
+  ("_metric_numpy.py", "CheckerUnavailable"),
+  ("_modules.py", "_SourceLoader"),
+  ("_modules.py", "_WorkspaceImports"),
+  ("artifact_values.py", "ReadInputs"),
+  ("artifact_values.py", "Readable"),
+  ("artifact_values.py", "_Reader"),
+  ("metrics.py", "_StageRecording"),
+  ("stages.py", "_StageMetrics"),
   ("_metric_call.py", "NativeObservation"),
   ("_metric_call.py", "Arithmetic"),
   ("_metric_call.py", "PortableObservation"),
@@ -226,8 +244,6 @@ def compiler : List Qualified := [
   ("_portable_numpy.py", "Observed"),
   ("_portable_numpy.py", "Capture"),
   ("_portable_numpy.py", "_Array"),
-  ("_portable_numpy.py", "_Difference"),
-  ("_portable_numpy.py", "_Squares"),
   ("_portable_rational_graph.py", "_Row"),
   ("_portable_rational_graph.py", "_Series"),
   ("_portable_rational_graph.py", "Graph"),
@@ -295,7 +311,7 @@ def layouts (source : Qualified) : List Qualified :=
   else if source == ("evidence.py", "VerifiedRunResult") then
     [destination source, ("evidence.py", "VerifiedProducerRun")]
   else if source == ("metrics.py", "Measurement") then
-    [destination source, ("_ontology.py", "Recording")]
+    [destination source, ("_ontology.py", "Recording"), ("_ontology.py", "MetricResult"), ("_ontology.py", "VerificationResult")]
   else if source == ("_portable_summary.py", "Diagnostic") then
     [destination source, ("_ontology.py", "Application"), ("_ontology.py", "Data")]
   else [destination source]
@@ -370,9 +386,9 @@ def bindings : List (Qualified × Term) :=
       .either (.specialize "Literal" [.name "'local'"]) (.name "ViperCloudDestination")),
    (("_diagnostic.py","Observation"), .specialize "ObservationModel" [.name "Outcome"]),
    (("metrics.py","RecordedMetric"), .specialize "Result"
-      [.name "Recording", .specialize "tuple" [.specialize "tuple" [.name "MetricId", .name "FiniteBinary64"]]]),
-   (("_ontology.py","MetricResult"), .specialize "Result" [.name "ArtifactRef", .name "MetricFields"]),
-   (("_ontology.py","ReferenceResult"), .specialize "Result" [.name "ArtifactRef", .name "ReferenceFields"]),
-   (("_ontology.py","VerificationResult"), .specialize "Result" [.name "ArtifactRef", .name "Verdict"])]
+     [.name "Recording", .specialize "Annotated" [
+        .specialize "tuple" [.specialize "tuple" [.name "str", .name "FiniteBinary64"], .name "..."],
+        .name "Field(min_length=1)"]]),
+   (("_ontology.py","ReferenceResult"), .specialize "Result" [.name "ArtifactRef", .name "ReferenceFields"])]
 
 end Ontology.Reduction

@@ -132,7 +132,7 @@ artifact digests when comparing the produced files.
 
 The [CLI reference](../reference/cli.md) documents equivalent terminal commands.
 
-## Export portable evidence
+## Export run evidence
 
 Run the complete [export program](../../examples/export_run.py):
 
@@ -141,12 +141,19 @@ python -m examples.export_run
 ```
 
 The program trains once, calls `execution.export_run()` with the saved result
-path and explicit source trust, then calls `execution.verify_run_bundle()` with
-the returned `bundle_path` and `manifest_sha256`. Verification uses the exported
-files as its source of evidence and checks executable loaders against their
-original Git commits. Pass `repository_root` for a local source checkout; otherwise
-VIPER uses the current checkout or approved remote. Both operations reuse the saved training outputs. Preserve the manifest digest separately when
-transferring a bundle so the recipient can check the expected identity.
+path, then calls `execution.verify_run_bundle()` with
+the returned `bundle_path` and `expected_manifest_sha256=exported.manifest_sha256`.
+Keep the digest separately from the bundle so the recipient can check the
+entire exported history.
+
+For recorded metrics, the bundle carries each result, its original call,
+the worker assignments and the ordered verification evidence. Verification
+uses a temporary read-only registry built from that evidence. The producing
+workspace can be offline. Executable source still requires its original Git
+history. By default, VIPER verifies the pinned source against the active
+workspace’s Git history. Use `root=checkout` to select a different local
+checkout. For external sources, pass `trusted_source_repositories` with the
+complete set of approved repositories. An explicit empty set approves none.
 
 The export result exposes `bundle_path`, `manifest_path`, `manifest_sha256`,
 `file_count`, and `total_bytes`. Use `bundle_path` to locate the exported directory.

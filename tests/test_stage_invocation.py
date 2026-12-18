@@ -14,7 +14,7 @@ from viper import config
 from viper._workers.file_access import StageFileAccessObserver
 from viper._workers.objects import local_object
 from viper._workers.stages import _activate_workspace_modules
-from viper.artifact_values import FileObject, Readable
+from viper.artifact_values import Readable, _FileObject
 from viper.reuse import ReuseFileIdentity
 from viper.stages import (
     StageContext,
@@ -94,7 +94,7 @@ def test_stage_context_typed_input_accessors(tmp_path: Path) -> None:
         sha256=hashlib.sha256(payload).hexdigest(), bytes=len(payload)
     )
     file = local_object(path, (identity,), live=True)
-    assert isinstance(file, FileObject)
+    assert isinstance(file, _FileObject)
     members = MappingProxyType({"nested/data.bin": file})
     context = StageContext(
         config=ExampleTrainConfig(epochs=3),
@@ -109,7 +109,7 @@ def test_stage_context_typed_input_accessors(tmp_path: Path) -> None:
         context.input_dir("directory")["nested/data.bin"],
     ):
         assert isinstance(reader, Readable)
-        assert not isinstance(reader, FileObject)
+        assert not isinstance(reader, _FileObject)
         assert not hasattr(reader, "identity")
         assert reader.read_bytes() == payload
         assert reader.read_text() == payload.decode()

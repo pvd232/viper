@@ -1,6 +1,6 @@
 """Plan, execute and reload typed diagnostics against an authenticated source.
 
-A trusted caller supplies the original producer, inventory and checker pin.
+A trusted caller supplies the original producer, inventory and checker.
 Keep the returned reference in the owning run, separate from its result file.
 Workers import ZeroNorm here. Load authoring and verification only in the
 parent operations that need them.
@@ -41,8 +41,8 @@ from ._metric_signature import MetricSignature
 from ._schema import ProtocolModel
 from .metrics import MetricDraft
 from .outputs import OutputDraft
-from .references import ArtifactRef, FileIdentity
-from .repository import resolve_path
+from .references import ArtifactRef, _FileIdentity
+from .repository import resolve_path, resolve_root
 
 if TYPE_CHECKING:
     from . import ontology as o
@@ -108,58 +108,70 @@ def new_origin(stage: str) -> Origin:
     )
 
 
-def _identity(pin):
-    if isinstance(pin, FileIdentity):
-        return pin
-    size, sha256 = pin
-    return FileIdentity(bytes=size, sha256=sha256)
+def _pin(value: Path | bytes) -> _FileIdentity:
+    """Capture original bytes or a stable local file before binding a diagnostic."""
+    if isinstance(value, Path):
+        return identify_path(value)[0]
+    if type(value) is bytes:
+        return _FileIdentity._from_bytes(value)
+    raise TypeError("expected a path or the original bytes")
 
 
 def source(
-    root: Path,
     *,
+    root: Path | None = None,
     run_root: str,
     run: str,
     attempt: int,
     stage: str,
     output: str,
     declaration: OutputDraft,
-    identity: FileIdentity | tuple[int, str],
+    artifact: Path | bytes,
 ) -> EntitySource:
     """Attach an approved interpretation to an independently recovered artifact."""
     from .authoring import _freeze_output  # noqa: PLC0415
 
     if run_root.split("/")[-1] != run:
         raise ValueError("run and producer path differ")
+    if root is None:
+        root = resolve_root(require_git=False)
+    pin = _pin(artifact)
     return EntitySource(
         run=run,
         attempt=attempt,
         stage=stage,
         output=output,
-        identity=_identity(identity),
-        declaration=_freeze_output(root, run_root, stage, output, declaration),
+        artifact_sha256=pin.sha256,
+        artifact_bytes=pin.bytes,
+        declaration=_freeze_output(
+            root.resolve(), run_root, stage, output, declaration
+        ),
     )
 
 
 def plan(
-    root: Path,
     *,
+    root: Path | None = None,
     producer: EntitySource,
-    inventory: FileIdentity | tuple[int, str],
+    inventory: Path | bytes,
     metric: MetricDraft[Any],
     calls: tuple[Invocation, ...],
-    checker: FileIdentity | tuple[int, str],
+    checker: Path,
     policy: Policy = "bitwise",
     domain: Literal["finite", "zero_norm"] = "finite",
 ) -> DiagnosticPlan:
     """Use ordinary authoring to pin types, code and the ordered metric signature."""
     from .authoring import _compile_metric  # noqa: PLC0415
 
+    if root is None:
+        root = resolve_root(require_git=False)
+    executable = identify_path(checker)[0]
     return DiagnosticPlan(
         source=producer,
-        inventory=_identity(inventory),
+        inventory_sha256=_pin(inventory).sha256,
         metric=_compile_metric(root.resolve(), metric),
-        checker=_identity(checker),
+        checker_sha256=executable.sha256,
+        checker_bytes=executable.bytes,
         runtime=Runtime.current(),
         policy=policy,
         domain=domain,
@@ -226,7 +238,9 @@ def _check_inputs(root: Path, plan: DiagnosticPlan, binary: Path) -> Probe:
         raise VerificationError("invalid diagnostic signature")
     ref = plan.metric.implementation
     raw = resolve_path(root, ref.path, operation="read").read_bytes()
-    if FileIdentity.from_bytes(raw) != FileIdentity(sha256=ref.sha256, bytes=ref.bytes):
+    if _FileIdentity._from_bytes(raw) != _FileIdentity(
+        sha256=ref.sha256, bytes=ref.bytes
+    ):
         raise VerificationError("diagnostic binding changed implementation")
     type_bytes = resolve_path(
         root, signature.value_type.path, operation="read"
@@ -244,11 +258,11 @@ def _check_inputs(root: Path, plan: DiagnosticPlan, binary: Path) -> Probe:
         raise VerificationError("missing diagnostic binding")
     for dep in entity.dependencies:
         data = resolve_path(root, dep.path, operation="read").read_bytes()
-        if FileIdentity.from_bytes(data) != FileIdentity(
+        if _FileIdentity._from_bytes(data) != _FileIdentity(
             sha256=dep.sha256, bytes=dep.bytes
         ):
             raise VerificationError("diagnostic binding dependency changed")
-    return Probe(binary, plan.checker)
+    return Probe(binary, plan._checker())
 
 
 def _authorize(origin: Origin, fingerprint: str) -> Authorization:
@@ -294,7 +308,7 @@ def _publish(
         stream.write(data)
     return DiagnosticReceipt(
         authorization=auth,
-        identity=FileIdentity.from_bytes(data),
+        record_sha256=hashlib.sha256(data).hexdigest(),
         bitwise_anchor=anchor,
     )
 
@@ -308,7 +322,7 @@ def _read_bytes(store: Path, reference: DiagnosticReceipt) -> bytes:
     if path.with_name("authorization.json").read_bytes() != canonical_json_bytes(auth):
         raise VerificationError("diagnostic binding lost its invocation authorization")
     data = path.read_bytes()
-    if FileIdentity.from_bytes(data) != reference.identity:
+    if hashlib.sha256(data).hexdigest() != reference.record_sha256:
         raise VerificationError("diagnostic binding file changed")
     return data
 
@@ -323,7 +337,7 @@ def receipt(reference: ArtifactRef, *, store: Path) -> DiagnosticReceipt:
 def execute(
     plan: DiagnosticPlan,
     *,
-    root: Path,
+    root: Path | None = None,
     artifact: Path,
     binary: Path,
     origin: Origin,
@@ -344,7 +358,7 @@ def execute(
 def execute_many(
     plan: DiagnosticPlan,
     *,
-    root: Path,
+    root: Path | None = None,
     artifact: Path,
     binary: Path,
     origins: tuple[Origin, ...],
@@ -361,10 +375,12 @@ def execute_many(
 
     if not origins or len({o.file for o in origins}) != len(origins):
         raise VerificationError("expected distinct diagnostic origins")
+    if root is None:
+        root = resolve_root(require_git=False)
     device = _check_inputs(root, plan, binary)
     artifact = artifact.resolve()
     try:
-        identify_path(artifact, expected=plan.source.identity)
+        identify_path(artifact, expected=plan.source._identity())
     except (OSError, ValueError) as exc:
         raise VerificationError("diagnostic binding or runtime changed") from exc
     fingerprint = digest(plan)
@@ -425,7 +441,7 @@ def reload(
     plan: DiagnosticPlan,
     reference: ArtifactRef,
     *,
-    root: Path,
+    root: Path | None = None,
     artifact: Path,
     binary: Path,
     store: Path,
@@ -441,7 +457,7 @@ def reload_many(
     plan: DiagnosticPlan,
     references: tuple[ArtifactRef, ...],
     *,
-    root: Path,
+    root: Path | None = None,
     artifact: Path,
     binary: Path,
     store: Path,
@@ -451,6 +467,8 @@ def reload_many(
     from ._verification.diagnostic import verify_records  # noqa: PLC0415
     from .evidence import VerificationError  # noqa: PLC0415
 
+    if root is None:
+        root = resolve_root(require_git=False)
     probe = _check_inputs(root, plan, binary)
     from . import _diagnostic_history as history  # noqa: PLC0415
 
@@ -523,9 +541,9 @@ def project_tensor(
 
     bound = projection.Pin.from_producer(
         source,
-        FileIdentity.from_bytes(inventory),
+        _FileIdentity._from_bytes(inventory),
         checker=checker,
-        expected_checker=FileIdentity(
+        expected_checker=_FileIdentity(
             bytes=checker.stat().st_size, sha256=checker_sha256
         ),
         **options,
@@ -545,10 +563,11 @@ def project_tensor(
 
 
 def issue_batch(
-    root: Path, *, metric: o.Definition, arguments: _Inputs, workers: int
+    *, metric: o.Definition, arguments: _Inputs, workers: int, root: Path | None = None
 ) -> ArtifactRef:
     """Commit the ordered metric arguments and worker identities before dispatch.
 
+    Pass root to create a report workspace outside the default workspace.
     Supply one mapping of named data or existing references per occurrence.
     Pass the returned execution digest to the independently checked workers.
     """
@@ -558,13 +577,13 @@ def issue_batch(
 
 
 def publish_batch(
-    root: Path,
     execution: ArtifactRef,
     *,
     values: Iterable[_Values],
     checker: str,
     verify: _Verifier,
     reason: str,
+    root: Path | None = None,
 ) -> AbstractContextManager[Publication]:
     """Publish a trusted verifier's exact rows, scope and dependent findings atomically.
 
@@ -578,7 +597,7 @@ def publish_batch(
     return publish(root, execution, values, checker, verify, reason)
 
 
-def read_batch(root: Path) -> AbstractContextManager[o.Records]:
+def read_batch(*, root: Path | None = None) -> AbstractContextManager[o.Records]:
     """Open a consistent read-only snapshot for application-specific replay."""
     from ._batch_publication import read  # noqa: PLC0415
 

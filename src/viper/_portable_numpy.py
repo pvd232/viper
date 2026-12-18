@@ -31,7 +31,7 @@ from ._entity_resolution import EntitySource, selected_rows
 from ._file_identity import open_file
 from ._portable_types import Axis, Rational
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 
 class Unsupported(Exception):
@@ -657,8 +657,8 @@ def plan(
     *,
     source: EntitySource,
     artifact: Path,
-    inventory: FileIdentity,
-    checker: FileIdentity,
+    inventory: _FileIdentity,
+    checker: _FileIdentity,
     keys: Mapping[str, int | tuple[int, ...]],
 ) -> tuple[Capture, plans.Plan]:
     """Resolve authorized rows in call order and use the existing multi-root planner."""
@@ -668,7 +668,7 @@ def plan(
         for g in groups.values()
     ):
         raise VerificationError("VR-NUMPY invalid source keys")
-    with open_file(artifact, expected=source.identity) as stream:
+    with open_file(artifact, expected=source._identity()) as stream:
         axis, rows = selected_rows(
             source, stream.read(), tuple(i for g in groups.values() for i in g)
         )

@@ -15,7 +15,7 @@ from ._diagnostic import Authorization, DiagnosticReceipt, Origin, Purpose, Toke
 from ._portable_types import Binary64, Rational
 from ._schema import SHA256, ProtocolModel
 from .evidence import VerificationError
-from .references import FileIdentity
+from .references import _FileIdentity
 
 _oracle = TypeAdapter(tuple[tuple[Binary64, StrictBool], StrictInt, StrictInt])
 
@@ -29,7 +29,7 @@ class Request(ProtocolModel):
 
     def fingerprint(self) -> str:
         """A different expression, execution policy or binding needs new evidence."""
-        return FileIdentity.from_bytes(canonical_json_bytes(self)).sha256
+        return _FileIdentity._from_bytes(canonical_json_bytes(self)).sha256
 
 
 class Files(ProtocolModel):
@@ -92,7 +92,7 @@ def _calculate(request: Request, files: Files, record: Record | None = None) -> 
     try:
         _, projection, original = inputs.resolve(
             wire,
-            expected=FileIdentity.from_bytes(wire),
+            expected=_FileIdentity._from_bytes(wire),
             binary=files.binary,
             artifact=files.artifact.read_bytes()
             if files.artifact is not None
@@ -141,7 +141,7 @@ def _calculate(request: Request, files: Files, record: Record | None = None) -> 
         raise VerificationError("VR-V2 cannot verify original request") from exc
     return Result(
         route="exact-cpu" if request.backend == "cpu" else "explicit-host-fallback",
-        projection=FileIdentity.from_bytes(projection.to_bytes()).sha256
+        projection=_FileIdentity._from_bytes(projection.to_bytes()).sha256
         if projection
         else None,
         trace=trace,
@@ -213,15 +213,15 @@ def execute(
     return diagnostics._publish(store, auth, canonical_json_bytes(record))
 
 
-def receipt_identity(ref: DiagnosticReceipt) -> FileIdentity:
+def receipt_identity(ref: DiagnosticReceipt) -> _FileIdentity:
     """Retain this receipt independently in the owning run."""
-    return FileIdentity.from_bytes(
+    return _FileIdentity._from_bytes(
         b"viper.portable.verified.v2\x00" + canonical_json_bytes(ref)
     )
 
 
 def load(
-    request: Request, ref: DiagnosticReceipt, *, expected: FileIdentity, store: Path
+    request: Request, ref: DiagnosticReceipt, *, expected: _FileIdentity, store: Path
 ) -> Record:
     """Read trusted bytes without evaluating an expression or fetching a source."""
     if ref.bitwise_anchor is not None or expected != receipt_identity(ref):
@@ -240,7 +240,7 @@ def audit(
     request: Request,
     ref: DiagnosticReceipt,
     *,
-    expected: FileIdentity,
+    expected: _FileIdentity,
     files: Files,
     store: Path,
 ) -> Record:

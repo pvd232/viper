@@ -26,13 +26,13 @@ from .artifact_values import (
 from .ids import InputName, MetricId, StageId
 from .references import (
     Document,
-    FileIdentity,
     GitFileRef,
     InvocationFile,
     ResolvedFileRef,
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    _FileIdentity,
 )
 from .roles import DataRole
 from .runs import AttemptFile
@@ -45,7 +45,7 @@ from .runtime import (
 StageReuseMode = Literal["never", "verified"]
 
 
-class ReuseFileIdentity(FileIdentity):
+class ReuseFileIdentity(_FileIdentity):
     """Identify one input file independently of its run-specific path."""
 
     relative_path: RelPath | None = None
@@ -185,7 +185,7 @@ def input_identity(
         if single
         else tuple(sorted(selected.rglob("*"), key=lambda path: path.as_posix()))
     )
-    members: dict[RelPath | None, FileIdentity] = {}
+    members: dict[RelPath | None, _FileIdentity] = {}
     for path in paths:
         if path.is_symlink():
             raise ValueError("stage input contains a symbolic link")
@@ -211,7 +211,7 @@ def artifact_input_identity(
 def member_input_identity(
     input_name: InputName,
     data_role: DataRole,
-    members: Mapping[RelPath | None, FileIdentity],
+    members: Mapping[RelPath | None, _FileIdentity],
 ) -> ReuseInputIdentity:
     """Convert an ordered immutable member mapping to a named input identity."""
     return ReuseInputIdentity(

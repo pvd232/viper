@@ -93,10 +93,10 @@ def documented_run(
     source = root / "documentation_command_stages.py"
     source.write_text(
         '"""Small data producer used by documented command consumers."""\n'
-        "from viper.artifact_values import FileObject\n"
+        "from viper.artifact_values import _FileObject\n"
         "from viper.config import BuildConfig\n"
         "from viper.stages import StageContext, build\n"
-        "def read_bytes(value: FileObject) -> bytes:\n"
+        "def read_bytes(value: _FileObject) -> bytes:\n"
         "    return value.read_bytes()\n"
         "@build(config=BuildConfig)\n"
         "def produce(context: StageContext[BuildConfig]) -> None:\n"

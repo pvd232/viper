@@ -69,6 +69,8 @@ def Domain : String → Type
   | "Verdict" => Wire.Verdict
   | "Recording" => Wire.Recording
   | "Result" => Wire.Result Wire.ArtifactRef Wire.Words
+  | "MetricResult" => Wire.Result Wire.ArtifactRef Wire.Words
+  | "VerificationResult" => Wire.Result Wire.ArtifactRef Wire.Verdict
   | "History" => Wire.History
   | _ => Empty
 
@@ -144,6 +146,14 @@ def core : List Test := [
     (fun r : Wire.Result Wire.ArtifactRef Wire.Words => if r.producer = selected 0 then 1 else 0)
     Wire.Result.fields
     ⟨⟨selected 0, [("score", some 0)]⟩, ⟨selected 1, [("score", some 0)]⟩, rfl, by decide +kernel⟩,
+  test "MetricResult" .result "Select the named score" "One value at two different field names"
+    (fun r : Wire.Result Wire.ArtifactRef Wire.Words => if (r.fields.map Prod.fst).contains "loss" then 1 else 0)
+    (fun r => (r.producer, r.fields.map Prod.snd))
+    ⟨⟨selected 0, [("loss", some 0)]⟩, ⟨selected 0, [("score", some 0)]⟩, rfl, by decide +kernel⟩,
+  test "VerificationResult" .result "Identify the verdict's producing call" "An equal verdict from two different checks"
+    (fun r : Wire.Result Wire.ArtifactRef Wire.Verdict => if r.producer = selected 0 then 1 else 0)
+    (fun r => (r.fields.decision, r.fields.reason))
+    ⟨⟨selected 0, ⟨.passed, "checked"⟩⟩, ⟨selected 1, ⟨.passed, "checked"⟩⟩, rfl, by decide +kernel⟩,
   test "History" .representation "Follow a previously published owner" "Same scope and row, inline versus independently issued"
     (fun h : Wire.History => match h.observations with
       | [.inr _] => 1

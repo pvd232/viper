@@ -27,18 +27,33 @@ producer and the registry binding.
   verified output or measurement and pass it to `catalog().resolve(citation)`.
   Historical imports retain the verified assignment and its occurrence.
   Worker-start evidence is available only when recorded.
-- For a [portable metric](../../src/viper/metrics.py), `Plan.measure`
-  returns the whole result reference. Use `portable.load(ref)` for its
-  registered result and `portable.value(ref.select(name))` for a finite
-  scalar. `portable.evidence(ref)` checks the backing document and producer.
-  `portable.audit(ref)` replays the dependencies. Each successful metric
-  audit has a separate check reference. A process error propagates to the
-  caller. The wire format also admits explicit failed and inconclusive verdicts.
+- For a [metric](../../src/viper/metrics.py), use
+  `context.metrics[loss].record(values)` with the decorated function `loss`.
+  Standalone evaluation via `metrics.evaluate(loss, values)` also returns a
+  whole result reference. Read a scalar with `metrics.load(ref).value` or a
+  named field with `metrics.load(ref)["gap"]`. Certified expressions expose
+  their exact rational values through `metrics.load(ref).exact("gap")`.
+  `metrics.audit(ref)` replays an eligible expression and issues a fresh
+  verification result. Native observations carry their execution reason.
 - [Diagnostics](../../src/viper/diagnostics.py) expose their history through
   `ArtifactRef`. Use `diagnostics.receipt(ref, store=store)` to inspect
   execution evidence. The [routing tests](../../tests/test_portable_ontology_routing.py)
   cover a mixed history, two uses of one result, recovery after interruption
   and a deliberately colliding digest.
+
+The [CPU quickstart](../../examples/cpu_quickstart.py) assigns its completed
+run to `resolved_run`. Use `execution.resolve_run_reference(resolved_run.path)`
+to look up the saved manifest. A full `resolved_run.run_id` selects a
+unique indexed run in the current workspace. A missing or ambiguous ID fails.
+Supply a `Path` to select a file even when its name looks like a run ID.
+
+Both [artifact](../../src/viper/artifacts.py) and
+[run_artifact](../../src/viper/authoring.py) accept either lookup. For example,
+`artifact(resolved_run.run_id, "train", keys.MODEL)` opens the selected
+model through a read-only interface. Use
+`run_artifact(resolved_run.path, "train", keys.MODEL)` to declare that model
+as an input to another run. The [reserved names](../../src/viper/keys.py)
+supply the output key. Omitting both names selects the run's default output.
 
 The [registry](../../src/viper/ontology.py) hashes versioned, tagged UTF-8 JSON
 with sorted object keys and ordered arrays. It verifies a canonical re-encoding
@@ -47,6 +62,13 @@ binding aborts the transaction. Computing a candidate digest alone establishes
 neither registration nor numerical correctness. The registry is a trust
 boundary. An attacker with permission to replace the entire registry and its
 trusted roots lies outside this model.
+
+[Run export](../../src/viper/execution/_export.py) includes the definitions,
+arguments, assignments, executions, results and checks needed to authenticate
+the cited stage measurements. Verification checks the bundle manifest and
+rebuilds these bindings in an isolated registry. Keep the manifest digest
+from export and pass it as `expected_manifest_sha256` to
+`execution.verify_run_bundle` when moving a run between workspaces.
 
 ## What a representation must preserve
 
@@ -97,12 +119,18 @@ the rule used. These historical inventories are build inputs only.
 [Reduction.lean](../../lean/Ontology/Reduction.lean) checks that every original
 declaration has one destination, that each retired declaration has gone and that
 its replacement exists. The converse check, `exact_inventory`, rejects
-any emitted class outside the image of the reduction. The 624 source
-declarations contribute 555 distinct primary destinations. A native measurement
-also contributes the `Recording` context of its shared `Result`, bringing the
-total to 556. The reduction also specifies typed document slots and result
-specializations. The [library](../../lean/Ontology/Library.lean) gives each
-class a concept and each field an ordered role. The [SQL inventory](../reference/ontology-schema.csv)
+any emitted class outside the declared inventory. The 556-class column
+describes the earlier derived branch. The current model links the 624
+baseline declarations to 461 distinct primary destinations. Three more
+declarations express the recording context and the metric and verification
+specializations of `Result`. The separate 55-declaration inventory covers
+the compiler, metric access, publication, input readers and source loading.
+Together they account for all 519 current Python classes.
+
+The [library](../../lean/Ontology/Library.lean) gives each class a concept
+and each field an ordered role. The [publication checks](../../lean/Ontology/Publication.lean)
+distinguish named fields and verification producers even when the numeric
+values or verdicts agree. The [SQL inventory](../reference/ontology-schema.csv)
 tracks the original tables. Two further tables store canonical owners and
 immutable bindings.
 
@@ -195,7 +223,7 @@ annotations, defaults and SQL from Lean, checks operation names, links
 Python implementations and packages the native sources. It compares the
 entire wheel package with the emitted tree. Editable installations use the checked-in source. The [proofs](../../lean/Ontology.lean) cover
 registration, typed selection, replay, dependent results and verification
-under stated premises. The [portable replay theorem](../../lean/Ontology/Replay.lean)
+under stated premises. The [exact replay theorem](../../lean/Ontology/Replay.lean)
 binds the exact ordered words to the original issued call and two checked
 execution traces. These proofs depend on the correspondence of the concrete
 decoders, dispatch, registry and kernels with the formal inputs. Handwritten

@@ -36,11 +36,11 @@ from viper._verification.paths import run_root
 from viper._verification.plan import verify_run_plan
 from viper.artifact_values import (
     ArtifactPointer,
-    FileObject,
     Readable,
     ResolvedBundleArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
+    _FileObject,
 )
 from viper.authoring import freeze_run_plan
 from viper.cloud import PublicationTarget, ViperCloud
@@ -59,7 +59,6 @@ from viper.execution.results import RunExecutionResult
 from viper.experiments import ExperimentSpec, VariantSpec
 from viper.outputs import OutputSpec
 from viper.references import (
-    FileIdentity,
     GitFileRef,
     LocalStageResultSnapshotRef,
     PlanFile,
@@ -68,6 +67,7 @@ from viper.references import (
     SnapshotFileRef,
     StageResultRef,
     StoredFile,
+    _FileIdentity,
     is_gcs_file,
     is_local_file,
     resolve_snapshot_file_ref,
@@ -212,7 +212,7 @@ def test_queued_input_is_held_before_its_consumer_starts(
         for run_id in ("01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAW")
     )
     identities = tuple(
-        FileIdentity(sha256=hashlib.sha256(bytes([index])).hexdigest(), bytes=1)
+        _FileIdentity(sha256=hashlib.sha256(bytes([index])).hexdigest(), bytes=1)
         for index in range(2)
     )
     admitted = []
@@ -487,7 +487,7 @@ def test_artifact_object_binds_before_opening_selected_payload(
     # Populate the existing cache through a distinct immutable occurrence.
     store = ArtifactStore(tmp_path)
     resident = store.resolved_files({"independent/other.bin": b"weights"})[0]
-    identity = FileIdentity(sha256=member.sha256, bytes=member.bytes)
+    identity = _FileIdentity(sha256=member.sha256, bytes=member.bytes)
     with workflow(tmp_path):
         with selected.open() as stream:
             assert stream.seekable() and not stream.writable()
@@ -595,8 +595,8 @@ def test_object_open_rejects_corrupt_payload(tmp_path: Path) -> None:
     reference = store.resolved_files({"weights.bin": b"weights"})[0]
     store.resolve(reference).write_bytes(b"corrupt")
     with RunFetcher(tmp_path, store, "local") as fetcher:
-        value = FileObject(
-            FileIdentity(sha256=reference.sha256, bytes=reference.bytes),
+        value = _FileObject(
+            _FileIdentity(sha256=reference.sha256, bytes=reference.bytes),
             lambda: fetcher.open(reference),
         )
         with pytest.raises((VerificationError, LocalStoreError)):

@@ -33,7 +33,6 @@ from .artifact_values import (
 )
 from .evidence import VerificationError
 from .references import (
-    FileIdentity,
     GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
@@ -41,6 +40,7 @@ from .references import (
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    _FileIdentity,
     is_cloud_file,
     is_local_file,
     resolve_snapshot_file_ref,
@@ -365,7 +365,7 @@ class StorageRegistry:
 
     def _prepare(
         self,
-        member: FileIdentity,
+        member: _FileIdentity,
         location: LocalSource,
     ) -> LocalSource:
         """Check that the verified file still matches its recorded file details."""
@@ -403,7 +403,7 @@ class StorageRegistry:
     def _bind(
         self,
         cnx: sqlite3.Connection,
-        member: FileIdentity,
+        member: _FileIdentity,
         location: LocalSource,
     ) -> None:
         """Register a checked local copy and reject conflicting file records."""
@@ -485,7 +485,7 @@ class StorageRegistry:
 
     def record_materialization(
         self,
-        member: FileIdentity,
+        member: _FileIdentity,
         path: Path,
         *,
         custody: Literal["output", "cache", "external"] = "cache",
@@ -693,7 +693,7 @@ class StorageRegistry:
     @staticmethod
     def offload_permitted(
         connection: sqlite3.Connection,
-        identity: FileIdentity,
+        identity: _FileIdentity,
         *,
         default_offload: bool,
     ) -> bool:
@@ -775,7 +775,7 @@ class StorageRegistry:
     def backings(
         self,
         source: StageResultSnapshotRef | GitSource,
-        identity: FileIdentity | None = None,
+        identity: _FileIdentity | None = None,
     ) -> tuple[SnapshotCopy, ...]:
         """Read verified proofs for a snapshot or for identical shared bytes."""
         if not self.path.exists():
@@ -844,7 +844,7 @@ class StorageRegistry:
 
     @staticmethod
     def source_is_pending(
-        identity: FileIdentity, connection: sqlite3.Connection
+        identity: _FileIdentity, connection: sqlite3.Connection
     ) -> bool:
         """Check pending publication of any snapshot sharing these bytes."""
         if (
@@ -864,7 +864,7 @@ class StorageRegistry:
             is not None
         )
 
-    def binding(self, identity: FileIdentity, path: RelPath) -> LocalSource | None:
+    def binding(self, identity: _FileIdentity, path: RelPath) -> LocalSource | None:
         """Read the current record for this exact local copy."""
         if not self.path.exists():
             return None
@@ -975,7 +975,7 @@ class StorageRegistry:
             )
         return proof
 
-    def file_backings(self, identity: FileIdentity) -> tuple[ResolvedFileRef, ...]:
+    def file_backings(self, identity: _FileIdentity) -> tuple[ResolvedFileRef, ...]:
         """Read unchanged proofs of individually verified cloud files."""
         if not self.path.exists():
             return ()
@@ -1007,7 +1007,7 @@ class StorageRegistry:
             result.append(reference)
         return tuple(result)
 
-    def locations(self, identity: FileIdentity) -> tuple[LocalSource, ...]:
+    def locations(self, identity: _FileIdentity) -> tuple[LocalSource, ...]:
         """List registered local copies of these exact bytes."""
         if not self.path.exists():
             return ()

@@ -13,7 +13,7 @@ _cloud.py,ViperCloudProvider,,_cloud.py,ViperCloudProvider,implementation,,ident
 _config/validation.py,ConfigValidationError,,_config/validation.py,ConfigValidationError,failure,,identity,
 _diagnostic.py,Runtime,viper python numpy platform numpy_config controls,_diagnostic.py,Runtime,execution,viper=context python=context numpy=context platform=context numpy_config=context controls=context,identity,
 _diagnostic.py,Invocation,field request,_diagnostic.py,Invocation,application,field=arguments request=arguments,identity,
-_diagnostic.py,DiagnosticPlan,source inventory metric checker runtime policy domain calls,_diagnostic.py,DiagnosticPlan,definition,source=source inventory=source metric=definition checker=evidence runtime=definition policy=constraints domain=definition calls=arguments,identity,
+_diagnostic.py,DiagnosticPlan,source inventory metric checker runtime policy domain calls,_diagnostic.py,DiagnosticPlan,definition,source=source inventory_sha256=source metric=definition checker_sha256=evidence checker_bytes=evidence runtime=definition policy=constraints domain=definition calls=arguments,derived,Authenticate the inventory and checker from supplied inputs
 _diagnostic.py,Origin,run attempt stage file,_diagnostic.py,Origin,provenance,run=producer attempt=producer stage=producer file=storage,identity,
 _diagnostic.py,Authorization,origin plan measurement verification,_diagnostic.py,Authorization,authorization,origin=producer plan=definition measurement=evidence verification=evidence,identity,
 _diagnostic.py,Outcome,value reason,_diagnostic.py,Outcome,observation,value=fields reason=fields,identity,
@@ -22,7 +22,7 @@ _diagnostic.py,Execution,execution purpose origin plan runtime source observatio
 _diagnostic.py,FieldValue,field execution ordinal outcome,_occurrence.py,ObservationModel,observation,ordinal=selector field=selector binding=fields outcome=fields,derived,Worker execution and original observation
 _diagnostic.py,BoundMeasurement,origin field measurement verification verifier source metric policy citation,_ontology.py,ArtifactRef,reference,digest=source selector=selector,citation_minimal,history.select(index).select(field)
 _diagnostic.py,DiagnosticRecord,plan measurement verification citation,_diagnostic.py,DiagnosticRecord,result,plan=definition measurement=evidence verification=evidence citation=source,identity,
-_diagnostic.py,DiagnosticReceipt,authorization identity bitwise_anchor,_diagnostic.py,DiagnosticReceipt,evidence,authorization=evidence identity=source bitwise_anchor=evidence,identity,
+_diagnostic.py,DiagnosticReceipt,authorization identity bitwise_anchor,_diagnostic.py,DiagnosticReceipt,evidence,authorization=evidence record_sha256=evidence bitwise_anchor=evidence,derived,Verify the saved diagnostic against its record digest
 _diagnostic.py,Job,root path binary checked_file plan authorization purpose following,_diagnostic.py,Job,application,root=storage path=storage binary=arguments checked_file=arguments plan=definition authorizations=evidence purpose=arguments,derived,Use one nonempty ordered batch for both worker lifetimes
 _diagnostic.py,ZeroNorm,,_diagnostic.py,ZeroNorm,failure,,identity,
 _diagnostic_session.py,Session,,_diagnostic_session.py,Session,implementation,,identity,
@@ -30,7 +30,7 @@ _diagnostic_session.py,Workers,,_diagnostic_session.py,Workers,implementation,,i
 _discovery.py,MissingDiscoveryBacking,,_discovery.py,MissingDiscoveryBacking,failure,,identity,
 _entity_probe.py,ResolutionError,,_entity_probe.py,ResolutionError,failure,,identity,
 _entity_probe.py,Probe,,_entity_probe.py,Probe,implementation,,identity,
-_entity_resolution.py,EntitySource,run attempt stage output identity declaration,_entity_resolution.py,EntitySource,value,run=producer attempt=producer stage=producer output=value identity=source declaration=value,identity,
+_entity_resolution.py,EntitySource,run attempt stage output identity declaration,_entity_resolution.py,EntitySource,value,run=producer attempt=producer stage=producer output=value artifact_sha256=evidence artifact_bytes=evidence declaration=value,derived,Bind the verified payload to its producing run and output
 _entity_resolution.py,MetricInput,source role key row value,_entity_resolution.py,MetricInput,value,source=source role=value key=value row=value value=value,identity,
 _entity_resolution.py,_Table,genes keys rows,_entity_resolution.py,_Table,implementation,genes=behavior keys=behavior rows=behavior,identity,
 _entity_resolution.py,_Index,owner source file reference positions genes rows value_type,_entity_resolution.py,_Index,implementation,owner=producer source=source file=storage reference=behavior positions=behavior genes=behavior rows=behavior value_type=behavior,identity,
@@ -276,7 +276,7 @@ artifact_values.py,ArtifactPointer,schema_version run artifact benchmark_result,
 artifact_values.py,ResolvedSingleFileArtifact,kind relative_path file,artifact_values.py,ResolvedSingleFileArtifact,evidence,kind=context relative_path=evidence file=storage,identity,
 artifact_values.py,ResolvedBundleMember,relative_path file,artifact_values.py,ResolvedSingleFileArtifact,evidence,kind=context relative_path=evidence file=storage,derived,A bundle retains a nonempty ordered collection of distinct named files under its root
 artifact_values.py,ResolvedBundleArtifact,kind relative_path members,artifact_values.py,ResolvedBundleArtifact,evidence,kind=context relative_path=evidence members=evidence,identity,
-artifact_values.py,FileObject,identity _opener,artifact_values.py,FileObject,evidence,identity=source _opener=evidence,identity,
+artifact_values.py,FileObject,identity _opener,artifact_values.py,_FileObject,evidence,identity=source _opener=evidence,derived,Resolve a read-only input through its private verified file opener
 artifacts.py,ArtifactLocalCopy,location state,artifacts.py,ArtifactLocalCopy,locator,location=storage state=storage,identity,
 artifacts.py,ArtifactMemberStorage,file offload_allowed_by_policy local remote,artifacts.py,ArtifactMemberStorage,locator,file=storage offload_allowed_by_policy=storage local=storage remote=storage,identity,
 artifacts.py,ArtifactStorageStatus,workspace artifact preference default_offload members,artifacts.py,ArtifactStorageStatus,view,workspace=storage artifact=source preference=fields default_offload=fields members=fields,identity,
@@ -307,7 +307,7 @@ benchmark.py,BenchmarkResult,schema_version benchmark run confirmation artifacts
 catalog.py,CatalogRun,run run_id experiment_id variant_id replicate_id status source_commit env_sha256 reproducibility_sha256 benchmark_id verification completed_at,catalog.py,CatalogRun,view,run=producer run_id=producer experiment_id=fields variant_id=fields replicate_id=fields status=fields source_commit=fields env_sha256=fields reproducibility_sha256=fields benchmark_id=fields verification=evidence completed_at=producer,identity,
 catalog.py,CatalogFile,snapshot file,catalog.py,CatalogFile,selector,snapshot=source file=storage,identity,
 catalog.py,CatalogArtifact,run run_id stage_id artifact_name kind data_role files citation,catalog.py,CatalogArtifact,view,run=producer run_id=producer stage_id=producer artifact_name=selector kind=context data_role=fields files=storage citation=source,identity,
-catalog.py,CatalogMeasurement,run measurement citation run_id attempt_id ordinal stage_id metric_id value epoch step origin measured_at,catalog.py,CatalogMeasurement,observation,run=producer measurement=evidence citation=source run_id=producer attempt_id=producer stage_id=producer metric_id=definition value=fields epoch=producer step=producer origin=producer measured_at=producer observation=evidence,derived,The original position is in the citation
+catalog.py,CatalogMeasurement,run measurement citation run_id attempt_id ordinal stage_id metric_id value epoch step origin measured_at,catalog.py,CatalogMeasurement,observation,run=producer measurement=evidence citation=source run_id=producer attempt_id=producer stage_id=producer metric_id=definition value=fields position=selector epoch=producer step=producer origin=producer measured_at=producer observation=evidence,derived,Keep the original stream position with its result citation
 catalog.py,CatalogBenchmark,result run benchmark_id status metrics,catalog.py,CatalogBenchmark,view,result=fields run=producer benchmark_id=fields status=fields metrics=fields,identity,
 catalog.py,_RunQueryContext,experiment_id variant_ids run_ids limit cursor,catalog.py,_RunQueryContext,execution,experiment_id=context variant_ids=context run_ids=context limit=context cursor=context,identity,
 catalog.py,RunQuery,replicate_ids statuses source_commit env_sha256 reproducibility_sha256 benchmark_id input_sha256 artifact_sha256,catalog.py,RunQuery,application,replicate_ids=arguments statuses=arguments source_commit=arguments env_sha256=arguments reproducibility_sha256=arguments benchmark_id=arguments input_sha256=arguments artifact_sha256=arguments,identity,
@@ -405,7 +405,7 @@ http.py,ResolvedHttpRetrieval,input_name request http response body started_at c
 http.py,HttpRetrievalError,,http.py,HttpRetrievalError,failure,,identity,
 http.py,RuntimeHttpCredential,header prefix value,http.py,HttpContext,execution,request=arguments credential=context workspace=storage destination=storage policy=constraints config=arguments executables=context,derived,"Use the frozen request for header, prefix and allowed origins. Keep the transient value private"
 http.py,HttpContext,request credential workspace destination policy config executables,http.py,HttpContext,execution,request=arguments credential=context workspace=storage destination=storage policy=constraints config=arguments executables=context,identity,
-http.py,HttpResult,body response identity,http.py,HttpResult,result,body=fields response=fields identity=source,identity,
+http.py,HttpResult,body response identity,http.py,HttpResult,result,body=fields response=fields,derived,Verify the response body once at the retrieval boundary
 http.py,CustomHttpDraft,implementation config executables,http.py,CustomHttpDraft,definition,implementation=definition config=arguments executables=definition,identity,
 http.py,HttpDefinition,id config_type executables,http.py,HttpDefinition,definition,id=definition config_type=definition executables=definition,identity,
 http.py,HttpCallable,,http.py,HttpCallable,implementation,,identity,
@@ -466,9 +466,9 @@ metrics.py,MetricDependency,source name data_role,metrics.py,MetricDependency,si
 metrics.py,MetricSpec,schema_version signature metric_id implementation config_type config mode dependencies comparator,metrics.py,MetricSpec,definition,schema_version=context signature=definition metric_id=definition implementation=definition config_type=definition config=arguments mode=definition dependencies=arguments comparator=constraints,identity,
 metrics.py,ResolvedMetricDependency,dependency files,metrics.py,ResolvedMetricDependency,evidence,dependency=evidence files=storage,identity,
 metrics.py,MeasurementAddress,run_id attempt_id stage_id file ordinal,_ontology.py,ArtifactRef,reference,digest=source selector=selector,citation_minimal,Registered producer and original selector
-metrics.py,Measurement,run_id attempt_id stage_id metric_id value measured_at epoch step,_ontology.py,Result,result,producer=producer fields=fields,registered_context,"Result[Recording, one finite named binary64]"
+metrics.py,Measurement,run_id attempt_id stage_id metric_id value measured_at epoch step,_ontology.py,Result,result,producer=producer fields=fields,registered_context,"Result[Recording, ordered finite binary64 fields] and the original stage occurrence when issued"
 metrics.py,MetricError,,metrics.py,MetricError,failure,,identity,
-metrics.py,MetricContext,config inputs artifacts,metrics.py,MetricContext,execution,config=arguments inputs=arguments artifacts=fields,identity,
+metrics.py,MetricContext,config inputs artifacts,metrics.py,_MetricInputs,execution,config=arguments inputs=arguments artifacts=fields,registered_context,Bind config and named dependencies internally before invoking the declared callable
 metrics.py,MetricDefinition,metric_id mode joint,metrics.py,MetricDefinition,definition,metric_id=definition mode=definition joint=definition,identity,
 metrics.py,StatefulMetric,,metrics.py,StatefulMetric,implementation,,identity,
 metrics.py,MetricHandle,,metrics.py,MetricHandle,implementation,,identity,
@@ -501,7 +501,7 @@ references.py,LocalStageResultSnapshotRef,kind workspace store commit,references
 references.py,HuggingFaceStageResultSnapshotRef,kind repository commit repo_type,references.py,HuggingFaceStageResultSnapshotRef,locator,kind=context repository=storage commit=storage repo_type=storage,identity,
 references.py,GcsFileRef,kind bucket prefix owner workspace revision path,references.py,StoredFile,locator,snapshot=storage path=selector,derived,Pair the pinned GCS snapshot with the original member path
 references.py,GcsStageResultSnapshotRef,kind bucket prefix owner workspace revision,references.py,GcsStageResultSnapshotRef,locator,kind=context bucket=storage prefix=storage owner=producer workspace=storage revision=storage,identity,
-references.py,FileIdentity,sha256 bytes,references.py,FileIdentity,representation,sha256=source bytes=value,identity,
+references.py,FileIdentity,sha256 bytes,references.py,_FileIdentity,representation,sha256=source bytes=value,derived,Keep authenticated byte count and SHA-256 at the storage boundary
 references.py,CallableRef,path symbol sha256 bytes,references.py,CallableRef,reference,path=storage symbol=source sha256=source bytes=source,identity,
 references.py,ResolvedFileRef,stored_at,references.py,ResolvedFileRef,locator,stored_at=storage,identity,
 references.py,SnapshotFileRef,path,references.py,SnapshotFileRef,locator,path=storage,identity,

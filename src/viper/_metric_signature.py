@@ -12,7 +12,7 @@ from pydantic import Field, model_validator
 
 from ._entity_probe import Probe
 from ._schema import ProtocolModel, Symbol
-from .references import CallableRef, FileIdentity
+from .references import CallableRef, _FileIdentity
 
 JointRule = Literal["allow_aliases", "distinct_keys", "increasing_keys"]
 
@@ -370,7 +370,7 @@ def derive(
             )
         path = Path(inspect.getfile(cls)).resolve()
         rel = path.relative_to(root.resolve()).as_posix()
-        identity = FileIdentity.from_bytes(path.read_bytes())
+        identity = _FileIdentity._from_bytes(path.read_bytes())
     except (
         NameError,
         KeyError,

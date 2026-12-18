@@ -1,11 +1,18 @@
 """Build the paths where VIPER stores experiment records."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from .._schema import BenchmarkId, RelPath
 from ..ids import ExperimentId, StageId, VariantId
 from ..runs import RunPlan
 
+if TYPE_CHECKING:
+    from ..catalog import CatalogRun
 
-def run_root(run: RunPlan) -> RelPath:
+
+def run_root(run: RunPlan | CatalogRun) -> RelPath:
     """Return the canonical repository root for one run's records and outputs."""
     return f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
 

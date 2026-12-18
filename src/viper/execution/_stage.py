@@ -31,9 +31,9 @@ from ..artifact_values import (
 from ..cloud import PublicationTarget
 from ..outputs import OutputSpec
 from ..references import (
-    FileIdentity,
     ResolvedFileRef,
     SnapshotFileRef,
+    _FileIdentity,
 )
 from ..repository import PathError, resolve_path
 from ..reuse import ReuseInputIdentity
@@ -97,8 +97,8 @@ class StageWorkerContext(BaseModel):
     run_spec_path: Path
     binding: StageContextBinding
     implementation: StageImplementationRef
-    plan_identity: FileIdentity
-    experiment_identity: FileIdentity
+    plan_identity: _FileIdentity
+    experiment_identity: _FileIdentity
     result_path: Path
     physical_inputs: dict[str, RelPath] = Field(default_factory=dict)
     input_identities: tuple[ReuseInputIdentity, ...] = ()
@@ -282,8 +282,8 @@ def execute_stage_process(
     stage_reference: RunStageRef,
     stage_spec: ComputationApplication,
     *,
-    plan_identity: FileIdentity,
-    experiment_identity: FileIdentity,
+    plan_identity: _FileIdentity,
+    experiment_identity: _FileIdentity,
     fetcher: RunFetcher,
     attempt_id: int = 1,
     input_paths: dict[str, Path] | None = None,
