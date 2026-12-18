@@ -1,0 +1,259 @@
+✔ [5/18] Built Portable.Binary32 (1.0s)
+✔ [8/27] Built Resolution (444ms)
+✔ [11/40] Built Artifact.Core (546ms)
+✔ [14/40] Built Artifact.Window (426ms)
+✔ [15/40] Built Portable.Rounding (3.5s)
+✔ [17/44] Built Artifact.Keyed (517ms)
+✔ [20/79] Built Artifact.Batch (565ms)
+✔ [23/79] Built Profiles.ControlFit (633ms)
+✔ [24/79] Built Artifact.Coverage (481ms)
+✔ [25/79] Built Portable.Cosine (1.5s)
+✔ [26/79] Built Portable.Binary32:c.o (211ms)
+✔ [27/79] Built Portable.Rounding:c.o (230ms)
+✔ [28/79] Built Resolution:c.o (139ms)
+✔ [29/79] Built Artifact.Core:c.o (174ms)
+✔ [30/79] Built Artifact.Batch:c.o (280ms)
+✔ [34/79] Built Artifact.Keyed:c.o (237ms)
+✔ [35/79] Built Artifact.Window:c.o (162ms)
+✔ [36/79] Built Artifact.Coverage:c.o (218ms)
+✔ [37/79] Built Profiles.ControlFit:c.o (311ms)
+✔ [38/83] Built Artifact (304ms)
+✔ [40/83] Built Portable.Cosine:c.o (300ms)
+✔ [41/85] Built Artifact:c.o (133ms)
+✔ [42/85] Built Portable.Binary64 (475ms)
+✔ [43/97] Built Delivery (692ms)
+✔ [46/97] Built Portable.Expression (578ms)
+✔ [47/97] Built Wire (1.2s)
+✔ [48/97] Built Delivery:c.o (240ms)
+✔ [50/97] Built CertifiedEntry (738ms)
+✔ [53/99] Built Portable.Encoder (1.1s)
+✔ [55/99] Built Portable.Collection (646ms)
+✔ [56/103] Built CertifiedEntry:c.o (243ms)
+✔ [58/103] Built MetricSignature (709ms)
+✔ [59/103] Built WireProof (792ms)
+✔ [62/105] Built Wire:c.o (2.2s)
+✔ [63/105] Built Portable.Evaluation (691ms)
+✔ [64/105] Built Portable.Rational (608ms)
+✔ [65/105] Built MetricSignature:c.o (859ms)
+✔ [66/105] Built WireProof:c.o (188ms)
+✔ [69/109] Built Bridge (390ms)
+✔ [71/109] Built PackedFit (3.2s)
+✔ [72/109] Built Portable.Correctness (1.6s)
+✔ [73/109] Built Portable.Certification.Projection (1.8s)
+✔ [74/113] Built Portable.Certification.Rational (931ms)
+✔ [76/113] Built Bridge:c.o (318ms)
+✔ [80/113] Built Portable.Reductions (661ms)
+✔ [81/113] Built Portable.RationalDecoder (2.8s)
+✔ [82/117] Built Diagnostic (1.3s)
+✔ [86/117] Built FrameCodec (1.1s)
+✔ [87/117] Built PackedFit:c.o (1.8s)
+✔ [89/117] Built Diagnostic:c.o (691ms)
+✔ [90/117] Built Portable.Optimization (1.4s)
+✔ [91/117] Built Portable.Certification.Reductions (476ms)
+✔ [93/123] Built Portable.Selection (303ms)
+✔ [96/123] Built Portable.Coordinates (280ms)
+✔ [98/123] Built FrameCodec:c.o (261ms)
+✔ [99/123] Built Portable.Statistics (423ms)
+✔ [100/123] Built Portable (983ms)
+✔ [101/123] Built Portable.Certification.Selection (575ms)
+✔ [103/123] Built Portable.Output (1.0s)
+✔ [107/129] Built Portable.Mapping (388ms)
+✔ [109/129] Built Portable.Certification.Coordinates (530ms)
+✔ [110/133] Built Portable:c.o (858ms)
+✔ [112/133] Built Portable.Certification.Statistics (731ms)
+✔ [113/171] Built Probe (963ms)
+✔ [115/171] Built Portable.Certification.Scientific (749ms)
+✔ [119/171] Built Portable.Geometry (450ms)
+✔ [120/171] Built Portable.Binary64:c.o (222ms)
+✔ [121/171] Built Portable.Encoder:c.o (274ms)
+✔ [122/171] Built Portable.Expression:c.o (240ms)
+✔ [123/171] Built Probe:c.o (1.2s)
+✔ [124/171] Built Portable.Collection:c.o (286ms)
+✔ [125/171] Built Portable.Evaluation:c.o (662ms)
+✔ [126/171] Built Portable.Optimization:c.o (365ms)
+✔ [127/171] Built Portable.Correctness:c.o (892ms)
+✔ [128/171] Built Portable.Output:c.o (467ms)
+✔ [129/171] Built Portable.Certification.Scientific:c.o (373ms)
+✔ [130/171] Built Portable.Rational:c.o (357ms)
+✔ [131/171] Built Portable.Certification.Rational:c.o (358ms)
+✔ [132/171] Built Portable.Certification.Projection:c.o (1.4s)
+✔ [133/171] Built Portable.RationalDecoder:c.o (1.0s)
+✔ [134/171] Built Portable.Reductions:c.o (340ms)
+✔ [135/171] Built Portable.Certification.Reductions:c.o (140ms)
+✔ [136/171] Built Portable.Selection:c.o (188ms)
+✔ [137/171] Built Portable.Certification.Selection:c.o (142ms)
+✔ [138/171] Built Portable.Coordinates:c.o (178ms)
+✔ [139/171] Built Portable.Certification.Coordinates:c.o (131ms)
+✔ [141/171] Built Portable.Statistics:c.o (262ms)
+✔ [142/171] Built Portable.Certification.Statistics:c.o (154ms)
+✔ [143/171] Built Portable.Mapping:c.o (302ms)
+✔ [144/171] Built Main (362ms)
+✔ [146/171] Built Portable.Geometry:c.o (176ms)
+✔ [147/171] Built Portable.Certification.Geometry (918ms)
+✔ [148/171] Built Portable.Decoder (1.2s)
+✔ [149/171] Built Main:c.o (220ms)
+✔ [152/171] Built Portable.GeometryDecoder (490ms)
+✔ [153/171] Built Portable.Decoder:c.o (920ms)
+✔ [155/188] Built Portable.Certification.Geometry:c.o (111ms)
+✔ [157/188] Built Portable.Certification.Batch (1.2s)
+✔ [159/188] Built Portable.GeometryDecoder:c.o (504ms)
+✔ [160/188] Built probe:exe (3.1s)
+✔ [161/188] Built Portable.ExpressionTree (1.6s)
+✔ [163/196] Built Portable.Certification.Batch:c.o (680ms)
+✔ [165/196] Built Portable.Certification.Prepared (3.9s)
+✔ [167/201] Built Portable.Certification.ScalarInputs (1.8s)
+✔ [170/203] Built Portable.ExpressionTree:c.o (3.8s)
+✔ [171/203] Built Portable.Certification.Prepared:c.o (208ms)
+✔ [172/203] Built Portable.Certification.Gram (991ms)
+✔ [173/203] Built Portable.Certification.ScalarInputs:c.o (1.3s)
+✔ [175/203] Built Occurrence (397ms)
+✔ [176/203] Built CheckCoordinates (448ms)
+✔ [177/211] Built VerifyPortableOutput (827ms)
+✔ [179/211] Built Portable.Certification.Gram:c.o (211ms)
+✔ [182/211] Built Batch (1.1s)
+✔ [183/211] Built Portable.Certification.Moments (1.2s)
+✔ [186/213] Built Portable.Certification.Mapping (999ms)
+✔ [188/215] Built VerifyPortableOutput:c.o (1.4s)
+✔ [189/215] Built CheckGeometry (370ms)
+✔ [190/215] Built Portable.Certification.Moments:c.o (165ms)
+✔ [192/217] Built CheckMapping (529ms)
+✔ [193/217] Built verifyPortableOutput:exe (2.9s)
+✔ [194/217] Built Portable.Certification.Expansions (1.5s)
+✔ [196/219] Built Portable.Certification.Screen (4.1s)
+✔ [199/219] Built CheckRational (335ms)
+✔ [201/223] Built CheckReductions (489ms)
+✔ [202/223] Built CheckSelection (413ms)
+✔ [203/225] Built CheckExpansions (398ms)
+✔ [207/225] Built Portable.Certification.Screen:c.o (702ms)
+✔ [208/225] Built Portable.Certification.ColumnAudit (709ms)
+✔ [209/225] Built VerifyScreen (503ms)
+✔ [212/230] Built CheckTreeSchema (334ms)
+✔ [213/230] Built Portable.SeriesDecoder (630ms)
+✔ [214/232] Built VerifyScreen:c.o (182ms)
+✔ [217/232] Built Portable.Certification.ColumnAudit:c.o (474ms)
+✔ [218/232] Built VerifyColumns32 (477ms)
+✔ [219/232] Built verifyScreen:exe (429ms)
+✔ [221/232] Built MetricAddress (457ms)
+✔ [223/236] Built StageProvenance (639ms)
+✔ [224/236] Built CheckSeries (337ms)
+✔ [225/236] Built VerifyColumns32:c.o (218ms)
+✔ [229/244] Built verifyColumns32:exe (453ms)
+✔ [230/244] Built Portable.Certification.Accumulation (1.1s)
+✔ [232/244] Built Portable.Certification.Cost (648ms)
+✔ [234/248] Built Portable.Certification.Bilinear (908ms)
+✔ [236/248] Built Portable.Certification.Adaptive (921ms)
+✔ [238/256] Built Portable.Certification.Radix (2.9s)
+✔ [240/258] Built Portable.Certification.ColumnPlans (1.2s)
+✔ [242/260] Built Portable.Certification.Energy (895ms)
+✔ [244/262] Built Portable.Certification.GeometryDecoder (353ms)
+✔ [246/264] Built Portable.Certification.PackedDiagnostic (1.6s)
+✔ [247/264] Built Portable.Certification.Direct (929ms)
+✔ [250/266] Built Portable.Certification.Planning (644ms)
+✔ [252/272] Built Portable.Certification.RationalReplay (383ms)
+✔ [254/274] Built Portable.Certification.SeriesDecoder (478ms)
+✔ [257/279] Built Portable.Certification.SparseResidual (1.3s)
+✔ [262/279] Built Portable.Certification.Sharing (13s)
+✔ [264/279] Built Portable.Certification.Versioned (339ms)
+✔ [266/279] Built Portable.Certification.Wide (933ms)
+✔ [267/279] Built Portable.Certification.Scheduling (1.0s)
+✔ [268/279] Built Portable.Certification.Replay (673ms)
+✔ [272/279] Built Portable.Certification.Reuse (641ms)
+✔ [274/279] Built Portable.Certification.Bank (823ms)
+✔ [276/279] Built Portable.Certification.Resident (585ms)
+✔ [278/279] Built Portable.Certification.Compact (532ms)
+Build completed successfully (279 jobs).
+replaying WireProof
+replaying Wire
+replaying StageProvenance
+replaying Resolution
+replaying Profiles.ControlFit
+replaying Probe
+replaying Portable
+replaying Portable.Statistics
+replaying Portable.SeriesDecoder
+replaying Portable.Selection
+replaying Portable.Rounding
+replaying Portable.Reductions
+replaying Portable.RationalDecoder
+replaying Portable.Rational
+replaying Portable.Output
+replaying Portable.Optimization
+replaying Portable.Mapping
+replaying Portable.GeometryDecoder
+replaying Portable.Geometry
+replaying Portable.ExpressionTree
+replaying Portable.Expression
+replaying Portable.Evaluation
+replaying Portable.Encoder
+replaying Portable.Decoder
+replaying Portable.Cosine
+replaying Portable.Correctness
+replaying Portable.Coordinates
+replaying Portable.Collection
+replaying Portable.Certification.Wide
+replaying Portable.Certification.Versioned
+replaying Portable.Certification.Statistics
+replaying Portable.Certification.SparseResidual
+replaying Portable.Certification.Sharing
+replaying Portable.Certification.SeriesDecoder
+replaying Portable.Certification.Selection
+replaying Portable.Certification.Screen
+replaying Portable.Certification.Scientific
+replaying Portable.Certification.Scheduling
+replaying Portable.Certification.ScalarInputs
+replaying Portable.Certification.Reuse
+replaying Portable.Certification.Resident
+replaying Portable.Certification.Replay
+replaying Portable.Certification.Reductions
+replaying Portable.Certification.RationalReplay
+replaying Portable.Certification.Rational
+replaying Portable.Certification.Radix
+replaying Portable.Certification.Projection
+replaying Portable.Certification.Prepared
+replaying Portable.Certification.Planning
+replaying Portable.Certification.PackedDiagnostic
+replaying Portable.Certification.Moments
+replaying Portable.Certification.Mapping
+replaying Portable.Certification.Gram
+replaying Portable.Certification.GeometryDecoder
+replaying Portable.Certification.Geometry
+replaying Portable.Certification.Expansions
+replaying Portable.Certification.Energy
+replaying Portable.Certification.Direct
+replaying Portable.Certification.Cost
+replaying Portable.Certification.Coordinates
+replaying Portable.Certification.Compact
+replaying Portable.Certification.ColumnPlans
+replaying Portable.Certification.ColumnAudit
+replaying Portable.Certification.Bilinear
+replaying Portable.Certification.Batch
+replaying Portable.Certification.Bank
+replaying Portable.Certification.Adaptive
+replaying Portable.Certification.Accumulation
+replaying Portable.Binary64
+replaying Portable.Binary32
+replaying PackedFit
+replaying Occurrence
+replaying MetricSignature
+replaying MetricAddress
+replaying FrameCodec
+replaying Diagnostic
+replaying Delivery
+replaying CheckTreeSchema
+replaying CheckSeries
+replaying CheckSelection
+replaying CheckReductions
+replaying CheckRational
+replaying CheckMapping
+replaying CheckGeometry
+replaying CheckExpansions
+replaying CheckCoordinates
+replaying CertifiedEntry
+replaying Bridge
+replaying Batch
+replaying Artifact
+replaying Artifact.Window
+replaying Artifact.Keyed
+replaying Artifact.Coverage
+replaying Artifact.Core
+replaying Artifact.Batch

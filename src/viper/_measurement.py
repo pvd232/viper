@@ -7,7 +7,13 @@ from itertools import groupby
 from typing import Any
 
 from . import ontology as o
-from .metrics import MetricSpec, RecordedMetric, is_recomputed_metric, recorded_value
+from .metrics import (
+    MetricSpec,
+    RecordedMetric,
+    is_recomputed_metric,
+    recorded_observation,
+    recorded_value,
+)
 from .references import ResolvedFileRef
 from .reuse import reuse_digest
 from .serialization import document_digest
@@ -80,7 +86,8 @@ def citations(
 def display(row: RecordedMetric) -> dict[str, Any]:
     """Project one indexed result into user-facing units and coordinates."""
     return {
-        **row.producer.model_dump(mode="json"),
+        **row.producer.model_dump(mode="json", exclude={"evidence"}),
+        "observation": recorded_observation(row),
         "metric_id": row.fields[0][0],
         "value": recorded_value(row),
     }

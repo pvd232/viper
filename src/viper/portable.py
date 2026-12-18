@@ -1,16 +1,28 @@
-"""Build portable formulas and retrieve or audit a previously verified metric."""
+"""Build portable formulas and reuse verified measurements, findings and reports."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from types import FunctionType
+from typing import Any
+
 from . import _portable_expression as _expr
+from ._metric_call import BoundPlan, Group, Result, execute_bound, prepare
 from ._ontology import MetricResult
 from ._portable_plan import InputUse, Plan, plan, verify
 from ._portable_results import audit, diagnose, load, project, report, selections
 from ._portable_run import MetricEvidence, cite, evidence, exact, value
 from ._portable_summary import classify
 from ._portable_types import Axis, Positions, Rational
+from .evidence import VerificationError
+from .metrics import MetricDefinition
 
 __all__ = [
+    "BoundPlan",
+    "Group",
+    "Result",
+    "compile",
+    "evaluate",
     "InputUse",
     "MetricResult",
     "MetricEvidence",
@@ -105,3 +117,26 @@ def mean(
         axis=axis,
         expected_positions=expected_positions,
     )
+
+
+def compile(fn: Callable[..., Any], /, **inputs: Any) -> BoundPlan:
+    """Inspect a stateless function without executing it or publishing a result."""
+    if type(fn) is not FunctionType:
+        raise TypeError("VR-TOOLS: expected an ordinary stateless function")
+    definition = vars(fn).get("__viper_metric__")
+    if definition is not None and (
+        type(definition) is not MetricDefinition
+        or definition.mode != "stateless"
+        or definition.joint is not None
+    ):
+        raise TypeError("VR-TOOLS: entity roles require diagnostic bindings")
+    return prepare(fn, (), inputs)
+
+
+def evaluate(fn: Callable[..., Any] | BoundPlan, /, **inputs: Any) -> Result:
+    """Execute one bound request with a fresh owner and no automatic retries."""
+    if isinstance(fn, BoundPlan):
+        if inputs:
+            raise VerificationError("VR-TOOLS: cannot rebind a compiled plan")
+        return execute_bound(fn, reusable=True)
+    return execute_bound(compile(fn, **inputs))

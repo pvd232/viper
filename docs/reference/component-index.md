@@ -41,6 +41,12 @@ records from repeating that call, such as eight separate pairs of results.
 | [Delivery.lean](../../lean/Delivery.lean) | Specify which checked values a worker may pass to each parameter and which combinations the function allows. |
 | [CertifiedEntry.lean](../../lean/CertifiedEntry.lean) | Prove that reusing checked arguments from an unchanged table gives the same decision as checking each call again. |
 | [Bridge.lean](../../lean/Bridge.lean) | State what the bytes sent to Lean must preserve about the requested arguments and the values Python passes to the function. |
+| [Portable/Certification/Interface.lean](../../lean/Portable/Certification/Interface.lean) | Prove convention selection, rejection and agreement between two evaluations of a current plan under the same runtime observations. |
+| [Portable/Certification/Admission.lean](../../lean/Portable/Certification/Admission.lean) | Prove when capture can start and when a conflicting trace stops the call. |
+| [Portable/Certification/Fallback.lean](../../lean/Portable/Certification/Fallback.lean) | Prove that authorized retries preserve the portable route and that faults stop execution. |
+| [Portable/Certification/Frontends.lean](../../lean/Portable/Certification/Frontends.lean) | Check NumPy dispatch, PyTorch FX and JAX primitives against resolved calls and prove agreement for common normalized instructions. |
+| [Portable/Certification/Source.lean](../../lean/Portable/Certification/Source.lean) | Evaluate resolved instructions on selected words and reconcile ordered answers with the V2 decoder. |
+| [Portable/Certification/Routing.lean](../../lean/Portable/Certification/Routing.lean) | Prove that the native event sequence preserves every scheduled unsupported call, including failures. |
 | [MetricSignature.lean](../../lean/MetricSignature.lean) | Check parameter order and apply the function's rule for repeated, distinct or increasing IDs. |
 
 ### Messages and runtime decisions
@@ -72,8 +78,16 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | [Portable/Cosine.lean](../../lean/Portable/Cosine.lean) | Check a cosine using integer dot products and squared lengths. Handle zero vectors and prove the loop agrees with the formula. |
 | [Portable.lean](../../lean/Portable.lean) | Check each cosine against the two rows selected by ID. Prove that splitting the comparisons preserves the verdict. |
 | [Portable/Expression.lean](../../lean/Portable/Expression.lean) | Define which operations return a vector and which return a number. Combine them to express squared distance and restart separation. |
+| [Portable/Certification/ColumnPlans.lean](../../lean/Portable/Certification/ColumnPlans.lean) | Prove scoped column identities, bounded digit products and the interval selection rule. |
+| [Portable/Certification/ColumnAudit.lean](../../lean/Portable/Certification/ColumnAudit.lean) | Verify signed binary32 results against exact source expressions in audit packets. |
+| [Portable/Certification/DeviceBounds.lean](../../lean/Portable/Certification/DeviceBounds.lean) | Verify both endpoint casts and the enclosure before any device retry. |
+| [Portable/Certification/Screen.lean](../../lean/Portable/Certification/Screen.lean) | Check binary32 moment packets and prove enclosure, global nearest-even rounding and stability. |
+| [Portable/Certification/VectorPlanes.lean](../../lean/Portable/Certification/VectorPlanes.lean) | Prove split bounds, exact SIMD reduction and scaled reconstruction. |
+| [Portable/Certification/ExactColumns.lean](../../lean/Portable/Certification/ExactColumns.lean) | Prove affine folding, exact reconstruction and the bounds on fused products. |
+| [Portable/Certification/AdaptivePrecision.lean](../../lean/Portable/Certification/AdaptivePrecision.lean) | Prove conditional rounding certificates, product capacity, rational separation and quotient correction. |
 | [Portable/Certification/Batch.lean](../../lean/Portable/Certification/Batch.lean) | Prove whole-batch acceptance and rejection against the ordered single-call reports. |
 | [Portable/Certification/Scheduling.lean](../../lean/Portable/Certification/Scheduling.lean) | Prove global discovery, exact schedule coverage and atomic failure. |
+| [Portable/Certification/Translation.lean](../../lean/Portable/Certification/Translation.lean) | Reconstruct expressions from resolved array calls and prove that every accepted operation reaches an output. |
 | [Portable/Certification/Replay.lean](../../lean/Portable/Certification/Replay.lean) | Check worker graph reconstruction and the original ordered computations. |
 | [Portable/Certification/Scientific.lean](../../lean/Portable/Certification/Scientific.lean) | Prove exact selection, exclusions, summary semantics and report provenance. |
 | [Portable/Certification/Sharing.lean](../../lean/Portable/Certification/Sharing.lean) | Prove ordered use preservation, scoped interning and expansion of shared computations. |
@@ -93,7 +107,10 @@ Both need to decide which 64-bit number is closest to an exact answer.
 | --- | --- |
 | [GenerateSchema.lean](../../lean/GenerateSchema.lean) | Read the observation fields and the arguments of each expression operation and write their descriptions as JSON. |
 | [VerifyAxioms.lean](../../lean/VerifyAxioms.lean) | Fail the build if a listed theorem depends on an unapproved axiom, even through another theorem. |
+| [VerifyModules.lean](../../lean/VerifyModules.lean) | Resolve exact compiled modules and replay them with a bounded number of concurrent tasks. |
 | [VerifyPortableOutput.lean](../../lean/VerifyPortableOutput.lean) | Run the fixed example, evaluate a worker’s request or verify a separate report. |
+| [VerifyColumns32.lean](../../lean/VerifyColumns32.lean) | Audit complete signed binary32 column packets offline. |
+| [VerifyScreen.lean](../../lean/VerifyScreen.lean) | Accept only a complete certified moment packet on standard input. |
 
 ## Python package
 
@@ -233,10 +250,33 @@ Start with `diagnostics.py` to run an existing function on a saved file.
 Start with `portable.py` to describe a formula such as squared distance
 using operations that Lean can evaluate.
 
+For an ordinary stateless function, [compile and evaluate](../../src/viper/portable.py)
+use the same [binding and invocation code](../../src/viper/_metric_call.py)
+as [stage recording](../../src/viper/metrics.py). A preview is process-local.
+Evaluation rechecks the callable, supplied arguments and selected rows.
+The original Python body runs once for a native observation. The scalar
+sink rejects dictionaries. Standalone reports preserve dictionary order.
+For authenticated NumPy, PyTorch and JAX groups, the [CPU evaluator](../../src/viper/_metric_numpy.py)
+compares two isolated calculations with Lean. See the
+[array metric guide](../engineering/numpy-capture.md) for the scope of the guarantee.
+A live array without a source reports `unbound_inputs` when no earlier limitation
+applies. Unsupported calls retain native execution and report the capability
+limit. Explicit typed plans retain the [verified execution path](../../src/viper/_portable_execution.py).
+
+The [entry model](../../lean/Portable/Certification/Interface.lean) takes
+the observed signature, binding outcomes and callable behavior as inputs.
+The [routing model](../../lean/Portable/Certification/Routing.lean) takes
+ordered capability limits and runtime transitions. The
+[correspondence test](../../tests/test_portable_routing.py) compares all
+twelve plain and context binding decisions and selected native outcomes
+with Lean. It cannot establish that arbitrary Python code is pure or
+that the runtime observer saw every event.
+
 | File | Responsibility |
 | --- | --- |
 | [diagnostics.py](../../src/viper/diagnostics.py) | Plan the calls, start the workers, verify the results, save the records and check them again on reload. |
 | [_diagnostic.py](../../src/viper/_diagnostic.py) | Define what VIPER saves for a diagnostic, from the requested arguments to the two workers’ reports. |
+| [_metric_call.py](../../src/viper/_metric_call.py) | Bind native previews to code, arguments and available file rows. Check them again before invoking the original function once. |
 | [_metric_signature.py](../../src/viper/_metric_signature.py) | Check the function's code and parameter types. Ask Lean whether the requested IDs can fill the parameters in that order. |
 | [_entity_resolution.py](../../src/viper/_entity_resolution.py) | Look up a program by ID. Check its row, gene names and weights against a second reading of the file. |
 | [_entity_probe.py](../../src/viper/_entity_probe.py) | Run the selected Lean executable. Send the data and check that a successful reply carries the current request ID. |
@@ -244,8 +284,18 @@ using operations that Lean can evaluate.
 | [_diagnostic_session.py](../../src/viper/_diagnostic_session.py) | Keep two workers alive between calls. Check that each repetition has fresh IDs and compare incoming replies byte by byte. |
 | [_verification/diagnostic.py](../../src/viper/_verification/diagnostic.py) | Read the file’s ID column again to find the expected rows. Compare both workers’ records before saving and on reload. |
 | [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
-| [portable.py](../../src/viper/portable.py) | Build formulas from named inputs, means, vector differences, dot products and arithmetic on single numbers. |
+| [portable.py](../../src/viper/portable.py) | Inspect and evaluate ordinary functions or build explicit formulas for the verified evaluator. |
+| [_metric_numpy.py](../../src/viper/_metric_numpy.py) | Check array calls against the captured source and two isolated CPU executions. |
+| [_portable_independent.py](../../src/viper/_portable_independent.py) | Bound original graph nodes once per audit and refine ambiguous dependencies. |
+| [_portable_rational_graph.py](../../src/viper/_portable_rational_graph.py) | Evaluate scoped v2 expressions with explicit uses and visits. |
+| [_portable_rational_replay.py](../../src/viper/_portable_rational_replay.py) | Bind both v2 worker replies and recheck the original source during audit. |
 | [_portable_execution.py](../../src/viper/_portable_execution.py) | Run two independent calculations. Verify who ran them, which rows they used and every answer before saving and again on reload. |
+| [_portable_columns.py](../../src/viper/_portable_columns.py) | Prepare immutable typed columns, preserve domain checks and select a numerical route. |
+| [_portable_tensors.py](../../src/viper/_portable_tensors.py) | Verify FX nodes and closed JAX expressions against the admitted source before sharing the exact CPU evaluator. |
+| [_portable_numpy.py](../../src/viper/_portable_numpy.py) | Check NumPy dispatch against admitted source and lower ordered fields to the existing expression language. |
+| [_portable_moments.cu](../../src/viper/_portable_moments.cu) | Propose outward binary64 bounds and binary32 endpoint casts on CUDA. |
+| [_portable_moments.py](../../src/viper/_portable_moments.py) | Evaluate digit reductions and refine ambiguous binary32 distances and variances. |
+| [_portable_screen.py](../../src/viper/_portable_screen.py) | Bind screened and refined words to immutable sources and replay their exact trace through Lean. |
 | [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
 | [_portable_sharing.py](../../src/viper/_portable_sharing.py) | Build and check a shared graph while retaining the original authenticated uses. |
 | [_portable_scheduling.py](../../src/viper/_portable_scheduling.py) | Schedule original calls and suppress every field of each failed batch. |
@@ -280,6 +330,7 @@ The examples run separately from the library. Their paths are relative to the [e
 | [setup.py](../../setup.py) | Prepare versioned package-description links and installation instructions for distribution. |
 | [tools/generate_lean_models.py](../../tools/generate_lean_models.py) | Turn the Lean description into Python classes and a list of operations. Compare them with existing files unless the user requests a rewrite. |
 | [tools/verify_lean.py](../../tools/verify_lean.py) | Build Lean, replay proofs, check the axioms used by the listed theorems and compare the generated files. |
+| [tools/verify_device_bounds.py](../../tools/verify_device_bounds.py) | Exercise a live CUDA moment kernel and the invalid-launch control. |
 | [tools/verify_portable_output.py](../../tools/verify_portable_output.py) | Run the restart calculation and record the hashes of the source, inputs, executable and results. |
 | [test_impact.py](../../src/viper/test_impact.py) | Select tests from repository-neutral declaration relationships. |
 | [tools/build_test_impact_graph.py](../../tools/build_test_impact_graph.py) | Build the declaration graph with VIPER's retained CodeQL/AST analyzer. |
@@ -345,6 +396,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_public_api.py](../../tests/test_public_api.py) | Check public operation resolution and installed type metadata. |
 | [test_readme_workflow.py](../../tests/test_readme_workflow.py) | Execute the public CPU quickstart shown in the repository README. |
 | [test_release_tools.py](../../tests/test_release_tools.py) | Tests for package metadata and deterministic index verification. |
+| [test_lean_replay.py](../../tests/test_lean_replay.py) | Check exact replay coverage, invalid paths and task failures against Lean. |
 | [test_workflow_documentation.py](../../tests/test_workflow_documentation.py) | Verify documented release and continuous-integration workflows. |
 
 ### Tests for plans, execution and provenance
@@ -416,10 +468,27 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_journals.py](../../tests/test_journals.py) | Check journal source identity, publication and learned-vector records. |
 | [test_metric_interface.py](../../tests/test_metric_interface.py) | Check metric declaration, invocation and output contracts. |
 | [test_metric_provenance.py](../../tests/test_metric_provenance.py) | Reject changed measurement values or owners, mismatched configuration and invalid dependency evidence. |
+| [test_portable_metric_api.py](../../tests/test_portable_metric_api.py) | Check gradients, stage entry, saved measurements and rejection of changed plans. |
+| [test_portable_routing.py](../../tests/test_portable_routing.py) | Count native entries and effects, check independent typed execution and replay the convention table in Lean. |
 | [test_metric_signature.py](../../tests/test_metric_signature.py) | Compare the function’s declared parameters with its saved source and check key order in Lean. |
 | [test_portable_cosine.py](../../tests/test_portable_cosine.py) | Reject two identical wrong scores and a correct cosine calculated from the wrong row. |
 | [test_portable_expression.py](../../tests/test_portable_expression.py) | Check the formulas that Python builds, saves and reads. Reject reversed columns, unknown operations, repeated positions and invalid fractions. |
 | [PortableExamples.lean](../../tests/PortableExamples.lean) | Compare the six formulas from Python with the original Lean definitions. Detect swapped arguments even when the scores agree. |
+| [test_portable_device_bounds.py](../../tests/test_portable_device_bounds.py) | Reject invalid device replies and check retry authorization, ownership and final bits. |
+| [test_portable_parameters.py](../../tests/test_portable_parameters.py) | Exercise strict validation across repeated parameters. |
+| [test_portable_rational_replay.py](../../tests/test_portable_rational_replay.py) | Test v2 worker dispatch, authenticated load and fresh reconstruction. |
+| [test_portable_independent_verification.py](../../tests/test_portable_independent_verification.py) | Exercise rounded ties, changed operands, collusion and forged enclosures. |
+| [test_portable_columns.py](../../tests/test_portable_columns.py) | Compare prepared arithmetic with exact answers and test strict domains, axes and reuse. |
+| [test_portable_vector_planes.py](../../tests/test_portable_vector_planes.py) | Exercise binary64 grid guards, fused reductions and fallback. |
+| [test_portable_exact_columns.py](../../tests/test_portable_exact_columns.py) | Check packed integer intermediate results and shifts against independent rational arithmetic. |
+| [test_portable_adaptive_precision.py](../../tests/test_portable_adaptive_precision.py) | Check adaptive products, shifts, ratios, exact retries and immutable plans. |
+| [test_portable_torch_frontend.py](../../tests/test_portable_torch_frontend.py) | Test symbolic FX capture, eager execution detection, variance and operator order. |
+| [test_portable_jax_frontend.py](../../tests/test_portable_jax_frontend.py) | Check closed JAX graphs, reductions, specialization and returned field order. |
+| [test_portable_capture.py](../../tests/test_portable_capture.py) | Check source identity, guard order, effect exclusion, repeated operands and changes after planning. |
+| [test_portable_correspondence.py](../../tests/test_portable_correspondence.py) | Alter real framework traces after capture and require the Lean checker to reject them. |
+| [test_portable_source_validation.py](../../tests/test_portable_source_validation.py) | Check exact cancellation and reject altered operands, options, constants and outputs before dispatch. |
+| [test_portable_frontend_parity.py](../../tests/test_portable_frontend_parity.py) | Compare exact fractions, field order, source references and reloaded observations across all three libraries. |
+| [test_portable_numpy_frontend.py](../../tests/test_portable_numpy_frontend.py) | Check dispatch, exact worker plans, rounding boundaries and rejection of changed NumPy operations. |
 | [test_portable_batch.py](../../tests/test_portable_batch.py) | Check ordered batch replies, incompatible calls and atomic rejection. |
 | [test_portable_uses.py](../../tests/test_portable_uses.py) | Rebuild use paths and exercise rejection of missing or moved occurrences. |
 | [test_portable_sharing_reference.py](../../tests/test_portable_sharing_reference.py) | Compare shared execution with independently derived values and projections. |
@@ -517,6 +586,12 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [Bilinear.lean](../../lean/Portable/Certification/Bilinear.lean) | Prove the bilinear laws used in portable evaluation. |
 | [Compact.lean](../../lean/Portable/Certification/Compact.lean) | Prove the compact laws used in portable evaluation. |
 | [Coordinates.lean](../../lean/Portable/Certification/Coordinates.lean) | Prove the coordinates laws used in portable evaluation. |
+| [Arithmetic.lean](../../lean/Portable/Certification/Arithmetic.lean) | Bind signed enclosures, retry decisions and worker reports to the original v1 request. |
+| [OutputCheck.lean](../../lean/Portable/Certification/OutputCheck.lean) | Check ordered v2 outputs against the expanded rational expression at either binary width. |
+| [PlanReplay.lean](../../lean/Portable/Certification/PlanReplay.lean) | Rebuild the resident alternatives, operations, prices and first minimum from source nodes. |
+| [WorkerReplay.lean](../../lean/Portable/Certification/WorkerReplay.lean) | Derive every v2 path, edge and scoped visit from the original expression before accepting a worker pair. |
+| [Planning.lean](../../lean/Portable/Certification/Planning.lean) | Prove legal plan composition and deterministic minimum selection. |
+| [RationalReplay.lean](../../lean/Portable/Certification/RationalReplay.lean) | Prove exact v2 replay and preservation of individual uses. |
 | [Cost.lean](../../lean/Portable/Certification/Cost.lean) | Prove the cost laws used in portable evaluation. |
 | [Direct.lean](../../lean/Portable/Certification/Direct.lean) | Prove the direct laws used in portable evaluation. |
 | [Energy.lean](../../lean/Portable/Certification/Energy.lean) | Prove the energy laws used in portable evaluation. |
@@ -581,8 +656,21 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 | [test_portable_reductions.py](../../tests/test_portable_reductions.py) | Check exact reductions, mapping and statistics against Python fractions. |
 | [test_portable_resident.py](../../tests/test_portable_resident.py) | Check exact field changes, isolation and source reuse inside a resident worker. |
 | [test_portable_reuse.py](../../tests/test_portable_reuse.py) | Check scoped reuse, authenticating the complete request before any dispatch. |
-| [test_portable_routing.py](../../tests/test_portable_routing.py) | Test bindings at issuance, start, publication and authenticated reload. |
+| [test_portable_ontology_routing.py](../../tests/test_portable_ontology_routing.py) | Test bindings at issuance, start, publication and authenticated reload. |
 | [test_portable_scalar_inputs.py](../../tests/test_portable_scalar_inputs.py) | Check the complete source-to-scalar path with real NPZ data and Lean. |
 | [test_portable_selection.py](../../tests/test_portable_selection.py) | Compare ordered selection and local reads with exact Python observations. |
 | [test_portable_tree.py](../../tests/test_portable_tree.py) | Exercise recursive v2 formulas against the compiled artifact checker. |
 | [generate_library.py](../../tools/generate_library.py) | Link Lean declarations with Python operations and check the checked-in package. |
+
+## Retained precision experiments
+
+| File | Responsibility |
+| --- | --- |
+| [check.py](../../evidence/portable-compiler/array-precision-20261217/check.py) | Compare compiler hashes and bitwise results to retained runs. |
+| [summarize.py](../../evidence/portable-compiler/array-precision-20261217/summarize.py) | Aggregate paired sessions and separate first and warm calls. |
+| [audit.py](../../evidence/portable-compiler/array-precision-20261217/suite/audit.py) | Check results with the independent integer oracle. |
+| [bench.py](../../evidence/portable-compiler/array-precision-20261217/suite/bench.py) | Time matched array operations. |
+| [cases.py](../../evidence/portable-compiler/array-precision-20261217/suite/cases.py) | Generate expressions and matched-width NumPy controls. |
+| [compare.py](../../evidence/portable-compiler/array-precision-20261217/suite/compare.py) | Compare two isolated compiler exports on a shared seed. |
+| [replay.py](../../evidence/verified-fp32-20261217/replay.py) | Reproduce a paired binary32 comparison on two source exports. |
+| [summarize.py](../../evidence/verified-fp32-20261217/summarize.py) | Verify retained binary32 timings and aggregate their medians. |

@@ -463,3 +463,18 @@ def test_documented_restart_separation() -> None:
     gap = namespace["restart_separation"]
     assert gap(a, b, c, d) == torch.dot(a - b, c - d) / 2
     assert gap(a, b, c, a) == -gap(b, a, c, a) != 0
+
+
+@pytest.mark.documentation(
+    ("docs/engineering/numpy-capture.md", "python", (0,)),
+    ("docs/engineering/numpy-capture.md", "bash", (0,)),
+)
+def test_array_capture_example(tmp_path: Path) -> None:
+    """Give source inspection a real file and execute the documented assertion."""
+    guide = (ROOT / "docs/engineering/numpy-capture.md").read_text()
+    example = tmp_path / "distance.py"
+    example.write_text(python_blocks(guide)[0])
+    build, evaluate = code_blocks(guide, "bash")[0].strip().splitlines()
+    subprocess.run(["bash", "-ec", build], cwd=ROOT, check=True)
+    assert shlex.split(evaluate) == ["python", example.name]
+    subprocess.run([sys.executable, str(example)], cwd=ROOT, check=True)

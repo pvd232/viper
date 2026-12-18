@@ -1,0 +1,22 @@
+{
+  "initial_input_sha256_differences": {
+    "8101_float64_3": {
+      "mac": "bfd3c1143c292918222a815844451ee26a0e10bb2d595fcc5dd005167c23b128",
+      "linux": "cfa811bdb9e4183e14fbcd37422ee7f65c3601dabda3809d4248d6bf43cb9e60"
+    },
+    "8103_float64_3": {
+      "mac": "1356c630969e0ff42a02315a81804d211e69eff162743d4f0b91f5b25be4c10d",
+      "linux": "324f9134d06ee555263de0c6929310eed566953db905360c771fd632c0d45d67"
+    }
+  },
+  "initial_seed_8103_output_sha256_differences": {
+    "('sum', 'float64')": {
+      "mac": "254d0e928557f586cd3904725fd218084a095ee973c1d9ef9e8cde47aac7fee7",
+      "linux": "93057a3fbc3c2d6742ee8a8bccae355ddf357986eeda37d4c563f1ba8245fb4d"
+    },
+    "('mean', 'float64')": {
+      "mac": "cdd7106033b9d6c3cb746b246d8ddb28c637d4c07ef0dc8b0ef0011ef896d55d",
+      "linux": "2cca0119dceadf278f887625c8a8f86d185dd9d97d5784c8ce4443e5461438db"
+    }
+  }
+}

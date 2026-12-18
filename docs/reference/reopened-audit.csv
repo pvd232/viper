@@ -37,7 +37,19 @@ _git_proof.py,GitFileProof,evidence,,independent observation,Require the next Gi
 _graph.py,_ReadBudget,implementation,,independent observation,Fail discovery once the read budget is exceeded via check
 _graph.py,PromotionInventory,evidence,PromotionInventory,independent observation,Ensure all dependencies are present at publication via required_files
 _graph.py,RunGraphReader,implementation,,independent observation,Reject a second identity for a previously discovered file of the same size via _record_file
+_metric_call.py,NativeObservation,observation,,independent observation,Distinguish an unsupported operator from an unsupported shape via reason
+_metric_call.py,Arithmetic,evidence,,independent observation,Require two different worker execution IDs via executions
+_metric_call.py,PortableObservation,observation,,independent observation,Check the claimed receipt against the recomputed checksum via receipt
+_metric_call.py,Group,representation,,independent observation,Preserve selected row order under an unchanged file identity via rows
+_metric_call.py,BoundPlan,application,,independent observation,Reject a stale request when the callable is unchanged via digest
+_metric_call.py,Result,result,,independent observation,Allow scalar extraction only from a single field via fields
+_metric_numpy.py,_Request,application,,independent observation,Check the order of bindings against the callable parameters via names
+_metric_numpy.py,Admission,authorization,,independent observation,Match the admitted capture to the requested plan via fingerprint
+_metric_numpy.py,_Job,execution,,independent observation,Choose sharing or independent occurrence evaluation via mode
+_metric_numpy.py,_Reply,result,,independent observation,Bind a reply to the current worker execution via job
+_metric_numpy.py,_Call,application,,independent observation,Require the second use of a repeated operand in the checked request via program
 _metric_signature.py,MetricSignature,signature,,independent observation,Reject a positional prefix longer than the declared argument list via validate_roles
+_metric_signature.py,ArraySignature,signature,,independent observation,Determine whether the first argument can be supplied by keyword via positional_only
 _occurrence.py,ObservationModel,observation,ObservationModel,independent observation,Bind the reply to the second requested occurrence of a repeated call via ordinal
 _offload.py,PublicationError,failure,,independent observation,Map failed publication to the publication error code via @exception
 _offload.py,PublicationRetryError,failure,,independent observation,Classify rejected retries before the broader publication handler via @exception
@@ -60,6 +72,12 @@ _packed_diagnostics.py,Grouping,selector,,independent observation,Use a compleme
 _portable_bank.py,Demand,authorization,Demand,independent observation,Verify a disclosure against the independently retained bank root via root
 _portable_batch.py,Call,application,Call,independent observation,Deliver a result to its original caller across a physical reorder via ordinal
 _portable_batch.py,ProjectedCall,application,ProjectedCall,independent observation,Match the first-use order of authenticated role assignments via bindings
+_portable_columns.py,Column,representation,,independent observation,Require a positive integral denominator for every prepared column via denominator
+_portable_columns.py,Exact,value,,independent observation,Keep an exact residual visible after cancellation via numerators
+_portable_columns.py,Program,definition,,independent observation,Select binary32 rounding versus the exact fraction via output
+_portable_columns.py,_Node,definition,,independent observation,Preserve the number of terms in a reduction via width
+_portable_columns.py,_Ratio,value,,independent observation,Reject a zero divisor before simplifying the numerator via d
+_portable_columns.py,_Builder,implementation,,independent observation,Retain a nested domain obligation even with a zero multiplier via require
 _portable_energy.py,_Job,application,,independent observation,Retain both operand arrays and the common scales through a native call via owners
 _portable_energy.py,Energy,implementation,Energy,independent observation,Check the accumulation bound for a fixed batch of two squares via digit
 _portable_energy.py,PairMean,implementation,PairMean,independent observation,Choose prefix accumulation or packed evaluation at the requested reuse count via costs
@@ -78,6 +96,15 @@ _portable_gram.py,Moments,implementation,,independent observation,Decide whether
 _portable_gram.py,_Kernel,implementation,,independent observation,Extract individual numerators even when the totals agree via __call__
 _portable_gram.py,Gram,implementation,,independent observation,Preserve duplicate addresses in the divisor for total six and mean two via mean
 _portable_gram.py,Ordered,implementation,,independent observation,Apply the weight at the selected occurrence to its own numerator via evaluate
+_portable_numpy.py,Unsupported,failure,,independent observation,Only a recognized static unsupported case can choose native execution via @exception
+_portable_numpy.py,Ref,reference,,independent observation,Select the original variable in a subtraction via slot
+_portable_numpy.py,Call,application,,independent observation,Preserve order when subtracting the two operands via args
+_portable_numpy.py,Event,execution,,independent observation,Check that a requested reduction actually returned a scalar via shape
+_portable_numpy.py,Observed,observation,,independent observation,Reject eager execution during symbolic capture via eager
+_portable_numpy.py,Capture,evidence,,independent observation,Preserve user field order after tracing via outputs
+_portable_numpy.py,_Array,representation,,independent observation,Distinguish multiplication from an unsupported transcendental via __array_ufunc__
+_portable_numpy.py,_Difference,implementation,,independent observation,Keep the right argument of a squared distance distinct from the left via right
+_portable_numpy.py,_Squares,implementation,,independent observation,Check that both squared operands refer to the same difference via difference
 _portable_plan.py,Formula,definition,Formula,independent observation,Preserve unique output names in a multi-field calculation via name
 _portable_plan.py,InputUse,selector,InputUse,independent observation,Verify the original row even when the adjacent row has equal bits via row
 _portable_plan.py,Plan,definition,Argument,independent observation,Cover every selection required by the formula via keys
@@ -93,6 +120,15 @@ _portable_projection.py,Projection,evidence,,independent observation,Retrieve th
 _portable_projection.py,_Source,implementation,_Source,independent observation,Check whether a repeated label is allowed within a restart via tensor
 _portable_radix.py,Layout,representation,Layout,independent observation,Size the product workspace before packing via digits
 _portable_radix.py,Batch,implementation,,independent observation,Apply the common denominator to a numerator of twelve for a target value of three via values
+_portable_rational_graph.py,_Row,representation,,independent observation,Reject a coordinate swap even when the stored cells agree via axis
+_portable_rational_graph.py,_Series,representation,,independent observation,Reject an out-of-range index into an empty series via items
+_portable_rational_graph.py,Graph,definition,,independent observation,Keep both paths when an expression shares one node via occurrences
+_portable_rational_replay.py,Request,application,,independent observation,An explicit device request forbids a host-only plan via backend
+_portable_rational_replay.py,Files,locator,,independent observation,Select the approved checker executable via binary
+_portable_rational_replay.py,_Job,execution,,independent observation,Separate a measurement from its independent verification via purpose
+_portable_rational_replay.py,Result,result,,independent observation,Preserve the sign of a value rounded to zero via negative
+_portable_rational_replay.py,_Reply,result,,independent observation,Reject reuse of the other worker's reply via execution
+_portable_rational_replay.py,Record,evidence,,independent observation,Require the independently verified word to equal the measured word via verification
 _portable_resident.py,Dot,implementation,Dot,independent observation,Select the second vector from the resident role table via right
 _portable_resident.py,Shared,implementation,Shared,independent observation,Decode an ordered numerator stream in a common unit via denominator
 _portable_resident.py,Program,definition,Program,independent observation,Deliver fields only in the worker scope that admitted the panel via evaluate
@@ -103,6 +139,9 @@ _portable_scalar_inputs.py,ExpressionPlan,definition,SourceBinding,independent o
 _portable_scheduling.py,Schedule,implementation,Slot Schedule,independent observation,Account for repeated physical work after eviction via tiles
 _portable_scheduling.py,Attempt,execution,Attempt,independent observation,Propagate a failed shared operation to all consuming batches via error
 _portable_scheduling.py,Result,result,Result,independent observation,Withhold the entire failed batch even if some fields succeeded via failed
+_portable_screen.py,Attempt,execution,,independent observation,Retry exactly the ordered ambiguous row positions via rows
+_portable_screen.py,Device,policy,,independent observation,Check authority for exact refinement of an inconclusive proposal via allow_cpu
+_portable_screen.py,Witness,evidence,,independent observation,Reject reversed endpoints before refinement via propose
 _portable_sharing.py,Scope,authorization,Scope,independent observation,Prevent sharing across distinct worker executions via execution
 _portable_sharing.py,Request,application,Request,independent observation,Require exactly one failure boundary for each call via batches
 _portable_sharing.py,Source,implementation,Source KeyedSource,independent observation,Reject a different authenticated selection even for identical rows via origin
@@ -111,7 +150,10 @@ _portable_sharing.py,Address,selector,Address,independent observation,Route equa
 _portable_sharing.py,Use,provenance,Use,independent observation,Emit roots only at empty paths via path
 _portable_sharing.py,Node,implementation,Guard Node,independent observation,Keep operand order in a shared subtraction via children
 _portable_sharing.py,Graph,implementation,Graph,independent observation,Reject links outside a two-node graph via links
+_portable_tensors.py,SymbolicOnly,implementation,,independent observation,Reject tensor arithmetic during the symbolic probe via __torch_dispatch__
 _portable_trace.py,Operation,implementation,,independent observation,Reconstruct the original ordered operands of subtraction via children
+_portable_trace.py,Rewrite,definition,,independent observation,Preserve original guard visits when factoring a dot product via checks
+_portable_trace.py,Selection,evidence,,independent observation,Keep the selected occurrence when two plan costs tie via winner
 _portable_trace.py,Trace,evidence,,independent observation,Check ordered visits against independent replay even when the roots agree via visits
 _portable_tree.py,Constant,definition,Constant,independent observation,Check that a literal can serve as a denominator via value
 _portable_tree.py,ScalarInput,definition,ScalarInput,independent observation,Resolve a scalar in the current scope via binding

@@ -277,6 +277,107 @@ private def m__measurement : Module :=
 
   ], ["citations", "display", "observations"]⟩
 
+private def m__metric_call : Module :=
+  ⟨"_metric_call.py", [
+    ⟨"NativeObservation", .observation, ["ProtocolModel"], [
+      ⟨"route", .context, (.specialize "Literal" [(.name "'native'")]), none⟩,
+      ⟨"status", .context, (.specialize "Literal" [(.name "'native'")]), none⟩,
+      ⟨"framework", .context, (.name "str"), (some "Field(min_length=1)")⟩,
+      ⟨"reason", .behavior, (.name "Reason"), none⟩,
+      ⟨"operation", .behavior, (.either (.name "str") (.name "None")), none⟩,
+      ⟨"line", .context, (.either (.name "int") (.name "None")), none⟩,
+      ⟨"owner", .producer, (.name "str"), (some "Field(min_length=1)")⟩,
+      ⟨"plan", .definition, (.name "SHA256"), none⟩,
+      ⟨"sources", .source, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
+      ⟨"fields", .fields, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "Field(min_length=1)")⟩
+    ], ["validate_output"]⟩,
+    ⟨"Arithmetic", .evidence, ["ProtocolModel"], [
+      ⟨"route", .context, (.specialize "Literal" [(.name "'portable'")]), none⟩,
+      ⟨"status", .context, (.specialize "Literal" [(.name "'certified'")]), none⟩,
+      ⟨"framework", .context, (.specialize "Literal" [(.name "'NumPy'"), (.name "'PyTorch'"), (.name "'JAX'")]), none⟩,
+      ⟨"frontend_version", .context, (.either (.name "str") (.name "None")), (some "Field(default=None, exclude_if=lambda x: x is None)")⟩,
+      ⟨"backend", .context, (.specialize "Literal" [(.name "'exact-cpu'")]), none⟩,
+      ⟨"guarantee", .context, (.specialize "Literal" [(.name "'exact-expression-v2'")]), none⟩,
+      ⟨"reason", .behavior, (.name "None"), (some "None")⟩,
+      ⟨"operation", .behavior, (.name "None"), (some "None")⟩,
+      ⟨"line", .context, (.name "None"), (some "None")⟩,
+      ⟨"owner", .producer, (.name "str"), (some "Field(min_length=1)")⟩,
+      ⟨"plan", .definition, (.name "SHA256"), none⟩,
+      ⟨"sources", .source, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"fields", .fields, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"source_sha256", .evidence, (.name "SHA256"), none⟩,
+      ⟨"numpy_version", .context, (.name "str"), none⟩,
+      ⟨"checker", .evidence, (.name "FileIdentity"), none⟩,
+      ⟨"executions", .evidence, (.specialize "tuple" [(.name "str"), (.name "str")]), none⟩,
+      ⟨"exact", .fields, (.name "ExactFields"), none⟩,
+      ⟨"words", .fields, (.name "FieldBits"), none⟩
+    ], ["checksum"]⟩,
+    ⟨"PortableObservation", .observation, ["Arithmetic"], [
+      ⟨"receipt", .evidence, (.name "SHA256"), none⟩
+    ], ["validate_output", "check_scalar"]⟩,
+    ⟨"Group", .representation, [], [
+      ⟨"file", .source, (.name "FileObject"), none⟩,
+      ⟨"columns", .selector, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
+      ⟨"rows", .selector, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
+      ⟨"value", .value, (.name "Any"), (some "field(repr=False, compare=False)")⟩
+    ], ["check", "snapshot"]⟩,
+    ⟨"BoundPlan", .application, [], [
+      ⟨"route", .context, (.specialize "Literal" [(.name "'native'"), (.name "'portable'")]), none⟩,
+      ⟨"frontend", .value, (.name "str"), none⟩,
+      ⟨"reason", .behavior, (.either (.name "Reason") (.name "None")), none⟩,
+      ⟨"operation", .behavior, (.either (.name "str") (.name "None")), none⟩,
+      ⟨"line", .context, (.either (.name "int") (.name "None")), none⟩,
+      ⟨"expression", .definition, (.either (.name "Admission") (.name "None")), none⟩,
+      ⟨"sources", .source, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
+      ⟨"digest", .value, (.name "str"), none⟩,
+      ⟨"_fn", .value, (.specialize "Callable" [(.name "..."), (.name "Any")]), (some "field(repr=False)")⟩,
+      ⟨"_args", .value, (.specialize "tuple" [(.name "Any"), (.name "...")]), (some "field(repr=False)")⟩,
+      ⟨"_kwargs", .value, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Any")]), (.name "...")]), (some "field(repr=False)")⟩
+    ], ["__reduce__"]⟩,
+    ⟨"Result", .result, [], [
+      ⟨"fields", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "float")]), (.name "...")]), none⟩,
+      ⟨"evidence", .evidence, (.name "Observation"), none⟩
+    ], ["value", "status"]⟩
+  ], ["_framework", "_array", "_names", "_cell_guard", "_builtin_class", "_gradient", "_quantization", "_guard_item", "_guard", "_source", "_binding", "_module_members", "_foreign_operation", "_library_function", "_limit", "_unwrap", "_check_option", "prepare", "_scalar", "execute_bound", "_failure", "legacy_observation"]⟩
+
+private def m__metric_numpy : Module :=
+  ⟨"_metric_numpy.py", [
+    ⟨"_Request", .application, ["ProtocolModel"], [
+      ⟨"names", .value, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
+      ⟨"scalars", .value, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "()")⟩,
+      ⟨"inputs", .arguments, (.name "Projection"), none⟩,
+      ⟨"fields", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "tree.Node")]), (.name "...")]), none⟩,
+      ⟨"checker", .evidence, (.name "FileIdentity"), none⟩
+    ], []⟩,
+    ⟨"Admission", .authorization, [], [
+      ⟨"trace", .evidence, (.name "numpy.Capture"), none⟩,
+      ⟨"request", .value, (.name "_Request"), none⟩,
+      ⟨"fingerprint", .value, (.name "str"), none⟩
+    ], []⟩,
+    ⟨"_Job", .execution, ["ProtocolModel"], [
+      ⟨"owner", .producer, (.name "str"), none⟩,
+      ⟨"plan", .definition, (.name "SHA256"), none⟩,
+      ⟨"execution", .producer, (.name "str"), none⟩,
+      ⟨"mode", .behavior, (.name "graph.Mode"), none⟩,
+      ⟨"request", .value, (.name "_Request"), none⟩
+    ], []⟩,
+    ⟨"_Reply", .result, ["ProtocolModel"], [
+      ⟨"job", .value, (.name "SHA256"), none⟩,
+      ⟨"exact", .fields, (.name "ExactFields"), none⟩
+    ], []⟩,
+    ⟨"_Call", .application, ["ProtocolModel"], [
+      ⟨"request", .value, (.name "_Request"), none⟩,
+      ⟨"program", .definition, (.name "str"), none⟩,
+      ⟨"owner", .producer, (.name "str"), none⟩,
+      ⟨"plan", .definition, (.name "SHA256"), none⟩,
+      ⟨"sources", .source, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
+      ⟨"source_sha256", .evidence, (.name "SHA256"), none⟩,
+      ⟨"numpy_version", .context, (.name "str"), none⟩,
+      ⟨"framework", .context, (.specialize "Literal" [(.name "'NumPy'"), (.name "'PyTorch'"), (.name "'JAX'")]), none⟩,
+      ⟨"frontend_version", .context, (.name "str"), none⟩
+    ], []⟩
+  ], ["admit", "run_worker", "_dispatch", "_uses", "_verify", "_operand", "_program", "_validate_source", "_checker_pin", "stage_service", "serve", "execute", "_calculate"]⟩
+
 private def m__metric_signature : Module :=
   ⟨"_metric_signature.py", [
     ⟨"MetricSignature", .signature, ["ProtocolModel"], [
@@ -285,8 +386,16 @@ private def m__metric_signature : Module :=
       ⟨"value_type", .constraints, (.name "CallableRef"), none⟩,
       ⟨"result", .constraints, (.specialize "Literal" [(.name "'float64'")]), none⟩,
       ⟨"joint", .constraints, (.name "JointRule"), none⟩
-    ], ["validate_roles", "wire"]⟩
-  ], ["_annotation", "_function", "_context_role", "check_source", "derive", "check_assignments"]⟩
+    ], ["validate_roles", "wire"]⟩,
+    ⟨"ArraySignature", .signature, ["ProtocolModel"], [
+      ⟨"version", .context, (.specialize "Literal" [(.name "'metric/array/v1'")]), none⟩,
+      ⟨"names", .value, (.specialize "tuple" [(.name "Symbol"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"positional_only", .value, (.name "int"), (some "Field(strict=True, ge=0)")⟩,
+      ⟨"keyword_only", .value, (.specialize "tuple" [(.name "Symbol"), (.name "...")]), none⟩,
+      ⟨"optional", .value, (.specialize "tuple" [(.name "Symbol"), (.name "...")]), none⟩,
+      ⟨"annotated", .value, (.name "bool"), (some "Field(strict=True)")⟩
+    ], ["check_layout"]⟩
+  ], ["_array_shape", "_annotation", "_function", "_context_role", "check_source", "derive", "check_assignments", "select_call"]⟩
 
 private def m__modules : Module :=
   ⟨"_modules.py", [
@@ -381,12 +490,13 @@ private def m__ontology : Module :=
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
       ⟨"measured_at", .producer, (.name "AwareDatetime"), none⟩,
       ⟨"epoch", .producer, (.either (.name "Position") (.name "None")), (some "None")⟩,
-      ⟨"step", .producer, (.either (.name "Position") (.name "None")), (some "None")⟩
+      ⟨"step", .producer, (.either (.name "Position") (.name "None")), (some "None")⟩,
+      ⟨"evidence", .evidence, (.either (.name "NonEmptyStr") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩
     ], []⟩,
     ⟨"Result", .result, ["ProtocolModel", "Generic[Producer, Fields]"], [
       ⟨"producer", .producer, (.name "Producer"), none⟩,
       ⟨"fields", .fields, (.name "Fields"), none⟩
-    ], []⟩,
+    ], ["validate_recording"]⟩,
     ⟨"History", .representation, ["ProtocolModel"], [
       ⟨"scope", .producer, (.name "NonEmptyStr"), none⟩,
       ⟨"observations", .value, (.specialize "tuple" [(.either (.name "MetricResult") (.name "ArtifactRef")), (.name "...")]), none⟩
@@ -434,7 +544,38 @@ private def m__portable_batch : Module :=
 private def m__portable_checker : Module :=
   ⟨"_portable_checker.py", [
 
-  ], ["_run", "replay", "evaluate", "evaluate_scalar"]⟩
+  ], ["_run", "replay", "evaluate", "evaluate_scalar", "evaluate_exact", "confirm"]⟩
+
+private def m__portable_columns : Module :=
+  ⟨"_portable_columns.py", [
+    ⟨"Column", .representation, [], [
+      ⟨"values", .value, (.name "_Array"), none⟩,
+      ⟨"denominator", .value, (.name "int"), (some "1")⟩,
+      ⟨"axis", .value, (.either (.name "_Axis") (.name "None")), (some "None")⟩
+    ], []⟩,
+    ⟨"Exact", .value, [], [
+      ⟨"numerators", .value, (.name "_Array"), none⟩,
+      ⟨"denominator", .value, (.either (.name "int") (.name "_Array")), none⟩
+    ], ["fractions"]⟩,
+    ⟨"Program", .definition, [], [
+      ⟨"output", .value, (.name "str"), none⟩,
+      ⟨"route", .context, (.name "str"), none⟩,
+      ⟨"operations", .value, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
+      ⟨"guards", .value, (.name "int"), none⟩,
+      ⟨"run", .value, (.specialize "Callable" [(.name "[]"), (.either (.name "Exact") (.name "_Array"))]), none⟩
+    ], []⟩,
+    ⟨"_Node", .definition, [], [
+      ⟨"op", .behavior, (.name "str"), none⟩,
+      ⟨"args", .arguments, (.specialize "tuple" [(.name "_Term"), (.name "...")]), none⟩,
+      ⟨"limit", .constraints, (.name "int"), none⟩,
+      ⟨"width", .constraints, (.name "int"), (some "0")⟩
+    ], []⟩,
+    ⟨"_Ratio", .value, [], [
+      ⟨"n", .value, (.name "_Term"), none⟩,
+      ⟨"d", .value, (.name "_Term"), (some "1")⟩
+    ], []⟩,
+    ⟨"_Builder", .implementation, [], [], ["__init__", "node", "leaf", "require", "mul", "add", "normalize", "combine", "_combine", "power", "vector", "dot", "reduce", "lower"]⟩
+  ], ["_snapshot", "_integers", "_bound", "_order", "_operation", "_pack_reductions", "_kernel", "_limit", "_integer", "_check", "_round32", "_rounded", "_retry_rows", "_short_product", "_quotient", "_literal_shift", "_planes64", "_native", "_direct", "_finish", "_circuit", "_canonical", "_positive", "_specialized", "_emit", "prepare", "_literal", "_bind_row", "checked_run"]⟩
 
 private def m__portable_energy : Module :=
   ⟨"_portable_energy.py", [
@@ -473,6 +614,7 @@ private def m__portable_execution : Module :=
     ⟨"Record", .evidence, ["ProtocolModel"], [
       ⟨"plan", .definition, (.name "Plan"), (some "Field(description='Original metric definition and input identities.')")⟩,
       ⟨"measurement", .evidence, (.name "_Execution"), (some "Field(description='Ordered uses and result from the measurement calculation.')")⟩,
+      ⟨"numerical", .value, (.either (.name "independent.Audit") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
       ⟨"verification", .evidence, (.name "_Execution"), (some "Field(description='Ordered uses and result from the independent calculation.')")⟩
     ], []⟩
   ], ["fingerprint", "run_worker", "_dispatch", "check_bindings", "check_original", "execute", "compute_verified", "receipt_identity", "_read_record", "load", "audit"]⟩
@@ -556,6 +698,64 @@ private def m__portable_gram : Module :=
       ⟨"batch", .behavior, (.name "radix.Batch"), none⟩
     ], ["evaluate"]⟩
   ], ["_norm", "_native", "_summary", "_pair_total", "_layouts", "_cost", "_compile", "_panel", "_fixed", "_immutable", "_planes", "_match", "_eligible", "prepare", "prepare_bank", "_full", "_words", "prepare_mean", "prepare_dots", "prepare_ordered"]⟩
+
+private def m__portable_independent : Module :=
+  ⟨"_portable_independent.py", [
+
+  ], ["block", "_times", "_sum", "_step", "_decision", "audit", "packet"]⟩
+
+private def m__portable_moments : Module :=
+  ⟨"_portable_moments.py", [
+
+  ], ["digit_planes", "_restore_planes", "plane_sum", "plane_dot", "_integers", "_radix", "_refine", "_screen", "device_plan", "plan"]⟩
+
+private def m__portable_numpy : Module :=
+  ⟨"_portable_numpy.py", [
+    ⟨"Unsupported", .failure, ["Exception"], [], []⟩,
+    ⟨"Ref", .reference, ["NamedTuple"], [
+      ⟨"slot", .value, (.name "int"), none⟩
+    ], []⟩,
+    ⟨"Call", .application, ["NamedTuple"], [
+      ⟨"op", .behavior, (.name "str"), none⟩,
+      ⟨"args", .arguments, (.specialize "tuple" [(.name "_Operand"), (.name "...")]), none⟩,
+      ⟨"options", .value, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "_Literal")]), (.name "...")]), none⟩
+    ], []⟩,
+    ⟨"Event", .execution, ["NamedTuple"], [
+      ⟨"kind", .value, (.name "str"), none⟩,
+      ⟨"call", .value, (.name "Call"), none⟩,
+      ⟨"shape", .constraints, (.specialize "tuple" [(.name "int"), (.name "...")]), (some "()")⟩
+    ], []⟩,
+    ⟨"Observed", .observation, ["NamedTuple"], [
+      ⟨"inputs", .arguments, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.specialize "tuple" [(.name "int"), (.name "...")])]), (.name "...")]), none⟩,
+      ⟨"named", .value, (.name "bool"), none⟩,
+      ⟨"events", .value, (.specialize "tuple" [(.name "Event"), (.name "...")]), none⟩,
+      ⟨"outputs", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Ref")]), (.name "...")]), none⟩,
+      ⟨"specialization", .value, (.name "str"), (some "''")⟩,
+      ⟨"eager", .value, (.name "int"), (some "0")⟩
+    ], []⟩,
+    ⟨"Capture", .evidence, [], [
+      ⟨"source_sha256", .evidence, (.name "str"), none⟩,
+      ⟨"named", .value, (.name "bool"), none⟩,
+      ⟨"numpy_version", .context, (.name "str"), none⟩,
+      ⟨"framework", .context, (.specialize "Literal" [(.name "'NumPy'"), (.name "'PyTorch'"), (.name "'JAX'")]), none⟩,
+      ⟨"frontend_version", .context, (.name "str"), none⟩,
+      ⟨"specialization", .value, (.name "str"), none⟩,
+      ⟨"inputs", .arguments, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.specialize "tuple" [(.name "int"), (.name "...")])]), (.name "...")]), none⟩,
+      ⟨"axis", .value, (.name "Axis"), none⟩,
+      ⟨"operations", .value, (.specialize "tuple" [(.name "Call"), (.name "...")]), none⟩,
+      ⟨"outputs", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Ref")]), (.name "...")]), none⟩,
+      ⟨"fields", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "tree.Node")]), (.name "...")]), none⟩,
+      ⟨"observed", .value, (.name "Observed"), none⟩
+    ], []⟩,
+    ⟨"_Array", .representation, ["NDArrayOperatorsMixin"], [], ["__init__", "_emit", "_dispatch", "__array_ufunc__", "__array_function__", "__array__", "__getitem__", "mean", "sum", "var"]⟩,
+    ⟨"_Difference", .implementation, ["NamedTuple"], [
+      ⟨"left", .value, (.name "tree.Node"), none⟩,
+      ⟨"right", .value, (.name "tree.Node"), none⟩
+    ], []⟩,
+    ⟨"_Squares", .implementation, ["NamedTuple"], [
+      ⟨"difference", .value, (.name "_Difference"), none⟩
+    ], []⟩
+  ], ["_literal", "same", "_source", "_constant", "_lower", "capture", "_check_numpy", "_vector", "_formula", "plan"]⟩
 
 private def m__portable_plan : Module :=
   ⟨"_portable_plan.py", [
@@ -679,7 +879,66 @@ private def m__portable_radix : Module :=
       ⟨"denominator", .behavior, (.name "int"), none⟩,
       ⟨"run", .producer, (.specialize "Callable" [(.name "[]"), (.name "Results")]), none⟩
     ], ["numerators", "values"]⟩
-  ], ["_target", "_build", "_load", "_digits", "_planes", "_layouts", "_sparse_shift", "_price", "_choose", "_validate", "_reference", "_native", "prepared_panel", "prepare32"]⟩
+  ], ["_target", "column_lanes", "_build", "_load", "_digits", "_planes", "_layouts", "_sparse_shift", "_price", "_choose", "_validate", "_reference", "_native", "prepared_panel", "prepare32"]⟩
+
+private def m__portable_rational_graph : Module :=
+  ⟨"_portable_rational_graph.py", [
+    ⟨"_Row", .representation, [], [
+      ⟨"axis", .value, (.name "Axis"), none⟩,
+      ⟨"cells", .value, (.specialize "tuple" [(.name "Fraction"), (.name "...")]), (some "()")⟩,
+      ⟨"member", .value, (.either (.name "Member") (.name "None")), (some "None")⟩
+    ], ["values"]⟩,
+    ⟨"_Series", .representation, [], [
+      ⟨"axis", .value, (.either (.name "Axis") (.name "None")), none⟩,
+      ⟨"items", .value, (.specialize "tuple" [(.name "_Item"), (.name "...")]), none⟩,
+      ⟨"coordinates", .value, (.either (.name "_Row") (.name "None")), (some "None")⟩
+    ], ["values"]⟩,
+    ⟨"Graph", .definition, ["ProtocolModel"], [
+      ⟨"mode", .behavior, (.name "Mode"), none⟩,
+      ⟨"occurrences", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "Path"), (.name "StrictInt")]), (.name "...")]), none⟩,
+      ⟨"nodes", .value, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.specialize "tuple" [(.name "StrictInt"), (.name "...")])]), (.name "...")]), none⟩,
+      ⟨"visits", .value, (.specialize "tuple" [(.specialize "tuple" [(.name "Path"), (.name "StrictInt")]), (.name "...")]), none⟩
+    ], []⟩
+  ], ["_scalar", "_row", "_series", "_read", "_column", "_exact", "_geometry", "_select", "_reduce", "_binary", "_bindings", "expression_children", "_axis", "compute", "compute_bound"]⟩
+
+private def m__portable_rational_replay : Module :=
+  ⟨"_portable_rational_replay.py", [
+    ⟨"Request", .application, ["ProtocolModel"], [
+      ⟨"plan", .definition, (.name "inputs.ExpressionPlan"), none⟩,
+      ⟨"mode", .behavior, (.name "graph.Mode"), (some "'shared'")⟩,
+      ⟨"backend", .context, (.specialize "Literal" [(.name "'cpu'"), (.name "'gpu'"), (.name "'gpu-or-host'")]), (some "'cpu'")⟩
+    ], ["fingerprint"]⟩,
+    ⟨"Files", .locator, ["ProtocolModel"], [
+      ⟨"binary", .storage, (.name "Path"), none⟩,
+      ⟨"artifact", .source, (.either (.name "Path") (.name "None")), (some "None")⟩,
+      ⟨"inventory", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩
+    ], []⟩,
+    ⟨"_Job", .execution, ["ProtocolModel"], [
+      ⟨"request", .value, (.name "Request"), none⟩,
+      ⟨"files", .value, (.name "Files"), none⟩,
+      ⟨"authorization", .producer, (.name "Authorization"), none⟩,
+      ⟨"purpose", .producer, (.name "Purpose"), none⟩
+    ], []⟩,
+    ⟨"Result", .result, ["ProtocolModel"], [
+      ⟨"route", .context, (.specialize "Literal" [(.name "'exact-cpu'"), (.name "'explicit-host-fallback'")]), none⟩,
+      ⟨"projection", .source, (.either (.name "SHA256") (.name "None")), none⟩,
+      ⟨"trace", .evidence, (.name "graph.Graph"), none⟩,
+      ⟨"value", .value, (.name "Rational"), none⟩,
+      ⟨"bits", .value, (.name "Binary64"), none⟩,
+      ⟨"negative", .value, (.name "StrictBool"), none⟩
+    ], []⟩,
+    ⟨"_Reply", .result, ["ProtocolModel"], [
+      ⟨"authorization", .producer, (.name "Authorization"), none⟩,
+      ⟨"execution", .producer, (.name "Token"), none⟩,
+      ⟨"purpose", .producer, (.name "Purpose"), none⟩,
+      ⟨"result", .value, (.name "Result"), none⟩
+    ], []⟩,
+    ⟨"Record", .evidence, ["ProtocolModel"], [
+      ⟨"request", .value, (.name "Request"), none⟩,
+      ⟨"measurement", .value, (.name "_Reply"), none⟩,
+      ⟨"verification", .value, (.name "_Reply"), none⟩
+    ], []⟩
+  ], ["_reply_tape", "_calculate", "run_worker", "_dispatch", "_bind", "_audit", "execute", "receipt_identity", "load", "audit"]⟩
 
 private def m__portable_resident : Module :=
   ⟨"_portable_resident.py", [
@@ -735,7 +994,7 @@ private def m__portable_scalar_inputs : Module :=
       ⟨"checker", .evidence, (.name "FileIdentity"), (some "Field(description='Executable approved for this plan.')")⟩,
       ⟨"expression", .definition, (.name "Node"), none⟩
     ], []⟩
-  ], ["evaluate"]⟩
+  ], ["resolve", "evaluate"]⟩
 
 private def m__portable_scheduling : Module :=
   ⟨"_portable_scheduling.py", [
@@ -759,6 +1018,22 @@ private def m__portable_scheduling : Module :=
       ⟨"decision", .fields, (.either (.specialize "Decision" [(.name "Program")]) (.name "None")), (some "None")⟩
     ], []⟩
   ], ["_compatible", "schedule", "_check", "execute", "execute_single", "_execute_checked", "check_replies"]⟩
+
+private def m__portable_screen : Module :=
+  ⟨"_portable_screen.py", [
+    ⟨"Attempt", .execution, [], [
+      ⟨"owner", .producer, (.name "str"), none⟩,
+      ⟨"execution", .producer, (.name "str"), none⟩,
+      ⟨"path", .selector, (.name "str"), none⟩,
+      ⟨"rows", .selector, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩
+    ], []⟩,
+    ⟨"Device", .policy, [], [
+      ⟨"launch", .value, (.either (.specialize "Callable" [(.name "[bytes]"), (.name "bytes")]) (.name "None")), none⟩,
+      ⟨"allow_cpu", .value, (.name "bool"), none⟩,
+      ⟨"observe", .value, (.either (.specialize "Callable" [(.name "[Attempt]"), (.name "None")]) (.name "None")), (some "None")⟩
+    ], ["__post_init__", "attempt"]⟩,
+    ⟨"Witness", .evidence, [], [], ["__init__", "propose", "release"]⟩
+  ], ["available", "_verify"]⟩
 
 private def m__portable_sharing : Module :=
   ⟨"_portable_sharing.py", [
@@ -809,22 +1084,47 @@ private def m__portable_sharing : Module :=
       ⟨"nodes", .behavior, (.specialize "tuple" [(.name "Node"), (.name "...")]), none⟩,
       ⟨"sharing", .behavior, (.name "bool"), none⟩
     ], ["roots"]⟩
-  ], ["same", "_children", "_check_bindings", "_data", "authenticate", "_uses", "validate_formula", "_field_uses", "keyed_graph", "discover", "discover_bank", "_intern", "expand", "_reconstruct", "units", "_word", "compute", "evaluate", "evaluate_bank", "_values"]⟩
+  ], ["same", "_children", "_check_bindings", "_parameter", "_data", "authenticate", "_uses", "validate_formula", "_field_uses", "keyed_graph", "discover", "discover_bank", "_intern", "expand", "_reconstruct", "units", "_word", "compute", "evaluate", "evaluate_bank", "original_values"]⟩
 
 private def m__portable_summary : Module :=
   ⟨"_portable_summary.py", [
   ], ["classify", "validate", "_definition", "bind", "unbind", "statistics", "summarize"]⟩
 
+private def m__portable_tensors : Module :=
+  ⟨"_portable_tensors.py", [
+    ⟨"SymbolicOnly", .implementation, ["TorchDispatchMode"], [], ["__torch_dispatch__"]⟩
+  ], ["preload", "profile", "normalize", "check_configuration", "check", "_fx", "_jax", "_precision", "_require", "_check_jaxpr", "_physical", "_abstract", "_match_expansion", "_compare_params", "_variance"]⟩
+
 private def m__portable_trace : Module :=
   ⟨"_portable_trace.py", [
     ⟨"Operation", .implementation, ["ProtocolModel"], [
-      ⟨"tag", .behavior, (.name "NonEmptyStr"), (some "Field(description='Original v1 operator before optimization.')")⟩,
+      ⟨"tag", .behavior, (.name "NonEmptyStr"), (some "Field(description='Executed v1 operator after lowering.')")⟩,
       ⟨"children", .behavior, (.specialize "tuple" [(.name "Index"), (.name "...")]), (some "Field(description='Ordered operand node IDs.')")⟩,
       ⟨"axis", .behavior, (.either (.name "SHA256") (.name "None")), (some "Field(description='Identity of the original ordered axis.')")⟩,
       ⟨"rows", .behavior, (.specialize "tuple" [(.specialize "tuple" [(.name "Index"), (.name "Index")]), (.name "...")]), (some "Field(description='Ordered source keys and physical rows for this operand.')")⟩,
       ⟨"factor", .behavior, (.either (.specialize "tuple" [(.name "int"), (.name "int")]) (.name "None")), (some "Field(description='Exact reduced scale, if any.')")⟩
     ], []⟩,
+    ⟨"Rewrite", .definition, ["ProtocolModel"], [
+      ⟨"node", .value, (.name "Index"), none⟩,
+      ⟨"left", .value, (.specialize "tuple" [(.name "Index"), (.name "...")]), none⟩,
+      ⟨"right", .value, (.specialize "tuple" [(.name "Index"), (.name "...")]), none⟩,
+      ⟨"multiplier", .value, (.specialize "tuple" [(.name "int"), (.name "int")]), none⟩,
+      ⟨"checks", .value, (.specialize "tuple" [(.name "Index"), (.name "...")]), none⟩
+    ], []⟩,
+    ⟨"Selection", .evidence, ["ProtocolModel"], [
+      ⟨"rule", .behavior, (.specialize "Literal" [(.name "'dot-bilinearity-v1'")]), none⟩,
+      ⟨"limit", .constraints, (.name "Index"), none⟩,
+      ⟨"prices", .constraints, (.specialize "tuple" [(.name "Index"), (.name "Index"), (.name "Index")]), none⟩,
+      ⟨"alternatives", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "Rewrite"), (.name "...")]), (.name "...")]), none⟩,
+      ⟨"costs", .evidence, (.specialize "tuple" [(.name "Index"), (.name "...")]), none⟩,
+      ⟨"winner", .evidence, (.name "Index"), none⟩,
+      ⟨"occurrences", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "Index"), (.specialize "tuple" [(.name "Index"), (.name "...")]), (.either (.name "str") (.name "None")), (.name "Index")]), (.name "...")]), none⟩,
+      ⟨"original_nodes", .evidence, (.specialize "tuple" [(.name "Operation"), (.name "...")]), none⟩,
+      ⟨"original_roots", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Index")]), (.name "...")]), none⟩,
+      ⟨"signs", .evidence, (.specialize "tuple" [(.specialize "Annotated" [(.name "int"), (.name "Field(strict=True, ge=-1, le=1)")]), (.name "...")]), none⟩
+    ], []⟩,
     ⟨"Trace", .evidence, ["ProtocolModel"], [
+      ⟨"selection", .value, (.either (.name "Selection") (.name "None")), (some "Field(default=None, exclude_if=lambda v: v is None, description='Original uses and legal alternatives.')")⟩,
       ⟨"route", .evidence, (.specialize "Literal" [(.name "'exact-cpu-v1'")]), (some "Field(description='Checked execution policy.')")⟩,
       ⟨"authorization", .evidence, (.name "SHA256"), (some "Field(description='Owner, complete plan identity and both authorized executions.')")⟩,
       ⟨"purpose", .evidence, (.name "Purpose"), (some "Field(description='Worker responsible for these events.')")⟩,
@@ -834,7 +1134,7 @@ private def m__portable_trace : Module :=
       ⟨"roots", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Index")]), (.name "...")]), (some "Field(min_length=1, description='Requested field names and their producing nodes.')")⟩,
       ⟨"visits", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "Index"), (.name "Index"), (.name "Index")]), (.name "...")]), (some "Field(min_length=1, description='Actual tile, slot and node for every computation.')")⟩
     ], []⟩
-  ], ["scope", "_operation", "_describe", "calculate", "encode_result", "digest", "check"]⟩
+  ], ["_selection", "_physical", "scope", "_operation", "_describe", "calculate", "encode_result", "digest", "_check_factor", "inventory_packet", "reconstruct", "check"]⟩
 
 private def m__portable_tree : Module :=
   ⟨"_portable_tree.py", [
@@ -1418,8 +1718,9 @@ private def m_catalog : Module :=
       ⟨"epoch", .producer, (.either (.name "int") (.name "None")), (some "Field(default=None, ge=0)")⟩,
       ⟨"step", .producer, (.either (.name "int") (.name "None")), (some "Field(default=None, ge=0)")⟩,
       ⟨"origin", .producer, (.name "MeasurementOrigin"), none⟩,
-      ⟨"measured_at", .producer, (.name "AwareDatetime"), none⟩
-    ], []⟩,
+      ⟨"measured_at", .producer, (.name "AwareDatetime"), none⟩,
+      ⟨"observation", .evidence, (.either (.name "Observation") (.name "None")), (some "Field(default=None, exclude_if=lambda v: v is None)")⟩
+    ], ["model_post_init"]⟩,
     ⟨"CatalogBenchmark", .view, ["BaseModel"], [
       ⟨"result", .fields, (.name "BenchmarkFile"), none⟩,
       ⟨"run", .producer, (.name "RunFile"), none⟩,
@@ -2341,7 +2642,7 @@ private def m_metrics : Module :=
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"direction", .definition, (.name "ObjectiveDirection"), none⟩
     ], []⟩
-  ], ["_validate_metric_lifecycle", "_finite", "recorded_value", "metric", "load_metric_object", "load_metric", "metric_definition", "freeze_signature", "validate_assignments", "validate_metric_definition", "bind_stage_metric", "compare_metric_values", "measure", "is_recomputed_metric", "min", "max", "invoke_metric"]⟩
+  ], ["_validate_metric_lifecycle", "_finite", "recorded_value", "recorded_observation", "check_recording", "metric", "load_metric_object", "load_metric", "metric_definition", "freeze_signature", "validate_assignments", "validate_metric_definition", "_validated_metric", "bind_stage_metric", "compare_metric_values", "measure", "is_recomputed_metric", "min", "max", "invoke_metric"]⟩
 
 private def m_ontology : Module :=
   ⟨"ontology.py", [
@@ -2380,7 +2681,7 @@ private def m_outputs : Module :=
 private def m_portable : Module :=
   ⟨"portable.py", [
 
-  ], ["input", "add", "sub", "scale", "vsub", "dot", "mean"]⟩
+  ], ["input", "add", "sub", "scale", "vsub", "dot", "mean", "compile", "evaluate"]⟩
 
 private def m_preflight : Module :=
   ⟨"preflight.py", [
@@ -3080,6 +3381,8 @@ def library : List Module := [
   m__journal_encoder,
   m__local_scope,
   m__measurement,
+  m__metric_call,
+  m__metric_numpy,
   m__metric_signature,
   m__modules,
   m__occurrence,
@@ -3089,23 +3392,31 @@ def library : List Module := [
   m__portable_bank,
   m__portable_batch,
   m__portable_checker,
+  m__portable_columns,
   m__portable_energy,
   m__portable_execution,
   m__portable_expression,
   m__portable_gram,
+  m__portable_independent,
+  m__portable_moments,
+  m__portable_numpy,
   m__portable_plan,
   m__portable_planning,
   m__portable_prepared,
   m__portable_projection,
   m__portable_radix,
+  m__portable_rational_graph,
+  m__portable_rational_replay,
   m__portable_resident,
   m__portable_results,
   m__portable_reuse,
   m__portable_run,
   m__portable_scalar_inputs,
   m__portable_scheduling,
+  m__portable_screen,
   m__portable_sharing,
   m__portable_summary,
+  m__portable_tensors,
   m__portable_trace,
   m__portable_tree,
   m__portable_types,

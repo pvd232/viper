@@ -36,7 +36,7 @@ producer and the registry binding.
   caller. The wire format also admits explicit failed and inconclusive verdicts.
 - [Diagnostics](../../src/viper/diagnostics.py) expose their history through
   `ArtifactRef`. Use `diagnostics.receipt(ref, store=store)` to inspect
-  execution evidence. The [routing tests](../../tests/test_portable_routing.py)
+  execution evidence. The [routing tests](../../tests/test_portable_ontology_routing.py)
   cover a mixed history, two uses of one result, recovery after interruption
   and a deliberately colliding digest.
 

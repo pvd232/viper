@@ -44,8 +44,19 @@ def _target() -> tuple[Path, list[str]] | None:
         or ct.sizeof(ct.c_void_p) != 8
     ):
         return None
-    flags = ["-O3", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror"]
-    flags += ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-pthread"]
+    flags = [
+        "-O3",
+        "-ffp-contract=off",
+        "-fno-fast-math",
+        "-fPIC",
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ]
+    flags += (
+        ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-pthread", "-lm"]
+    )
     digest = hashlib.sha256(_SOURCE.read_bytes() + repr(flags).encode()).hexdigest()
     return (
         _SOURCE.parents[2]
@@ -54,6 +65,13 @@ def _target() -> tuple[Path, list[str]] | None:
         / f"{sys.platform}-{platform.machine()}-{digest}.so",
         flags,
     )
+
+
+def column_lanes(rows: int, width: int, grain: int) -> int:
+    """Keep short jobs serial on hosts that spawn fresh pthreads per call."""
+    if sys.platform != "darwin":
+        grain = max(grain, 1 << 19)
+    return min(8, rows, 1 + (rows * width) // grain)
 
 
 def _build() -> None:
@@ -88,9 +106,50 @@ def _load() -> ct.CDLL | None:
         lib.pack32.restype = None
         lib.execute.argtypes = [p] * 6
         lib.execute.restype = None
+        lib.moments32.argtypes = [ct.c_size_t] * 3 + [p] * 4
+        lib.moments32.restype = None
+        lib.digit_products.argtypes = [ct.c_size_t] * 4 + [p] * 3
+        lib.digit_products.restype = ct.c_int
+        lib.plane_bias.argtypes = [ct.c_size_t, ct.c_size_t, p, p]
+        lib.plane_bias.restype = ct.c_int
+        lib.planes64.argtypes = [ct.c_size_t] * 3 + [p, p, ct.c_double, p]
+        lib.planes64.restype = ct.c_int
+        lib.round_columns.argtypes = (
+            [ct.c_size_t] * 3 + [ct.c_int] * 2 + [ct.c_double] * 2 + [p] * 5
+        )
+        lib.round_columns.restype = None
+        lib.run_columns.argtypes = [
+            p,
+            p,
+            p,
+            ct.c_double,
+            ct.c_double,
+            ct.c_double,
+            ct.c_int,
+            p,
+            p,
+        ]
+        lib.run_columns.restype = None
+        lib.adaptive_ready.argtypes = []
+        lib.adaptive_ready.restype = ct.c_int
+        if hasattr(lib, "adaptive_products"):
+            size, flag = ct.c_size_t, ct.c_int
+            lib.adaptive_products.argtypes = [p, p, p, size, flag, flag]
+            lib.adaptive_words.argtypes = [p, p, size, flag, flag]
+            lib.adaptive_shift.argtypes = [p, p, size, flag, ct.c_double, ct.c_double]
+            lib.adaptive_quotient.argtypes = [p, p, size, flag, p]
+            for fn in (
+                lib.adaptive_products,
+                lib.adaptive_words,
+                lib.adaptive_shift,
+                lib.adaptive_quotient,
+            ):
+                fn.restype = flag
         return lib
-    except (AttributeError, OSError):
-        return None
+    except (AttributeError, OSError) as exc:
+        # A missing optional build is a capability miss. A selected binary
+        # that fails to load or lacks required symbols is a broken installation.
+        raise RuntimeError("VR-STOP invalid installed radix library") from exc
 
 
 _LIB = _load() if __name__ != "__main__" else None

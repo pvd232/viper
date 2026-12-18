@@ -254,6 +254,14 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
                     "derived",
                     "Use path. The state determines termination and successors.",
                 ),
+                ("_portable_execution.py", "Record"): (
+                    "derived",
+                    "Parent reconstructs exact bounds and dependency retries",
+                ),
+                ("_portable_trace.py", "Trace"): (
+                    "derived",
+                    "Reconstruct selection, ordered roots and exact signs on replay",
+                ),
                 ("knowledge.py", "DiagnosticSignature"): (
                     "derived",
                     "Field selection supplies the metric name and resolves the value",
@@ -824,7 +832,15 @@ def review(
                 raise ValueError(f"unreviewed library declaration {path}.{name}")
             audit.writerow((path, name, role, " ".join(prior), decision, reason))
     # The reviewed keys are frozen independently of regenerated CSVs.
-    reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(extra))
+    # Lean proves that the final group follows Reduction.compiler exactly.
+    # Pin both inventories so compiler additions cannot hide an original omission.
+    compiler = {(p, n) for p, n, *_ in behavior[-42:]}
+    additions = "\n".join(f"{p}:{n}" for p, n in sorted(compiler))
+    if hashlib.sha256(additions.encode()).hexdigest() != (
+        "b7d8e331117daa0cf4be8607e960f3d0bb3551b8e127820b20e7a16d7583cef5"
+    ):
+        raise ValueError("changed compiler decision coverage")
+    reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(extra - compiler))
     expected = "d1b9582bdee2455a0c448d6028ff430a2ccb1ab2a87b4e7da7ecf38e43d634bf"
     if hashlib.sha256(reviewed.encode()).hexdigest() != expected:
         raise ValueError("changed library decision coverage")

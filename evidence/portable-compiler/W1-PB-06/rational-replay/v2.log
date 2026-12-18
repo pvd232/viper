@@ -1,0 +1,12 @@
+.....F................................................................   [100%]
+=================================== FAILURES ===================================
+____________________________ test_stale_v2_binding _____________________________
+tests/test_portable_rational_replay.py:142: in test_stale_v2_binding
+    with pytest.raises(VerificationError, match="VR-MAP"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'VR-MAP'
+E     Actual message: 'VR-V2 cannot verify original request'
+=========================== short test summary info ============================
+FAILED tests/test_portable_rational_replay.py::test_stale_v2_binding - Assert...
+1 failed, 69 passed in 45.16s

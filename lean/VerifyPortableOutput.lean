@@ -1,5 +1,9 @@
-import Portable.Certification.ScalarInputs
+import Portable.Certification.PlanReplay
+import Portable.Certification.WorkerReplay
+import Portable.Certification.Arithmetic
+import Portable.Certification.Source
 import Portable.Certification.Scientific
+import Portable.Certification.ScalarInputs
 import Portable.Certification.Batch
 import Portable.Certification.Projection
 import Lean.Data.Json
@@ -80,18 +84,47 @@ private def summarize (text : String) : Except String Lean.Json := do
 /-- Read the caller’s request in both modes, with the same depth limit. -/
 def main (args : List String) : IO UInt32 := do
   match args with
-  | ["--evaluate-scalar"] =>
+  | ["--verify-plan-inventory"] | ["--verify-v2-replay"]
+  | ["--verify-outputs"] | ["--verify-selection"] | ["--verify-original"] | ["--verify-words"] =>
+    let .ok packet := Lean.Json.parse (← (← IO.getStdin).readToEnd) | return 2
+    let verdict := if args == ["--verify-plan-inventory"] then
+        Portable.Certification.PlanReplay.packet packet
+      else if args == ["--verify-v2-replay"] then
+        Portable.Certification.WorkerReplay.packet packet
+      else if args == ["--verify-selection"] then
+        Portable.Certification.Arithmetic.checkPacket packet
+      else if args == ["--verify-original"] then
+        Portable.Certification.Arithmetic.checkOriginal packet
+      else if args == ["--verify-words"] then
+        Portable.Certification.OutputCheck.auditWords packet
+      else Portable.Certification.OutputCheck.checkPacket packet
+    match verdict with
+    | .ok accepted => IO.println accepted; return if accepted then 0 else 1
+    | .error reason => IO.eprintln reason; return 2
+  | ["--check-source"] =>
+    let text ← (← IO.getStdin).readToEnd
+    match Lean.Json.parse text >>= Portable.Certification.Translation.checkSource with
+    | .ok (some result) => IO.println result.compress; return 0
+    | .ok none => IO.println "false"; return 1
+    | .error reason => IO.eprintln reason; return 2
+  | ["--evaluate-scalar"] | ["--evaluate-exact"] =>
     let text ← (← IO.getStdin).readToEnd
     let .ok document := Lean.Json.parse text | return 2
-    match Portable.Certification.Rational.readCalculation document with
+    match Portable.Certification.Rational.readExactWith Portable.Rational.Tree.named document with
     | .error reason =>
         IO.eprintln reason
         return 2
     | .ok none =>
         IO.println "false"
         return 1
-    | .ok (some result) =>
-        IO.println (Lean.toJson (result.bits, result.negative)).compress
+    | .ok (some q) =>
+        let some result := Portable.Rational.observe q | IO.println "false"; return 1
+        -- A worker can agree after rounding while disagreeing on the exact value.
+        let pair := Lean.toJson (result.bits, result.negative)
+        if args == ["--evaluate-exact"] then
+          IO.println (Lean.Json.arr #[pair, Lean.toJson q.num, Lean.toJson q.den]).compress
+        else
+          IO.println pair.compress
         return 0
   | ["--summary"] =>
     match summarize (← (← IO.getStdin).readToEnd) with

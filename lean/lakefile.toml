@@ -42,3 +42,11 @@ roots = [
 
 [[lean_lib]]
 name = "Ontology"
+
+[[lean_exe]]
+name = "verifyScreen"
+root = "VerifyScreen"
+
+[[lean_exe]]
+name = "verifyColumns32"
+root = "VerifyColumns32"

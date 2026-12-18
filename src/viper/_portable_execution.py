@@ -6,6 +6,9 @@ from pathlib import Path
 
 from pydantic import Field
 
+from . import _portable_checker as verifier
+from . import _portable_independent as independent
+from . import _portable_sharing as sharing
 from . import _portable_trace as tracing
 from . import diagnostics
 from ._cloud import canonical_json_bytes
@@ -68,6 +71,9 @@ class Record(ProtocolModel):
     plan: Plan = Field(description="Original metric definition and input identities.")
     measurement: _Execution = Field(
         description="Ordered uses and result from the measurement calculation."
+    )
+    numerical: independent.Audit | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
     verification: _Execution = Field(
         description="Ordered uses and result from the independent calculation."
@@ -133,14 +139,29 @@ def check_bindings(plan: Plan, auth: Authorization, record: Record) -> None:
 
 
 def check_original(
-    plan: Plan, auth: Authorization, record: Record, artifact: Path, checker: Path
-) -> None:
+    plan: Plan,
+    auth: Authorization,
+    record: Record,
+    artifact: Path,
+    checker: Path,
+    *,
+    publishing: bool = False,
+) -> independent.Audit:
     """Rebuild every source use and let Lean verify the agreed result against it."""
     left = record.measurement
     request, expected, rows = resolve(plan, artifact)
-    _run_checker(
-        plan, checker, request, tracing.encode_result(left.result), exact=left.exact
-    )
+
+    source = sharing.keyed_graph(tracing.scope(auth, "measurement"), plan, rows)
+    try:
+        audit = independent.audit(source, left.exact, left.result)
+    except VerificationError as exc:
+        raise VerificationError(
+            "portable result verification failed for exact fields or bounds"
+        ) from exc
+    if not publishing and record.numerical != audit:
+        raise VerificationError("VR-INDEPENDENT changed numerical evidence")
+    signs = tuple((q > 0) - (q < 0) for _, q in left.exact)
+    decision = tracing.reconstruct(source, checker, request, plan)
     for worker in (record.measurement, record.verification):
         if worker.input_uses() != expected:
             raise VerificationError(
@@ -148,7 +169,25 @@ def check_original(
             )
         if worker.trace_sha256 != tracing.digest(worker.trace, worker.result):
             raise VerificationError("VR-REPLAY detached trace or result")
-        tracing.check(plan, rows, auth, worker.trace.purpose, worker.trace)
+        tracing.check(source, decision, signs, auth, worker.trace.purpose, worker.trace)
+    # Lean decodes both reports, re-evaluates the original request and checks
+    # the parent-derived evidence in the same invocation.
+    items = independent.packet(audit, left.exact, left.result)
+    named = [(k, item) for (k, _), item in zip(left.exact, items, strict=True)]
+    costs = decision.costs, (decision.winner, named)
+    reports = (
+        tracing.encode_result(left.result).decode(),
+        (tracing.encode_result(record.verification.result).decode(), costs),
+    )
+    try:
+        verifier.confirm(
+            "VR-ORIGINAL", checker, plan.checker, (request.decode(), reports)
+        )
+    except VerificationError as exc:
+        raise VerificationError(
+            "portable result verification failed for exact fields"
+        ) from exc
+    return audit
 
 
 def execute(
@@ -178,8 +217,8 @@ def compute_verified(
     left, right = diagnostics._run_pair(job, _dispatch)
     record = Record(plan=plan, measurement=left, verification=right)
     check_bindings(plan, auth, record)
-    check_original(plan, auth, record, artifact, checker)
-    return record
+    audit = check_original(plan, auth, record, artifact, checker, publishing=True)
+    return record.model_copy(update={"numerical": audit})
 
 
 def receipt_identity(reference: DiagnosticReceipt) -> FileIdentity:

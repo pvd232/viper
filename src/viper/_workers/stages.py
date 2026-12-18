@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType, ModuleType
@@ -14,6 +14,7 @@ from typing import cast
 import viper._subprocess as subprocess
 
 from .._config.validation import config_type_path, instantiate_config
+from .._metric_signature import ArraySignature
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from .._verification.paths import experiment_spec_path, run_root
@@ -382,8 +383,19 @@ def main(argv: list[str] | None = None) -> int:
                     logical_inputs=binding.inputs,
                     logical_outputs=binding.outputs,
                 )
+                # A stage cannot launch child processes. Prepare only the typed
+                # metric service before entering the existing file boundary.
+                service = nullcontext()
+                if any(
+                    m.metric_id in binding.metric_ids
+                    and isinstance(m.signature, ArraySignature)
+                    for m in experiment.metrics
+                ):
+                    from .._metric_numpy import stage_service  # noqa: PLC0415
+
+                    service = stage_service()
                 try:
-                    with observer:
+                    with service, observer:
                         function(context)
                 finally:
                     file_access = observer.receipt()

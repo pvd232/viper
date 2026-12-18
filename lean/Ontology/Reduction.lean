@@ -198,6 +198,55 @@ def changes : List Reduction := [
   (("runtime.py", "ExecutionPolicyRef"), ("runs.py", "RunPlan"), .derived, "execution_policy uses the active ExecutionMode")
 ]
 
+/-- Independently enumerate post-baseline compiler types. The original 624
+declarations and their mandatory reductions remain fixed. -/
+def compiler : List Qualified := [
+  ("_metric_call.py", "NativeObservation"),
+  ("_metric_call.py", "Arithmetic"),
+  ("_metric_call.py", "PortableObservation"),
+  ("_metric_call.py", "Group"),
+  ("_metric_call.py", "BoundPlan"),
+  ("_metric_call.py", "Result"),
+  ("_metric_numpy.py", "_Request"),
+  ("_metric_numpy.py", "Admission"),
+  ("_metric_numpy.py", "_Job"),
+  ("_metric_numpy.py", "_Reply"),
+  ("_metric_numpy.py", "_Call"),
+  ("_metric_signature.py", "ArraySignature"),
+  ("_portable_columns.py", "Column"),
+  ("_portable_columns.py", "Exact"),
+  ("_portable_columns.py", "Program"),
+  ("_portable_columns.py", "_Node"),
+  ("_portable_columns.py", "_Ratio"),
+  ("_portable_columns.py", "_Builder"),
+  ("_portable_numpy.py", "Unsupported"),
+  ("_portable_numpy.py", "Ref"),
+  ("_portable_numpy.py", "Call"),
+  ("_portable_numpy.py", "Event"),
+  ("_portable_numpy.py", "Observed"),
+  ("_portable_numpy.py", "Capture"),
+  ("_portable_numpy.py", "_Array"),
+  ("_portable_numpy.py", "_Difference"),
+  ("_portable_numpy.py", "_Squares"),
+  ("_portable_rational_graph.py", "_Row"),
+  ("_portable_rational_graph.py", "_Series"),
+  ("_portable_rational_graph.py", "Graph"),
+  ("_portable_rational_replay.py", "Request"),
+  ("_portable_rational_replay.py", "Files"),
+  ("_portable_rational_replay.py", "_Job"),
+  ("_portable_rational_replay.py", "Result"),
+  ("_portable_rational_replay.py", "_Reply"),
+  ("_portable_rational_replay.py", "Record"),
+  ("_portable_screen.py", "Attempt"),
+  ("_portable_screen.py", "Device"),
+  ("_portable_screen.py", "Witness"),
+  ("_portable_tensors.py", "SymbolicOnly"),
+  ("_portable_trace.py", "Rewrite"),
+  ("_portable_trace.py", "Selection")
+]
+
+theorem compiler_distinct : compiler.Nodup := by decide +kernel
+
 def destination (x : Qualified) : Qualified :=
   match changes.find? (fun r => r.1 == x) with
   | some r => r.2.1

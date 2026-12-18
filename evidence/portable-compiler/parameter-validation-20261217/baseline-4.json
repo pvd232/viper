@@ -1,0 +1,34 @@
+{
+  "tag": "baseline-4",
+  "source": 0.11079100001370534,
+  "setup": 9.638852959033102,
+  "lowering": 0.36906445800559595,
+  "stats": {
+    "issue": 0.403298333985731,
+    "verify": 0.014888958015944809,
+    "dot": 0.10570213588653132,
+    "_field_uses": 0.3130509802722372,
+    "scale": 4.057090674701612,
+    "sub": 4.112259829300456,
+    "_uses": 8.624238042044453,
+    "_intern": 0.23681283299811184,
+    "discover_bank": 8.890200084017124
+  },
+  "counts": {
+    "issue": 1,
+    "verify": 1,
+    "dot": 7912,
+    "_field_uses": 13846,
+    "scale": 3956,
+    "sub": 1978,
+    "_uses": 1,
+    "_intern": 1,
+    "discover_bank": 1
+  },
+  "validation": 8.2750526398886,
+  "signature": "cddb4125a16b8358c4c440407c44e3b7964dbcabfff8ff2a5a9199982054d325",
+  "words": "f4e545b3d06ca79c2a283fb9640c06aa20217fddb5d9ae1eb2f3dfb976828f9b",
+  "scale": "1/93461343453626897313548933925961728",
+  "pid": 61364,
+  "code": "00e19fccafa9a02228f74633151fd4525157e41411fcd1935ebbffdad3a30b60"
+}

@@ -320,6 +320,10 @@ def _ontology(
         "Producer": "Producer",
         "AttemptNumber": "int = Field(strict=True, ge=1)",
         "ObservedAt": "AwareDatetime",
+        "RouteEvidence": (
+            "NonEmptyStr | None = Field(\n"
+            "        default=None, exclude_if=lambda value: value is None\n    )"
+        ),
         "Coordinate": "Position | None = None",
         "RunId": "RunId",
         "StageId": "StageId",
@@ -343,7 +347,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Generic, Literal
 
-from pydantic import AwareDatetime, ConfigDict, Field, StrictStr
+from pydantic import AwareDatetime, ConfigDict, Field, StrictStr, model_validator
 from typing_extensions import TypeVar
 
 from ._portable_types import Binary64
@@ -388,6 +392,14 @@ Producer = TypeVar("Producer")
 '''
         if record == "Result":
             output += """
+    @model_validator(mode="after")
+    def validate_recording(self) -> Result[Producer, Fields]:
+        if isinstance(self.producer, Recording) and self.producer.evidence is not None:
+            from .metrics import check_recording  # noqa: PLC0415
+
+            check_recording(self)
+        return self
+
 
 MetricFields = tuple[tuple[NonEmptyStr, Binary64 | None], ...]
 MetricResult = Result[ArtifactRef, MetricFields]

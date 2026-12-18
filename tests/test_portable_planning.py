@@ -350,3 +350,130 @@ def test_fallback_and_nested_search():
     # The difference already exists for distance. Reuse it in the new dot.
     steps = decision.options[1].nodes
     assert sum(isinstance(s, sharing.Node) and s.op.tag == "vsub" for s in steps) == 1
+
+
+@pytest.mark.parametrize("width", (1, 5, 7))
+def test_force_all_legal_plans(width):
+    """Compare each forced program to the original interpreter on identical rows."""
+    request = _contrast(width)
+    plan = sc.schedule(request)
+    reference = sharing.evaluate(request, plan.graph)
+    automatic = sc.execute(request, plan)
+    decision = automatic.decision
+    assert decision and len(decision.options) == 2
+    for i, candidate in enumerate(decision.options):
+        forced = replace(plan, factors=candidate.factors)
+        run = sc.execute(request, forced)
+        assert run.decision is None and not run.failed
+        assert run.fields == reference == automatic.fields
+        assert run.attempts == automatic.attempts or i != decision.winner
+        visited = [candidate.nodes[a.node] for a in run.attempts]
+        assert all(isinstance(node, sharing.Node) for node in visited)
+        assert sum(
+            node.op.tag == "dot" for node in visited if isinstance(node, sharing.Node)
+        ) == (4 if i == 0 else 1 if width == 1 else 5)
+        sc.check_replies(request, forced, run)
+
+
+def test_wrong_multiplier():
+    """A tiny rational change can survive display rounding and still be wrong."""
+    request = _contrast()
+    plan = sc.schedule(request)
+    run = sc.execute(request, plan)
+    assert run.decision
+    ref, opt = run.decision.options
+    i = next(i for i, node in enumerate(opt.nodes) if node.op.factor is not None)
+    node = opt.nodes[i]
+    assert node.op.factor is not None
+    changed = node.op.factor + Fraction(1, 2**100)
+    assert float(changed) == float(node.op.factor)
+    altered = replace(node, op=replace(node.op, factor=changed))
+    bad = replace(opt, nodes=(*opt.nodes[:i], altered, *opt.nodes[i + 1 :]))
+    forged = replace(run.decision, options=(ref, bad))
+    with pytest.raises(VerificationError, match="VR-PLAN"):
+        sc.check_replies(request, plan, replace(run, decision=forged))
+
+
+def test_wrong_field_order():
+    """The same expression inventory cannot authorize a reordered publication."""
+    request = _contrast(7)
+    stale = sc.schedule(request)
+    (item,) = request.calls
+    fields = item.fields[:1] + item.fields[1:][::-1]
+    changed = replace(request, calls=(replace(item, fields=fields),))
+    fresh = sc.schedule(changed)
+    assert sc.execute(changed, fresh).fields == sharing.evaluate(changed, fresh.graph)
+    with pytest.raises(VerificationError):
+        sc.execute(changed, stale)
+
+
+def test_template_only_dispatch():
+    """Factor a difference nested inside a differently named three-input metric."""
+    x, z, y = (p.input(role, AX) for role in ("rate", "hedge", "baseline"))
+    base = p.dot(x, x)
+    exposure = p.add(base, p.sub(p.dot(x, z), p.dot(y, z)))
+    item = call(
+        3, [("risk", exposure)], [("rate", (4,)), ("hedge", (9,)), ("baseline", (7,))]
+    )
+    request = sharing.Request(SCOPE, (item,), ("portfolio",))
+    plan = sc.schedule(request)
+    run = sc.execute(request, plan)
+    assert run.fields == sharing.evaluate(request, plan.graph)
+    assert run.decision and run.decision.winner == 1
+    program = run.decision.options[1]
+    visited = [program.nodes[a.node] for a in run.attempts]
+    assert (
+        sum(isinstance(step, sharing.Node) and step.op.tag == "dot" for step in visited)
+        == 2
+    )
+    # A selector that only knows complete application templates misses this rule.
+    omitted = replace(
+        run.decision,
+        options=run.decision.options[:1],
+        costs=run.decision.costs[:1],
+        winner=0,
+    )
+    with pytest.raises(VerificationError, match="VR-PLAN"):
+        sc.check_replies(request, plan, replace(run, decision=omitted))
+
+
+def test_hidden_domain_failure_in_dead_code(monkeypatch):
+    """Even a zero weight must observe the failure of its last source."""
+    request = _contrast()
+    (item,) = request.calls
+    (field,) = item.fields
+    zero = p.Rational(numerator=0, denominator=1)
+    field = field.model_copy(update={"expression": p.scale(zero, field.expression)})
+    request = replace(request, calls=(replace(item, fields=(field,)),))
+    plan = sc.schedule(request)
+    compute = sharing.compute
+
+    def fail(op, args):
+        if op.source and op.source.members[0].label == 16:
+            raise ArithmeticError("last source failed")
+        return compute(op, args)
+
+    monkeypatch.setattr(sharing, "compute", fail)
+    options = choose(plan.graph, Prices()).options
+    assert len(options) >= 2
+    for option in options:
+        run = sc.execute(request, replace(plan, factors=option.factors))
+        assert not run.fields and run.failed == ("A",)
+
+
+def test_forged_rewrite_derivation():
+    """Replace only the final proof edge, preserving both prices and answers."""
+    request = _contrast()
+    plan = sc.schedule(request)
+    run = sc.execute(request, plan)
+    decision = run.decision
+    assert decision
+    ref, opt = decision.options
+    i = next(i for i, node in enumerate(opt.nodes) if node.op.tag == "guard")
+    guard = opt.nodes[i]
+    edges = guard.children
+    altered = replace(guard, children=(*edges[:-2], edges[0], edges[-1]))
+    bad = replace(opt, nodes=(*opt.nodes[:i], altered, *opt.nodes[i + 1 :]))
+    forged = replace(decision, options=(ref, bad))
+    with pytest.raises(VerificationError, match="VR-PLAN"):
+        sc.check_replies(request, plan, replace(run, decision=forged))

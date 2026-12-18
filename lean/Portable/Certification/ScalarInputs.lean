@@ -208,15 +208,20 @@ private def readValues (ops : Tree.Operations) (axis : Axis) :
   | [], _ :: _ => throw "surplus source groups"
 
 /-- Check every binding before evaluating the formula, including on empty input. -/
-def calculateWith (ops : Tree.Operations) (formula : Lean.Json) (bindings : List Lean.Json)
-    (axis : List String) (groups : List (List Member)) : Except String (Option Observation) := do
+def exactWith (ops : Tree.Operations) (formula : Lean.Json) (bindings : List Lean.Json)
+    (axis : List String) (groups : List (List Member)) : Except String (Option Rat) := do
   let some labels := Axis.fromNames axis | throw "invalid scalar bindings"
   let values ← readValues ops labels bindings groups
-  return (← Tree.runWith ops formula labels values).bind observe
+  Tree.runWith ops formula labels values
+
+/-- All consumers use the same decoder and one final rounding operation. -/
+def calculateWith (ops : Tree.Operations) (formula : Lean.Json) (bindings : List Lean.Json)
+    (axis : List String) (groups : List (List Member)) : Except String (Option Observation) := do
+  return (← exactWith ops formula bindings axis groups).bind observe
 
 /-- Python supplies the checked projection separately from the formula.
 A constant-only request has no external coordinates. -/
-def readCalculationWith (ops : Tree.Operations) (document : Lean.Json) : Except String (Option Observation) := do
+def readExactWith (ops : Tree.Operations) (document : Lean.Json) : Except String (Option Rat) := do
   let [formula, names, projected] := (← document.getArr?).toList
     | throw "expected a formula, bindings and projection"
   let bindings := (← names.getArr?).toList
@@ -224,7 +229,12 @@ def readCalculationWith (ops : Tree.Operations) (document : Lean.Json) : Except 
   let (axis, groups) := match reply with
     | some p => (p.axis, p.groups)
     | none => ([], [])
-  calculateWith ops formula bindings axis groups
+  exactWith ops formula bindings axis groups
+
+/-- The ordinary scalar interface projects only the observable fields. -/
+def readCalculationWith (ops : Tree.Operations) (document : Lean.Json) :
+    Except String (Option Observation) := do
+  return (← readExactWith ops document).bind observe
 
 /-- The executable always uses the named operations. -/
 def readCalculation := readCalculationWith Tree.named

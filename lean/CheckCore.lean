@@ -85,6 +85,7 @@ run_cmd do
     ``Ontology.Lifecycle.at_least,
     ``Ontology.Lifecycle.at_most,
     ``Ontology.Lifecycle.unique,
+    ``Ontology.Behavior.compiler_inventory,
     ``Ontology.Behavior.justified,
     ``Ontology.Behavior.tagged_unit,
     ``Ontology.Behavior.assignment_iff,

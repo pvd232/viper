@@ -53,7 +53,19 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._graph._ReadBudget': ('implementation', ()),  # noqa: E501
     'viper._graph.PromotionInventory': ('evidence', (('context', 'schema_version'), ('evidence', 'roots'), ('evidence', 'supporting_roots'), ('evidence', 'required_files'))),  # noqa: E501
     'viper._graph.RunGraphReader': ('implementation', ()),  # noqa: E501
+    'viper._metric_call.NativeObservation': ('observation', (('context', 'route'), ('context', 'status'), ('context', 'framework'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('fields', 'fields'))),  # noqa: E501
+    'viper._metric_call.Arithmetic': ('evidence', (('context', 'route'), ('context', 'status'), ('context', 'framework'), ('context', 'frontend_version'), ('context', 'backend'), ('context', 'guarantee'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('fields', 'fields'), ('evidence', 'source_sha256'), ('context', 'numpy_version'), ('evidence', 'checker'), ('evidence', 'executions'), ('fields', 'exact'), ('fields', 'words'))),  # noqa: E501
+    'viper._metric_call.PortableObservation': ('observation', (('evidence', 'receipt'),)),  # noqa: E501
+    'viper._metric_call.Group': ('representation', (('source', 'file'), ('selector', 'columns'), ('selector', 'rows'), ('value', 'value'))),  # noqa: E501
+    'viper._metric_call.BoundPlan': ('application', (('context', 'route'), ('value', 'frontend'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('definition', 'expression'), ('source', 'sources'), ('value', 'digest'), ('value', '_fn'), ('value', '_args'), ('value', '_kwargs'))),  # noqa: E501
+    'viper._metric_call.Result': ('result', (('fields', 'fields'), ('evidence', 'evidence'))),  # noqa: E501
+    'viper._metric_numpy._Request': ('application', (('value', 'names'), ('value', 'scalars'), ('arguments', 'inputs'), ('fields', 'fields'), ('evidence', 'checker'))),  # noqa: E501
+    'viper._metric_numpy.Admission': ('authorization', (('evidence', 'trace'), ('value', 'request'), ('value', 'fingerprint'))),  # noqa: E501
+    'viper._metric_numpy._Job': ('execution', (('producer', 'owner'), ('definition', 'plan'), ('producer', 'execution'), ('behavior', 'mode'), ('value', 'request'))),  # noqa: E501
+    'viper._metric_numpy._Reply': ('result', (('value', 'job'), ('fields', 'exact'))),  # noqa: E501
+    'viper._metric_numpy._Call': ('application', (('value', 'request'), ('definition', 'program'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('evidence', 'source_sha256'), ('context', 'numpy_version'), ('context', 'framework'), ('context', 'frontend_version'))),  # noqa: E501
     'viper._metric_signature.MetricSignature': ('signature', (('constraints', 'names'), ('constraints', 'positional_only'), ('constraints', 'value_type'), ('constraints', 'result'), ('constraints', 'joint'))),  # noqa: E501
+    'viper._metric_signature.ArraySignature': ('signature', (('context', 'version'), ('value', 'names'), ('value', 'positional_only'), ('value', 'keyword_only'), ('value', 'optional'), ('value', 'annotated'))),  # noqa: E501
     'viper._occurrence.ObservationModel': ('observation', (('selector', 'ordinal'), ('selector', 'field'), ('fields', 'binding'), ('fields', 'outcome'))),  # noqa: E501
     'viper._offload.PublicationError': ('failure', ()),  # noqa: E501
     'viper._offload.PublicationRetryError': ('failure', ()),  # noqa: E501
@@ -69,19 +81,25 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._ontology.Execution': ('execution', (('context', 'assignment'), ('context', 'starts'))),  # noqa: E501
     'viper._ontology.Data': ('representation', (('context', 'format'), ('value', 'content'))),  # noqa: E501
     'viper._ontology.Verdict': ('verification', (('evidence', 'decision'), ('fields', 'reason'))),  # noqa: E501
-    'viper._ontology.Recording': ('provenance', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('producer', 'measured_at'), ('producer', 'epoch'), ('producer', 'step'))),  # noqa: E501
+    'viper._ontology.Recording': ('provenance', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('producer', 'measured_at'), ('producer', 'epoch'), ('producer', 'step'), ('evidence', 'evidence'))),  # noqa: E501
     'viper._ontology.Result': ('result', (('producer', 'producer'), ('fields', 'fields'))),  # noqa: E501
     'viper._ontology.History': ('representation', (('producer', 'scope'), ('value', 'observations'))),  # noqa: E501
     'viper._packed_diagnostics.Grouping': ('selector', (('selector', 'offsets'), ('selector', 'indices'), ('selector', 'complement'), ('selector', 'lengths'))),  # noqa: E501
     'viper._portable_bank.Demand': ('authorization', (('context', 'ordinal'), ('context', 'pin'), ('storage', 'root'), ('context', 'fields'), ('arguments', 'bindings'))),  # noqa: E501
     'viper._portable_batch.Call': ('application', (('arguments', 'ordinal'), ('definition', 'plan'), ('source', 'artifact'))),  # noqa: E501
     'viper._portable_batch.ProjectedCall': ('application', (('arguments', 'ordinal'), ('arguments', 'pin'), ('source', 'artifact'), ('arguments', 'fields'), ('arguments', 'bindings'), ('arguments', 'projection'))),  # noqa: E501
+    'viper._portable_columns.Column': ('representation', (('value', 'values'), ('value', 'denominator'), ('value', 'axis'))),  # noqa: E501
+    'viper._portable_columns.Exact': ('value', (('value', 'numerators'), ('value', 'denominator'))),  # noqa: E501
+    'viper._portable_columns.Program': ('definition', (('value', 'output'), ('context', 'route'), ('value', 'operations'), ('value', 'guards'), ('value', 'run'))),  # noqa: E501
+    'viper._portable_columns._Node': ('definition', (('behavior', 'op'), ('arguments', 'args'), ('constraints', 'limit'), ('constraints', 'width'))),  # noqa: E501
+    'viper._portable_columns._Ratio': ('value', (('value', 'n'), ('value', 'd'))),  # noqa: E501
+    'viper._portable_columns._Builder': ('implementation', ()),  # noqa: E501
     'viper._portable_energy._Job': ('application', (('arguments', 'owners'),)),  # noqa: E501
     'viper._portable_energy.Energy': ('implementation', (('behavior', 'count'), ('behavior', 'batch'), ('behavior', 'digit'), ('behavior', 'bound'), ('behavior', 'costs'), ('producer', 'run'))),  # noqa: E501
     'viper._portable_energy.PairMean': ('implementation', (('behavior', 'costs'), ('producer', 'run'))),  # noqa: E501
     'viper._portable_execution._Job': ('application', (('definition', 'plan'), ('source', 'artifact'), ('evidence', 'checker'), ('evidence', 'authorization'), ('arguments', 'purpose'))),  # noqa: E501
     'viper._portable_execution._Execution': ('execution', (('fields', 'result'), ('context', 'exact'), ('evidence', 'trace'), ('context', 'trace_sha256'))),  # noqa: E501
-    'viper._portable_execution.Record': ('evidence', (('definition', 'plan'), ('evidence', 'measurement'), ('evidence', 'verification'))),  # noqa: E501
+    'viper._portable_execution.Record': ('evidence', (('definition', 'plan'), ('evidence', 'measurement'), ('value', 'numerical'), ('evidence', 'verification'))),  # noqa: E501
     'viper._portable_expression.Input': ('definition', (('definition', 'op'), ('definition', 'role'), ('definition', 'axis'))),  # noqa: E501
     'viper._portable_expression.Mean': ('definition', (('definition', 'op'), ('definition', 'collection_name'), ('definition', 'axis'), ('definition', 'expected_positions'))),  # noqa: E501
     'viper._portable_expression.VectorSub': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
@@ -94,6 +112,15 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_gram._Kernel': ('implementation', (('behavior', 'stream'), ('behavior', 'total'), ('behavior', 'decision'), ('behavior', 'energies'), ('behavior', 'reduction_costs'))),  # noqa: E501
     'viper._portable_gram.Gram': ('implementation', (('behavior', 'addresses'), ('behavior', 'denominator'), ('behavior', 'shift'), ('behavior', 'norm_bound'), ('behavior', 'numerators'))),  # noqa: E501
     'viper._portable_gram.Ordered': ('implementation', (('behavior', 'addresses'), ('behavior', 'weights'), ('behavior', 'batch'))),  # noqa: E501
+    'viper._portable_numpy.Unsupported': ('failure', ()),  # noqa: E501
+    'viper._portable_numpy.Ref': ('reference', (('value', 'slot'),)),  # noqa: E501
+    'viper._portable_numpy.Call': ('application', (('behavior', 'op'), ('arguments', 'args'), ('value', 'options'))),  # noqa: E501
+    'viper._portable_numpy.Event': ('execution', (('value', 'kind'), ('value', 'call'), ('constraints', 'shape'))),  # noqa: E501
+    'viper._portable_numpy.Observed': ('observation', (('arguments', 'inputs'), ('value', 'named'), ('value', 'events'), ('fields', 'outputs'), ('value', 'specialization'), ('value', 'eager'))),  # noqa: E501
+    'viper._portable_numpy.Capture': ('evidence', (('evidence', 'source_sha256'), ('value', 'named'), ('context', 'numpy_version'), ('context', 'framework'), ('context', 'frontend_version'), ('value', 'specialization'), ('arguments', 'inputs'), ('value', 'axis'), ('value', 'operations'), ('fields', 'outputs'), ('fields', 'fields'), ('value', 'observed'))),  # noqa: E501
+    'viper._portable_numpy._Array': ('representation', ()),  # noqa: E501
+    'viper._portable_numpy._Difference': ('implementation', (('value', 'left'), ('value', 'right'))),  # noqa: E501
+    'viper._portable_numpy._Squares': ('implementation', (('value', 'difference'),)),  # noqa: E501
     'viper._portable_plan.Formula': ('definition', (('definition', 'name'), ('definition', 'expression'))),  # noqa: E501
     'viper._portable_plan.InputUse': ('selector', (('selector', 'field'), ('selector', 'role'), ('selector', 'key'), ('selector', 'row'))),  # noqa: E501
     'viper._portable_plan.Plan': ('definition', (('context', 'version'), ('definition', 'rounding'), ('source', 'source'), ('source', 'inventory'), ('evidence', 'checker'), ('definition', 'fields'), ('arguments', 'keys'))),  # noqa: E501
@@ -109,6 +136,15 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_projection._Source': ('implementation', (('source', 'identity'), ('behavior', 'tensor'), ('behavior', 'axis'), ('behavior', 'width'), ('behavior', 'labels'), ('behavior', 'words'))),  # noqa: E501
     'viper._portable_radix.Layout': ('representation', (('value', 'mode'), ('value', 'shift'), ('value', 'bulk'), ('value', 'bits'), ('value', 'digits'), ('value', 'bound'), ('storage', 'workspace'), ('value', 'nnz'), ('value', 'visits'))),  # noqa: E501
     'viper._portable_radix.Batch': ('implementation', (('behavior', 'decision'), ('behavior', 'denominator'), ('producer', 'run'))),  # noqa: E501
+    'viper._portable_rational_graph._Row': ('representation', (('value', 'axis'), ('value', 'cells'), ('value', 'member'))),  # noqa: E501
+    'viper._portable_rational_graph._Series': ('representation', (('value', 'axis'), ('value', 'items'), ('value', 'coordinates'))),  # noqa: E501
+    'viper._portable_rational_graph.Graph': ('definition', (('behavior', 'mode'), ('evidence', 'occurrences'), ('value', 'nodes'), ('value', 'visits'))),  # noqa: E501
+    'viper._portable_rational_replay.Request': ('application', (('definition', 'plan'), ('behavior', 'mode'), ('context', 'backend'))),  # noqa: E501
+    'viper._portable_rational_replay.Files': ('locator', (('storage', 'binary'), ('source', 'artifact'), ('storage', 'inventory'))),  # noqa: E501
+    'viper._portable_rational_replay._Job': ('execution', (('value', 'request'), ('value', 'files'), ('producer', 'authorization'), ('producer', 'purpose'))),  # noqa: E501
+    'viper._portable_rational_replay.Result': ('result', (('context', 'route'), ('source', 'projection'), ('evidence', 'trace'), ('value', 'value'), ('value', 'bits'), ('value', 'negative'))),  # noqa: E501
+    'viper._portable_rational_replay._Reply': ('result', (('producer', 'authorization'), ('producer', 'execution'), ('producer', 'purpose'), ('value', 'result'))),  # noqa: E501
+    'viper._portable_rational_replay.Record': ('evidence', (('value', 'request'), ('value', 'measurement'), ('value', 'verification'))),  # noqa: E501
     'viper._portable_resident.Dot': ('implementation', (('behavior', 'name'), ('behavior', 'left'), ('behavior', 'right'))),  # noqa: E501
     'viper._portable_resident.Shared': ('implementation', (('behavior', 'numerators'), ('behavior', 'denominator'))),  # noqa: E501
     'viper._portable_resident.Program': ('definition', (('definition', 'values'), ('definition', 'evaluate'), ('definition', 'shared'), ('definition', 'project'))),  # noqa: E501
@@ -119,6 +155,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_scheduling.Schedule': ('implementation', (('behavior', 'graph'), ('behavior', 'tiles'), ('behavior', 'factors'), ('behavior', 'prices'))),  # noqa: E501
     'viper._portable_scheduling.Attempt': ('execution', (('context', 'tile'), ('context', 'slot'), ('context', 'node'), ('context', 'error'))),  # noqa: E501
     'viper._portable_scheduling.Result': ('result', (('fields', 'fields'), ('fields', 'failed'), ('evidence', 'attempts'), ('fields', 'evictions'), ('fields', 'decision'))),  # noqa: E501
+    'viper._portable_screen.Attempt': ('execution', (('producer', 'owner'), ('producer', 'execution'), ('selector', 'path'), ('selector', 'rows'))),  # noqa: E501
+    'viper._portable_screen.Device': ('policy', (('value', 'launch'), ('value', 'allow_cpu'), ('value', 'observe'))),  # noqa: E501
+    'viper._portable_screen.Witness': ('evidence', ()),  # noqa: E501
     'viper._portable_sharing.Scope': ('authorization', (('producer', 'owner'), ('context', 'workload'), ('evidence', 'authorization'), ('context', 'purpose'), ('producer', 'execution'))),  # noqa: E501
     'viper._portable_sharing.Request': ('application', (('producer', 'scope'), ('arguments', 'calls'), ('arguments', 'batches'))),  # noqa: E501
     'viper._portable_sharing.Source': ('implementation', (('source', 'origin'), ('behavior', 'members'))),  # noqa: E501
@@ -127,8 +166,11 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_sharing.Use': ('provenance', (('evidence', 'address'), ('storage', 'path'), ('evidence', 'role'), ('evidence', 'op'))),  # noqa: E501
     'viper._portable_sharing.Node': ('implementation', (('behavior', 'op'), ('behavior', 'children'))),  # noqa: E501
     'viper._portable_sharing.Graph': ('implementation', (('behavior', 'uses'), ('behavior', 'links'), ('behavior', 'nodes'), ('behavior', 'sharing'))),  # noqa: E501
+    'viper._portable_tensors.SymbolicOnly': ('implementation', ()),  # noqa: E501
     'viper._portable_trace.Operation': ('implementation', (('behavior', 'tag'), ('behavior', 'children'), ('behavior', 'axis'), ('behavior', 'rows'), ('behavior', 'factor'))),  # noqa: E501
-    'viper._portable_trace.Trace': ('evidence', (('evidence', 'route'), ('evidence', 'authorization'), ('evidence', 'purpose'), ('producer', 'execution'), ('evidence', 'nodes'), ('evidence', 'uses'), ('evidence', 'roots'), ('evidence', 'visits'))),  # noqa: E501
+    'viper._portable_trace.Rewrite': ('definition', (('value', 'node'), ('value', 'left'), ('value', 'right'), ('value', 'multiplier'), ('value', 'checks'))),  # noqa: E501
+    'viper._portable_trace.Selection': ('evidence', (('behavior', 'rule'), ('constraints', 'limit'), ('constraints', 'prices'), ('evidence', 'alternatives'), ('evidence', 'costs'), ('evidence', 'winner'), ('evidence', 'occurrences'), ('evidence', 'original_nodes'), ('evidence', 'original_roots'), ('evidence', 'signs'))),  # noqa: E501
+    'viper._portable_trace.Trace': ('evidence', (('value', 'selection'), ('evidence', 'route'), ('evidence', 'authorization'), ('evidence', 'purpose'), ('producer', 'execution'), ('evidence', 'nodes'), ('evidence', 'uses'), ('evidence', 'roots'), ('evidence', 'visits'))),  # noqa: E501
     'viper._portable_tree.Constant': ('definition', (('definition', 'op'), ('definition', 'value'))),  # noqa: E501
     'viper._portable_tree.ScalarInput': ('definition', (('definition', 'op'), ('definition', 'binding'))),  # noqa: E501
     'viper._portable_tree.Binary': ('definition', (('definition', 'op'), ('definition', 'left'), ('definition', 'right'))),  # noqa: E501
@@ -216,7 +258,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.catalog.CatalogRun': ('view', (('producer', 'run'), ('producer', 'run_id'), ('fields', 'experiment_id'), ('fields', 'variant_id'), ('fields', 'replicate_id'), ('fields', 'status'), ('fields', 'source_commit'), ('fields', 'env_sha256'), ('fields', 'reproducibility_sha256'), ('fields', 'benchmark_id'), ('evidence', 'verification'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.catalog.CatalogFile': ('selector', (('source', 'snapshot'), ('storage', 'file'))),  # noqa: E501
     'viper.catalog.CatalogArtifact': ('view', (('producer', 'run'), ('producer', 'run_id'), ('producer', 'stage_id'), ('selector', 'artifact_name'), ('context', 'kind'), ('fields', 'data_role'), ('storage', 'files'), ('source', 'citation'))),  # noqa: E501
-    'viper.catalog.CatalogMeasurement': ('observation', (('producer', 'run'), ('evidence', 'measurement'), ('source', 'citation'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('definition', 'metric_id'), ('fields', 'value'), ('producer', 'epoch'), ('producer', 'step'), ('producer', 'origin'), ('producer', 'measured_at'))),  # noqa: E501
+    'viper.catalog.CatalogMeasurement': ('observation', (('producer', 'run'), ('evidence', 'measurement'), ('source', 'citation'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('definition', 'metric_id'), ('fields', 'value'), ('producer', 'epoch'), ('producer', 'step'), ('producer', 'origin'), ('producer', 'measured_at'), ('evidence', 'observation'))),  # noqa: E501
     'viper.catalog.CatalogBenchmark': ('view', (('fields', 'result'), ('producer', 'run'), ('fields', 'benchmark_id'), ('fields', 'status'), ('fields', 'metrics'))),  # noqa: E501
     'viper.catalog._RunQueryContext': ('execution', (('context', 'experiment_id'), ('context', 'variant_ids'), ('context', 'run_ids'), ('context', 'limit'), ('context', 'cursor'))),  # noqa: E501
     'viper.catalog.RunQuery': ('application', (('arguments', 'replicate_ids'), ('arguments', 'statuses'), ('arguments', 'source_commit'), ('arguments', 'env_sha256'), ('arguments', 'reproducibility_sha256'), ('arguments', 'benchmark_id'), ('arguments', 'input_sha256'), ('arguments', 'artifact_sha256'))),  # noqa: E501

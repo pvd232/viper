@@ -1,0 +1,887 @@
+"""Plan ordinary metric calls without entering user code during inspection."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import inspect
+import json
+import marshal
+import math
+import os
+import struct
+import sys
+import textwrap
+import types
+import uuid
+import warnings
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, get_args
+
+import numpy as np
+from pydantic import Field, model_validator
+
+from ._portable_types import ExactFields, FieldBits
+from ._schema import SHA256, ProtocolModel
+from .artifact_values import FileObject
+from .references import FileIdentity
+
+if TYPE_CHECKING:
+    from ._metric_numpy import Admission
+
+Reason = Literal[
+    "unsupported_operation",
+    "unsupported_option",
+    "unsupported_dtype",
+    "unsupported_shape",
+    "unsupported_control_flow",
+    "unsupported_effect",
+    "mixed_frameworks",
+    "unavailable_adapter",
+    "unavailable_source",
+    "unbound_inputs",
+]
+
+
+class NativeObservation(ProtocolModel):
+    """Describe a complete original invocation without claiming numerical proof."""
+
+    route: Literal["native"]
+    status: Literal["native"]
+    framework: str = Field(min_length=1)
+    reason: Reason
+    operation: str | None
+    line: int | None
+    owner: str = Field(min_length=1)
+    plan: SHA256
+    sources: tuple[str, ...]
+    fields: tuple[str, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_output(self) -> NativeObservation:
+        """Keep every field name unique and preserve mandatory reason detail."""
+        if (
+            not all(self.fields)
+            or len(set(self.fields)) != len(self.fields)
+            or (
+                self.reason in ("unsupported_operation", "unsupported_option")
+                and not self.operation
+            )
+        ):
+            raise ValueError("VR-NATIVE: incomplete observation")
+        return self
+
+
+class Arithmetic(ProtocolModel):
+    """Retain the numerical scope of a checked expression and both executions."""
+
+    route: Literal["portable"]
+    status: Literal["certified"]
+    framework: Literal["NumPy", "PyTorch", "JAX"]
+    frontend_version: str | None = Field(default=None, exclude_if=lambda x: x is None)
+    backend: Literal["exact-cpu"]
+    guarantee: Literal["exact-expression-v2"]
+    reason: None = None
+    operation: None = None
+    line: None = None
+    owner: str = Field(min_length=1)
+    plan: SHA256
+    sources: tuple[str, ...] = Field(min_length=1)
+    fields: tuple[str, ...] = Field(min_length=1)
+    source_sha256: SHA256
+    numpy_version: str
+    checker: FileIdentity
+    executions: tuple[str, str]
+    exact: ExactFields
+    words: FieldBits
+
+    def checksum(self) -> str:
+        """Bind the observation to all of its serialized numerical evidence."""
+        payload = self.model_dump(mode="json", exclude={"receipt"})
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+
+class PortableObservation(Arithmetic):
+    """Reject a detached field, source, order, worker or verification reference."""
+
+    receipt: SHA256
+
+    @model_validator(mode="after")
+    def validate_output(self) -> PortableObservation:
+        """Check field order, exact values and matching binary64 bits."""
+        if (
+            not all(self.executions)
+            or len(set(self.executions)) != 2
+            or len(set(self.fields)) != len(self.fields)
+            or tuple(k for k, _ in self.exact) != self.fields
+            or tuple(
+                (k, int.from_bytes(struct.pack(">d", float(q)), "big"))
+                for k, q in self.exact
+            )
+            != self.words
+            or self.checksum() != self.receipt
+        ):
+            raise ValueError("VR-STATUS inconsistent portable evidence")
+        return self
+
+    def check_scalar(self, value: float) -> None:
+        """Bind the saved scalar to its checked output including the sign of zero."""
+        if self.fields != ("value",) or value.hex() != float(self.exact[0][1]).hex():
+            raise ValueError("VR-STATUS changed portable scalar")
+
+
+Observation = NativeObservation | PortableObservation
+
+
+@dataclass(frozen=True, slots=True)
+class Group:
+    """Bind unique rows in source order to a little-endian binary32 file."""
+
+    file: FileObject
+    columns: tuple[str, ...]
+    rows: tuple[int, ...]
+    value: Any = field(repr=False, compare=False)
+
+    def check(self) -> str:
+        """Reject a false identity, invalid selection or changed framework value."""
+        return self.snapshot()[0]
+
+    def snapshot(self) -> tuple[str, np.ndarray]:
+        """Read selected words from the authenticated source."""
+        raw = self.file.read_bytes()
+        if type(self.columns) is not tuple or type(self.rows) is not tuple:
+            raise _failure("VR-ENTRY: group labels and rows must be frozen")
+        width = len(self.columns)
+        if (
+            FileIdentity.from_bytes(raw) != self.file.identity
+            or not width
+            or any(type(c) is not str or not c for c in self.columns)
+            or len(set(self.columns)) != width
+            or not self.rows
+            or len(raw) % (4 * width)
+            or any(
+                type(i) is not int or not 0 <= i < len(raw) // (4 * width)
+                for i in self.rows
+            )
+            or any(a >= b for a, b in zip(self.rows, self.rows[1:]))
+        ):
+            raise _failure("VR-ENTRY: invalid group source or selection")
+        selected = np.frombuffer(raw, dtype="<f4").reshape(-1, width)[list(self.rows)]
+        if not np.isfinite(selected).all():
+            raise _failure("VR-ENTRY: nonfinite source coordinate")
+        value = _array(self.value)
+        if value is not None and value.ndim == 0 and selected.shape == (1, 1):
+            selected = selected.reshape(())
+        elif value is not None and value.ndim == 1 and len(self.rows) == 1:
+            selected = selected[0]
+        if (
+            value is None
+            or value.dtype != selected.dtype
+            or value.shape != selected.shape
+            or value.tobytes() != selected.tobytes()
+        ):
+            raise _failure("VR-ENTRY: group value differs from source")
+        return repr((self.file.identity.sha256, self.columns, self.rows)), selected
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BoundPlan:
+    """Process-local inspection result, including the original argument identities."""
+
+    route: Literal["native", "portable"]
+    frontend: str
+    reason: Reason | None
+    operation: str | None
+    line: int | None
+    expression: Admission | None
+    sources: tuple[str, ...]
+    digest: str
+    _fn: Callable[..., Any] = field(repr=False)
+    _args: tuple[Any, ...] = field(repr=False)
+    _kwargs: tuple[tuple[str, Any], ...] = field(repr=False)
+
+    def __reduce__(self) -> Any:
+        """Forbid treating a live preview as a durable authorization."""
+        raise TypeError("VR-TOOLS: bound plans are process-local")
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """Keep scalar order and native invocation evidence together."""
+
+    fields: tuple[tuple[str, float], ...]
+    evidence: Observation
+
+    @property
+    def value(self) -> float:
+        """Return a scalar only for a scalar request."""
+        if len(self.fields) != 1:
+            raise ValueError("select a diagnostic field")
+        return self.fields[0][1]
+
+    @property
+    def status(self) -> str:
+        """Expose the guarantee of every field."""
+        return self.evidence.status
+
+
+def _framework(x: Any) -> str | None:
+    """Identify installed array classes without importing optional libraries."""
+    if issubclass(type(x), np.ndarray | np.generic):
+        return "NumPy"
+    for module, cls, name in (("torch", "Tensor", "PyTorch"), ("jax", "Array", "JAX")):
+        lib = sys.modules.get(module)
+        if lib is not None and issubclass(type(x), vars(lib).get(cls, ())):
+            return name
+    return None
+
+
+def _array(x: Any) -> Any:
+    """Read exact array bytes for guards without calling user conversion hooks."""
+    if type(x) is np.ndarray or issubclass(type(x), np.generic):
+        return np.asarray(x)
+    torch = sys.modules.get("torch")
+    if torch is not None and (type(x) is torch.Tensor or type(x) is torch.nn.Parameter):
+        if x.layout == sys.modules["torch"].strided and x.device.type != "meta":
+            tensor = x.detach().cpu().resolve_conj().resolve_neg()
+            if tensor.is_quantized:
+                return tensor.int_repr().numpy()
+            if str(tensor.dtype) in ("torch.bfloat16", "torch.complex32") or str(
+                tensor.dtype
+            ).startswith("torch.float8"):
+                return (
+                    tensor.contiguous()
+                    .reshape(-1)
+                    .view(sys.modules["torch"].uint8)
+                    .numpy()
+                )
+            return tensor.numpy()
+    if _framework(x) == "JAX" and type(x).__module__.startswith(("jaxlib.", "jax.")):
+        return np.asarray(x)
+    return None
+
+
+def _names(code: types.CodeType) -> tuple[str, ...]:
+    """Include global and attribute reads from every nested lexical scope."""
+    names = dict.fromkeys(code.co_names)
+    for item in code.co_consts:
+        if type(item) is types.CodeType:
+            names.update(dict.fromkeys(_names(item)))
+    return tuple(names)
+
+
+def _cell_guard(cell: types.CellType, seen: frozenset[int], reusable: bool) -> Any:
+    """Leave empty closure cells for the original callable to diagnose."""
+    try:
+        value = cell.cell_contents
+    except ValueError:
+        return ("empty", id(cell))
+    return _guard(value, seen, reusable=reusable)
+
+
+def _builtin_class(x: Any) -> bool:
+    """Recognize fixed built-in class identities without user equality hooks."""
+    return type(x) is type and any(
+        x is builtin
+        for builtin in (
+            int,
+            bool,
+            str,
+            bytes,
+            float,
+            complex,
+            list,
+            tuple,
+            dict,
+            set,
+            frozenset,
+            bytearray,
+            range,
+            memoryview,
+        )
+    )
+
+
+def _gradient(x: Any) -> Any:
+    """Observe manually assigned nonleaf gradients even without retention."""
+    if x.is_leaf or x.retains_grad:
+        return x.grad
+    # PyTorch warns on an absent nonleaf gradient. A manually populated
+    # gradient is still readable and must participate in the snapshot.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message="The .grad attribute of a Tensor that is not a leaf Tensor",
+            category=UserWarning,
+        )
+        return x.grad
+
+
+def _quantization(x: Any) -> Any:
+    """Bind the real meaning of the integer payload independently of its bytes."""
+    if not x.is_quantized:
+        return None
+    scheme = str(x.qscheme())
+    if scheme.startswith("torch.per_channel_"):
+        scales = x.q_per_channel_scales().cpu().numpy()
+        offsets = x.q_per_channel_zero_points().cpu().numpy()
+        return (
+            scheme,
+            x.q_per_channel_axis(),
+            scales.dtype.str,
+            scales.tobytes(),
+            offsets.dtype.str,
+            offsets.tobytes(),
+        )
+    return (scheme, x.q_scale(), x.q_zero_point())
+
+
+def _guard_item(value: Any, seen: frozenset[int], reusable: bool) -> Any:
+    """A module in data has no static attribute path to revalidate."""
+    if reusable and type(value) is types.ModuleType:
+        raise _failure("VR-TOOLS: cannot revalidate module data")
+    return _guard(value, seen, reusable=reusable)
+
+
+def _guard(
+    x: Any, seen: frozenset[int] = frozenset(), *, reusable: bool = False
+) -> Any:
+    """Snapshot mutable containers, executable identities and numerical payloads."""
+    if id(x) in seen:
+        return id(x)
+    seen = seen | {id(x)}
+    if type(x) in (int, str, bool, float, complex, bytes, type(None)):
+        return (type(x).__name__, marshal.dumps(x))
+    if type(x) in (tuple, list):
+        return (id(x), tuple(_guard_item(v, seen, reusable) for v in x))
+    if type(x) is types.SimpleNamespace:
+        return (id(x), _guard(vars(x), seen, reusable=reusable))
+    if type(x) is dict:
+        return (
+            id(x),
+            tuple(
+                (_guard_item(k, seen, reusable), _guard_item(v, seen, reusable))
+                for k, v in x.items()
+            ),
+        )
+    if type(x) is types.FunctionType:
+        return (
+            id(x),
+            marshal.dumps(x.__code__),
+            _guard(x.__defaults__, seen, reusable=reusable),
+            _guard(x.__kwdefaults__, seen, reusable=reusable),
+            id(vars(x).get("__viper_metric__")),
+            _module_members(x, seen, reusable=reusable),
+            tuple(
+                (name, _guard(x.__globals__[name], seen, reusable=reusable))
+                for name in _names(x.__code__)
+                if name in x.__globals__ and x.__globals__[name] is not x
+            ),
+            tuple(_cell_guard(c, seen, reusable=reusable) for c in x.__closure__ or ()),
+        )
+    if type(x) is types.ModuleType:
+        version = vars(x).get("__version__")
+        return (id(x), version if type(version) is str else id(version))
+    a = _array(x)
+    if a is not None:
+        if reusable and a.dtype.hasobject:
+            raise _failure("VR-TOOLS: cannot revalidate an object array binding")
+        return (
+            id(x),
+            a.flags.num if type(x) is np.ndarray else None,
+            str(a.dtype),
+            a.shape,
+            a.strides,
+            (
+                str(x.device),
+                str(x.dtype),
+                tuple(x.shape),
+                x.requires_grad,
+                tuple(x.stride()),
+                x.storage_offset(),
+                x.is_leaf,
+                x.retains_grad,
+                x.is_conj(),
+                x.is_neg(),
+                _quantization(x),
+                _guard(_gradient(x), seen, reusable=reusable),
+            )
+            if _framework(x) == "PyTorch"
+            else None,
+            hashlib.sha256(a.tobytes()).digest(),
+        )
+    if reusable and _framework(x) is not None:
+        raise _failure("VR-TOOLS: cannot revalidate an opaque array binding")
+    if type(x) in (bytearray, memoryview):
+        return (id(x), bytes(x))
+    if type(x) in (set, frozenset):
+        return (id(x), sorted(repr(_guard_item(v, seen, reusable)) for v in x))
+    if type(x) is types.BuiltinFunctionType:
+        receiver = x.__self__
+        if reusable:
+            # A module-level runtime function (math.log, for example) is
+            # different from a method reading mutable module contents.
+            owner = x.__module__
+            if (
+                type(receiver) is types.ModuleType
+                and type(owner) is str
+                and owner in sys.stdlib_module_names
+                and sys.modules.get(owner) is receiver
+                and vars(receiver).get(x.__name__) is x
+            ):
+                return (id(x), _guard(receiver, seen, reusable=True))
+            _check_option(receiver)
+        return (id(x), _guard_item(receiver, seen, reusable))
+    # Keep opaque inputs usable for immediate native execution. Identity
+    # alone cannot establish that a mutable option stayed unchanged.
+    if reusable and type(x) not in (
+        types.MethodDescriptorType,
+        types.WrapperDescriptorType,
+        types.CodeType,
+        range,
+        np.ufunc,
+        type(np.dot),
+        type(Ellipsis),
+        type(NotImplemented),
+    ):
+        if _builtin_class(x):
+            return id(x)
+        # Modules reached from a library implementation can reference
+        # their own classes (for example JAX's internal tracer). Preserve
+        # the binding only when the loaded library owns that exact class.
+        if type(x) is type:
+            module = x.__module__
+            if type(module) is str and module.partition(".")[0] in (
+                "numpy",
+                "jax",
+                "jaxlib",
+                "torch",
+            ):
+                package = sys.modules.get(module)
+                if package is not None and vars(package).get(x.__name__) is x:
+                    return id(x)
+        torch = sys.modules.get("torch")
+        jaxlib = sys.modules.get("jaxlib._jax")
+        if jaxlib is not None and type(x) is vars(jaxlib).get("PjitFunction"):
+            return id(x)
+        if torch is None or type(x) not in (torch.dtype, torch.device, torch.layout):
+            raise _failure("VR-TOOLS: cannot revalidate an opaque binding")
+    return id(x)
+
+
+def _source(fn: Callable[..., Any]) -> tuple[str, int]:
+    """Recover source without executing decorators, defaults or annotations."""
+    try:
+        lines, line = inspect.getsourcelines(fn)
+    except (OSError, TypeError):
+        return "", 0
+    return textwrap.dedent("".join(lines)), line
+
+
+def _binding(fn: types.FunctionType, name: str) -> Any:
+    """Read an enclosing value by its lexical name, without descriptor access."""
+    if name in fn.__code__.co_freevars:
+        pos = fn.__code__.co_freevars.index(name)
+        try:
+            return (fn.__closure__ or ())[pos].cell_contents
+        except (ValueError, IndexError):
+            return None
+    if name in fn.__code__.co_varnames:
+        return None
+    return fn.__globals__.get(name)
+
+
+def _module_members(
+    fn: types.FunctionType, seen: frozenset[int], reusable: bool
+) -> tuple[Any, ...]:
+    """Snapshot referenced module members, including closure and nested aliases."""
+    names = _names(fn.__code__)
+    pending = [_binding(fn, n) for n in names + fn.__code__.co_freevars]
+    pending.extend(fn.__globals__[n] for n in names if n in fn.__globals__)
+    pending.extend(fn.__defaults__ or ())
+    pending.extend((fn.__kwdefaults__ or {}).values())
+    visited: set[int] = set()
+    members = []
+    while pending:
+        module = pending.pop()
+        if type(module) is not types.ModuleType or id(module) in visited:
+            continue
+        visited.add(id(module))
+        table = vars(module)
+        for name in names:
+            if name in table:
+                value = table[name]
+                if type(value) is types.ModuleType:
+                    pending.append(value)
+                members.append(
+                    (
+                        id(module),
+                        name,
+                        id(value),
+                        _guard(value, seen, reusable=reusable),
+                    )
+                )
+    return tuple(members)
+
+
+def _foreign_operation(fn: types.FunctionType, receiver: ast.expr) -> bool:
+    """Reject lookalike module functions while leaving array methods alone."""
+    path = []
+    while isinstance(receiver, ast.Attribute):
+        path.append(receiver.attr)
+        receiver = receiver.value
+    if not isinstance(receiver, ast.Name):
+        return False
+    lib = _binding(fn, receiver.id)
+    if type(lib) is not types.ModuleType:
+        return False
+    for part in reversed(path):
+        lib = vars(lib).get(part)
+        if type(lib) is not types.ModuleType:
+            return True
+    return all(
+        lib is not m
+        for m in (np, sys.modules.get("torch"), sys.modules.get("jax.numpy"))
+    )
+
+
+def _library_function(fn: types.FunctionType, name: str) -> bool:
+    """Match direct imports by identity without invoking a helper or lazy adapter."""
+    bound = _binding(fn, name)
+    return bound is not None and any(
+        type(module) is types.ModuleType and vars(module).get(name) is bound
+        for module in (np, sys.modules.get("torch"), sys.modules.get("jax.numpy"))
+    )
+
+
+def _limit(
+    fn: types.FunctionType, source: str, line: int
+) -> tuple[Reason, str | None, int | None] | None:
+    """Locate the first explicit capability limit before missing optional evidence."""
+    if not source:
+        return "unavailable_source", None, None
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        # A lambda embedded in a larger expression may lack a standalone fragment.
+        return "unavailable_source", None, None
+    body = tree.body[0]
+    nodes = (
+        [n for s in body.body for n in ast.walk(s)]
+        if isinstance(body, ast.FunctionDef)
+        else list(ast.walk(tree))
+    )
+    for n in sorted(
+        nodes, key=lambda n: (getattr(n, "lineno", 0), getattr(n, "col_offset", 0))
+    ):
+        where = line + getattr(n, "lineno", 1) - 1
+        if isinstance(
+            n, (ast.If, ast.IfExp, ast.For, ast.While, ast.Match, ast.BoolOp, ast.Try)
+        ):
+            return "unsupported_control_flow", type(n).__name__, where
+        if isinstance(
+            n,
+            (
+                ast.AugAssign,
+                ast.Global,
+                ast.Nonlocal,
+                ast.Delete,
+                ast.NamedExpr,
+                ast.Raise,
+            ),
+        ) or (
+            isinstance(n, (ast.Attribute, ast.Subscript))
+            and isinstance(n.ctx, ast.Store)
+        ):
+            return "unsupported_effect", type(n).__name__, where
+        if isinstance(n, ast.Call):
+            op = ast.unparse(n.func)
+            name = op.split(".")[-1]
+            if name in (
+                "append",
+                "extend",
+                "write",
+                "print",
+                "update",
+                "add_",
+                "copy_",
+                "random",
+                "rand",
+                "randn",
+            ) or name.endswith("_"):
+                return "unsupported_effect", op, where
+            if isinstance(n.func, ast.Attribute) and _foreign_operation(
+                fn, n.func.value
+            ):
+                return "unsupported_operation", op, where
+            if isinstance(n.func, ast.Name) and not _library_function(fn, name):
+                return "unsupported_operation", op, where
+            if name not in (
+                "mean",
+                "dot",
+                "sum",
+                "var",
+                "square",
+                "subtract",
+                "multiply",
+                "add",
+                "divide",
+            ):
+                return "unsupported_operation", op, where
+            for kw in n.keywords:
+                if kw.arg in ("out", "where", "dtype", "mask") or (
+                    kw.arg
+                    in ("correction", "ddof", "dim", "axis", "keepdim", "keepdims")
+                    and not (isinstance(kw.value, ast.Constant) and kw.value.value == 0)
+                ):
+                    return "unsupported_option", op, where
+    return None
+
+
+def _unwrap(x: Any) -> Any:
+    """Pass the selected original framework value at native entry."""
+    return x.value if type(x) is Group else x
+
+
+def _check_option(x: Any, seen: frozenset[int] = frozenset()) -> None:
+    """Restrict stored arguments to values covered by recursive data guards."""
+    if id(x) in seen:
+        return
+    seen = seen | {id(x)}
+    if _builtin_class(x) or type(x) in (
+        int,
+        float,
+        bool,
+        complex,
+        str,
+        bytes,
+        bytearray,
+        range,
+        type(None),
+    ):
+        return
+    if type(x) in (tuple, list, set, frozenset):
+        for value in x:
+            _check_option(value, seen)
+        return
+    if type(x) is dict:
+        for key, value in x.items():
+            _check_option(key, seen)
+            _check_option(value, seen)
+        return
+    if type(x) is types.SimpleNamespace:
+        _check_option(vars(x), seen)
+        return
+    if type(x) is types.BuiltinFunctionType:
+        _check_option(x.__self__, seen)
+        return
+    # Array payload, metadata and opaque subclass checks are in _guard.
+    if _framework(x) is not None:
+        return
+    torch = sys.modules.get("torch")
+    if torch is not None and type(x) in (torch.dtype, torch.device, torch.layout):
+        return
+    raise _failure("VR-TOOLS: cannot revalidate an opaque option")
+
+
+def prepare(
+    fn: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    *,
+    reusable: bool = False,
+) -> BoundPlan:
+    """Freeze one complete invocation. Never call the metric or trace Python here."""
+    if (
+        type(fn) is not types.FunctionType
+        or hasattr(fn, "__wrapped__")
+        or hasattr(fn, "__signature__")
+        or fn.__code__.co_flags
+        & (inspect.CO_COROUTINE | inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR)
+    ):
+        raise TypeError("VR-TOOLS: expected an ordinary stateless function")
+    # A Python 3.14 function may compute arbitrary annotations on first access.
+    # Bind its actual calling convention without accessing its annotation thunk.
+    layout = types.FunctionType(
+        fn.__code__, {}, fn.__name__, fn.__defaults__, fn.__closure__
+    )
+    layout.__kwdefaults__ = fn.__kwdefaults__
+    signature = inspect.signature(layout, follow_wrapped=False)
+    bound = signature.bind(*args, **kwargs)
+    bindings = tuple(bound.arguments.items())
+    groups = [(name, x) for name, x in bindings if type(x) is Group]
+    snapshots = {name: x.snapshot() for name, x in groups}
+    sources = tuple(f"{name}={data[0]}" for name, data in snapshots.items())
+    if groups and any(x.columns != groups[0][1].columns for _, x in groups):
+        raise _failure("VR-ENTRY: group feature order differs")
+    values = tuple(_unwrap(v) for _, v in bindings)
+    if reusable:
+        # Include omitted positional and keyword-only defaults. Keep the
+        # original bindings for source, route and calling convention.
+        bound.apply_defaults()
+        for value in bound.arguments.values():
+            _check_option(_unwrap(value))
+    frameworks = tuple(dict.fromkeys(f for x in values if (f := _framework(x))))
+    frontend = "+".join(frameworks) or "Python"
+    source, line = _source(fn)
+    limit = _limit(fn, source, line)
+    if limit is None and len(frameworks) > 1:
+        limit = ("mixed_frameworks", frontend, None)
+    for x in values:
+        if limit is None and _framework(x):
+            if str(x.dtype) not in ("torch.float32", "float32"):
+                limit = ("unsupported_dtype", str(x.dtype), None)
+            elif len(x.shape) > 2:
+                limit = ("unsupported_shape", str(tuple(x.shape)), None)
+    expression = None
+    if (
+        limit is None
+        and frontend in ("NumPy", "PyTorch", "JAX")
+        and groups
+        and len(groups) == len(bindings)
+    ):
+        from . import _metric_numpy  # noqa: PLC0415
+
+        decision = _metric_numpy.admit(fn, dict(groups), snapshots, sources, frontend)
+        if isinstance(decision, _metric_numpy.Admission):
+            expression = decision
+        elif type(decision) is str and decision in get_args(Reason):
+            limit = (decision, fn.__name__, line)
+        else:
+            raise _failure("VR-STOP invalid compiler admission")
+    if limit is None and expression is None:
+        limit = (
+            "unavailable_adapter"
+            if sources and len(sources) == len(bindings)
+            else "unbound_inputs",
+            None,
+            None,
+        )
+    filename = Path(fn.__code__.co_filename)
+    file_digest = (
+        hashlib.sha256(filename.read_bytes()).digest() if filename.is_file() else None
+    )
+    key = (
+        os.getpid(),
+        # Re-admission reconstructs the closed expression and checks library
+        # member identities. Only a native plan can enter the original Python
+        # body and therefore needs replayable internals of opaque helpers.
+        _guard(fn, reusable=reusable and expression is None),
+        source,
+        file_digest,
+        frontend,
+        limit,
+        expression.fingerprint if expression else None,
+        sources,
+        len(args),
+        tuple(kwargs),
+        tuple(
+            (name, id(x), _guard(_unwrap(x), reusable=reusable)) for name, x in bindings
+        ),
+    )
+    digest = hashlib.sha256(repr(key).encode()).hexdigest()
+    return BoundPlan(
+        "portable" if expression is not None else "native",
+        frontend,
+        *(limit if limit else (None, None, None)),
+        expression,
+        sources,
+        digest,
+        fn,
+        args,
+        tuple(kwargs.items()),
+    )
+
+
+def _scalar(x: Any) -> float:
+    """Preserve finite scalar validation at the original measurement boundary."""
+    if _framework(x) and len(x.shape) != 0:
+        raise ValueError("VR-NATIVE: expected scalar metric result")
+    value = float(x)
+    if not math.isfinite(value):
+        raise ValueError("VR-NATIVE: nonfinite metric result")
+    return value
+
+
+def execute_bound(
+    plan: BoundPlan, *, scalar: bool = False, reusable: bool = False
+) -> Result:
+    """Recheck guards and enter the original callable once, without retry."""
+    if len(dict(plan._kwargs)) != len(plan._kwargs):
+        raise _failure("VR-TOOLS: duplicate bound arguments")
+    try:
+        current = prepare(plan._fn, plan._args, dict(plan._kwargs), reusable=reusable)
+    except TypeError as exc:
+        raise _failure("VR-TOOLS: changed callable or argument layout") from exc
+    if (
+        current.digest != plan.digest
+        or current.route != plan.route
+        or current.frontend != plan.frontend
+        or current.reason != plan.reason
+        or current.operation != plan.operation
+        or current.line != plan.line
+        or current.sources != plan.sources
+        or current.expression != plan.expression
+    ):
+        raise _failure("VR-TOOLS: stale compilation or changed binding")
+    owner = uuid.uuid4().hex
+    if current.expression is not None:
+        from ._metric_numpy import execute  # noqa: PLC0415
+
+        if scalar and current.expression.trace.named:
+            raise ValueError("VR-ENTRY: expected a scalar metric")
+        return execute(current.expression, current.digest, current.sources, owner)
+    if plan.reason is None:
+        raise _failure("VR-NATIVE missing capability decision")
+    raw = plan._fn(
+        *map(_unwrap, plan._args), **{k: _unwrap(v) for k, v in plan._kwargs}
+    )
+    if isinstance(raw, dict):
+        if scalar or not raw or any(type(k) is not str or not k for k in raw):
+            raise ValueError("VR-NATIVE: invalid scalar or named output")
+        fields = tuple((name, _scalar(v)) for name, v in raw.items())
+    else:
+        fields = (("value", _scalar(raw)),)
+    evidence = NativeObservation(
+        route="native",
+        status="native",
+        framework=plan.frontend,
+        reason=plan.reason,
+        operation=plan.operation,
+        line=plan.line,
+        owner=owner,
+        fields=tuple(name for name, _ in fields),
+        plan=plan.digest,
+        sources=plan.sources,
+    )
+    return Result(fields, evidence)
+
+
+def _failure(message: str) -> ValueError:
+    """Load the verification exception after the metric schema is initialized."""
+    from .evidence import VerificationError  # noqa: PLC0415
+
+    return VerificationError(message)
+
+
+def legacy_observation(
+    fn: Callable[..., Any], args: tuple[Any, ...]
+) -> NativeObservation:
+    """Identify a context or accumulated-state invocation without inspecting state."""
+    frameworks = tuple(dict.fromkeys(f for x in args if (f := _framework(x))))
+    return NativeObservation(
+        route="native",
+        status="native",
+        framework="+".join(frameworks) or "Python",
+        reason="unsupported_effect",
+        operation="legacy lifecycle",
+        line=None,
+        owner=uuid.uuid4().hex,
+        plan=hashlib.sha256(marshal.dumps(fn.__code__)).hexdigest(),
+        sources=(),
+        fields=("value",),
+    )

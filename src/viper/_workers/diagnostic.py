@@ -226,6 +226,18 @@ def _serve() -> None:
 
 if __name__ == "__main__" and sys.argv[1:] == ["--serve"]:
     _serve()
+elif __name__ == "__main__" and sys.argv[1:] == ["--serve-numpy"]:
+    from .._metric_numpy import serve as serve_numpy
+
+    serve_numpy()
+elif __name__ == "__main__" and sys.argv[1:] == ["--numpy-metric"]:
+    from .._metric_numpy import run_worker as run_numpy_worker
+
+    sys.stdout.buffer.write(run_numpy_worker(sys.stdin.buffer.read()))
+elif __name__ == "__main__" and sys.argv[1:] == ["--portable-v2"]:
+    from .._portable_rational_replay import run_worker as run_rational_worker
+
+    sys.stdout.buffer.write(run_rational_worker(sys.stdin.buffer.read()))
 elif __name__ == "__main__" and sys.argv[1:] == ["--portable"]:
     from .._portable_execution import run_worker
 

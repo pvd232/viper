@@ -480,3 +480,45 @@ behavior,verification._ProofWalk,walk,Reject reentry on an active owner even wit
 behavior,verification.VerificationSession,verify_producer,Keep structural producer proofs separate from execution results,"""structural proof"" / ""execution proof""",True,False
 behavior,workspace.RunWorkspaceLock,acquire,Prevent simultaneous run ownership across different attempts,false / true,True,False
 behavior,workspace.AttemptWorkspace,resolve,Reject a resolved path outside this attempt even if its name matches,"[""attempt-1"",""logs""] / [""attempt-2"",""logs""]",True,False
+behavior,_metric_call.NativeObservation,reason,Distinguish an unsupported operator from an unsupported shape,"""unsupported_operation"" / ""unsupported_shape""",True,False
+behavior,_metric_call.Arithmetic,executions,Require two different worker execution IDs,"[""m"",""v""] / [""m"",""m""]",True,False
+behavior,_metric_call.PortableObservation,receipt,Check the claimed receipt against the recomputed checksum,"""matching"" / ""changed""",True,False
+behavior,_metric_call.Group,rows,Preserve selected row order under an unchanged file identity,"[3,1] / [1,3]",True,False
+behavior,_metric_call.BoundPlan,digest,Reject a stale request when the callable is unchanged,"""current"" / ""stale""",True,False
+behavior,_metric_call.Result,fields,Allow scalar extraction only from a single field,"[""a""] / [""a"",""b""]",True,False
+behavior,_metric_numpy._Request,names,Check the order of bindings against the callable parameters,"[""x"",""y""] / [""y"",""x""]",True,False
+behavior,_metric_numpy.Admission,fingerprint,Match the admitted capture to the requested plan,"""admitted"" / ""changed""",True,False
+behavior,_metric_numpy._Job,mode,Choose sharing or independent occurrence evaluation,"""shared"" / ""reference""",True,False
+behavior,_metric_numpy._Reply,job,Bind a reply to the current worker execution,"""current"" / ""previous""",True,False
+behavior,_metric_numpy._Call,program,Require the second use of a repeated operand in the checked request,"[0,0] / [0]",True,False
+behavior,_metric_signature.ArraySignature,positional_only,Determine whether the first argument can be supplied by keyword,0 / 1,True,False
+behavior,_portable_columns.Column,denominator,Require a positive integral denominator for every prepared column,1 / 0,True,False
+behavior,_portable_columns.Exact,numerators,Keep an exact residual visible after cancellation,[1] / [0],False,True
+behavior,_portable_columns.Program,output,Select binary32 rounding versus the exact fraction,"""binary32"" / ""exact""",True,False
+behavior,_portable_columns._Node,width,Preserve the number of terms in a reduction,2 / 1,True,False
+behavior,_portable_columns._Ratio,d,Reject a zero divisor before simplifying the numerator,1 / 0,False,True
+behavior,_portable_columns._Builder,require,Retain a nested domain obligation even with a zero multiplier,"[1,0] / [1]",True,False
+behavior,_portable_numpy.Unsupported,@exception,Only a recognized static unsupported case can choose native execution,"""unsupported"" / ""fault""",True,False
+behavior,_portable_numpy.Ref,slot,Select the original variable in a subtraction,0 / 1,True,False
+behavior,_portable_numpy.Call,args,Preserve order when subtracting the two operands,"[0,1] / [1,0]",True,False
+behavior,_portable_numpy.Event,shape,Check that a requested reduction actually returned a scalar,[] / [1],True,False
+behavior,_portable_numpy.Observed,eager,Reject eager execution during symbolic capture,0 / 1,True,False
+behavior,_portable_numpy.Capture,outputs,Preserve user field order after tracing,"[""b"",""a""] / [""a"",""b""]",True,False
+behavior,_portable_numpy._Array,__array_ufunc__,Distinguish multiplication from an unsupported transcendental,"""multiply"" / ""log""",True,False
+behavior,_portable_numpy._Difference,right,Keep the right argument of a squared distance distinct from the left,1 / 0,True,False
+behavior,_portable_numpy._Squares,difference,Check that both squared operands refer to the same difference,"[1,1] / [1,2]",True,False
+behavior,_portable_rational_graph._Row,axis,Reject a coordinate swap even when the stored cells agree,"[""p"",""q""] / [""q"",""p""]",True,False
+behavior,_portable_rational_graph._Series,items,Reject an out-of-range index into an empty series,[0] / [],True,False
+behavior,_portable_rational_graph.Graph,occurrences,Keep both paths when an expression shares one node,"[0,1] / [0]",True,False
+behavior,_portable_rational_replay.Request,backend,An explicit device request forbids a host-only plan,"""gpu"" / ""gpu-or-host""",True,False
+behavior,_portable_rational_replay.Files,binary,Select the approved checker executable,"""approved"" / ""replacement""",True,False
+behavior,_portable_rational_replay._Job,purpose,Separate a measurement from its independent verification,"""measurement"" / ""verification""",True,False
+behavior,_portable_rational_replay.Result,negative,Preserve the sign of a value rounded to zero,true / false,True,False
+behavior,_portable_rational_replay._Reply,execution,Reject reuse of the other worker's reply,"""verify"" / ""measure""",True,False
+behavior,_portable_rational_replay.Record,verification,Require the independently verified word to equal the measured word,5 / 6,True,False
+behavior,_portable_screen.Attempt,rows,Retry exactly the ordered ambiguous row positions,[128] / [0],True,False
+behavior,_portable_screen.Device,allow_cpu,Check authority for exact refinement of an inconclusive proposal,true / false,True,False
+behavior,_portable_screen.Witness,propose,Reject reversed endpoints before refinement,"[1,2] / [2,1]",True,False
+behavior,_portable_tensors.SymbolicOnly,__torch_dispatch__,Reject tensor arithmetic during the symbolic probe,0 / 1,True,False
+behavior,_portable_trace.Rewrite,checks,Preserve original guard visits when factoring a dot product,"[0,1,0,2] / [0,1,0,1]",True,False
+behavior,_portable_trace.Selection,winner,Keep the selected occurrence when two plan costs tie,0 / 1,True,False

@@ -71,6 +71,7 @@ abbrev StageId := String
 abbrev AttemptNumber := { n : Nat // n > 0 }
 abbrev ObservedAt := String
 abbrev Coordinate := Option Nat
+abbrev RouteEvidence := Option String
 
 /-- Evidence recorded at the worker boundary before a history is sealed. -/
 structure Recording where
@@ -80,6 +81,7 @@ structure Recording where
   measured_at : ObservedAt
   epoch : Coordinate
   step : Coordinate
+  evidence : RouteEvidence
 
 structure Result (Producer Fields : Type) where
   producer : Producer

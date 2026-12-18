@@ -20,16 +20,26 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    TypeAdapter,
     model_validator,
 )
 
 from ._entity_probe import Probe
+from ._metric_call import (
+    Observation,
+    PortableObservation,
+    execute_bound,
+    legacy_observation,
+    prepare,
+)
 from ._metric_signature import (
+    ArraySignature,
     JointRule,
     MetricSignature,
     Signature,
     check_assignments,
     derive,
+    select_call,
 )
 from ._ontology import Recording, Result
 from ._portable_types import Binary64
@@ -112,6 +122,8 @@ class MetricSpec(ProtocolModel):
         _validate_metric_lifecycle(
             self.mode, self.dependencies, self.comparator, ValueError
         )
+        if isinstance(self.signature, ArraySignature) and self.dependencies:
+            raise ValueError("VR-ENTRY: recomputation requires a context signature")
         if (self.mode == "stateful") != (self.signature == "stateful"):
             raise ValueError("metric mode conflicts with signature")
         return self
@@ -137,6 +149,27 @@ RecordedMetric = Result[Recording, tuple[tuple[MetricId, FiniteBinary64]]]
 def recorded_value(row: RecordedMetric) -> float:
     """Decode exactly one native scalar, including the sign of zero."""
     return struct.unpack(">d", row.fields[0][1].to_bytes(8, "big"))[0]
+
+
+_observation = TypeAdapter(Observation)
+
+
+def recorded_observation(row: RecordedMetric) -> Observation | None:
+    """Read the typed route receipt carried by this producing call."""
+    data = row.producer.evidence
+    return None if data is None else _observation.validate_json(data)
+
+
+def check_recording(result: Result[Any, Any]) -> None:
+    """Check the scalar against the typed observation before exposing a result."""
+    row = cast(RecordedMetric, result)
+    observation = recorded_observation(row)
+    if observation is None:
+        return
+    if observation.fields != ("value",) or len(row.fields) != 1:
+        raise ValueError("VR-NATIVE: measurement requires a scalar observation")
+    if isinstance(observation, PortableObservation):
+        observation.check_scalar(recorded_value(row))
 
 
 class MetricError(RuntimeError):
@@ -289,6 +322,13 @@ def validate_metric_definition(
     repository_root: Path, spec: MetricSpec, *, committed_source: bytes | None = None
 ) -> None:
     """Match a metric to its frozen identity and any supplied committed source."""
+    _validated_metric(repository_root, spec, committed_source=committed_source)
+
+
+def _validated_metric(
+    repository_root: Path, spec: MetricSpec, *, committed_source: bytes | None = None
+) -> DecoratedMetric:
+    """Return the same loaded object that passed the declaration checks."""
     path = repository_root.resolve() / spec.implementation.path
     raw = path.read_bytes()
     if difference := mismatch(
@@ -307,7 +347,8 @@ def validate_metric_definition(
         freeze_signature(repository_root, spec.implementation, implementation)
         != spec.signature
     ):
-        raise MetricError("metric signature differs from MetricSpec")
+        raise MetricError("VR-ENTRY: metric signature differs from MetricSpec")
+    return implementation
 
 
 class MetricHandle:
@@ -318,8 +359,11 @@ class MetricHandle:
         implementation: Callable[..., Any] | type[Any],
         sink: MeasurementSink,
         context: MetricContext[Any],
+        signature: Signature | None = None,
     ) -> None:
         """Instantiate a stateful metric or retain one stateless function."""
+        self._signature = signature
+        self._check_entry: Callable[[], None] | None = None
         self._sink = sink
         self._bound: StatefulMetric[Any] | tuple[Callable[..., Any], MetricContext[Any]]
         if inspect.isclass(implementation):
@@ -343,14 +387,53 @@ class MetricHandle:
         **kwargs: Any,
     ) -> RecordedMetric:
         """Compute and persist one measurement during the active stage."""
+        if self._check_entry is not None:
+            self._check_entry()
         if isinstance(self._bound, StatefulMetric):
             if args or kwargs:
                 raise MetricError("stateful metric record uses accumulated state only")
+            observation = legacy_observation(self._bound.compute, ())
             value = self._bound.compute()
         else:
-            function, context = self._bound
-            value = invoke_metric(function, context, *args, **kwargs)
-        return self._sink.append(value, epoch=epoch, step=step)
+            fn, context = self._bound
+            signature = inspect.signature(fn, follow_wrapped=False)
+
+            def matches(values: tuple[Any, ...]) -> bool:
+                try:
+                    signature.bind(*values, **kwargs)
+                except TypeError:
+                    return False
+                return True
+
+            first = next(iter(signature.parameters.values()), None)
+            annotation = first.annotation if first else None
+            explicit = (
+                annotation is MetricContext
+                or getattr(annotation, "__origin__", None) is MetricContext
+                or (
+                    isinstance(annotation, str)
+                    and annotation.split("[")[0].split(".")[-1] == "MetricContext"
+                )
+            )
+            convention: Literal["context", "array"] | None = None
+            if self._signature == "context" or (self._signature is None and explicit):
+                convention = "context"
+            elif isinstance(self._signature, ArraySignature):
+                convention = "array"
+            selected = select_call(matches(args), matches((context, *args)), convention)
+            if selected is None:
+                raise MetricError("VR-ENTRY: ambiguous or invalid signature binding")
+            if selected == "context":
+                observation = legacy_observation(fn, (*args, *kwargs.values()))
+                value = invoke_metric(fn, context, *args, **kwargs)
+            else:
+                result = execute_bound(prepare(fn, args, kwargs), scalar=True)
+                value, observation = result.value, result.evidence
+        # Legacy callbacks accept only the value and reporting coordinates.
+        # Decide before writing so a failing sink can never publish twice.
+        if not isinstance(self._sink, MeasurementSink):
+            return self._sink.append(value, epoch=epoch, step=step)
+        return self._sink.append(value, epoch=epoch, step=step, observation=observation)
 
 
 def bind_stage_metric(
@@ -364,12 +447,29 @@ def bind_stage_metric(
         raise MetricError("bound signature requires verified metric inputs")
     if is_recomputed_metric(spec):
         raise MetricError("metric handle cannot bind a recomputed metric")
-    validate_metric_definition(repository_root, spec)
-    implementation = load_metric_object(
-        repository_root.resolve() / spec.implementation.path,
-        spec.implementation.symbol,
-    )
-    return MetricHandle(implementation, sink, context)
+    implementation = _validated_metric(repository_root, spec)
+    handle = MetricHandle(implementation, sink, context, spec.signature)
+    if isinstance(spec.signature, ArraySignature):
+        code = implementation.__code__
+        path = repository_root.resolve() / spec.implementation.path
+
+        def check_entry() -> None:
+            if (
+                implementation.__code__ is not code
+                or mismatch(
+                    path.read_bytes(),
+                    spec.implementation.bytes,
+                    spec.implementation.sha256,
+                )
+                or freeze_signature(
+                    repository_root, spec.implementation, implementation
+                )
+                != spec.signature
+            ):
+                raise MetricError("VR-ENTRY: stage metric changed after binding")
+
+        handle._check_entry = check_entry
+    return handle
 
 
 def compare_metric_values(
@@ -411,6 +511,7 @@ class MeasurementSink:
         value: float,
         *,
         measured_at: datetime | None = None,
+        observation: Observation | None = None,
         epoch: int | None = None,
         step: int | None = None,
     ) -> RecordedMetric:
@@ -423,6 +524,7 @@ class MeasurementSink:
                 measured_at=datetime.now(UTC) if measured_at is None else measured_at,
                 epoch=epoch,
                 step=step,
+                evidence=observation.model_dump_json() if observation else None,
             ),
             fields=((self.metric_id, int.from_bytes(struct.pack(">d", value), "big")),),
         )

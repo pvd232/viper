@@ -138,8 +138,8 @@ def core : List Test := [
   test "Recording" .provenance "Select step 3" "Two training observations in the same epoch"
     (fun r : Wire.Recording => if r.step = some 3 then 1 else 0)
     (fun r => (r.run_id, r.attempt_id, r.stage_id, r.measured_at, r.epoch))
-    ⟨⟨"r", ⟨1, by decide⟩, "s", "2026-12-17T00:00:00Z", some 2, some 3⟩,
-     ⟨"r", ⟨1, by decide⟩, "s", "2026-12-17T00:00:00Z", some 2, some 8⟩, rfl, by decide +kernel⟩,
+    ⟨⟨"r", ⟨1, by decide⟩, "s", "2026-12-17T00:00:00Z", some 2, some 3, none⟩,
+     ⟨"r", ⟨1, by decide⟩, "s", "2026-12-17T00:00:00Z", some 2, some 8, none⟩, rfl, by decide +kernel⟩,
   test "Result" .result "Authenticate the result of the first call" "Two equal scores from different positions"
     (fun r : Wire.Result Wire.ArtifactRef Wire.Words => if r.producer = selected 0 then 1 else 0)
     Wire.Result.fields

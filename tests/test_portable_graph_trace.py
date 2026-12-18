@@ -156,3 +156,84 @@ def test_wrong_graph_before_publication(tmp_path: Path, checker: Path, monkeypat
             plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
         )
     assert not (tmp_path / owner.file).exists()
+
+
+@pytest.mark.parametrize(("width", "winner", "dots"), [(1, 1, 1), (5, 0, 4), (7, 0, 4)])
+def test_selected_dispatch(tmp_path: Path, checker: Path, width, winner, dots):
+    """Audit two real children against independent exact Lean output verification."""
+    p = replay.examples.portable
+    axis = replay.examples.COLUMNS
+    artifact = tmp_path / "bank.npz"
+    base = replay.examples._example(checker, artifact)
+    a = p.mean("A", axis, (0, 1, 2))
+    b, c, d = (p.input(role, axis) for role in "BCD")
+    ac, bd, ad, bc = p.dot(a, c), p.dot(b, d), p.dot(a, d), p.dot(b, c)
+    half = p.Rational(numerator=1, denominator=2)
+    match, cross = p.scale(half, p.add(ac, bd)), p.scale(half, p.add(ad, bc))
+    fields = [
+        ("gap", p.sub(match, cross)),
+        ("first", ac),
+        ("second", bd),
+        ("third", ad),
+        ("fourth", bc),
+        ("direct", match),
+        ("crossed", cross),
+    ]
+    plan = p.plan(
+        source=base.source,
+        inventory=base.inventory,
+        checker=base.checker,
+        fields=dict(fields[:width]),
+        keys={"A": (13, 15, 21), "B": 40, "C": 50, "D": 60},
+    )
+    reference = execution.execute(
+        plan,
+        artifact=artifact,
+        checker=checker,
+        origin=diagnostics.new_origin("planned"),
+        store=tmp_path,
+    )
+    record = execution.audit(
+        plan, reference, artifact=artifact, checker=checker, store=tmp_path
+    )
+    assert record.measurement.trace.execution != record.verification.trace.execution
+    for worker in (record.measurement, record.verification):
+        trace = worker.trace
+        cert = trace.selection
+        assert cert and cert.winner == winner and len(cert.costs) == 2
+        assert cert.signs == (1, 1, 0, 0, 0, 1, 0)[:width]
+        assert sum(node.tag == "dot" for node in cert.original_nodes) == 4
+        assert sum(trace.nodes[k].tag == "dot" for _, _, k in trace.visits) == dots
+        assert [name for name, _ in worker.result] == [
+            name for name, _ in fields[:width]
+        ]
+        assert worker.result[0][1] == replay.examples.THIRD
+
+
+@pytest.mark.parametrize("change", ["sign", "cost", "proof", "occurrence", "node"])
+def test_forged_selection(saved, tmp_path: Path, checker: Path, change):
+    """Reseal stale evidence and require the auditor to derive the plan again."""
+    plan, reference, _ = saved
+    record = json.loads((tmp_path / reference.authorization.origin.file).read_bytes())
+    worker = record["verification"]
+    cert = worker["trace"]["selection"]
+    if change == "sign":
+        cert["signs"][0] = -1
+    elif change == "cost":
+        cert["costs"][0] += 1
+    elif change == "proof":
+        cert["alternatives"][1][0]["checks"].pop()
+    elif change == "occurrence":
+        cert["occurrences"].pop()
+    else:
+        cert["original_nodes"][-1]["tag"] = "scale"
+    _reseal(worker)
+    forged = replay._replace_record(tmp_path, reference, record)
+    with pytest.raises(VerificationError, match="VR-PLAN"):
+        execution.audit(
+            plan,
+            forged,
+            artifact=tmp_path / "bank.npz",
+            checker=checker,
+            store=tmp_path,
+        )
