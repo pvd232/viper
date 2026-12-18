@@ -111,7 +111,16 @@ def target (b : Bindings) (groups : Groups) (roots : Roots)
   let table := b.names.zip groups
   (roots.zip uses).mapM fun ((label, expr), names) => do
     let args ← names.mapM fun name => do
-      if name ∈ b.scalars then return toJson [name, ← b.axis.head?]
+      if name ∈ b.scalars then
+        -- A rank-zero input occupies the single coordinate of its selected row.
+        -- Resolve it through the same eager binding as the exact plan reader.
+        let [labelName] := b.axis | none
+        let row := Json.mkObj [("op", toJson "vectorInput"), ("binding", toJson name),
+          ("axis", toJson b.axis)]
+        let cell := Json.mkObj [("op", toJson "coordinate"), ("vector", row),
+          ("name", toJson labelName)]
+        let definition := Json.mkObj [("version", toJson 2), ("expression", cell)]
+        return toJson [toJson name, toJson [name], definition]
       else return toJson [name]
     let picked ← names.mapM fun name => table.lookup name
     let formula := Json.mkObj [("version", toJson 2), ("expression", expr)]
