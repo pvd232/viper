@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import keyword
 import os
 import re
+import shlex
 import shutil
 import tempfile
 import tomllib
@@ -280,11 +282,30 @@ def workspace_package_name(path: Path, package: str | None = None) -> str:
 def workspace_files(package: str) -> dict[str, str]:
     """Return the complete starter-workspace file mapping."""
     viper_version = version("viper-provenance")
-    dependency = f"viper-provenance[torch]=={viper_version}"
+    dependencies = [f"viper-provenance[torch]=={viper_version}"]
+    preview_settings = ""
+    preview_note = ""
     if re.fullmatch(r"\d+\.\d+\.\d+b\d+", viper_version):
-        dependency = (
+        # Match the receiving host, even when the project was created elsewhere.
+        wheels = {
+            "macosx_14_0_arm64": (
+                'sys_platform == "darwin" and platform_machine == "arm64"'
+            ),
+            "manylinux_2_34_x86_64": (
+                'sys_platform == "linux" and platform_machine == "x86_64"'
+            ),
+        }
+        dependencies = [
             "viper-provenance[torch] @ https://github.com/pvd232/viper/releases/download/"
-            f"preview-{viper_version}/viper_provenance-{viper_version}-py3-none-any.whl"
+            f"preview-{viper_version}/viper_provenance-{viper_version}"
+            f"-py3-none-{tag}.whl ; {marker}"
+            for tag, marker in wheels.items()
+        ]
+        markers = json.dumps(list(wheels.values()))
+        preview_settings = f"\n[tool.uv]\nenvironments = {markers}\n"
+        preview_note = (
+            "The preview supports Apple silicon on macOS 14 or newer and "
+            "Linux x86-64 with glibc 2.34 or newer.\n\n"
         )
     files: dict[str, str] = {
         **ROOT_FILES,
@@ -323,7 +344,7 @@ computation; replace them with your own scientific methods.
 
 ## Set up the workspace
 
-Use uv to install the workspace and lock its dependencies:
+{preview_note}Use uv to install the workspace and lock its dependencies:
 
     uv sync --extra test
     source .venv/bin/activate
@@ -378,8 +399,8 @@ build-backend = "setuptools.build_meta"
 name = "{package.replace("_", "-")}"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["{dependency}"]
-
+dependencies = {json.dumps(dependencies)}
+{preview_settings}
 [project.optional-dependencies]
 test = ["pytest>=9,<10"]
 
@@ -993,9 +1014,7 @@ def _workspace_additions(target: Path, files: dict[str, str]) -> dict[str, str]:
         and not pyproject.is_symlink()
         and pyproject.read_bytes() != files["pyproject.toml"].encode("utf-8")
     ):
-        dependency = tomllib.loads(files["pyproject.toml"])["project"]["dependencies"][
-            0
-        ]
+        dependencies = tomllib.loads(files["pyproject.toml"])["project"]["dependencies"]
         files[guide] = (
             files[guide]
             .replace(
@@ -1004,7 +1023,7 @@ def _workspace_additions(target: Path, files: dict[str, str]) -> dict[str, str]:
             )
             .replace(
                 "uv sync --extra test",
-                f"uv add '{dependency}'\n    uv add --dev pytest",
+                f"uv add {shlex.join(dependencies)}\n    uv add --dev pytest",
             )
             .replace("python -m pytest -q", "PYTHONPATH=src python -m pytest -q")
             .replace("python run.py", "PYTHONPATH=src python run.py")

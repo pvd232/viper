@@ -25,23 +25,33 @@ verified run evidence
 
 ## Install VIPER
 
-This checkout targets `viper-provenance==0.7.6b5`. During review, use the
-[source environment](#run-the-cpu-quickstart) from this branch. The following
-wheel commands apply after the preview is published.
+Install `viper-provenance==0.7.6b5` from the
+[preview release](https://github.com/pvd232/viper/releases/tag/preview-0.7.6b5).
+Each wheel includes both Lean verifiers and the exact CPU kernels. The
+installation needs Python 3.11 or newer. The packaged binaries run without
+a compiler, a Lean installation or a VIPER checkout.
+
+On Linux x86-64 with glibc 2.34 or newer, run
 
 ```bash
-python -m pip install 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b5/viper_provenance-0.7.6b5-py3-none-any.whl'
+python -m pip install 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b5/viper_provenance-0.7.6b5-py3-none-manylinux_2_34_x86_64.whl'
 ```
 
-With uv, add it to your project:
+On Apple silicon with macOS 14 or newer, run
 
 ```bash
-uv add 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b5/viper_provenance-0.7.6b5-py3-none-any.whl'
+python -m pip install 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b5/viper_provenance-0.7.6b5-py3-none-macosx_14_0_arm64.whl'
 ```
 
-The base installation supports local artifact management, provenance inspection,
-and explicitly selected CPU NumPy computation
-(`NumPyReproducibilitySpec()`). The default PyTorch execution
+You can also pass the matching wheel URL to `uv add`. For the optional
+aria2 transport on macOS, install `aria2` with Homebrew.
+
+The base installation supports local artifact management, provenance inspection
+and CPU computation with `plan(stage=fit, framework="numpy")`. Set
+`framework="jax"` for JAX. Plans default to `framework="torch"` and
+`reproducibility="reproducible"`. Torch and JAX also support
+`reproducibility="relaxed"`. Pass `runtime=` for custom controls.
+The default PyTorch execution
 policy requires `viper-provenance[torch]`. PyTorch training checkpoints require
 the `resume` extra; CPU NumPy and [JAX](docs/how-to/retry-restore-compare.md#jax-training)
 use application-owned checkpoints. The `gcs`, `hf`, `journal`, `jax`, and
@@ -248,8 +258,8 @@ an output called `model`.
 The [catalog guide](docs/how-to/catalog-knowledge-mcp.md#inspect-artifact-storage)
 covers lookup by ID and reuse in another experiment.
 
-The complete [policy example](examples/execution_policies.py) runs the same
-experiment with `reproducible`, `relaxed`, or `custom` settings. Relaxed permits
+The [policy example](examples/execution_policies.py) runs the same
+experiment with reproducible, relaxed and custom settings. Relaxed permits
 nondeterministic algorithms. Verification checks each run against its own plan;
 comparing artifacts from two runs is a separate operation.
 

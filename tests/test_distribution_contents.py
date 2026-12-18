@@ -157,6 +157,13 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         members for name, members in inventories.items() if name.endswith(".tar.gz")
     )
     assert {
+        "viper/_portable_moments.cu",
+        "viper/_native/energy.so",
+        "viper/_native/radix.so",
+        "viper/_native/verifyPortableOutput",
+        "viper/_native/verifyScreen",
+        "viper/_native/LICENSE",
+        "viper/_native/LICENSES",
         "viper/catalog.py",
         "viper/knowledge.py",
         "viper/mcp.py",
@@ -164,6 +171,8 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         "viper/_journal_encoder.py",
     } <= set(wheel_members)
     assert {
+        "lean/VerifyPortableOutput.lean",
+        "lean/VerifyScreen.lean",
         "llms.txt",
         "CHANGELOG.md",
         "CONTRIBUTING.md",

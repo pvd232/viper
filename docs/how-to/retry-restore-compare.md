@@ -264,8 +264,10 @@ python -m pip install '.[jax]'
 python -m examples.jax_training
 ```
 
-Select `JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})`
-as the plan's `reproducibility`. Workers initialize named keys from the
+Use `plan(experiment=study, framework="jax")` for the default JAX controls.
+The example needs a named key, so it passes
+`runtime=JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})`.
+VIPER infers JAX from that specification. Workers initialize named keys from the
 replicate seed and record their identities, along with JAX configuration,
 compiler startup flags and runtime versions. Highest matmul precision is
 the default. For CUDA, install compatible JAX CUDA dependencies, specify

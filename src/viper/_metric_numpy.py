@@ -171,7 +171,7 @@ def run_worker(raw: bytes) -> bytes:
         (bits,) = member.words
         constants[key] = Fraction(units(bits), 1 << 149)
     names, roots = zip(*request.fields, strict=True)
-    answers, schedule = graph.compute_fields(
+    answers, schedule, choice = graph.evaluate_fields(
         roots, request.inputs.axis, groups, constants, job.mode
     )
     exact = tuple(zip(names, answers, strict=True))
@@ -184,25 +184,40 @@ def run_worker(raw: bytes) -> bytes:
         nodes=schedule.nodes,
         occurrences=schedule.occurrences,
         visits=tuple(visits),
+        plans=choice.options,
+        costs=choice.costs,
+        winner=choice.winner,
     )
     return canonical_json_bytes(_Reply(trace=trace, exact=exact))
+
+
+def _validate_trace(job: _Job, trace: WorkerTrace) -> None:
+    """Reconstruct the legal alternatives and all visit counts from the request."""
+    roots, expressions, occurrences, nodes = graph.layout(
+        tuple(n for _, n in job.request.fields), job.mode
+    )
+    choice, visits = graph.plan_fields(
+        roots, expressions, nodes, job.request.inputs.axis, job.mode
+    )
+    if (
+        trace.job != hashlib.sha256(canonical_json_bytes(job)).hexdigest()
+        or trace.mode != job.mode
+        or trace.nodes != tuple(nodes)
+        or trace.occurrences != tuple(occurrences)
+        or trace.visits != visits
+        or trace.plans != choice.options
+        or trace.costs != choice.costs
+        or trace.winner != choice.winner
+    ):
+        raise VerificationError("VR-STOP worker response differs from its invocation")
 
 
 def _dispatch(job: _Job) -> _Reply:
     raw = diagnostics._worker_bytes(job, "--numpy-metric")
     reply = _Reply.model_validate_json(raw)
-    roots, _, occurrences, nodes = graph.layout(
-        tuple(n for _, n in job.request.fields), job.mode
-    )
-    if (
-        reply.trace.job != hashlib.sha256(canonical_json_bytes(job)).hexdigest()
-        or reply.trace.mode != job.mode
-        or reply.trace.nodes != tuple(nodes)
-        or reply.trace.occurrences != tuple(occurrences)
-        or any(reply.trace.visits[slot] != 1 for slot in roots)
-        or canonical_json_bytes(reply) != raw
-    ):
+    if canonical_json_bytes(reply) != raw:
         raise VerificationError("VR-STOP worker response differs from its invocation")
+    _validate_trace(job, reply.trace)
     return reply
 
 
@@ -342,6 +357,26 @@ class _Call(ProtocolModel):
     frontend_version: str
 
 
+def validate_traces(call: _Call, evidence: PortableObservation) -> None:
+    """Check the recorded decision on a stage reply or a fresh evidence read."""
+    if evidence.traces is None or (
+        call.starts is not None and call.starts != evidence.executions
+    ):
+        raise VerificationError("VR-STOP missing or detached worker traces")
+    modes: tuple[graph.Mode, ...] = ("shared", "reference")
+    for mode, execution, trace in zip(
+        modes, evidence.executions, evidence.traces, strict=True
+    ):
+        job = _Job(
+            owner=call.owner,
+            plan=call.plan,
+            execution=execution,
+            mode=mode,
+            request=call.request,
+        )
+        _validate_trace(job, trace)
+
+
 def _checker_pin() -> _FileIdentity | None:
     binary = installed_checker()
     if not binary.is_file():
@@ -445,6 +480,7 @@ def execute_call(call: _Call) -> Result:
             or evidence.fields != tuple(k for k, _ in call.request.fields)
         ):
             raise VerificationError("VR-STOP stale stage reply")
+        validate_traces(call, evidence)
     return Result(tuple((name, float(q)) for name, q in evidence.exact), evidence)
 
 

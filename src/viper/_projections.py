@@ -59,7 +59,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._metric_access.MetricAccess': ('view', ()),  # noqa: E501
     'viper._metric_access.VerificationAccess': ('view', ()),  # noqa: E501
     'viper._metric_call.NativeObservation': ('observation', (('context', 'route'), ('context', 'status'), ('context', 'framework'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('fields', 'fields'))),  # noqa: E501
-    'viper._metric_call.WorkerTrace': ('evidence', (('producer', 'job'), ('behavior', 'mode'), ('definition', 'nodes'), ('arguments', 'occurrences'), ('evidence', 'visits'))),  # noqa: E501
+    'viper._metric_call.WorkerTrace': ('evidence', (('producer', 'job'), ('behavior', 'mode'), ('definition', 'nodes'), ('arguments', 'occurrences'), ('evidence', 'visits'), ('evidence', 'plans'), ('evidence', 'costs'), ('evidence', 'winner'))),  # noqa: E501
     'viper._metric_call.Arithmetic': ('evidence', (('context', 'route'), ('context', 'status'), ('context', 'framework'), ('context', 'frontend_version'), ('context', 'backend'), ('context', 'guarantee'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('fields', 'fields'), ('evidence', 'source_sha256'), ('context', 'numpy_version'), ('evidence', 'checker_sha256'), ('evidence', 'executions'), ('evidence', 'traces'), ('fields', 'exact'), ('fields', 'words'))),  # noqa: E501
     'viper._metric_call.PortableObservation': ('observation', (('evidence', 'receipt'),)),  # noqa: E501
     'viper._metric_call.Group': ('representation', (('source', 'file'), ('selector', 'columns'), ('selector', 'rows'), ('value', 'value'), ('source', 'origin'))),  # noqa: E501
@@ -147,7 +147,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_projection._Source': ('implementation', (('source', 'identity'), ('behavior', 'tensor'), ('behavior', 'axis'), ('behavior', 'width'), ('behavior', 'labels'), ('behavior', 'words'))),  # noqa: E501
     'viper._portable_radix.Layout': ('representation', (('value', 'mode'), ('value', 'shift'), ('value', 'bulk'), ('value', 'bits'), ('value', 'digits'), ('value', 'bound'), ('storage', 'workspace'), ('value', 'nnz'), ('value', 'visits'))),  # noqa: E501
     'viper._portable_radix.Batch': ('implementation', (('behavior', 'decision'), ('behavior', 'denominator'), ('producer', 'run'))),  # noqa: E501
-    'viper._portable_rational_graph._Row': ('representation', (('value', 'axis'), ('value', 'cells'), ('value', 'member'))),  # noqa: E501
+    'viper._portable_rational_graph._Row': ('representation', (('value', 'axis'), ('value', 'cells'), ('value', 'member'), ('value', 'scaled'), ('value', 'denominator'))),  # noqa: E501
     'viper._portable_rational_graph._Series': ('representation', (('value', 'axis'), ('value', 'items'), ('value', 'coordinates'))),  # noqa: E501
     'viper._portable_rational_graph.Graph': ('definition', (('behavior', 'mode'), ('evidence', 'occurrences'), ('value', 'nodes'), ('value', 'visits'))),  # noqa: E501
     'viper._portable_rational_replay.Request': ('application', (('definition', 'plan'), ('behavior', 'mode'), ('context', 'backend'))),  # noqa: E501

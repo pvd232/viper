@@ -20,6 +20,7 @@ from . import _portable_summary as summary
 from . import _portable_trace as tracing
 from . import diagnostics
 from . import ontology as o
+from ._binaries import checker
 from ._cloud import canonical_json_bytes
 from ._diagnostic import Authorization, Origin
 from ._file_identity import identify_path, open_file
@@ -350,10 +351,7 @@ def load(result_id: ResolvedFileRef | ArtifactPointer) -> MetricEvidence:
 
 def installed_checker() -> Path:
     """Locate the verifier for a diagnostic containing only failed comparisons."""
-    return (
-        Path(__file__).resolve().parents[2]
-        / "lean/.lake/build/bin/verifyPortableOutput"
-    )
+    return checker("verifyPortableOutput")
 
 
 def _trusted_checker(identity: _FileIdentity) -> None:

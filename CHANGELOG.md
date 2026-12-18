@@ -1,29 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.7.6b5 — December 18, 2026
 
-- Break the previous schema. Cite results and observations with `ArtifactRef`.
-  Use `Plan.measure`, `portable.load`, `portable.value` and `portable.audit` for
-  portable metrics. Decode native rows with `recorded_value`.
-- Require an explicit `MetricContext` annotation to request context injection.
-- Require selected metric fields in diagnostic signatures, exact stored files
-  for inputs and an explicit execution mode. Use reuse keys v6 and catalog v3.
-  Rebuild the derived index from current records. Older measurement files and
-  receipts require their original release.
+- Select NumPy, JAX or PyTorch with `framework=` in `plan()` and `expand()`.
+  Choose a preset with `reproducibility=` or pass custom settings to `runtime=`.
+- Choose a shared CPU execution plan by estimated cost. The reference worker
+  evaluates independently. Replay checks the candidates, prices and selection.
+- Install both Lean verifiers and the exact CPU kernels in the Linux x86-64
+  and macOS Apple silicon wheels.
+- Recover stage measurements, their original references and their checks from
+  newly published attempt snapshots in a fresh workspace.
+- Use `artifact(run, name)` for reading and stage inputs. Use
+  `context.metrics[fn].log(value)` for observations and `.evaluate(...)`
+  to compute and record a metric. Python API calls return domain objects.
+- The metric trace and authoring interfaces have changed. Read earlier
+  measurement evidence with its writing version and rebuild derived indexes.
 - Generate document and result specializations from Lean. Check the
   [full class reduction](docs/reference/ontology-reduction.csv) at build time.
-
-- Speed up repeated diagnostic requests by sharing immutable observations,
-  reusing the two communication threads and comparing authenticated bytes
-  before decoding again.
-
-## 0.7.6b5 — Development candidate
-
-- Add `portable_cosine` to frozen diagnostic plans. Lean checks each worker's
-  binary64 result against the original binary32 inputs before publication
-  and on independent reload.
-- Encode plans and records in schema order. Replay files with the writing
-  version of VIPER.
+- Add independent CPU certification of cosine results and shared exact
+  calculations across named outputs.
 
 ## 0.7.6b4 — Development candidate
 

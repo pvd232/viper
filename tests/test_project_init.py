@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 import tomllib
 from importlib.metadata import version
 from os import environ
 from pathlib import Path
 
+import viper
 from viper import _subprocess as subprocess
 from viper.api import (
     ViperFailure,
     dispatch,
     init_workspace,
 )
-from viper.repository import find_root, resolve_root
+from viper.repository import find_root, resolve_root, workspace_files
 from viper.repository import init_workspace as create_workspace
 
 
@@ -61,7 +63,11 @@ def test_init_in_existing_project_preserves_metadata(tmp_path: Path) -> None:
     assert (target / "viper.toml").is_file()
     guide = (target / "VIPER.md").read_text()
     assert "PYTHONPATH=src python run.py" in guide
-    assert "uv add 'viper-provenance[torch]" in guide
+    command = next(
+        line for line in guide.splitlines() if line.startswith("    uv add ")
+    )
+    starter = tomllib.loads(workspace_files("my_project")["pyproject.toml"])
+    assert shlex.split(command) == ["uv", "add", *starter["project"]["dependencies"]]
     assert "uv add --dev pytest" in guide
     assert "`uv.lock`" in guide
     assert ".viper/*" in guide
@@ -157,7 +163,7 @@ def test_init_generates_importable_python_project(
     """Run the generated tests and retain usable dependency and ignore metadata."""
     target = tmp_path / "starter"
     environment = environ.copy()
-    environment["PYTHONPATH"] = str(Path.cwd())
+    environment["PYTHONPATH"] = str(Path(viper.__file__).resolve().parents[1])
     result = init_workspace(path=target, package="sample_workspace")
     completed = subprocess.run(
         [sys.executable, "-m", "pytest", "-q"],
@@ -178,9 +184,20 @@ def test_init_generates_importable_python_project(
     assert ".venv/" in ignore_rules
     metadata = tomllib.loads((target / "pyproject.toml").read_text())
     installed = version("viper-provenance")
-    dependency = metadata["project"]["dependencies"][0]
+    dependencies = metadata["project"]["dependencies"]
     if "b" in installed:
-        assert dependency.endswith(f"viper_provenance-{installed}-py3-none-any.whl")
-        assert f"/preview-{installed}/" in dependency
+        base = (
+            "viper-provenance[torch] @ https://github.com/pvd232/viper/releases/download/"
+            f"preview-{installed}/viper_provenance-{installed}-py3-none-"
+        )
+        markers = [
+            'sys_platform == "darwin" and platform_machine == "arm64"',
+            'sys_platform == "linux" and platform_machine == "x86_64"',
+        ]
+        assert dependencies == [
+            f"{base}macosx_14_0_arm64.whl ; {markers[0]}",
+            f"{base}manylinux_2_34_x86_64.whl ; {markers[1]}",
+        ]
+        assert metadata["tool"]["uv"]["environments"] == markers
     else:
-        assert dependency == f"viper-provenance[torch]=={installed}"
+        assert dependencies == [f"viper-provenance[torch]=={installed}"]

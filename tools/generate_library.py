@@ -944,7 +944,7 @@ def emit(output: Path, generated: dict[str, str]) -> None:
         target = destination / path
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_text(content)
-    for p in [PACKAGE / "py.typed", *PACKAGE.glob("*.c")]:
+    for p in [PACKAGE / "py.typed", *PACKAGE.glob("*.c"), *PACKAGE.glob("*.cu")]:
         shutil.copyfile(p, destination / p.name)
 
 
@@ -1003,8 +1003,8 @@ def build(wheel: Path, generated: dict[str, str], *, sdist: bool = False) -> Non
         emit(root / "src", generated)
         for file in ("setup.py", "pyproject.toml", "LICENSE", "README.md"):
             shutil.copyfile(ROOT / file, root / file)
-        if sdist:
-            _stage_sources(root)
+        # Wheel-only builds also compile the two Lean entry points.
+        _stage_sources(root)
         # Without a target flag, build creates a source distribution and then
         # builds its wheel from the unpacked archive, like the release job.
         flags = [] if sdist else ["--wheel"]
@@ -1020,12 +1020,34 @@ def build(wheel: Path, generated: dict[str, str], *, sdist: bool = False) -> Non
             for p in (root / "src/viper").rglob("*")
             if p.is_file()
         }
+        native = {
+            "viper/_native/" + name
+            for name in (
+                "energy.so",
+                "radix.so",
+                "verifyPortableOutput",
+                "verifyScreen",
+                "LICENSE",
+                "LICENSES",
+            )
+        }
+        if distribution.name.endswith("-any.whl"):
+            raise ValueError("native wheel lacks a platform tag")
         with ZipFile(distribution) as package:
-            installed = {
-                n: package.read(n) for n in package.namelist() if n.startswith("viper/")
-            }
-        if installed != expected:
-            raise ValueError("wheel contents differ from the emitted tree")
+            members = [n for n in package.namelist() if n.startswith("viper/")]
+            if set(members) != expected.keys() | native or len(members) != len(
+                set(members)
+            ):
+                raise ValueError("unexpected wheel inventory")
+            for name in native:
+                info = package.getinfo(name)
+                if not info.file_size or (
+                    "/verify" in name and not (info.external_attr >> 16) & 0o111
+                ):
+                    raise ValueError(f"invalid native asset: {name}")
+            for name, data in expected.items():
+                if package.read(name) != data:
+                    raise ValueError(f"wheel differs from the emitted tree at {name}")
         products = [distribution]
         if sdist:
             (archive,) = (root / "dist").glob("*.tar.gz")

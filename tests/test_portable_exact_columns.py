@@ -231,8 +231,16 @@ def test_shared_graph(operation, monkeypatch):
     assert not routes
     actual, shared_graph = graph.compute(plan, projection, "shared")
     assert routes == (
-        ["exact"] if short or operation in ("sum", "mean", "populationVariance") else []
+        ["exact"] if operation in ("sum", "mean", "populationVariance") else []
     )
+    if short:
+        # This tiny product avoids the column setup cost. Force the alternative
+        # independently to keep coverage of exact packed product execution.
+        forced, _, choice = graph.evaluate_fields(
+            (root,), axis, {"u": (m,)}, {}, "shared", force=1
+        )
+        assert "column" in choice.selected and routes == ["exact"]
+        assert forced == (expected,)
     assert actual == expected
     if operation == "sum":
         assert actual == Q(1, 2**54)
@@ -283,3 +291,82 @@ def test_capacity_and_symmetry(planes, monkeypatch):
             monkeypatch.setattr(c.radix, "_LIB", None)
         assert c.moments.plane_dot(a, a, 20)[0] == expected
         assert c.moments.plane_dot(a, b, 20)[0] == -expected
+
+
+@pytest.mark.parametrize("op", ["dot", "squaredDistance"])
+def test_plan_cost_and_exact_alternatives(op):
+    """Count each shared slot once and compare every forced implementation."""
+    axis = tuple("abcd")
+    u, v = (t.VectorInput(binding=k, axis=axis) for k in ("u", "v"))
+    root = _op(op, u, v)
+    sources: dict[str, tuple[Member, ...]] = {
+        name: (
+            Member(
+                restart=0,
+                column=i,
+                label=i,
+                words=tuple(np.array(values, np.float32).view(np.uint32).tolist()),
+            ),
+        )
+        for i, (name, values) in enumerate(
+            (("u", (1, -1, 2**-149, 2**119)), ("v", (2, 2, 2**-100, 0)))
+        )
+    }
+
+    def evaluate(**options):
+        return graph.evaluate_fields(
+            (root, root), axis, sources, {}, "shared", **options
+        )
+
+    exact, _, default = evaluate()
+    assert (
+        exact == graph.compute_fields((root, root), axis, sources, {}, "reference")[0]
+    )
+    assert default.selected[-1] == "integer"
+    single = graph.evaluate_fields((root,), axis, sources, {}, "shared")[2]
+    assert default == single
+    for index, route in enumerate(("fraction", "integer", "column")):
+        values, _, selection = evaluate(force=index)
+        assert values == exact and selection.selected[-1] == route
+    assert evaluate(prices=(0, 0, 0, 0))[2].winner == 0
+    cheap_column = evaluate(prices=(8, 1, 0, 0))[2]
+    assert cheap_column.options == default.options
+    assert cheap_column.selected[-1] == "column"
+    with pytest.raises(ValueError, match="forced strategy"):
+        evaluate(force=3)
+    with pytest.raises(ValueError, match="work prices"):
+        evaluate(prices=(1, 1, 1, -1))
+
+
+def test_grouped_unequal_scales():
+    """Keep a subnormal residual and different denominators across group means."""
+    axis = ("a", "b")
+    groups = {
+        name: tuple(
+            Member(
+                restart=0,
+                column=i,
+                label=i,
+                words=tuple(np.array(row, np.float32).view(np.uint32).tolist()),
+            )
+            for i, row in enumerate(rows)
+        )
+        for name, rows in (
+            ("u", ((2**100, 1), (-(2**100), 3), (2**-149, 0))),
+            ("v", ((2, -1), (3, 1))),
+        )
+    }
+    u, v = (
+        t.Reduce(
+            op="mean", source=t.Select(binding=k, positions=tuple(range(len(rows))))
+        )
+        for k, rows in groups.items()
+    )
+    roots = (_op("dot", u, v), _op("squaredDistance", u, v))
+    values, _, choice = graph.evaluate_fields(roots, axis, groups, {}, "shared")
+    assert choice.selected.count("integer") == 4
+    assert values[0] == Q(5, 6 << 149)
+    assert graph.compute_fields(roots, axis, groups, {}, "reference")[0] == values
+    assert (
+        graph.evaluate_fields(roots, axis, groups, {}, "shared", force=0)[0] == values
+    )

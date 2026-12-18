@@ -83,7 +83,9 @@ from viper.runs import RunPlan
 from viper.runtime import (
     CUDAComputeSpec,
     EnvSpec,
+    JaxReproducibilitySpec,
     LocalEnvSpec,
+    NumPyReproducibilitySpec,
     ParallelismSpec,
     ReproducibilitySpec,
     observe_python_env,
@@ -341,9 +343,7 @@ def _immutable_plan() -> tuple[RunPlanDraft, dict[str, VariantDraft]]:
                 }
             ),
             env=TypeAdapter(EnvSpec).validate_python(env_payload),
-            reproducibility=ReproducibilitySpec.model_validate(
-                reproducibility_payload()
-            ),
+            runtime=ReproducibilitySpec.model_validate(reproducibility_payload()),
         ),
         variants,
     )
@@ -401,9 +401,7 @@ def test_plan_copies_config_and_output_extras(expanded: bool) -> None:
         relative_path="report.bin", loader=load_generated, data_role=DataRole.TRAIN
     )
     study = old.experiment.model_copy(update={"variants": variants})
-    arguments = dict(
-        source=old.source, env=old.env, reproducibility=old.reproducibility
-    )
+    arguments = dict(source=old.source, env=old.env, runtime=old.reproducibility)
     frozen = (
         expand(study, **arguments)[0]
         if expanded
@@ -444,7 +442,7 @@ def test_plan_rejects_cycles_when_serializing_config() -> None:
         experiment=old.experiment.model_copy(update={"variants": variants}),
         source=old.source,
         env=old.env,
-        reproducibility=old.reproducibility,
+        runtime=old.reproducibility,
     )
     copied = draft.experiment.variants["baseline"].stages["train"].spec
     assert isinstance(copied, ComputationDraft)
@@ -668,7 +666,7 @@ def _compiled_plan(
             }
         ),
         env=TypeAdapter(EnvSpec).validate_python(env_payload),
-        reproducibility=ReproducibilitySpec.model_validate(reproducibility_payload()),
+        runtime=ReproducibilitySpec.model_validate(reproducibility_payload()),
     )
     return _compile_plan(tmp_path, draft), draft
 
@@ -714,7 +712,7 @@ def test_plan_pins_inferred_source_during_authoring(
     draft = plan(
         experiment=original.experiment,
         env=original.env,
-        reproducibility=original.reproducibility,
+        runtime=original.reproducibility,
     )
     assert draft.source == original.source
     _git(tmp_path, "commit", "--allow-empty", "-m", "later commit")
@@ -733,7 +731,7 @@ def test_plan_pins_inferred_source_during_authoring(
         experiment=original.experiment,
         source=original.source,
         env=original.env,
-        reproducibility=original.reproducibility,
+        runtime=original.reproducibility,
     )
     assert explicit.source == original.source
     assert freeze_run_plan(explicit, root=tmp_path).run.source == original.source
@@ -835,6 +833,8 @@ def test_plan_pins_inferred_local_environment(
     assert draft.env.lockfile.path == "uv.lock"
 
     cuda = CUDAComputeSpec(model="NVIDIA L4", count=1)
+    with pytest.raises(ValueError, match="NumPy.*CPU"):
+        plan(stage=training, framework="numpy", compute=cuda)
     cuda_draft = plan(stage=training, compute=cuda)
     assert cuda_draft.source == source
     assert cuda_draft.env == draft.env.model_copy(update={"compute": cuda})
@@ -915,7 +915,7 @@ def test_variant_config_identity_is_stable_across_run_plans(tmp_path: Path) -> N
         replicate=draft.replicate,
         source=draft.source,
         env=draft.env,
-        reproducibility=draft.reproducibility,
+        runtime=draft.reproducibility,
     ).run_id
     assert other_id != draft.run_id
     second = _compile_plan(tmp_path, draft.model_copy(update={"run_id": other_id}))
@@ -1076,7 +1076,7 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
         benchmark=benchmark_draft,
         source=existing.source,
         env=existing.env,
-        reproducibility=existing.reproducibility,
+        runtime=existing.reproducibility,
     )
 
     assert selected.benchmark is not None
@@ -1169,7 +1169,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
             update={"commit": _git(tmp_path, "rev-parse", "HEAD")}
         ),
         env=existing.env,
-        reproducibility=existing.reproducibility,
+        runtime=existing.reproducibility,
     )
 
     compiled = _compile_plan(tmp_path, selected)
@@ -1255,7 +1255,7 @@ def test_experiment_expansion_is_canonical() -> None:
         run_ids=run_ids,
         source=single.source,
         env=single.env,
-        reproducibility=single.reproducibility,
+        runtime=single.reproducibility,
     )
 
     assert tuple((item.variant, item.replicate) for item in plans) == (
@@ -1298,7 +1298,7 @@ def test_experiment_expansion_rejects_invalid_selection() -> None:
         "experiment": single.experiment,
         "source": single.source,
         "env": single.env,
-        "reproducibility": single.reproducibility,
+        "runtime": single.reproducibility,
     }
 
     with pytest.raises(ValueError, match="unknown ID"):
@@ -1351,6 +1351,93 @@ def test_execution_policy_plan_defaults_to_reproducible() -> None:
         setattr(selected.reproducibility.parallelism, "torch_intraop_threads", 8)
 
 
+@pytest.mark.parametrize(
+    ("options", "policy", "settings"),
+    [
+        ({"framework": "numpy"}, "reproducible", NumPyReproducibilitySpec()),
+        ({"framework": "jax"}, "reproducible", JaxReproducibilitySpec()),
+        (
+            {"framework": "jax", "reproducibility": "relaxed"},
+            "relaxed",
+            JaxReproducibilitySpec(deterministic_algorithms=False),
+        ),
+        (
+            {"runtime": NumPyReproducibilitySpec(threads=2)},
+            "custom",
+            NumPyReproducibilitySpec(threads=2),
+        ),
+    ],
+)
+def test_execution_policy_framework_roundtrip(
+    tmp_path: Path,
+    options: dict[str, Any],
+    policy: str,
+    settings: NumPyReproducibilitySpec | JaxReproducibilitySpec,
+) -> None:
+    """Both entry points resolve and freeze the same controls without PyTorch."""
+    _, baseline = _compiled_plan(tmp_path)
+    with patch("viper.runtime.torch_runtime", side_effect=AssertionError):
+        selected = plan(
+            experiment=baseline.experiment,
+            source=baseline.source,
+            env=baseline.env,
+            **options,
+        )
+        (expanded,) = expand(
+            baseline.experiment, source=baseline.source, env=baseline.env, **options
+        )
+        assert selected.execution_policy == expanded.execution_policy == policy
+        assert selected.reproducibility == expanded.reproducibility == settings
+        saved = serialize_document(_compile_plan(tmp_path, selected)[0])
+        restored = RunPlan.model_validate(parse_yaml_bytes(saved))
+        assert restored.execution_policy == policy
+        assert restored.reproducibility == settings
+        if policy != "custom":
+            changed = restored.model_dump(mode="json")
+            changed["reproducibility"]["threads"] = 3
+            with pytest.raises(ValidationError, match="execution policy"):
+                RunPlan.model_validate(changed)
+
+
+def test_execution_policy_rejects_conflicting_controls() -> None:
+    """A preset and custom controls cannot silently override one another."""
+    baseline, _ = _immutable_plan()
+    custom = NumPyReproducibilitySpec(threads=2)
+    assert isinstance(baseline.reproducibility, ReproducibilitySpec)
+    parallelism = baseline.reproducibility.parallelism
+    cuda_env = baseline.env.model_copy(
+        update={"compute": CUDAComputeSpec(model="NVIDIA L4", count=1)}
+    )
+    with pytest.raises(ValueError, match="NumPy.*CPU"):
+        expand(
+            baseline.experiment, source=baseline.source, env=cuda_env, runtime=custom
+        )
+    invalid: list[tuple[dict[str, Any], str]] = [
+        ({"framework": "other"}, "framework must be"),
+        ({"framework": "numpy", "reproducibility": "relaxed"}, "NumPy.*relaxed"),
+        ({"framework": "jax", "runtime": custom}, "framework.*runtime"),
+        (
+            {"runtime": custom, "reproducibility": "reproducible"},
+            "runtime.*reproducibility",
+        ),
+        ({"runtime": custom, "parallelism": parallelism}, "runtime.*parallelism"),
+        ({"framework": "numpy", "parallelism": parallelism}, "parallelism.*torch"),
+        ({"reproducibility": custom}, "reproducibility.*runtime"),
+    ]
+    for options, reason in invalid:
+        with pytest.raises(ValueError, match=reason):
+            plan(
+                experiment=baseline.experiment,
+                source=baseline.source,
+                env=baseline.env,
+                **options,
+            )
+        with pytest.raises(ValueError, match=reason):
+            expand(
+                baseline.experiment, source=baseline.source, env=baseline.env, **options
+            )
+
+
 def test_execution_policy_plan_relaxed_with_parallelism() -> None:
     """Freeze relaxed numerical controls and explicit resource settings together."""
     baseline, _ = _immutable_plan()
@@ -1389,7 +1476,7 @@ def test_execution_policy_plan_custom_is_detached() -> None:
         replicate=baseline.replicate,
         source=baseline.source,
         env=baseline.env,
-        reproducibility=settings,
+        runtime=settings,
     )
     settings.numpy_randomness.generators.clear()
     assert selected.execution_policy is not None
@@ -1732,7 +1819,7 @@ def test_standalone_stage_plan_derives_its_experiment(tmp_path: Path) -> None:
         source=original.source,
         env=original.env,
         seed=7,
-        reproducibility=original.reproducibility,
+        runtime=original.reproducibility,
     )
     frozen = freeze_run_plan(draft, root=tmp_path)
     assert frozen.run.run_id == draft.run_id
@@ -1751,7 +1838,7 @@ def test_plan_selects_the_only_variant_and_replicate() -> None:
         experiment=explicit.experiment,
         source=explicit.source,
         env=explicit.env,
-        reproducibility=explicit.reproducibility,
+        runtime=explicit.reproducibility,
     )
     assert automatic.variant == explicit.variant
     assert automatic.replicate == explicit.replicate

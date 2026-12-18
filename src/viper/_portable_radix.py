@@ -22,6 +22,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from . import _subprocess as subprocess
+from ._binaries import packaged
 from ._portable_planning import Decision
 from ._portable_sharing import units
 from .evidence import VerificationError
@@ -90,11 +91,16 @@ def _build() -> None:
 
 def _load() -> ct.CDLL | None:
     """Configure every pointer argument before a call can release the GIL."""
-    target = _target()
-    if target is None or not target[0].is_file():
+    path = packaged("radix.so")
+    if path is None:
+        target = _target()
+        if target is None:
+            return None
+        path = target[0]
+    if not path.is_file():
         return None
     try:
-        lib = ct.CDLL(str(target[0]))
+        lib = ct.CDLL(str(path))
         p = ct.c_void_p
         lib.inspect32.argtypes = [p, ct.c_size_t, ct.c_size_t, p]
         lib.inspect32.restype = ct.c_uint32

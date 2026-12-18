@@ -14,6 +14,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from packaging.tags import sys_tags
 
 import viper
 from tests.git_repository import REPOSITORY, run_git
@@ -49,8 +50,14 @@ def _child_environment(root: Path) -> dict[str, str]:
 def _candidate_wheel(tmp_path: Path) -> Path:
     """Find or build a wheel whose runtime matches the installed candidate."""
     project = Path(__file__).parents[1]
-    wheels = list((project / "dist").glob("viper_provenance-*.whl"))
-    if not wheels:
+    installed = version("viper-provenance")
+    filenames = [
+        f"viper_provenance-{installed}-{tag}.whl"
+        for tag in sys_tags()
+        if tag.interpreter == "py3" and tag.abi == "none" and tag.platform != "any"
+    ]
+    output = project / "dist"
+    if not any((output / name).is_file() for name in filenames):
         assert (project / "src/viper").is_dir(), "candidate wheel is missing from dist/"
         output = tmp_path / "candidate-dist"
         built = subprocess.run(
@@ -69,9 +76,11 @@ def _candidate_wheel(tmp_path: Path) -> Path:
             timeout=120,
         )
         assert built.returncode == 0, built.stdout + built.stderr
-        wheels = list(output.glob("viper_provenance-*.whl"))
-    assert len(wheels) == 1, "acceptance requires exactly one candidate wheel"
-    wheel = wheels[0]
+    # Follow the installer's tag preference when both Linux wheels are present.
+    wheel = next(
+        (output / name for name in filenames if (output / name).is_file()), None
+    )
+    assert wheel is not None, "missing a compatible platform wheel"
     with ZipFile(wheel) as archive:
         metadata_files = [
             name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
@@ -80,10 +89,33 @@ def _candidate_wheel(tmp_path: Path) -> Path:
         metadata = BytesParser().parsebytes(archive.read(metadata_files[0]))
         assert metadata["Name"] == "viper-provenance"
         assert metadata["Version"] == version("viper-provenance")
+        native = {
+            "viper/_native/" + name
+            for name in (
+                "energy.so",
+                "radix.so",
+                "verifyPortableOutput",
+                "verifyScreen",
+                "LICENSE",
+                "LICENSES",
+            )
+        }
+        assert {
+            name
+            for name in archive.namelist()
+            if name.startswith("viper/_native/") and not name.endswith("/")
+        } == native
+        for name in native:
+            entry = archive.getinfo(name)
+            assert entry.file_size > 0
+            if name.startswith("viper/_native/verify"):
+                assert (entry.external_attr >> 16) & 0o111
         packaged = {
             name: archive.read(name)
             for name in archive.namelist()
-            if name.startswith("viper/") and not name.endswith("/")
+            if name.startswith("viper/")
+            and not name.endswith("/")
+            and name not in native
         }
     assert viper.__file__ is not None
     runtime_roots = {Path(viper.__file__).resolve().parent}
@@ -93,7 +125,9 @@ def _candidate_wheel(tmp_path: Path) -> Path:
         expected = {
             "viper/" + path.relative_to(runtime).as_posix(): path.read_bytes()
             for path in runtime.rglob("*")
-            if path.is_file() and "__pycache__" not in path.parts
+            if path.is_file()
+            and "__pycache__" not in path.parts
+            and not path.is_relative_to(runtime / "_native")
         }
         assert packaged == expected, f"candidate wheel differs from {runtime}"
     return wheel
@@ -107,17 +141,21 @@ def test_generated_starter_runs_and_reads_estimator(tmp_path: Path) -> None:
     metadata = tomllib.loads(metadata_path.read_text())["project"]
     installed = version("viper-provenance")
     pinned = f"viper-provenance[torch]=={installed}"
-    expected = pinned
-    if "b" in installed:
-        expected = (
-            "viper-provenance[torch] @ https://github.com/pvd232/viper/releases/download/"
-            f"preview-{installed}/viper_provenance-{installed}-py3-none-any.whl"
-        )
-    assert metadata["dependencies"] == [expected]
+    dependencies = metadata["dependencies"]
     wheel = _candidate_wheel(tmp_path)
+    if "b" in installed:
+        base = (
+            "viper-provenance[torch] @ https://github.com/pvd232/viper/releases/download/"
+            f"preview-{installed}/viper_provenance-{installed}-py3-none-"
+        )
+        assert all(item.startswith(base) for item in dependencies)
+    else:
+        assert dependencies == [pinned]
     shutil.copyfile(wheel, root / wheel.name)
     metadata_path.write_text(
-        metadata_path.read_text().replace(expected, pinned)
+        metadata_path.read_text().replace(
+            json.dumps(dependencies), json.dumps([pinned])
+        )
         + '\n[tool.uv.sources]\nviper-provenance = { path = "'
         + wheel.name
         + '" }\n'
@@ -364,8 +402,7 @@ if __name__ == "__main__":
     )
     result = execution.run(plan(
         experiment=study, source=source, env=env,
-        reproducibility=NumPyReproducibilitySpec(
-            framework="numpy",
+        runtime=NumPyReproducibilitySpec(
             numpy_randomness=NumPyRandomnessSpec(
                 generators={"sampling": "PCG64"}, capture_legacy_global=True,
             ),

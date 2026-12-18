@@ -15,6 +15,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from . import _subprocess as subprocess
+from ._binaries import packaged
 from .evidence import VerificationError
 
 _SOURCE = Path(__file__).with_suffix(".c")
@@ -70,10 +71,15 @@ def _build() -> None:
 
 def _load() -> ct.CDLL | None:
     """An absent accelerator leaves the existing exact evaluator in place."""
-    target = _target()
-    if target is None or not target[0].is_file():
+    path = packaged("energy.so")
+    if path is None:
+        target = _target()
+        if target is None:
+            return None
+        path = target[0]
+    if not path.is_file():
         return None
-    lib = ct.CDLL(str(target[0]))
+    lib = ct.CDLL(str(path))
     lib.energies.argtypes = [
         ct.POINTER(_Job),
         ct.POINTER(_Job),

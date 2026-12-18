@@ -109,13 +109,27 @@ Configure its default-on capture, attribution, and timeout under `[journals]`
 in `viper.toml`; see [journal configuration](../how-to/journals.md#opt-out-or-adjust-the-timeout).
 The experiment's reproducibility controls remain separate.
 
-`plan()` and `expand()` accept `reproducibility` with three choices:
+In `plan()` and `expand()`, choose the numerical framework with `framework=`.
+The default policy is `reproducibility="reproducible"`. For example,
+`plan(stage=prepare, framework="numpy")` selects CPU NumPy with one thread.
 
-| Selection | Behavior |
+| Framework | Reproducible settings | Effect of `reproducibility="relaxed"` |
+| --- | --- | --- |
+| `"torch"` (default) | Requires deterministic algorithms and deterministic cuDNN execution. Disables cuDNN benchmarking and TF32. | Permits nondeterministic algorithms and cuDNN benchmarking. Retains the same precision settings. |
+| `"numpy"` | Uses one CPU thread and captures the legacy NumPy generator state. | Rejected because the NumPy runtime has no algorithm determinism switch. |
+| `"jax"` | Uses highest matmul precision. On CUDA, excludes nondeterministic operations and disables autotuning. | Lifts the two CUDA restrictions. CPU compiler settings stay the same. |
+
+Use `parallelism=` with a PyTorch preset to specify thread counts and data-loader
+settings. For full control, pass one specification from
+[`viper.runtime`](../../src/viper/runtime.py) as `runtime=`. The specification
+selects the framework and supplies the complete `custom` policy. Omit
+`reproducibility` and `parallelism` in that case.
+
+| Framework | Custom setting |
 | --- | --- |
-| `"reproducible"` (default) | Requires deterministic algorithms and deterministic cuDNN execution; disables cuDNN benchmarking and TF32. |
-| `"relaxed"` | Permits nondeterministic algorithms and cuDNN benchmarking while preserving the preset's precision settings. |
-| A `ReproducibilitySpec` instance | Uses your explicit algorithm, precision, parallelism, and generator settings as the `custom` policy. |
+| PyTorch | `runtime=ReproducibilitySpec(...)` |
+| NumPy | `runtime=NumPyReproducibilitySpec(threads=2)` |
+| JAX | `runtime=JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})` |
 
 Run the [complete policy example](../../examples/execution_policies.py) with
 one selection:
@@ -126,10 +140,8 @@ python examples/execution_policies.py relaxed
 python examples/execution_policies.py custom
 ```
 
-The custom branch shows every required setting. For either preset, use the
-separate `parallelism` argument to select thread and data-loader settings.
-Custom specs include parallelism directly. Worker startup records the active
-controls; verification compares them with the plan. See
+The custom PyTorch example shows every required setting. Worker startup records
+the active controls. Verification compares them with the plan. See
 [reproducibility guarantees](../explanation/guarantees.md#reproducibility) for
 what that comparison establishes.
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -28,7 +28,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "aria2>=0.0.1b0",
+    "aria2>=0.0.1b0; sys_platform != 'darwin'",
     "httpx>=0.28,<1",
     "numpy>=1.26.4,<3",
     "pydantic>=2.12,<3",

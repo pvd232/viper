@@ -270,13 +270,13 @@ if __name__ == "__main__":
         if "VIPER_JAX_CUDA_MODEL" in os.environ
         else "cpu",
     )
-    reproducibility = JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})
+    runtime = JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})
     result = execution.run(
         plan(
             experiment=study,
             source=source,
             env=environment,
-            reproducibility=reproducibility,
+            runtime=runtime,
         )
     )
     with workflow(root):

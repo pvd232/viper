@@ -3056,7 +3056,7 @@ name = "viper-provenance"
 version = "0.7.6b5"
 source = { editable = "." }
 dependencies = [
-    { name = "aria2" },
+    { name = "aria2", marker = "sys_platform != 'darwin'" },
     { name = "httpx" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -3119,7 +3119,7 @@ torch = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aria2", specifier = ">=0.0.1b0" },
+    { name = "aria2", marker = "sys_platform != 'darwin'", specifier = ">=0.0.1b0" },
     { name = "build", marker = "extra == 'release'", specifier = ">=1.2,<2" },
     { name = "google-api-core", marker = "extra == 'gcs'", specifier = ">=2.15,<3" },
     { name = "google-auth", marker = "extra == 'gcs'", specifier = ">=2.26.1,<3" },

@@ -1,8 +1,11 @@
 # VIPER and BAMI metric developer preview
 
-December 17, 2026 · dev/metric-api-1217 · CPU
+December 18, 2026 · dev/metric-api-1217 · CPU
 
-**32 of 34 original review findings closed.** Two items still have engineering work. Use the paired source checkouts for development. The production lock and release stay unchanged.
+**34 of 34 original findings addressed.** The
+[0.7.6b5 wheels](https://github.com/pvd232/viper/releases/tag/preview-0.7.6b5)
+include the VIPER runtime. BAMI’s independent study reference remains a
+separate build. Earlier metric traces require their writing version.
 
 The follow-up checks include 1,978 comparisons, 13,846 exact fields and 64
 summaries. Publication and replay matched the exact reference. Timings below
@@ -15,7 +18,7 @@ the public API review.
 - Run bundles carry the evidence for their metric streams. The recipient
   supplies the trusted manifest digest and Git source history. Validation
   reconstructs the necessary records in an isolated registry.
-- The Lean generator now links 162 Python modules, 522 classes and 1,829
+- The Lean generator now links 163 Python modules, 522 classes and 1,834
   fields. The 259 original passive declarations remain in the audit.
 
 For an existing run, use `artifact(result.path)` or `artifact(result.run_id)`.
@@ -72,6 +75,17 @@ Each standalone evaluation issues a new occurrence. Scalar, stateful and named s
 
 The expression builder and NumPy, PyTorch and JAX adapters share aligned vector addition, subtraction, multiplication, division, powers and coordinate selection. The supported operations include dot products, sum, product, mean, population variance and count within the typed language. Each frontend retains its own accepted syntax. The checker enforces strict partial division. The domain excludes implicit broadcasting and arbitrary framework operations. The batch kernel specializes whole-group means, products and rational combinations with nonzero constant divisors. The checked BAMI path validates each output against Lean and the pinned reference. This preview adds no theorem for the entire Python batch implementation.
 
+## How a callable selects a plan
+
+The [planner](../../src/viper/_portable_rational_graph.py) shares identical
+subexpressions across outputs. It compares up to 12 legal combinations of
+rational, scaled integer and column execution. The estimated work counts
+visits, materialization and arithmetic, charging eight units for rational
+work, one for integer or column work and 256 per column launch. The first
+minimum wins. These weights estimate work rather than elapsed time. The
+independent worker keeps the rational implementation. The saved trace
+records the alternatives, costs and selected index for replay.
+
 ## Results and cost
 
 Darwin arm64, CPython 3.14.6, NumPy 2.5.5. Timings are local observations. Each standalone median uses three calls with the original two keys. The report run includes 1,978 comparisons, 64 checked summaries and four saved views. The checked panel is a component of full publication.
@@ -109,13 +123,13 @@ Fixed means the preview addresses the reported behavior. It conveys development 
 | 12 | P1 | An audit returns the original subject and hides its verdict | Fixed | metrics.audit returns a new verdict with its original subject. Missing checkers record an inconclusive attempt and stop replay. |
 | 13 | P1 | The two advertised evaluation forms disagree | Fixed | Reusable inspection rejects opaque options up front. A direct native call still accepts the original object. |
 | 14 | P2 | The shared worker shares only within a single output | Fixed | All seven roots share one graph. Four means and four dot products replace 20 and 12. The reference worker stays independent. |
-| 15 | P2 | The public callable misses the shared planning and trace path | Partial | The two workers retain their ordered use maps and measured visit counts. The ordinary CPU path still uses fixed strategies and lacks general cost-based plan selection. |
+| 15 | P2 | The public callable misses the shared planning and trace path | Fixed | The shared CPU worker prices admissible plans over all outputs. Dispatch and reload validate the plan, costs and visit counts. The reference worker uses independent rational arithmetic. |
 | 16 | P2 | Positional-only signatures have no standalone call form | Fixed | compile and evaluate accept positional and keyword arguments with the original function signature. |
 | 17 | P2 | Capability reasons can point at the wrong input | Fixed | The adapter identifies explicit unsupported options separately from missing source bindings. |
 | 18 | P2 | Repeated source reads and a complete panel scan per key | Fixed | The recovered immutable panel indexes original keys once. Groups share an authenticated read per phase. A changed copy revalidates. |
 | 19 | P2 | Inspecting a plan prints source data and compiler internals | Fixed | The preview exposes field names, eligibility, frontend, reason, operation and line. Buffers and compiler internals stay behind private attributes. |
 | 20 | P2 | Independent workers launch serially for every callable evaluation | Fixed | The CPU worker processes launch concurrently with independent execution identities. |
-| 21 | P2 | A clean installation requires manual checker placement | Partial | The preview launcher builds both required executables. Missing checker support is visible at inspection and blocks execution. Standalone wheel distribution remains open. |
+| 21 | P2 | A clean installation requires manual checker placement | Fixed | Each platform wheel supplies verifyPortableOutput, verifyScreen and the native CPU kernels. The installation test evaluates, reloads and independently audits a metric. |
 | 22 | P2 | Three result layouts expose different representations | Fixed | Each recording returns an ArtifactRef. metrics.load resolves a MetricResult. Verified catalog rows preserve position, epoch and step across repeated values. |
 | 23 | P2 | The standard recipe requires execution infrastructure as input | Fixed | The ordinary saved-fit path needs a fit and comparison key. The launcher supplies the checkout and checker builds. |
 | 24 | P2 | An application has to use private storage and projection machinery | Fixed | VIPER issues the batch before dispatch and commits dependent results atomically. BAMI supplies study policy, independent verification and report content. |
@@ -132,7 +146,7 @@ Fixed means the preview addresses the reported behavior. It conveys development 
 
 ## Verification scope
 
-Focused runs included 162 VIPER tests, a subsequent 77-test API run, 15 checks after the final row selection change, and 31 BAMI tests on the final catalog. These runs overlap. The three frontend suites and the application-specific exact replay ran on CPU. Lean rebuilt the runtime checker and the affected entry and routing modules. The direct entry theorem guard passed. The complete axiom audit, full repository suites, wheel installation and GPU execution remain outside these results.
+Focused runs included 162 VIPER tests, a subsequent 77-test API run, 15 checks after the final row selection change, and 31 BAMI tests on the final catalog. These runs overlap. The three frontend suites and the application-specific exact replay ran on CPU. Lean rebuilt the runtime checker and the affected entry and routing modules. The direct entry theorem guard passed. These earlier runs excluded the full axiom audit, repository suites and GPU execution. The [wheel check](../../tests/wheel_smoke.py) separately covers installed CPU execution and replay.
 
 The pre-change HTML review captures the initial diagnosis. This document supersedes its proposed API examples.
 

@@ -40,6 +40,11 @@ private def m__batch_publication : Module :=
     ], ["__post_init__", "summaries", "diagnostic", "report"]⟩
   ], ["_start", "issue", "_complete", "_checked", "publish", "read"]⟩
 
+private def m__binaries : Module :=
+  ⟨"_binaries.py", [
+
+  ], ["packaged", "checker"]⟩
+
 private def m__cli_render : Module :=
   ⟨"_cli_render.py", [
 
@@ -338,7 +343,10 @@ private def m__metric_call : Module :=
       ⟨"mode", .behavior, (.specialize "Literal" [(.name "'shared'"), (.name "'reference'")]), none⟩,
       ⟨"nodes", .definition, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.specialize "tuple" [(.name "int"), (.name "...")])]), (.name "...")]), none⟩,
       ⟨"occurrences", .arguments, (.specialize "tuple" [(.specialize "tuple" [(.specialize "tuple" [(.name "int"), (.name "...")]), (.name "int")]), (.name "...")]), none⟩,
-      ⟨"visits", .evidence, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩
+      ⟨"visits", .evidence, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
+      ⟨"plans", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "...")]), (.name "...")]), none⟩,
+      ⟨"costs", .evidence, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
+      ⟨"winner", .evidence, (.name "int"), none⟩
     ], ["validate_counts"]⟩,
     ⟨"Arithmetic", .evidence, ["ProtocolModel"], [
       ⟨"route", .context, (.specialize "Literal" [(.name "'portable'")]), none⟩,
@@ -436,7 +444,7 @@ private def m__metric_numpy : Module :=
       ⟨"framework", .context, (.specialize "Literal" [(.name "'NumPy'"), (.name "'PyTorch'"), (.name "'JAX'")]), none⟩,
       ⟨"frontend_version", .context, (.name "str"), none⟩
     ], []⟩
-  ], ["admit", "run_worker", "_dispatch", "_uses", "_verify", "_operand", "_program", "_validate_source", "_checker_pin", "stage_service", "serve", "execute", "replay_call", "execute_call", "_calculate"]⟩
+  ], ["admit", "run_worker", "_validate_trace", "_dispatch", "_uses", "_verify", "_operand", "_program", "_validate_source", "validate_traces", "_checker_pin", "stage_service", "serve", "execute", "replay_call", "execute_call", "_calculate"]⟩
 
 private def m__metric_records : Module :=
   ⟨"_metric_records.py", [
@@ -952,8 +960,10 @@ private def m__portable_rational_graph : Module :=
     ⟨"_Row", .representation, [], [
       ⟨"axis", .value, (.name "Axis"), none⟩,
       ⟨"cells", .value, (.specialize "tuple" [(.name "Fraction"), (.name "...")]), (some "()")⟩,
-      ⟨"member", .value, (.either (.name "Member") (.name "None")), (some "None")⟩
-    ], ["values"]⟩,
+      ⟨"member", .value, (.either (.name "Member") (.name "None")), (some "None")⟩,
+      ⟨"scaled", .value, (.specialize "tuple" [(.name "int"), (.name "...")]), (some "()")⟩,
+      ⟨"denominator", .value, (.name "int"), (some "1")⟩
+    ], ["numerators", "values"]⟩,
     ⟨"_Series", .representation, [], [
       ⟨"axis", .value, (.either (.name "Axis") (.name "None")), none⟩,
       ⟨"items", .value, (.specialize "tuple" [(.name "_Item"), (.name "...")]), none⟩,
@@ -965,7 +975,7 @@ private def m__portable_rational_graph : Module :=
       ⟨"nodes", .value, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.specialize "tuple" [(.name "StrictInt"), (.name "...")])]), (.name "...")]), none⟩,
       ⟨"visits", .value, (.specialize "tuple" [(.specialize "tuple" [(.name "Path"), (.name "StrictInt")]), (.name "...")]), none⟩
     ], []⟩
-  ], ["_scalar", "_row", "_series", "_read", "_column", "_exact", "_geometry", "_select", "_reduce", "_binary", "_bindings", "expression_children", "_axis", "compute", "compute_bound", "layout", "compute_fields"]⟩
+  ], ["_scalar", "_row", "_series", "_read", "_column", "_exact", "_geometry", "_select", "_group_sum", "_integer_geometry", "_reduce", "_binary", "_bindings", "expression_children", "_axis", "compute", "compute_bound", "layout", "_length", "_candidates", "plan_fields", "compute_fields", "evaluate_fields"]⟩
 
 private def m__portable_rational_replay : Module :=
   ⟨"_portable_rational_replay.py", [
@@ -3263,7 +3273,7 @@ private def m_runtime : Module :=
       ⟨"jax_keys", .context, (.specialize "dict" [(.name "str"), (.name "JaxKey")]), none⟩,
       ⟨"generators", .context, (.specialize "tuple" [(.name "GeneratorInitializationReceipt"), (.name "...")]), none⟩
     ], []⟩
-  ], ["_preset_settings", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "validate_execution_policy", "observe_runtime_controls", "backend_kind", "validate_execution_backend", "validate_execution_environment", "_gce_metadata", "_gce_provisioning_id", "_gce_resource_name", "observe_gce_provisioning", "process_environment", "child_process_environment", "_sha256", "_numpy_state_bytes", "_startup_environment", "diagnose_python_env", "observe_python_env", "apply_reproducibility", "observe_process_startup", "_numpy_build_dependency", "_instruction_features", "select_cuda_device", "_observe_execution", "observe_local_execution", "observe_gce_execution", "observe_execution", "autocast_context"]⟩
+  ], ["_preset_settings", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "resolve_execution_policy", "resolve_plan_policy", "validate_execution_policy", "observe_runtime_controls", "backend_kind", "validate_execution_backend", "validate_execution_environment", "_gce_metadata", "_gce_provisioning_id", "_gce_resource_name", "observe_gce_provisioning", "process_environment", "child_process_environment", "_sha256", "_numpy_state_bytes", "_startup_environment", "diagnose_python_env", "observe_python_env", "apply_reproducibility", "observe_process_startup", "_numpy_build_dependency", "_instruction_features", "select_cuda_device", "_observe_execution", "observe_local_execution", "observe_gce_execution", "observe_execution", "autocast_context"]⟩
 
 private def m_serialization : Module :=
   ⟨"serialization.py", [
@@ -3466,6 +3476,7 @@ def library : List Module := [
   m__array_formula,
   m__artifact_selection,
   m__batch_publication,
+  m__binaries,
   m__cli_render,
   m__cloud,
   m__config____init__,

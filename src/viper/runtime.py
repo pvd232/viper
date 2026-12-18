@@ -212,7 +212,7 @@ RuntimeSpec = ReproducibilitySpec | NumPyReproducibilitySpec | JaxReproducibilit
 def _preset_settings(
     mode: Literal["reproducible", "relaxed"], parallelism: ParallelismSpec
 ) -> ReproducibilitySpec:
-    """Build default numerical settings ."""
+    """Build the PyTorch numerical preset with independent resource settings."""
     deterministic = mode == "reproducible"
     return ReproducibilitySpec(
         framework="torch",
@@ -287,8 +287,6 @@ def resolve_execution_policy(
                 else "JAX settings already specify native library threads"
             )
         values = selection.model_dump()
-        if isinstance(selection, ReproducibilitySpec):
-            values["framework"] = "torch"
         return "custom", type(selection).model_validate(values)
     if selection not in {"reproducible", "relaxed"}:
         raise ValueError("execution policy must be reproducible, relaxed, or a spec")
@@ -308,18 +306,58 @@ def resolve_execution_policy(
     return selection, _preset_settings(selection, parallelism)
 
 
+def resolve_plan_policy(
+    *,
+    framework: Literal["numpy", "jax", "torch"] | None = None,
+    reproducibility: Literal["reproducible", "relaxed"] | None = None,
+    runtime: RuntimeSpec | None = None,
+    parallelism: ParallelismSpec | None = None,
+) -> tuple[ExecutionMode, RuntimeSpec]:
+    """Resolve a framework and preset or validate one complete custom runtime."""
+    if framework is not None and framework not in ("numpy", "jax", "torch"):
+        raise ValueError("framework must be 'numpy', 'jax' or 'torch'")
+    if runtime is not None:
+        if not isinstance(runtime, RuntimeSpec):
+            raise ValueError("runtime must be a framework runtime specification")
+        if framework is not None and framework != runtime.framework:
+            raise ValueError("framework differs from runtime.framework")
+        if reproducibility is not None:
+            raise ValueError("runtime and reproducibility are mutually exclusive")
+        if parallelism is not None:
+            raise ValueError("runtime already defines parallelism")
+        return resolve_execution_policy(runtime)
+
+    mode = "reproducible" if reproducibility is None else reproducibility
+    if mode not in ("reproducible", "relaxed"):
+        raise ValueError(
+            "reproducibility must be 'reproducible' or 'relaxed'. "
+            "Use runtime= for custom settings."
+        )
+    if framework is None or framework == "torch":
+        return resolve_execution_policy(mode, parallelism=parallelism)
+    if parallelism is not None:
+        raise ValueError(
+            "parallelism requires framework='torch'. Set threads in runtime."
+        )
+    if framework == "numpy":
+        if mode == "relaxed":
+            raise ValueError("NumPy has no relaxed algorithm preset")
+        return mode, NumPyReproducibilitySpec()
+    return mode, JaxReproducibilitySpec(deterministic_algorithms=mode == "reproducible")
+
+
 def validate_execution_policy(policy: ExecutionMode, settings: RuntimeSpec) -> None:
-    """Reject a preset label whose saved numerical settings differ from that preset."""
+    """Validate frozen presets without observing the reader's thread defaults."""
     if policy == "custom":
         return
-    if not isinstance(settings, ReproducibilitySpec):
-        raise ValueError(
-            f"{settings.framework} execution requires explicit custom settings"
-        )
-    expected = _preset_settings(policy, settings.parallelism)
-    if settings.model_dump(exclude={"parallelism", "framework"}) != expected.model_dump(
-        exclude={"parallelism", "framework"}
-    ):
+    _, expected = resolve_plan_policy(
+        framework=settings.framework,
+        reproducibility=policy,
+        parallelism=settings.parallelism
+        if isinstance(settings, ReproducibilitySpec)
+        else None,
+    )
+    if settings != expected:
         raise ValueError("execution policy differs from saved numerical settings")
 
 

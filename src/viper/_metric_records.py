@@ -14,7 +14,13 @@ from pydantic import AwareDatetime, Field, TypeAdapter
 
 from . import ontology as o
 from ._metric_call import BoundPlan, NativeObservation, PortableObservation, Result
-from ._metric_numpy import _Call, _checker_pin, execute_call, replay_call
+from ._metric_numpy import (
+    _Call,
+    _checker_pin,
+    execute_call,
+    replay_call,
+    validate_traces,
+)
 from ._ontology import Position, Recording
 from .evidence import VerificationError
 from .ids import MetricId, RunId, StageId
@@ -317,6 +323,7 @@ def _check(records, ref, metric, app, proof):
         or records.lookup("result", execution.assignment.digest, 0) != ref
     ):
         raise VerificationError("changed metric, producer or request")
+    validate_traces(call, obs)
     checks = records.checks(ref)
     if not checks:
         raise VerificationError("missing verification")

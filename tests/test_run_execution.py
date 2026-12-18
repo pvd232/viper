@@ -186,7 +186,6 @@ from viper.runs import (
 from viper.runtime import (
     CUDAComputeSpec,
     LocalEnvSpec,
-    NumPyReproducibilitySpec,
     observe_gce_provisioning,
 )
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
@@ -1650,7 +1649,7 @@ def _freeze_retry_plan(
             replicate="r1",
             source=source_ref,
             env=environment,
-            reproducibility=reproducibility(),
+            runtime=reproducibility(),
         ),
         root=root,
     )
@@ -1834,7 +1833,7 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
             replicate="r1",
             source=source_ref,
             env=environment,
-            reproducibility=reproducibility(),
+            runtime=reproducibility(),
         ),
         root=root,
     )
@@ -2359,7 +2358,6 @@ def test_transitive_source_admission_precedes_payload_access(
         ),
         python_env=python_environment(),
     )
-    settings = NumPyReproducibilitySpec(framework="numpy")
     with load_module(root / "producer.py", root=root) as (module, _):
         producer_plan = freeze_run_plan(
             plan(
@@ -2382,7 +2380,7 @@ def test_transitive_source_admission_precedes_payload_access(
                 output="atlas",
                 source=source,
                 env=environment,
-                reproducibility=settings,
+                framework="numpy",
             ),
             root=root,
         )
@@ -2429,7 +2427,7 @@ def test_transitive_source_admission_precedes_payload_access(
                 ),
                 source=source,
                 env=environment,
-                reproducibility=settings,
+                framework="numpy",
             )
 
     payload_reads: list[str] = []
@@ -3235,7 +3233,7 @@ def test_workspace_config_helper_change_invalidates_reuse(
                     ),
                     python_env=python_environment(),
                 ),
-                reproducibility=reproducibility(),
+                runtime=reproducibility(),
             ),
             root=root,
         )
@@ -3386,7 +3384,7 @@ def test_verified_reuse_skips_stage_process(
         replicate="r1",
         source=source_ref,
         env=environment,
-        reproducibility=reproducibility(),
+        runtime=reproducibility(),
     )
     first_frozen = freeze_run_plan(first_plan, root=root)
     assert not Catalog(root).path.exists()
@@ -3451,7 +3449,7 @@ def test_verified_reuse_skips_stage_process(
         replicate="r2" if scenario == "seed_mismatch" else "r1",
         source=source_ref,
         env=environment,
-        reproducibility=reproducibility(),
+        runtime=reproducibility(),
     )
     second_frozen = freeze_run_plan(second_plan, root=root)
     second = execute_attempt(
@@ -3528,7 +3526,7 @@ def test_verified_reuse_skips_stage_process(
                 replicate="r1",
                 source=source_ref,
                 env=environment,
-                reproducibility=reproducibility(),
+                runtime=reproducibility(),
             ),
             root=root,
         )

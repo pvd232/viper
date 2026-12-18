@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
+from itertools import product
 from math import prod
 from operator import add, mul, sub, truediv
 from typing import Literal
@@ -19,6 +20,7 @@ from pydantic import ConfigDict, StrictInt
 from . import _portable_columns as columns
 from . import _portable_scalar_inputs as inputs
 from . import _portable_tree as tree
+from ._portable_planning import Decision
 from ._portable_projection import Member, Projection
 from ._portable_sharing import units
 from ._portable_tree import Constant, ScalarInput
@@ -35,13 +37,24 @@ class _Row:
     axis: Axis
     cells: tuple[Fraction, ...] = ()
     member: Member | None = None
+    scaled: tuple[int, ...] = ()
+    denominator: int = 1
+
+    @cached_property
+    def numerators(self) -> tuple[int, ...]:
+        """Decode each authenticated row once in units of its denominator."""
+        if self.member is not None:
+            return tuple(units(w) for w in self.member.words)
+        if not self.scaled:
+            raise VerificationError("VR-PLAN row has no common denominator")
+        return self.scaled
 
     @cached_property
     def values(self) -> tuple[Fraction, ...]:
         """Expand authenticated source coordinates only on scalar access."""
-        if self.member is None:
+        if self.member is None and not self.scaled:
             return self.cells
-        return tuple(Fraction(units(w), 1 << 149) for w in self.member.words)
+        return tuple(Fraction(w, self.denominator) for w in self.numerators)
 
 
 _Item = Fraction | _Row
@@ -92,7 +105,7 @@ def _series(value: _Value) -> _Series:
 
 
 def _read(axis: Axis, m: Member) -> _Row:
-    return _Row(axis, member=m)
+    return _Row(axis, member=m, denominator=1 << 149)
 
 
 def _column(axis: Axis, member: Member) -> columns.Column:
@@ -112,7 +125,7 @@ def _exact(expr: tree.Node, args: dict[str, columns.Column]) -> Fraction:
 def _geometry(op: str, a: _Row, b: _Row) -> Fraction:
     """Use the same column compiler at a verified vector operation boundary."""
     if a.member is None or b.member is None:
-        return _binary(op, a, b)
+        raise VerificationError("VR-PLAN expected authenticated columns")
     x = tree.VectorInput(binding="left", axis=a.axis)
     y = tree.VectorInput(binding="right", axis=b.axis)
     expr = tree.Binary(op="dot" if op == "dot" else "squaredDistance", left=x, right=y)
@@ -127,19 +140,43 @@ def _select(axis: Axis, group: _Group, positions: tuple[int, ...]) -> _Series:
     return _Series(axis, tuple(_read(axis, by_column[i]) for i in positions))
 
 
-def _reduce(op: str, series: _Series) -> _Item:
+def _group_sum(op: str, series: _Series) -> _Row:
+    """Keep all coordinates in original binary32 units until scalar access."""
+    rows = tuple(_row(item) for item in series.values)
+    if not rows or series.axis is None or any(r.member is None for r in rows):
+        raise VerificationError("VR-PLAN expected a nonempty source group")
+    sums = tuple(sum(col) for col in zip(*(r.numerators for r in rows), strict=True))
+    size = len(rows) if op == "mean" else 1
+    return _Row(series.axis, scaled=sums, denominator=size << 149)
+
+
+def _integer_geometry(op: str, left: _Row, right: _Row) -> Fraction:
+    """Accumulate exactly and divide once, including unequal group sizes."""
+    a, b = left.denominator, right.denominator
+    pairs = zip(left.numerators, right.numerators, strict=True)
+    if op == "dot":
+        return Fraction(sum(x * y for x, y in pairs), a * b)
+    if a == b:
+        return Fraction(sum((x - y) ** 2 for x, y in pairs), a * b)
+    return Fraction(sum((x * b - y * a) ** 2 for x, y in pairs), (a * b) ** 2)
+
+
+def _reduce(op: str, series: _Series, route: str = "fraction") -> _Item:
     row = series.coordinates
-    if (
-        row is not None
-        and row.member is not None
-        and (
-            (len(row.axis) >= 64 and op in ("sum", "mean", "populationVariance"))
-            or (1 <= len(row.axis) <= 16 and op == "product")
-        )
-    ):
+    if route == "integer":
+        return _group_sum(op, series)
+    if route == "column":
+        if (
+            row is None
+            or row.member is None
+            or op not in ("sum", "mean", "populationVariance", "product")
+        ):
+            raise VerificationError("VR-PLAN expected an authenticated column")
         vector = tree.VectorInput(binding="input", axis=row.axis)
         expr = tree.Reduce(op=op, source=tree.Coordinates(vector=vector))
         return _exact(expr, {vector.binding: _column(row.axis, row.member)})
+    if row is not None and op == "count":
+        return Fraction(len(row.axis))
     values = series.values
     if op == "count":
         return Fraction(len(values))
@@ -299,6 +336,196 @@ def layout(
     return roots, expressions, occurrences, nodes
 
 
+_Prices = tuple[int, int, int, int]
+# Fraction arithmetic and normalization, integer work, column work, setup.
+_PRICES: _Prices = (8, 1, 1, 256)
+_Strategy = tuple[str, ...]
+
+
+def _length(node: tree.Node, axis: Axis) -> int:
+    """Count the positions visited by a map without evaluating its body."""
+    if isinstance(node, tree.Select):
+        return len(node.positions)
+    if isinstance(node, tree.Coordinates):
+        return len(_axis(node.vector, axis) or ())
+    if isinstance(node, tree.Map):
+        return _length(node.source, axis)
+    if isinstance(node, tree.ZipWith):
+        return _length(node.left, axis)
+    raise VerificationError("VR-V2 expected a sequence")
+
+
+def _candidates(
+    expressions: list[tree.Node],
+    nested: set[int],
+    mode: Mode,
+    nodes: list[tuple[str, tuple[int, ...]]],
+) -> tuple[_Strategy, ...]:
+    """Enumerate legal whole-forest policies before consulting prices."""
+
+    def grouped(x: tree.Node) -> bool:
+        return (
+            isinstance(x, tree.Reduce)
+            and x.op in ("sum", "mean")
+            and isinstance(x.source, tree.Select)
+            and bool(x.source.positions)
+        )
+
+    def family(i: int, node: tree.Node) -> int:
+        # In a map body a vector name may be local to one invocation. Keep
+        # that entire scope on the independent rational implementation.
+        if i in nested:
+            return 0
+        if grouped(node):
+            return 2
+        if isinstance(node, tree.Binary) and node.op in ("dot", "squaredDistance"):
+            args = (node.left, node.right)
+            if all(isinstance(x, tree.VectorInput) for x in args):
+                return 1
+            if any(j in nested for j in nodes[i][1]):
+                return 0
+            if all(isinstance(x, tree.VectorInput) or grouped(x) for x in args):
+                return 2
+        if (
+            isinstance(node, tree.Reduce)
+            and isinstance(node.source, tree.Coordinates)
+            and isinstance(node.source.vector, tree.VectorInput)
+            and (
+                node.op in ("sum", "mean", "populationVariance")
+                or node.op == "product"
+                and len(node.source.vector.axis) <= 16
+            )
+        ):
+            return 3
+        return 0
+
+    if mode == "reference":
+        return (("fraction",) * len(expressions),)
+    # At most twelve policies, irrespective of the number of fields. A
+    # grouped reduction and its consumers must agree on representation.
+    strategy = tuple(family(i, node) for i, node in enumerate(expressions))
+    choices = (
+        ("fraction",),  # general and scoped expressions
+        ("fraction", "integer", "column"),  # raw vector geometry
+        ("fraction", "integer"),  # grouped sums, means and geometry
+        ("fraction", "column"),  # raw coordinate reductions
+    )
+    policies = product(
+        *(
+            options if i in strategy else options[:1]
+            for i, options in enumerate(choices)
+        )
+    )
+    return tuple(tuple(policy[i] for i in strategy) for policy in policies)
+
+
+def plan_fields(
+    roots: tuple[int, ...],
+    expressions: list[tree.Node],
+    nodes: list[tuple[str, tuple[int, ...]]],
+    axis: Axis,
+    mode: Mode,
+    *,
+    prices: _Prices = _PRICES,
+    force: int | None = None,
+) -> tuple[Decision[_Strategy], tuple[int, ...]]:
+    """Price one materialization per shared slot and one per local use scope."""
+    visits = [0] * len(nodes)
+    nested: set[int] = set()
+
+    def visit(slot: int, count: int, seen: set[int], local: bool) -> None:
+        if slot in seen:
+            return
+        seen.add(slot)
+        visits[slot] += count
+        if local:
+            nested.add(slot)
+        node = expressions[slot]
+        _, edges = nodes[slot]
+        if isinstance(node, (tree.Map, tree.ZipWith)):
+            # The body has a fresh cache at each position, even when empty.
+            visit(edges[-1], count * _length(expressions[edges[0]], axis), set(), True)
+            edges = edges[:-1]
+        for child in edges:
+            visit(child, count, seen, local)
+
+    shared: set[int] = set()
+    for root in roots:
+        visit(root, 1, shared, False)
+    options = _candidates(expressions, nested, mode, nodes)
+    if (
+        type(prices) is not tuple
+        or len(prices) != 4
+        or any(type(v) is not int or v < 0 for v in prices)
+    ):
+        raise VerificationError("VR-PLAN invalid work prices")
+    fraction, integer, column, launch = prices
+
+    def cost(strategy: _Strategy) -> int:
+        total = sum(visits)
+        materialized: set[tuple[int, str]] = set()
+        for i, (node, route, uses) in enumerate(
+            zip(expressions, strategy, visits, strict=True)
+        ):
+            if not uses:
+                continue
+            op, edges = nodes[i]
+            rows: tuple[int, ...] = ()
+            if isinstance(node, tree.Binary) and op in ("dot", "squaredDistance"):
+                width = len(_axis(node.left, axis) or ())
+                work = width * (2 if op == "dot" else 3)
+                rows = edges
+            elif isinstance(node, tree.Reduce) and op != "count":
+                size = _length(node.source, axis)
+                work = size * (len(_axis(node.source, axis) or ()) or 1)
+                if op == "populationVariance":
+                    work *= 4
+                if isinstance(node.source, tree.Coordinates):
+                    rows = nodes[edges[0]][1]
+                else:
+                    rows = edges
+            elif isinstance(node, tree.Coordinate):
+                rows = edges
+                work = 0
+            elif isinstance(node, (tree.Index, tree.Map, tree.ZipWith)):
+                for child in edges[:2] if isinstance(node, tree.ZipWith) else edges[:1]:
+                    if isinstance(expressions[child], tree.Coordinates):
+                        rows += nodes[child][1]
+                work = 0
+            elif isinstance(node, (tree.Binary, tree.Power)):
+                work = 1
+            else:
+                continue
+            if route == "column":
+                # Every column launch packs each input into its own snapshot.
+                packed = sum(len(_axis(expressions[row], axis) or ()) for row in rows)
+                total += uses * (launch + column * (work + packed))
+                continue
+            price = integer if route == "integer" else fraction
+            total += uses * price * work
+            for row in rows:
+                source = expressions[row]
+                if (row, route) in materialized:
+                    continue
+                materialized.add((row, route))
+                # Decoding raw words is shared across consumers. A grouped
+                # integer mean already owns its scaled coordinates.
+                if isinstance(source, tree.VectorInput):
+                    total += visits[row] * price * len(source.axis)
+                elif isinstance(source, tree.Select):
+                    total += visits[row] * price * len(axis) * len(source.positions)
+                elif strategy[row] == "integer" and route == "fraction":
+                    total += visits[row] * fraction * len(axis)
+        return total
+
+    decision = Decision.choose(options, tuple(map(cost, options)))
+    if force is not None:
+        if type(force) is not int or not 0 <= force < len(options):
+            raise VerificationError("VR-PLAN invalid forced strategy")
+        decision = Decision(options, decision.costs, force)
+    return decision, tuple(visits)
+
+
 def compute_fields(
     expressions_in: tuple[tree.Node, ...],
     axis: Axis,
@@ -307,7 +534,26 @@ def compute_fields(
     mode: Mode,
 ) -> tuple[tuple[Fraction, ...], Graph]:
     """Share identical roots and subexpressions within one ordered request."""
+    answers, graph, _ = evaluate_fields(expressions_in, axis, groups, constants, mode)
+    return answers, graph
+
+
+def evaluate_fields(
+    expressions_in: tuple[tree.Node, ...],
+    axis: Axis,
+    groups: dict[str, _Group],
+    constants: dict[str, Fraction],
+    mode: Mode,
+    *,
+    prices: _Prices = _PRICES,
+    force: int | None = None,
+) -> tuple[tuple[Fraction, ...], Graph, Decision[_Strategy]]:
+    """Execute one selected schedule, keeping an independent rational reference."""
     roots, expressions, occurrences, nodes = layout(expressions_in, mode)
+    decision, _ = plan_fields(
+        roots, expressions, nodes, axis, mode, prices=prices, force=force
+    )
+    routes = decision.selected
     visits: list[tuple[Path, int]] = []
 
     # Only roots share the same environment. Map and zip bodies bind fresh
@@ -345,8 +591,10 @@ def compute_fields(
                     return _select(axis, groups[node.binding], node.positions)
                 case tree.Binary():
                     left, right = get(edges[0]), get(edges[1])
-                    if mode == "shared" and op in ("dot", "squaredDistance"):
+                    if routes[slot] == "column":
                         return _geometry(op, _row(left), _row(right))
+                    if routes[slot] == "integer":
+                        return _integer_geometry(op, _row(left), _row(right))
                     return _binary(op, left, right)
                 case tree.Power():
                     return _scalar(get(edges[0])) ** node.exponent
@@ -364,7 +612,7 @@ def compute_fields(
                 case tree.Index():
                     return _series(get(edges[0])).values[node.index]
                 case tree.Reduce():
-                    return _reduce(op, _series(get(edges[0])))
+                    return _reduce(op, _series(get(edges[0])), routes[slot])
                 case tree.Map() | tree.ZipWith():
                     sources = [_series(get(e)).values for e in edges[:-1]]
                     items: list[_Item] = []
@@ -383,9 +631,13 @@ def compute_fields(
         return get(root)
 
     answers = tuple(_scalar(run(root, {}, ())) for root in roots)
-    return answers, Graph(
-        mode=mode,
-        occurrences=tuple(occurrences),
-        nodes=tuple(nodes),
-        visits=tuple(visits),
+    return (
+        answers,
+        Graph(
+            mode=mode,
+            occurrences=tuple(occurrences),
+            nodes=tuple(nodes),
+            visits=tuple(visits),
+        ),
+        decision,
     )

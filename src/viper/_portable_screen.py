@@ -6,21 +6,14 @@ import struct
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from threading import Lock
 
 import numpy as np
 
 from . import _subprocess as subprocess
+from ._binaries import checker
 
-_CHECKER = (
-    Path(__file__).resolve().parents[2]
-    / "lean"
-    / ".lake"
-    / "build"
-    / "bin"
-    / "verifyScreen"
-)
+_CHECKER = checker("verifyScreen")
 
 
 def available() -> bool:

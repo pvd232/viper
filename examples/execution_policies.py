@@ -19,9 +19,8 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("policy", choices=("reproducible", "relaxed", "custom"))
     arguments = parser.parse_args()
-    selection = arguments.policy
-    if selection == "custom":
-        selection = ReproducibilitySpec(
+    if arguments.policy == "custom":
+        runtime = ReproducibilitySpec(
             determinism=TorchDeterminismSpec(
                 deterministic_algorithms=False,
                 deterministic_warn_only=False,
@@ -45,11 +44,10 @@ if __name__ == "__main__":
                 capture_legacy_global=True,
             ),
         )
+        draft = plan(experiment=study, runtime=runtime)
+    else:
+        draft = plan(experiment=study, reproducibility=arguments.policy)
 
-    draft = plan(
-        experiment=study,
-        reproducibility=selection,
-    )
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
     with resolved_run.output.open() as stream:

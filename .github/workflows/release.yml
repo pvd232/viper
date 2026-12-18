@@ -54,7 +54,7 @@ jobs:
           gh run download "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" --name python-package-distributions --dir dist
           VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
           test "$RELEASE_TAG" = "v$VERSION"
-          test -f "dist/viper_provenance-$VERSION-py3-none-any.whl"
+          test -f "dist/viper_provenance-$VERSION-py3-none-manylinux_2_34_x86_64.whl"
           test -f "dist/viper_provenance-$VERSION.tar.gz"
           python -m pip install "twine>=6,<7"
           python -m twine check dist/*

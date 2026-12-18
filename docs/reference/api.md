@@ -120,27 +120,35 @@ These constructors are defined in [`viper.authoring`](../../src/viper/authoring.
 mapping when callers already have IDs for the selected pairs; see
 [batch execution](../how-to/variants-and-replicates.md).
 
-`plan()` and `expand()` default to `reproducibility="reproducible"`. Pass
-`reproducibility="relaxed"` to permit nondeterministic algorithms while preserving
-precision, or pass a `ReproducibilitySpec` for custom settings. Either preset
-accepts a separate `parallelism=ParallelismSpec(...)`; custom settings already
-contain their parallelism. Both types are defined in
-[`viper.runtime`](../../src/viper/runtime.py).
+`plan()` and `expand()` select PyTorch and reproducible execution by default.
+Choose a framework with `framework="numpy"`, `framework="jax"` or
+`framework="torch"`. For example, `plan(stage=prepare, framework="numpy")`
+selects CPU execution for a NumPy stage without importing PyTorch.
+
+Use `reproducibility="relaxed"` to permit nondeterministic algorithms in
+PyTorch or JAX. The NumPy preset supports only `"reproducible"`.
+PyTorch presets also accept `parallelism=ParallelismSpec(...)`.
+
+For custom controls, pass a complete [runtime specification](../../src/viper/runtime.py)
+as `runtime=`. VIPER infers the framework from the specification. If you name
+a framework too, it must match. Omit `reproducibility` and `parallelism` when
+supplying `runtime`. See the [framework settings](configuration.md#reproducibility).
 
 The returned draft stores the selected mode in `execution_policy` and concrete
 settings in `reproducibility`. Expansion resolves defaults once for the batch.
-For independent JAX execution, install `viper-provenance[jax]` and pass
-`JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})` as
-`reproducibility`. VIPER selects JAX and skips the PyTorch import. The default
-settings use highest matmul precision and deterministic GPU compiler options.
+Saved `RunPlan` records require both fields. The verifier checks that the
+selected policy agrees with the saved settings and the worker observations.
+
+For JAX execution, install `viper-provenance[jax]` and pass `framework="jax"`.
+To request a named key, use
+`runtime=JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})`.
+The defaults use highest matmul precision and deterministic GPU compiler options.
 For CUDA, install the matching JAX CUDA dependencies and select one device in
 the environment. Named keys remain available in `ReproducibilitySpec.jax_keys`
 for ordinary mixed-framework workloads. Benchmarks with declared JAX keys
 require `JaxReproducibilitySpec`. Stage workers supply the initialized keys
 through `StageContext.jax_keys` and record each key name, implementation, seed,
 and initial-state digest.
-Saved `RunPlan` records require both fields. The verifier checks that the
-selected policy agrees with the saved settings and the worker observations.
 
 ## Named declarations
 

@@ -158,9 +158,10 @@ if __name__ == "__main__":
 Python environment. Commit the lockfile and source changes before creating a
 new plan so the saved commit identifies the code and dependencies you intend to use.
 
-`plan()` returns a `RunPlanDraft` with a new run ID. The default execution
-policy is `reproducible`. Use `reproducibility="relaxed"` to permit
-nondeterministic algorithms, or supply a `ReproducibilitySpec` for custom
+`plan()` returns a `RunPlanDraft` with a new run ID. It defaults to PyTorch
+with reproducible execution. Select another framework with `framework="numpy"`
+or `framework="jax"`. For PyTorch and JAX, `reproducibility="relaxed"` permits
+nondeterministic algorithms. Pass a complete `runtime=` specification for custom
 settings. The [policy example](../../examples/execution_policies.py) runs each
 selection with the same training experiment.
 

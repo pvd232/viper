@@ -9,7 +9,6 @@ import pytest
 
 from tests import test_portable_projection as sources
 from tests.test_portable_tree import _q
-from viper import _portable_columns as columns
 from viper import _portable_rational_replay as replay
 from viper import _portable_scalar_inputs as inputs
 from viper import _portable_tree as tree
@@ -227,7 +226,7 @@ def test_empty_and_underflow(checker):
 
 @pytest.mark.parametrize("op", ["dot", "squaredDistance"])
 def test_shared_geometry(op, tmp_path: Path, checker: Path, monkeypatch):
-    """Feed original projected words to the column evaluator inside the audit."""
+    """Use the lower-cost integer path for a two-element authenticated dot."""
     request, files = _bank(checker, tmp_path)
     args = tuple(
         (name, Selection(restart=0, keys=(key,))) for name, key in [("u", 4), ("v", 12)]
@@ -245,16 +244,16 @@ def test_shared_geometry(op, tmp_path: Path, checker: Path, monkeypatch):
         request.model_copy(update={"mode": "reference"}), files
     )
     routes = []
-    before = columns.prepare
+    before = replay.graph._integer_geometry
 
-    def watch(*a, **kw):
-        p = before(*a, **kw)
-        routes.append(p.route)
-        return p
+    def watch(operation, left, right):
+        routes.append(operation)
+        return before(operation, left, right)
 
-    monkeypatch.setattr(columns, "prepare", watch)
+    monkeypatch.setattr(replay.graph, "_integer_geometry", watch)
     result = replay._calculate(request, files)
-    assert routes and expected.value == result.value and expected.bits == result.bits
+    assert routes == [op]
+    assert expected.value == result.value and expected.bits == result.bits
     ref = _publish(request, files, tmp_path)
     assert _fresh(request, ref, replay.receipt_identity(ref), files, tmp_path) == result
 

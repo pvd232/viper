@@ -310,6 +310,31 @@ def test_public_results_and_sharing(tmp_path, monkeypatch):
             )
 
         assert (visits(shared, "dot"), visits(reference, "dot")) == (4, 12)
+        assert shared.costs[shared.winner] < shared.costs[0]
+        assert len(reference.plans) == 1 and set(reference.plans[0]) == {"fraction"}
+        for (op, _), route in zip(
+            shared.nodes, shared.plans[shared.winner], strict=True
+        ):
+            if op in ("mean", "dot"):
+                assert route == "integer"
+        # Replay must rebuild the alternatives from the original request.
+        # Even a forged, internally consistent new minimum is inadmissible.
+        job = _metric_numpy._Job(
+            owner=observation.owner,
+            plan=observation.plan,
+            execution=observation.executions[0],
+            mode="shared",
+            request=request,
+        )
+        for change in (
+            {"visits": (0, *shared.visits[1:])},
+            {"plans": shared.plans[::-1]},
+            {"costs": (0, 1), "winner": 0},
+            {"winner": 0},
+        ):
+            with pytest.raises(VerificationError, match="worker response"):
+                _metric_numpy._validate_trace(job, shared.model_copy(update=change))
+
     monkeypatch.setattr(_metric_numpy, "_checker_pin", lambda: None)
     blocked = metrics.compile(_comparison, **groups)
     assert not blocked.eligible and blocked.reason == "unavailable_checker"

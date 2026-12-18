@@ -92,12 +92,23 @@ class WorkerTrace(ProtocolModel):
     nodes: tuple[tuple[str, tuple[int, ...]], ...]
     occurrences: tuple[tuple[tuple[int, ...], int], ...]
     visits: tuple[int, ...]
+    plans: tuple[tuple[str, ...], ...]
+    costs: tuple[int, ...]
+    winner: int
 
     @model_validator(mode="after")
     def validate_counts(self) -> WorkerTrace:
         """Each compiled slot needs a count, including unused map bodies."""
         if len(self.nodes) != len(self.visits) or any(x < 0 for x in self.visits):
             raise ValueError("invalid worker visit counts")
+        if (
+            not self.plans
+            or any(len(plan) != len(self.nodes) for plan in self.plans)
+            or len(self.costs) != len(self.plans)
+            or any(c < 0 for c in self.costs)
+            or self.winner != self.costs.index(min(self.costs))
+        ):
+            raise ValueError("invalid worker plan or cost decision")
         return self
 
 

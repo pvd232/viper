@@ -75,6 +75,66 @@ theorem mean (xs : List Int) (d : Rat) :
   simp only [read,Rat.div_def,Rat.inv_mul_rev]
   grind
 
+/-- Two group means can have different row counts. Multiply the two row
+denominators once, retaining the original paired coordinates. -/
+theorem scaled_dot (xs : Terms) (d e : Rat) :
+    read (d * e) (dotZ xs) =
+      (xs.map fun p => read d p.1 * read e p.2).sum := by
+  induction xs with
+  | nil => simp [dotZ, read, Rat.div_def]
+  | cons p xs ih =>
+    simp only [dotZ, read, List.map_cons, List.sum_cons, Rat.intCast_add,
+      Rat.intCast_mul, Rat.div_def, Rat.inv_mul_rev] at *
+    grind
+
+/-- Cross-multiply before subtraction. Nonzero denominators are mandatory
+here, since a collapsed denominator would also erase the other operand. -/
+theorem scaled_distance (xs : Terms) (d e : Int) (hd : 0 < d) (he : 0 < e) :
+    let scale := (d : Rat) * e
+    read (scale * scale) (squares (xs.map fun p => p.1 * e - p.2 * d)) =
+      (xs.map fun p => (read d p.1 - read e p.2)^2).sum := by
+  intro scale
+  have nz₁ : (d : Rat) ≠ 0 := by simp; omega
+  have nz₂ : (e : Rat) ≠ 0 := by simp; omega
+  have diff (x y : Int) : read scale (x * e - y * d) = read d x - read e y := by
+    have c₁ := Rat.mul_inv_cancel _ nz₁
+    have c₂ := Rat.mul_inv_cancel _ nz₂
+    simp only [scale, read, Rat.intCast_sub, Rat.intCast_mul, Rat.div_def, Rat.inv_mul_rev]
+    grind
+  rw [← (moments _ scale).2, List.map_map]
+  simp only [Function.comp_def, diff, Rat.pow_succ, Rat.pow_zero, Rat.one_mul]
+
+/-- The graph planner counts a visit once, even when several fields share it.
+Prices are estimates of work, independent of the accepted numeric result. -/
+structure GraphWork where
+  visits : Nat
+  fractions : Nat
+  integers : Nat
+  columns : Nat
+  launches : Nat
+
+def GraphWork.price (w : GraphWork) : Nat :=
+  w.visits + 8 * w.fractions + w.integers + w.columns + 256 * w.launches
+
+/-- Selection among already admitted implementations preserves the complete
+ordered answer (including failures). The first candidate wins a price tie. -/
+theorem graph_selection {Plan Error : Type} (work : Plan → GraphWork)
+    (run : Plan → List (String × Except Error Rat))
+    (reference : Plan) (alternatives : List Plan)
+    (admitted : ∀ p ∈ alternatives, run p = run reference) :
+    let price := fun p => (work p).price
+    let best := Planning.cheapest price reference alternatives
+    run best = run reference ∧
+    ∃ before after, reference :: alternatives = before ++ best :: after ∧
+      (∀ p ∈ before, price best < price p) ∧ (∀ p ∈ after, price best ≤ price p) := by
+  intro price best
+  refine ⟨?_, Planning.first_minimum price reference alternatives⟩
+  apply Planning.selection_preserves price (fun p => run p = run reference)
+  intro p hp
+  rcases List.mem_cons.mp hp with rfl | rest
+  · rfl
+  · exact admitted p rest
+
 theorem variance (xs : List Int) (d : Rat) (n : Int) (hn : 0 < (n : Rat)) :
     read (((n : Rat)*d)*((n : Rat)*d)) (n*squares xs - xs.sum*xs.sum) =
       (xs.map fun x => read d x * read d x).sum / (n : Rat) -

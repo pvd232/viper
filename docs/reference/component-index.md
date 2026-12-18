@@ -308,6 +308,7 @@ that the runtime observer saw every event.
 | [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
 | [_portable_sharing.py](../../src/viper/_portable_sharing.py) | Build and check a shared graph while retaining the original authenticated uses. |
 | [_portable_scheduling.py](../../src/viper/_portable_scheduling.py) | Schedule original calls and suppress every field of each failed batch. |
+| [_binaries.py](../../src/viper/_binaries.py) | Locate installed CPU kernels and Lean checkers, or their build directories in a source checkout. |
 | [_portable_checker.py](../../src/viper/_portable_checker.py) | Bind a Lean executable to its expected file identity and check its response. |
 | [_portable_projection.py](../../src/viper/_portable_projection.py) | Read keyed matrices and assigned tensors and verify the selected rows in Lean. |
 | [_portable_run.py](../../src/viper/_portable_run.py) | Publish verified measurements and resolve authorized artifact addresses. |
@@ -392,6 +393,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_cli.py](../../tests/test_cli.py) | Check command-line parsing and execution through the public CLI. |
 | [test_cli_render.py](../../tests/test_cli_render.py) | Check that the CLI can print the address of a saved file from its record alone. |
 | [test_config_validation.py](../../tests/test_config_validation.py) | Test project-defined configuration classes and their accepted values. |
+| [wheel_smoke.py](../../tests/wheel_smoke.py) | Check both Lean executables, native kernels and certified metric replay in a clean wheel installation. |
 | [test_distribution_contents.py](../../tests/test_distribution_contents.py) | Build release archives and verify their public file boundary. |
 | [test_documentation.py](../../tests/test_documentation.py) | Verify public documentation against the executable package. |
 | [test_documentation_commands.py](../../tests/test_documentation_commands.py) | Execute documented CLI, configuration, journal, and MCP examples. |

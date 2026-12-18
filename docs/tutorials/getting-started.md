@@ -205,7 +205,10 @@ automatically. Experiments with several choices require their names.
 
 `plan()` captures the current workspace, Git commit, committed `uv.lock`, and
 installed Python environment. The entry point runs the experiment declared above.
-Omitting `reproducibility` selects reproducible execution.
+This PyTorch example uses the defaults, `framework="torch"` and
+`reproducibility="reproducible"`. For a NumPy stage, use
+`plan(stage=prepare, framework="numpy")`. See the
+[framework settings](../reference/configuration.md#reproducibility).
 
 ```python
 if __name__ == "__main__":

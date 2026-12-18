@@ -143,7 +143,7 @@ from .runtime import (
     ParallelismSpec,
     RuntimeSpec,
     observe_python_env,
-    resolve_execution_policy,
+    resolve_plan_policy,
 )
 from .serialization import (
     load_stage_document,
@@ -647,14 +647,20 @@ RunIdMap = dict[VariantId, dict[ReplicateId, RunId]]
 
 
 def _resolve_plan_environment(
-    source: GitSource | None, env: EnvSpec | None, compute: ComputeSpec | None
+    source: GitSource | None,
+    env: EnvSpec | None,
+    compute: ComputeSpec | None,
+    settings: RuntimeSpec,
 ) -> tuple[GitSource, EnvSpec]:
     """Capture authoring defaults without changing explicit declarations."""
+    if env is not None and compute is not None:
+        raise ValueError(
+            "compute selects the inferred local environment; supply env or compute"
+        )
+    device = env.compute if env is not None else compute
+    if settings.framework == "numpy" and device not in (None, "cpu"):
+        raise ValueError("NumPy runtime supports CPU execution only")
     if env is not None:
-        if compute is not None:
-            raise ValueError(
-                "compute selects the inferred local environment; supply env or compute"
-            )
         return (read_source() if source is None else source), env
     root = resolve_root()
     if source is None:
@@ -690,9 +696,9 @@ def plan(
     source: GitSource | None = None,
     env: EnvSpec | None = None,
     compute: ComputeSpec | None = None,
-    reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
-        "reproducible"
-    ),
+    framework: Literal["numpy", "jax", "torch"] | None = None,
+    reproducibility: Literal["reproducible", "relaxed"] | None = None,
+    runtime: RuntimeSpec | None = None,
     parallelism: ParallelismSpec | None = None,
 ) -> RunPlanDraft:
     """Select a variant and replicate and assign a new run ID.
@@ -705,8 +711,9 @@ def plan(
     a single-stage experiment with the selected output and seed (default 0).
     Omit source for the current Git identity and env for a local environment
     with the pinned root uv.lock and observed Python environment. Compute
-    defaults to CPU; compute selects the inferred device when env is omitted.
-    Resolve these values during authoring.
+    defaults to CPU. Choose a framework and reproducibility preset. The defaults
+    are torch and reproducible. Pass runtime= alone or with its matching
+    framework. The parallelism option applies to PyTorch presets only.
     """
     run_id = _new_run_id()
     if stage is not None:
@@ -744,14 +751,17 @@ def plan(
                 "replicate is required when the experiment has multiple replicates"
             )
         replicate = next(iter(experiment.replicates))
-    execution_policy, settings = resolve_execution_policy(
-        reproducibility, parallelism=parallelism
+    execution_policy, settings = resolve_plan_policy(
+        framework=framework,
+        reproducibility=reproducibility,
+        runtime=runtime,
+        parallelism=parallelism,
     )
     if variant not in experiment.variants:
         raise ValueError("variant is absent from the experiment")
     if replicate not in experiment.replicates:
         raise ValueError("replicate is absent from the experiment")
-    source, env = _resolve_plan_environment(source, env, compute)
+    source, env = _resolve_plan_environment(source, env, compute, settings)
     return deepcopy(
         RunPlanDraft(
             experiment=experiment,
@@ -1699,9 +1709,9 @@ def expand(
     source: GitSource | None = None,
     env: EnvSpec | None = None,
     compute: ComputeSpec | None = None,
-    reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
-        "reproducible"
-    ),
+    framework: Literal["numpy", "jax", "torch"] | None = None,
+    reproducibility: Literal["reproducible", "relaxed"] | None = None,
+    runtime: RuntimeSpec | None = None,
     parallelism: ParallelismSpec | None = None,
     variants: tuple[VariantId, ...] | None = None,
     replicates: tuple[ReplicateId, ...] | None = None,
@@ -1715,6 +1725,7 @@ def expand(
     is copied as in plan(); file writes occur during freezing.
     Resolve source, environment, and policy defaults once for the selected set.
     Compute selects the inferred local device, with CPU as the default.
+    Framework, reproducibility, runtime and parallelism follow plan().
     """
     if variants is not None and len(variants) != len(set(variants)):
         raise ValueError("variant filter contains duplicates")
@@ -1761,12 +1772,15 @@ def expand(
     if len(assigned) != len(set(assigned)):
         raise ValueError("run IDs must be unique")
 
-    execution_policy, settings = resolve_execution_policy(
-        reproducibility, parallelism=parallelism
+    execution_policy, settings = resolve_plan_policy(
+        framework=framework,
+        reproducibility=reproducibility,
+        runtime=runtime,
+        parallelism=parallelism,
     )
     if not assigned:
         return ()
-    source, env = _resolve_plan_environment(source, env, compute)
+    source, env = _resolve_plan_environment(source, env, compute, settings)
     return tuple(
         deepcopy(
             RunPlanDraft(
