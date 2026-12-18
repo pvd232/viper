@@ -51,6 +51,7 @@ def test_export_traversal_reads_benchmark_pointers_before_root_attempt() -> None
 
         def __init__(self) -> None:
             self.paths: list[str] = []
+            self.metric_records = store.metric_records
 
         def __call__(self, location: StorageRef) -> bytes:
             self.paths.append(str(location.path))

@@ -202,7 +202,7 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
     class BackedDocuments(DocumentStore):
         """Use the ordinary store for the now-unavailable original snapshot."""
 
-        def fetch(self, location: references.StorageRef) -> bytes:
+        def __call__(self, location: references.StorageRef) -> bytes:
             """Read the original coordinate through verified backing storage."""
             if (
                 is_huggingface_file(location)
@@ -211,7 +211,7 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
                 and location.snapshot.commit == snapshot.commit
             ):
                 return local.read(location)
-            return super().fetch(location)
+            return super().__call__(location)
 
         def list_snapshot_files(
             self,
@@ -458,7 +458,10 @@ def test_interrupted_metric_phase_verifies_available_evidence(mode: str) -> None
             "metric_verification_files": attempt.metric_verification_files
             if mode == "corrupt"
             else (),
-            "measurement_files": () if mode == "before" else attempt.measurement_files,
+            # Training finished before the interrupted evaluation.
+            "measurement_files": attempt.measurement_files[1:]
+            if mode == "before"
+            else attempt.measurement_files,
         }
     )
     failed_run = replace_run_attempts(store, run, (failed,)).model_copy(

@@ -303,6 +303,8 @@ def test_benchmark_reuses_verified_execution(
             return ArtifactStore(tmp_path).read(location)
         return store.fetch(location)
 
+    store.registry_store = ArtifactStore(tmp_path)
+    monkeypatch.setattr(fetch, "metric_records", store.metric_records, raising=False)
     monkeypatch.setattr(
         fetch, "list_snapshot_files", store.list_snapshot_files, raising=False
     )
@@ -660,6 +662,10 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
             return local.read(location)
         return store.fetch(location)
 
+    store.registry_store = local
+    monkeypatch.setattr(
+        RunFetcher, "metric_records", store.metric_records, raising=False
+    )
     monkeypatch.setattr(RunFetcher, "__call__", lambda self, location: fetch(location))
     monkeypatch.setattr(
         reader,
