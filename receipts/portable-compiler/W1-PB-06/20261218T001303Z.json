@@ -1,0 +1,278 @@
+{
+  "action_source_digests": {
+    "patches/change.patch": "dd57b20422745aaeaeca949ee91ac6bbe96cebb0098da1dee4e7b5dd9f1f5ec2"
+  },
+  "baseline_commit": "9fb22644a7d1d7b955a06b90e28bfe0dfa924523",
+  "candidate_diff_sha256": "146e36c96f4314a41dbf89fe32f93bd59c27af285b568447aef1351fc05d1aaa",
+  "candidate_files_after": {
+    "CONTRIBUTING.md": {
+      "mode": "100644",
+      "sha256": "b8e6eac44e4eedc0fe28e5109667996ee7ebc670207c9f199f783be4939ca4e7"
+    },
+    "docs/engineering/cpu-correspondence.md": {
+      "mode": "100644",
+      "sha256": "f103331b36fb943aded398e0433be893759098bda6355240061fa8e13e3bccce"
+    },
+    "docs/reference/component-index.md": {
+      "mode": "100644",
+      "sha256": "d8561ce2ded911d70105a8e14e15a228f211ce87fbfbf01cf43cc0b3961ccc11"
+    },
+    "lean/Ontology/Library.lean": {
+      "mode": "100644",
+      "sha256": "aa4c804e8d5902fea7835c792938a4234b1d263fed140f2acae7b32f337c90fd"
+    },
+    "lean/Portable/Certification/PlanReplay.lean": {
+      "mode": "100644",
+      "sha256": "01f40425261a0671bbfd4c5ab4ae8c1f90dee189b5ba6b1ef78a6320a96f7c9c"
+    },
+    "lean/Portable/Certification/WorkerReplay.lean": {
+      "mode": "100644",
+      "sha256": "d4de18c8725309bf143561b34ba80f73345ec22d297c67f036b72e59bfc41c51"
+    },
+    "lean/VerifyAxioms.lean": {
+      "mode": "100644",
+      "sha256": "e318810fdcbc6fc3c4c8fcd8826749c61a3031bc8d3d89fe170b28c129408b42"
+    },
+    "lean/VerifyModules.lean": {
+      "mode": "100644",
+      "sha256": "e9c40827f4cb7050d634b6c00772dba67d9ea7404c04196260f10b713e152532"
+    },
+    "lean/VerifyPortableOutput.lean": {
+      "mode": "100644",
+      "sha256": "cc1a04ae70f35c36d3b3092079d5f23527aaf541e7b63484b15e8a8d119317ec"
+    },
+    "src/viper/_portable_checker.py": {
+      "mode": "100644",
+      "sha256": "0b7e3fb5c9995663f44a12f9c9447cfa6966c8026141062af323814920995cc7"
+    },
+    "src/viper/_portable_execution.py": {
+      "mode": "100644",
+      "sha256": "61d35bf4346f692d00de773d13b9fb7964d96f63a409735a61451666ebf73e44"
+    },
+    "src/viper/_portable_rational_replay.py": {
+      "mode": "100644",
+      "sha256": "c123ea7887a4ff33c1dfba858589af39b79eab6e083dd569b12d5eb6e92d652b"
+    },
+    "src/viper/_portable_screen.py": {
+      "mode": "100644",
+      "sha256": "cf470ee19c3c3eec55ff4df5cb9ae499b7f4e0656f5275c1087c1e92b7e1aaf6"
+    },
+    "src/viper/_portable_trace.py": {
+      "mode": "100644",
+      "sha256": "5ae6c644dcf8c0e9f0b493fb3fc58bfe2c469fb2f6bb39466fda42556327b9eb"
+    },
+    "tests/conftest.py": {
+      "mode": "100644",
+      "sha256": "a94c91fe44f95fb370cc9cf2ac659bc631b575f0460c6a3f05548e637eb4df14"
+    },
+    "tests/test_lean_replay.py": {
+      "mode": "100644",
+      "sha256": "d83725dd1663bba0869c9579bf9ede1952958cc25d74d935b84d2e8344d0f676"
+    },
+    "tests/test_portable_columns.py": {
+      "mode": "100644",
+      "sha256": "b7ff84fef2aeed6c64258291579e35336d39430e6c154a9c3ad6787897bda533"
+    },
+    "tests/test_portable_independent_verification.py": {
+      "mode": "100644",
+      "sha256": "43e5c5f04580b266115ff16c5ae4a7833a464af4e5ae548e03a1dd38ec763215"
+    },
+    "tests/test_portable_rational_replay.py": {
+      "mode": "100644",
+      "sha256": "beca096aff104911950c8b03b10e140a660d74fb17eab801d07bbacc0aeed69e"
+    },
+    "tools/verify_lean.py": {
+      "mode": "100644",
+      "sha256": "8d599d69de33c969458a689e28a54cdb76a6fa17bba3b15f0921a0dd19e614dc"
+    }
+  },
+  "candidate_files_before": {
+    "CONTRIBUTING.md": {
+      "mode": "100644",
+      "sha256": "b8e6eac44e4eedc0fe28e5109667996ee7ebc670207c9f199f783be4939ca4e7"
+    },
+    "docs/engineering/cpu-correspondence.md": {
+      "mode": "100644",
+      "sha256": "f103331b36fb943aded398e0433be893759098bda6355240061fa8e13e3bccce"
+    },
+    "docs/reference/component-index.md": {
+      "mode": "100644",
+      "sha256": "d8561ce2ded911d70105a8e14e15a228f211ce87fbfbf01cf43cc0b3961ccc11"
+    },
+    "lean/Ontology/Library.lean": {
+      "mode": "100644",
+      "sha256": "aa4c804e8d5902fea7835c792938a4234b1d263fed140f2acae7b32f337c90fd"
+    },
+    "lean/Portable/Certification/PlanReplay.lean": {
+      "mode": "100644",
+      "sha256": "01f40425261a0671bbfd4c5ab4ae8c1f90dee189b5ba6b1ef78a6320a96f7c9c"
+    },
+    "lean/Portable/Certification/WorkerReplay.lean": {
+      "mode": "100644",
+      "sha256": "d4de18c8725309bf143561b34ba80f73345ec22d297c67f036b72e59bfc41c51"
+    },
+    "lean/VerifyAxioms.lean": {
+      "mode": "100644",
+      "sha256": "e318810fdcbc6fc3c4c8fcd8826749c61a3031bc8d3d89fe170b28c129408b42"
+    },
+    "lean/VerifyModules.lean": {
+      "mode": "100644",
+      "sha256": "e9c40827f4cb7050d634b6c00772dba67d9ea7404c04196260f10b713e152532"
+    },
+    "lean/VerifyPortableOutput.lean": {
+      "mode": "100644",
+      "sha256": "cc1a04ae70f35c36d3b3092079d5f23527aaf541e7b63484b15e8a8d119317ec"
+    },
+    "src/viper/_portable_checker.py": {
+      "mode": "100644",
+      "sha256": "0b7e3fb5c9995663f44a12f9c9447cfa6966c8026141062af323814920995cc7"
+    },
+    "src/viper/_portable_execution.py": {
+      "mode": "100644",
+      "sha256": "61d35bf4346f692d00de773d13b9fb7964d96f63a409735a61451666ebf73e44"
+    },
+    "src/viper/_portable_rational_replay.py": {
+      "mode": "100644",
+      "sha256": "c123ea7887a4ff33c1dfba858589af39b79eab6e083dd569b12d5eb6e92d652b"
+    },
+    "src/viper/_portable_screen.py": {
+      "mode": "100644",
+      "sha256": "cf470ee19c3c3eec55ff4df5cb9ae499b7f4e0656f5275c1087c1e92b7e1aaf6"
+    },
+    "src/viper/_portable_trace.py": {
+      "mode": "100644",
+      "sha256": "5ae6c644dcf8c0e9f0b493fb3fc58bfe2c469fb2f6bb39466fda42556327b9eb"
+    },
+    "tests/conftest.py": {
+      "mode": "100644",
+      "sha256": "a94c91fe44f95fb370cc9cf2ac659bc631b575f0460c6a3f05548e637eb4df14"
+    },
+    "tests/test_lean_replay.py": {
+      "mode": "100644",
+      "sha256": "d83725dd1663bba0869c9579bf9ede1952958cc25d74d935b84d2e8344d0f676"
+    },
+    "tests/test_portable_columns.py": {
+      "mode": "100644",
+      "sha256": "b7ff84fef2aeed6c64258291579e35336d39430e6c154a9c3ad6787897bda533"
+    },
+    "tests/test_portable_independent_verification.py": {
+      "mode": "100644",
+      "sha256": "43e5c5f04580b266115ff16c5ae4a7833a464af4e5ae548e03a1dd38ec763215"
+    },
+    "tests/test_portable_rational_replay.py": {
+      "mode": "100644",
+      "sha256": "beca096aff104911950c8b03b10e140a660d74fb17eab801d07bbacc0aeed69e"
+    },
+    "tools/verify_lean.py": {
+      "mode": "100644",
+      "sha256": "8d599d69de33c969458a689e28a54cdb76a6fa17bba3b15f0921a0dd19e614dc"
+    }
+  },
+  "completed_at": "2026-12-18T00:13:03.805904Z",
+  "dependency_receipt_refs": [
+    {
+      "path": "receipts/portable-compiler/history/owner-accepted-through-pb05.json",
+      "sha256": "b75c91d384310e692b09ccb21625e2d26949de05948c2cd1022fb051309c20e3"
+    },
+    {
+      "path": "receipts/portable-compiler/history/owner-accepted-through-pb05.json",
+      "sha256": "b75c91d384310e692b09ccb21625e2d26949de05948c2cd1022fb051309c20e3"
+    }
+  ],
+  "implementation_repository_commit_at_start": "f3548462ea066d53035916417bafa7d76a0619fb",
+  "package_sha256": "8e9369f62940e1ec72b4701f063e619c7d37a2254538657bace24742351bb3a4",
+  "pair_block_fingerprint": "24aead5169afc823df61e8723ca3976e5dab0f889b6231699766b2895b510874",
+  "pair_block_id": "W1-PB-06",
+  "plan_sha256": "fd58c3f944fadf83088674440374a39e6da190102b3dff49018c7c5a31ebab50",
+  "result": "failed",
+  "review_commit": null,
+  "schema_version": 2,
+  "steps": [
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "TGVhbiAodmVyc2lvbiA0LjM3LjAsIGFybTY0LWFwcGxlLWRhcndpbjI0LjYuMCwgY29tbWl0IDhhY2U2OGYxM2E0ZTc1YTYzNzkwMzVkYzhjYjYzNjYyMjFjYThjMWQsIFJlbGVhc2UpCg==",
+      "step": {
+        "argv": [
+          "lean",
+          "--version"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "step": {
+        "argv": [
+          "sh",
+          "-c",
+          "if [ -d \"$1\" ]; then /bin/cp -cR \"$1\" lean/.lake; fi",
+          "cache",
+          "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/lean/.lake"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "cHl0aG9uIHRvb2xzL3ZlcmlmeV9sZWFuLnB5CkJ1aWxkIGNvbXBsZXRlZCBzdWNjZXNzZnVsbHkgKDM0NSBqb2JzKS4KeyJjbGFzc2VzIjogNjA0LCAiY29uY2VwdHMiOiB7ImFwcGxpY2F0aW9uIjogNjMsICJhdXRob3JpemF0aW9uIjogOSwgImRlZmluaXRpb24iOiA3NiwgImV2aWRlbmNlIjogMzYsICJleGVjdXRpb24iOiAzNCwgImZhaWx1cmUiOiA0NCwgImltcGxlbWVudGF0aW9uIjogODUsICJsb2NhdG9yIjogMzMsICJvYnNlcnZhdGlvbiI6IDExLCAicG9saWN5IjogMjMsICJwcm92ZW5hbmNlIjogMTQsICJyZWZlcmVuY2UiOiAxMiwgInJlcHJlc2VudGF0aW9uIjogMjIsICJyZXN1bHQiOiA1NCwgInNlbGVjdG9yIjogOSwgInNpZ25hdHVyZSI6IDgsICJ2YWx1ZSI6IDM4LCAidmVyaWZpY2F0aW9uIjogNywgInZpZXciOiAyNn0sICJmaWVsZHMiOiAyMTA5LCAiZnVuY3Rpb25zIjogMTE1NiwgIm1ldGhvZHMiOiA2NDYsICJtb2R1bGVzIjogMTUzfQpyZXBsYXlpbmcgQXJ0aWZhY3QuQ292ZXJhZ2UKcmVwbGF5aW5nIEFydGlmYWN0LkJhdGNoCnJlcGxheWluZyBBcnRpZmFjdC5Db3JlCnJlcGxheWluZyBBcnRpZmFjdC5LZXllZApyZXBsYXlpbmcgQXJ0aWZhY3QKcmVwbGF5aW5nIEFydGlmYWN0LldpbmRvdwpyZXBsYXlpbmcgQmF0Y2gKcmVwbGF5aW5nIEJyaWRnZQpyZXBsYXlpbmcgQ2VydGlmaWVkRW50cnkKcmVwbGF5aW5nIENoZWNrQ29vcmRpbmF0ZXMKcmVwbGF5aW5nIENoZWNrRXhwYW5zaW9ucwpyZXBsYXlpbmcgQ2hlY2tHZW9tZXRyeQpyZXBsYXlpbmcgQ2hlY2tNYXBwaW5nCnJlcGxheWluZyBDaGVja1JhdGlvbmFsCnJlcGxheWluZyBDaGVja1JlZHVjdGlvbnMKcmVwbGF5aW5nIENoZWNrU2VsZWN0aW9uCnJlcGxheWluZyBDaGVja1NlcmllcwpyZXBsYXlpbmcgRGVsaXZlcnkKcmVwbGF5aW5nIENoZWNrVHJlZVNjaGVtYQpyZXBsYXlpbmcgRGlhZ25vc3RpYwpyZXBsYXlpbmcgRnJhbWVDb2RlYwpyZXBsYXlpbmcgTWV0cmljQWRkcmVzcwpyZXBsYXlpbmcgTWV0cmljU2lnbmF0dXJlCnJlcGxheWluZyBPY2N1cnJlbmNlCnJlcGxheWluZyBPbnRvbG9neS5MaWJyYXJ5CnJlcGxheWluZyBPbnRvbG9neS5NYXBwaW5nCnJlcGxheWluZyBPbnRvbG9neS5Db3JyZXNwb25kZW5jZQpyZXBsYXlpbmcgT250b2xvZ3kuTWluaW1hbApyZXBsYXlpbmcgT250b2xvZ3kuUmVkdWN0aW9uCnJlcGxheWluZyBPbnRvbG9neS5SZXBsYXkKcmVwbGF5aW5nIE9udG9sb2d5LlJlbGF0aW9ucwpyZXBsYXlpbmcgUGFja2VkRml0CnJlcGxheWluZyBPbnRvbG9neQpyZXBsYXlpbmcgT250b2xvZ3kuV2lyZQpyZXBsYXlpbmcgUG9ydGFibGUuQmluYXJ5NjQKcmVwbGF5aW5nIFBvcnRhYmxlLkJpbmFyeTMyCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkFjY3VtdWxhdGlvbgpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5BZGFwdGl2ZQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5BZGFwdGl2ZVByZWNpc2lvbgpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5BZG1pc3Npb24KcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uQmFuawpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5CYXRjaApyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5Bcml0aG1ldGljCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkJpbGluZWFyCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkNvbHVtbkF1ZGl0CnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkNvbHVtblBsYW5zCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkNvb3JkaW5hdGVzCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkNvc3QKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uQ29tcGFjdApyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5EaXJlY3QKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uRGV2aWNlQm91bmRzCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkVuZXJneQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5FeHBhbnNpb25zCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkV4YWN0Q29sdW1ucwpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5GYWxsYmFjawpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5HZW9tZXRyeQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5HZW9tZXRyeURlY29kZXIKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uRnJvbnRlbmRzCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkludGVyZmFjZQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5HcmFtCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLk1hcHBpbmcKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uTW9tZW50cwpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5PdXRwdXRDaGVjawpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5QbGFubmluZwpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5QbGFuUmVwbGF5CnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlBhY2tlZERpYWdub3N0aWMKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uUHJvamVjdGlvbgpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5QcmVwYXJlZApyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5SYWRpeApyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5SYXRpb25hbApyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5SYXRpb25hbFJlcGxheQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5SZWR1Y3Rpb25zCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlJlcGxheQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5SZXVzZQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5SZXNpZGVudApyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5TY2FsYXJJbnB1dHMKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uUm91dGluZwpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5TY2llbnRpZmljCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlNjaGVkdWxpbmcKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uU2VsZWN0aW9uCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlNlcmllc0RlY29kZXIKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uU2NyZWVuCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlNoYXJpbmcKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uU3BhcnNlUmVzaWR1YWwKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uU291cmNlCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlN0YXRpc3RpY3MKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uVHJhbnNsYXRpb24KcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uVmVjdG9yUGxhbmVzCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlZlcnNpb25lZApyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5XaWRlCnJlcGxheWluZyBQb3J0YWJsZS5Db2xsZWN0aW9uCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLldvcmtlclJlcGxheQpyZXBsYXlpbmcgUG9ydGFibGUuQ29vcmRpbmF0ZXMKcmVwbGF5aW5nIFBvcnRhYmxlLkNvcnJlY3RuZXNzCnJlcGxheWluZyBQb3J0YWJsZS5EZWNvZGVyCnJlcGxheWluZyBQb3J0YWJsZS5Db3NpbmUKcmVwbGF5aW5nIFBvcnRhYmxlLkVuY29kZXIKcmVwbGF5aW5nIFBvcnRhYmxlLkV2YWx1YXRpb24KcmVwbGF5aW5nIFBvcnRhYmxlLkV4cHJlc3Npb24KcmVwbGF5aW5nIFBvcnRhYmxlLkV4cHJlc3Npb25UcmVlCnJlcGxheWluZyBQb3J0YWJsZS5HZW9tZXRyeQpyZXBsYXlpbmcgUG9ydGFibGUuR2VvbWV0cnlEZWNvZGVyCnJlcGxheWluZyBQb3J0YWJsZS5NYXBwaW5nCnJlcGxheWluZyBQb3J0YWJsZS5PcHRpbWl6YXRpb24KcmVwbGF5aW5nIFBvcnRhYmxlLk91dHB1dApyZXBsYXlpbmcgUG9ydGFibGUuUmF0aW9uYWwKcmVwbGF5aW5nIFBvcnRhYmxlLlJlZHVjdGlvbnMKcmVwbGF5aW5nIFBvcnRhYmxlLlJhdGlvbmFsRGVjb2RlcgpyZXBsYXlpbmcgUG9ydGFibGUuUm91bmRpbmcKcmVwbGF5aW5nIFBvcnRhYmxlLlNlbGVjdGlvbgpyZXBsYXlpbmcgUG9ydGFibGUuU2VyaWVzRGVjb2RlcgpyZXBsYXlpbmcgUG9ydGFibGUuU3RhdGlzdGljcwpyZXBsYXlpbmcgUG9ydGFibGUKcmVwbGF5aW5nIFByb2JlCnJlcGxheWluZyBQcm9maWxlcy5Db250cm9sRml0CnJlcGxheWluZyBSZXNvbHV0aW9uCnJlcGxheWluZyBTdGFnZVByb3ZlbmFuY2UKcmVwbGF5aW5nIFdpcmVQcm9vZgpyZXBsYXlpbmcgV2lyZQpyZXBsYXlpbmcgT250b2xvZ3kuSW52ZW50b3J5Cg==",
+      "step": {
+        "argv": [
+          "env",
+          "LEAN_NUM_THREADS=4",
+          "make",
+          "check-lean"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "NGM2YjMzNzI1NTdjMDhhODUyMWFlMzE2ZDQ0ZGEwNGE5MjE2OGUxZTFkZGZjMDdkM2EwNmRlYWVlMDQ3MGFiMCAgbGVhbi8ubGFrZS9idWlsZC9iaW4vdmVyaWZ5UG9ydGFibGVPdXRwdXQK",
+      "step": {
+        "argv": [
+          "sh",
+          "-c",
+          "/usr/bin/shasum -a 256 lean/.lake/build/bin/verifyPortableOutput"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 1,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "L3ByaXZhdGUvdmFyL2ZvbGRlcnMvOWwvZmtuOHk2XzUxX3E5NnRndHdqMzlwczg4MDAwMGduL1QvcGFpcmJsb2NrLXJ1bi1ia2JkZDJsZS9jYW5kaWRhdGUvc3JjL3ZpcGVyL19wb3J0YWJsZV9yYWRpeC5jOjY6MTA6IGZhdGFsIGVycm9yOiAnbGltaXRzLmgnIGZpbGUgbm90IGZvdW5kCiAgICA2IHwgI2luY2x1ZGUgPGxpbWl0cy5oPgogICAgICB8ICAgICAgICAgIF5+fn5+fn5+fn4KMSBlcnJvciBnZW5lcmF0ZWQuClRyYWNlYmFjayAobW9zdCByZWNlbnQgY2FsbCBsYXN0KToKICBGaWxlICI8ZnJvemVuIHJ1bnB5PiIsIGxpbmUgMjAzLCBpbiBfcnVuX21vZHVsZV9hc19tYWluCiAgRmlsZSAiPGZyb3plbiBydW5weT4iLCBsaW5lIDg4LCBpbiBfcnVuX2NvZGUKICBGaWxlICIvcHJpdmF0ZS92YXIvZm9sZGVycy85bC9ma244eTZfNTFfcTk2dGd0d2ozOXBzODgwMDAwZ24vVC9wYWlyYmxvY2stcnVuLWJrYmRkMmxlL2NhbmRpZGF0ZS9zcmMvdmlwZXIvX3BvcnRhYmxlX3JhZGl4LnB5IiwgbGluZSA3MTUsIGluIDxtb2R1bGU+CiAgICBfYnVpbGQoKQogICAgfn5+fn5+Xl4KICBGaWxlICIvcHJpdmF0ZS92YXIvZm9sZGVycy85bC9ma244eTZfNTFfcTk2dGd0d2ozOXBzODgwMDAwZ24vVC9wYWlyYmxvY2stcnVuLWJrYmRkMmxlL2NhbmRpZGF0ZS9zcmMvdmlwZXIvX3BvcnRhYmxlX3JhZGl4LnB5IiwgbGluZSA4NSwgaW4gX2J1aWxkCiAgICBzdWJwcm9jZXNzLnJ1bihbImNsYW5nIiwgKmZsYWdzLCBzdHIoX1NPVVJDRSksICItbyIsIHN0cihvdXQpXSwgY2hlY2s9VHJ1ZSkKICAgIH5+fn5+fn5+fn5+fn5+Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXgogIEZpbGUgIi9wcml2YXRlL3Zhci9mb2xkZXJzLzlsL2Zrbjh5Nl81MV9xOTZ0Z3R3ajM5cHM4ODAwMDBnbi9UL3BhaXJibG9jay1ydW4tYmtiZGQybGUvY2FuZGlkYXRlL3NyYy92aXBlci9fc3VicHJvY2Vzcy5weSIsIGxpbmUgMTY2LCBpbiBydW4KICAgIHJhaXNlIF9zdGRsaWJfc3VicHJvY2Vzcy5DYWxsZWRQcm9jZXNzRXJyb3IoCiAgICAuLi48NCBsaW5lcz4uLi4KICAgICkKc3VicHJvY2Vzcy5DYWxsZWRQcm9jZXNzRXJyb3I6IENvbW1hbmQgJygnY2xhbmcnLCAnLU8zJywgJy1mZnAtY29udHJhY3Q9b2ZmJywgJy1mbm8tZmFzdC1tYXRoJywgJy1mUElDJywgJy1zdGQ9YzExJywgJy1XYWxsJywgJy1XZXh0cmEnLCAnLVdlcnJvcicsICctZHluYW1pY2xpYicsICcvcHJpdmF0ZS92YXIvZm9sZGVycy85bC9ma244eTZfNTFfcTk2dGd0d2ozOXBzODgwMDAwZ24vVC9wYWlyYmxvY2stcnVuLWJrYmRkMmxlL2NhbmRpZGF0ZS9zcmMvdmlwZXIvX3BvcnRhYmxlX3JhZGl4LmMnLCAnLW8nLCAnL3ByaXZhdGUvdmFyL2ZvbGRlcnMvOWwvZmtuOHk2XzUxX3E5NnRndHdqMzlwczg4MDAwMGduL1QvcGFpcmJsb2NrLXJ1bi1ia2JkZDJsZS9jYW5kaWRhdGUvYnVpbGQvcG9ydGFibGUtcmFkaXgvdG1wZm93Zmc2eTEvcmFkaXguc28nKScgcmV0dXJuZWQgbm9uLXplcm8gZXhpdCBzdGF0dXMgMS4K",
+      "stdout_base64": "",
+      "step": {
+        "argv": [
+          "env",
+          "PYTHONPATH=src",
+          "OPENBLAS_NUM_THREADS=1",
+          "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python",
+          "-m",
+          "viper._portable_radix"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    }
+  ],
+  "workspace_sha256": "9745188a51333734b30a7466f7b1c1258a121fe46fc0f408e4ed04364a56102a"
+}
