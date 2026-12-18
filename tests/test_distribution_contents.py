@@ -169,6 +169,8 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         "viper/_native/radix.so",
         "viper/_native/verifyPortableOutput",
         "viper/_native/verifyScreen",
+        "viper/_lean_metric/Run.lean",
+        "viper/_lean_metric/ViperNat.lean",
         "viper/_native/VerifyModules.lean",
         "viper/_native/Methods/KMeans.lean",
         "viper/_native/Methods/Metrics.lean",

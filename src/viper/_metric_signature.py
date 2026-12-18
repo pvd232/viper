@@ -54,7 +54,7 @@ class MetricSignature(ProtocolModel):
 class SpecificationBinding(ProtocolModel):
     """Freeze the checked mathematical declaration and its compiled Python identity."""
 
-    kind: Literal["boolean-rates", "rational", "registered"]
+    kind: Literal["boolean-rates", "rational", "registered", "project-lean"]
     definition: str = Field(
         pattern=r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$"
     )
@@ -200,6 +200,8 @@ def _direct_parameters(
     args: ast.arguments, specification: SpecificationBinding | None = None
 ) -> bool:
     """Treat a declared keyword-only config separately from metric operands."""
+    if specification is not None and specification.kind == "project-lean":
+        return len(args.args) == 1 and _annotation(args.args[0].annotation) == "int"
     if specification is not None and specification.kind == "rational":
         return all(
             p.annotation is None or _annotation(p.annotation) in ("Fraction", "int")
@@ -217,6 +219,18 @@ def _array_shape(
 ) -> ArraySignature:
     """Keep entity declarations and context annotations out of array inference."""
     args = fn.args
+    if specification is not None and specification.kind == "project-lean":
+        body = fn.body
+        if ast.get_docstring(fn) is not None:
+            body = body[1:]
+        if (
+            len(body) != 1
+            or not isinstance(body[0], ast.Expr)
+            or not isinstance(body[0].value, ast.Constant)
+            or body[0].value.value is not Ellipsis
+            or _annotation(fn.returns) != "int"
+        ):
+            raise ValueError("use an int → int stub with an ellipsis body")
     params = [*args.posonlyargs, *args.args, *args.kwonlyargs]
     if (
         not params

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import struct
@@ -513,6 +514,17 @@ def _native_observation(records, ref, metric, app):
     if saved.format != _NATIVE:
         raise VerificationError("unexpected native observation")
     obs = NativeObservation.model_validate_json(saved.content)
+    if obs.reason == "unverified_lean":
+        if len(metric.fields) != 1:
+            raise VerificationError("expected one Lean result")
+        value = struct.unpack(">d", metric.fields[0][1].to_bytes(8, "big"))[0]
+        if (
+            not value.is_integer()
+            or not 0 <= value < 2**53
+            or metric.fields[0][1] >> 63
+            or hashlib.sha256(str(int(value)).encode()).hexdigest() != obs.sources[-1]
+        ):
+            raise VerificationError("recorded value differs from Lean output")
     owner = o.ArtifactRef(digest=metric.producer.digest)
     execution = records.read(owner, o.Execution)
     assignment = records.read(execution.assignment, o.Assignment)

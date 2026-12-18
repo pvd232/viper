@@ -19,6 +19,7 @@ from ._rate_compiler import RatePlan
 from ._rational_spec import RationalPlan
 from ._registered import RegisteredPlan
 from .evidence import VerificationError
+from .specifications import LeanDefinition
 
 __all__ = ["Paper", "document", "figure", "method", "table", "verify", "verify_result"]
 
@@ -46,6 +47,11 @@ def _claim(metric: Callable[..., Any], result: Result) -> _Claim:
         is None
     ):
         raise VerificationError("publication requires a Lean specification")
+    if isinstance(
+        getattr(getattr(metric, "__viper_metric__", None), "specification", None),
+        LeanDefinition,
+    ):
+        raise VerificationError("project Lean evaluation lacks verified correspondence")
     if result.producer is None:
         raise VerificationError("publication requires a verified stage measurement")
     root = o.reference(result)
@@ -89,6 +95,8 @@ def _claim(metric: Callable[..., Any], result: Result) -> _Claim:
                         raise VerificationError(
                             "cannot verify trusted computation specification"
                         ) from exc
+                    if not isinstance(compiled, _Plan):
+                        raise VerificationError("unverified Lean dependency")
                     plans[identity] = trusted, compiled
                 _, plan = plans[identity]
                 expected = plan._definition()

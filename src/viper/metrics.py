@@ -9,6 +9,7 @@ import os
 import re
 import struct
 import sys
+import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ from ._metric_call import (
     _Rows,
     execute_bound,
     inspect_metric,
+    native_output,
     observed_scalar,
     prepare,
     selected_rows,
@@ -59,6 +61,7 @@ from ._metric_signature import (
 from ._modules import execute_source
 from ._ontology import ArtifactRef, Recording, Result, VerificationResult, _Result
 from ._portable_types import Binary64
+from ._project_lean import ProjectPlan
 from ._rate_compiler import RatePlan
 from ._rate_compiler import check as check_rates
 from ._rational_spec import RationalPlan
@@ -72,7 +75,7 @@ from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
 from .references import CallableRef, ResolvedFileRef, mismatch
 from .roles import DataRole
-from .specifications import BooleanRates, RationalSpec, verify_projects
+from .specifications import BooleanRates, LeanDefinition, RationalSpec, verify_projects
 
 mean_squared_error = _methods.mean_squared_error
 silhouette_score = _methods.silhouette_score
@@ -281,7 +284,9 @@ class MetricDefinition:
     metric_id: MetricId
     mode: MetricMode
     joint: JointRule | None
-    specification: BooleanRates | RationalSpec | _methods.Computation | None = None
+    specification: (
+        BooleanRates | RationalSpec | LeanDefinition | _methods.Computation | None
+    ) = None
 
     requires: tuple[tuple[str, Callable[..., Any], str], ...] = ()
     same_result: tuple[str, ...] = ()
@@ -317,7 +322,7 @@ def observation(
 
 def metric(
     *,
-    specification: BooleanRates | RationalSpec | _methods.Computation,
+    specification: BooleanRates | RationalSpec | LeanDefinition | _methods.Computation,
     metric_id: MetricId | None = None,
     requires: Mapping[str, tuple[Callable[..., Any], str]] | None = None,
     same_result: tuple[str, ...] = (),
@@ -344,8 +349,12 @@ def metric(
             fn, field_name = declared[name]
             if not callable(fn) or type(field_name) is not str or not field_name:
                 raise TypeError("expected a computation and a field name")
-            if metric_definition(fn).specification is None:
-                raise TypeError("required producer must have a Lean specification")
+            producer = metric_definition(fn).specification
+            if producer is None or isinstance(producer, LeanDefinition):
+                raise TypeError(
+                    "required producer must have a Lean specification "
+                    "eligible for certification"
+                )
             bindings.append((name, fn, field_name))
         if same_result and (
             len(same_result) < 2
@@ -367,9 +376,11 @@ def metric(
         if specification is not mean_squared_error:
             raise TypeError("custom implementations require a supported Lean compiler")
         return _declare(metric_id=metric_id, joint=None, specification=specification)
-    if type(specification) not in (BooleanRates, RationalSpec):
+    if type(specification) not in (BooleanRates, RationalSpec, LeanDefinition):
         raise TypeError("metric requires a Lean specification")
-    _methods.check_name(cast(BooleanRates | RationalSpec, specification).definition)
+    _methods.check_name(
+        cast(BooleanRates | RationalSpec | LeanDefinition, specification).definition
+    )
     return _declare(metric_id=metric_id, joint=None, specification=specification)
 
 
@@ -377,7 +388,11 @@ def _declare(
     *,
     metric_id: MetricId | None,
     joint: JointRule | None,
-    specification: BooleanRates | RationalSpec | _methods.Computation | None,
+    specification: BooleanRates
+    | RationalSpec
+    | LeanDefinition
+    | _methods.Computation
+    | None,
     requires: tuple[tuple[str, Callable[..., Any], str], ...] = (),
     same_result: tuple[str, ...] = (),
 ) -> Callable[[Decorated], Decorated]:
@@ -401,7 +416,8 @@ def _declare(
         )
         if specification is not None and (
             not isinstance(
-                specification, (BooleanRates, RationalSpec, _methods.Computation)
+                specification,
+                (BooleanRates, RationalSpec, LeanDefinition, _methods.Computation),
             )
             or stateful
             or joint is not None
@@ -487,8 +503,15 @@ def _constructor_kind(
 
 
 def _proof_binding(
-    plan: RatePlan | RationalPlan | RegisteredPlan,
+    plan: RatePlan | RationalPlan | RegisteredPlan | ProjectPlan,
 ) -> SpecificationBinding:
+    if isinstance(plan, ProjectPlan):
+        return SpecificationBinding(
+            kind="project-lean",
+            definition=plan.spec.definition,
+            specification_sha256=plan.spec.sha256,
+            plan=plan.identity,
+        )
     if isinstance(plan, RegisteredPlan):
         return SpecificationBinding(
             kind="registered",
@@ -506,7 +529,7 @@ def _proof_binding(
 
 def _compile_specification(
     implementation: DecoratedMetric,
-) -> RatePlan | RationalPlan | RegisteredPlan:
+) -> RatePlan | RationalPlan | RegisteredPlan | ProjectPlan:
     # Only verified local functions may supply a plan. The callable itself is
     # the key so a matching display name cannot bypass compilation.
     session = _metric_records._sessions.get()
@@ -514,7 +537,7 @@ def _compile_specification(
     if session is not None and key in session:
         return session[key]
     plan = compile(implementation)
-    if not isinstance(plan, (RatePlan, RationalPlan, RegisteredPlan)):
+    if not isinstance(plan, (RatePlan, RationalPlan, RegisteredPlan, ProjectPlan)):
         raise MetricError("expected a checked Lean specification")
     if session is not None:
         session[key] = plan
@@ -526,10 +549,11 @@ def verify_metric_projects(root: Path, *fns: DecoratedMetric) -> None:
     specs = []
     for fn in fns:
         spec = metric_definition(fn).specification
-        if isinstance(spec, (BooleanRates, RationalSpec)):
+        if isinstance(spec, (BooleanRates, RationalSpec, LeanDefinition)):
             if not spec.root.resolve().is_relative_to(root.resolve()):
                 raise MetricError("Lean metric specification must be in the workspace")
-            specs.append(spec)
+            if not isinstance(spec, LeanDefinition):
+                specs.append(spec)
     if specs:
         verify_projects(*specs)
 
@@ -546,7 +570,7 @@ def freeze_signature(
         binding = None
         if definition.specification is not None:
             if isinstance(
-                definition.specification, (BooleanRates, RationalSpec)
+                definition.specification, (BooleanRates, RationalSpec, LeanDefinition)
             ) and not definition.specification.root.resolve().is_relative_to(
                 root.resolve()
             ):
@@ -727,7 +751,9 @@ class MetricHandle:
         self._check_update: Callable[[], None] | None = None
         self._check_entry: Callable[[], None] | None = None
         self._sink = sink
-        self._proof: RatePlan | RationalPlan | RegisteredPlan | None = None
+        self._proof: RatePlan | RationalPlan | RegisteredPlan | ProjectPlan | None = (
+            None
+        )
         declaration = getattr(implementation, "__viper_metric__", None)
         if (
             _methods.registered(implementation)
@@ -829,6 +855,21 @@ class MetricHandle:
                 signature.bind(*args, **kwargs)
             except TypeError as exc:
                 raise MetricError("VR-ENTRY: invalid signature binding") from exc
+        if isinstance(self._proof, ProjectPlan):
+            if require_certified:
+                raise MetricError("certification required: unverified_lean")
+            raw, sources = self._proof.evaluate(*args, **kwargs)
+            result = native_output(
+                raw,
+                "Lean",
+                "unverified_lean",
+                self._proof.spec.definition,
+                None,
+                uuid.uuid4().hex,
+                self._proof.identity,
+                sources,
+            )
+            return self._publish_native(result, stamp)
         if self._proof is not None:
             named = self._proof.fields != ("value",)
             measurement, result = self._proof.evaluate_stage(
@@ -1223,7 +1264,7 @@ class MetricObjectiveSpec(ProtocolModel):
 
 def compile(
     fn: Callable[..., Any], /, *args: Any, **kwargs: Any
-) -> _Preview | RatePlan | RationalPlan | RegisteredPlan:
+) -> _Preview | RatePlan | RationalPlan | RegisteredPlan | ProjectPlan:
     """Inspect a function and bind its inputs for repeated evaluation.
 
     Check plan.eligible and plan.reason before calling metrics.evaluate(plan).
@@ -1237,6 +1278,10 @@ def compile(
             raise MetricError("bind registered inputs when evaluating the computation")
         return RegisteredPlan.compile(fn)
     inspect_metric(fn)
+    if isinstance(spec, LeanDefinition):
+        if args or kwargs:
+            raise MetricError("bind project inputs through context.evaluate")
+        return ProjectPlan.bind(fn, spec)
     if isinstance(spec, RationalSpec):
         return check_rational(fn, *args, **kwargs)
     if spec is not None:
@@ -1246,7 +1291,7 @@ def compile(
 
 def compile_many(
     *fns: Callable[..., Any],
-) -> tuple[RatePlan | RationalPlan | RegisteredPlan, ...]:
+) -> tuple[RatePlan | RationalPlan | RegisteredPlan | ProjectPlan, ...]:
     """Compile proof-bound metrics in argument order, sharing Lean project replay."""
     specs = []
     for fn in fns:
@@ -1266,7 +1311,12 @@ def compile_many(
 
 
 def evaluate(
-    fn: Callable[..., Any] | _Preview | RatePlan | RationalPlan | RegisteredPlan,
+    fn: Callable[..., Any]
+    | _Preview
+    | RatePlan
+    | RationalPlan
+    | RegisteredPlan
+    | ProjectPlan,
     /,
     *args: Any,
     **kwargs: Any,
@@ -1282,6 +1332,8 @@ def evaluate(
         is not None
     ):
         fn = compile(fn)
+    if isinstance(fn, ProjectPlan):
+        raise MetricError("use context.evaluate for a project Lean metric")
     if isinstance(fn, (RatePlan, RationalPlan)):
         result = fn.evaluate(*args, **kwargs)
         if result is None:

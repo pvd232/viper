@@ -15,6 +15,10 @@ Choose the operation that matches where your value comes from.
 
 ## Declare a metric
 
+For a project-defined recursive function over natural numbers, use the
+[direct Lean binding](../reference/api.md#evaluate-a-project-lean-definition).
+The Python declaration supplies only the argument name and type.
+
 Use `@metric(specification=...)` for a Lean-backed calculation. The
 [publication workflow](../reference/api.md) uses a result from a successful
 stage. For training history or calculations without a publication specification,

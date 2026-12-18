@@ -92,6 +92,62 @@ def _fingerprint(
 
 
 @dataclass(frozen=True)
+class LeanDefinition:
+    """Declare a pinned Nat → Nat definition and its recurrence obligations.
+
+    The root contains Challenge.lean and Solution.lean. Only VIPER's managed
+    stage evaluator can execute this binding. The Python declaration supplies
+    the argument name and type. Its body is an ellipsis.
+    """
+
+    root: Path
+    definition: str
+    theorems: tuple[str, ...]
+    sha256: str
+
+    def snapshot(self) -> tuple[bytes, bytes]:
+        """Capture a bounded pair of regular files without invoking Lean."""
+        if (
+            type(self.theorems) is not tuple
+            or not 1 <= len(self.theorems) <= 32
+            or len(set(self.theorems)) != len(self.theorems)
+            or self.definition in self.theorems
+        ):
+            raise ValueError("expected distinct named Lean obligations")
+        for name in (self.definition, *self.theorems):
+            if len(name) > 200 or not re.fullmatch(
+                r"[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+", name
+            ):
+                raise ValueError("expected a qualified Lean name")
+
+        def read(name: str) -> bytes:
+            path = self.root.resolve() / name
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("expected regular Lean source files")
+            with path.open("rb") as stream:
+                data = stream.read(1048577)
+            if not 0 < len(data) <= 1048576:
+                raise ValueError("invalid Lean source size")
+            return data
+
+        return read("Challenge.lean"), read("Solution.lean")
+
+    def fingerprint(self) -> str:
+        """Compute a review pin over both sources and the selected declarations."""
+        return self.digest(self.snapshot())
+
+    def digest(self, sources: tuple[bytes, bytes]) -> str:
+        """Bind the exact captured bytes and argument encoding."""
+        material = [
+            "viper/lean-nat/1",
+            self.definition,
+            self.theorems,
+            *(hashlib.sha256(s).hexdigest() for s in sources),
+        ]
+        return hashlib.sha256(json.dumps(material).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
 class BooleanRates:
     """A generated reference to a project's kernel-checked rate definition."""
 

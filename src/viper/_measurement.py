@@ -12,7 +12,7 @@ from typing import Any
 
 from . import ontology as o
 from ._deferred import _metric_records, storage
-from ._metric_call import SpecificationObservation
+from ._metric_call import NativeObservation, SpecificationObservation
 from ._metric_signature import ArraySignature
 from ._schema import ProtocolModel
 from .metrics import (
@@ -65,7 +65,19 @@ def citations(
                 raise o.PublicationError("inconsistent stage metric stream")
             if metric is not None:
                 obs = detail.observation
-                if isinstance(obs, SpecificationObservation):
+                if spec is not None and spec.kind == "project-lean":
+                    if (
+                        not isinstance(obs, NativeObservation)
+                        or obs.reason != "unverified_lean"
+                        or obs.operation != spec.definition
+                        or obs.plan != spec.plan
+                        or obs.framework != "Lean"
+                        or detail.named
+                        or len(obs.sources) != 5
+                        or obs.sources[0] != spec.specification_sha256
+                    ):
+                        raise o.PublicationError("different native Lean evaluation")
+                elif isinstance(obs, SpecificationObservation):
                     if spec is None or (
                         spec.kind,
                         spec.definition,

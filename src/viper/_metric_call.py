@@ -9,6 +9,7 @@ import json
 import marshal
 import math
 import os
+import re
 import struct
 import sys
 import textwrap
@@ -31,6 +32,7 @@ from .artifact_values import _FileObject, _Reader
 from .references import _FileIdentity
 
 Reason = Literal[
+    "unverified_lean",
     "unsupported_operation",
     "unsupported_option",
     "unsupported_dtype",
@@ -62,6 +64,14 @@ class NativeObservation(ProtocolModel):
     @model_validator(mode="after")
     def validate_output(self) -> NativeObservation:
         """Keep every field name unique and preserve mandatory reason detail."""
+        if self.reason == "unverified_lean" and (
+            self.framework != "Lean"
+            or not self.operation
+            or self.fields != ("value",)
+            or len(self.sources) != 5
+            or any(not re.fullmatch(r"[0-9a-f]{64}", s) for s in self.sources)
+        ):
+            raise ValueError("incomplete Lean observation")
         if (
             not all(self.fields)
             or (
@@ -1062,6 +1072,31 @@ def execute_bound(
     raw = plan._fn(
         *map(_unwrap, plan._args), **{k: _unwrap(v) for k, v in plan._kwargs}
     )
+    return native_output(
+        raw,
+        plan.frontend,
+        plan.reason,
+        plan.operation,
+        plan.line,
+        owner,
+        plan.digest,
+        plan.sources,
+        scalar,
+    )
+
+
+def native_output(
+    raw: Any,
+    framework: str,
+    reason: Reason,
+    operation: str | None,
+    line: int | None,
+    owner: str,
+    digest: str,
+    sources: tuple[str, ...],
+    scalar: bool = False,
+) -> Result:
+    """Check finite scalar or named fields and retain the native evidence."""
     if isinstance(raw, dict):
         if scalar or not raw or any(type(k) is not str or not k for k in raw):
             raise ValueError("VR-NATIVE: invalid scalar or named output")
@@ -1071,14 +1106,14 @@ def execute_bound(
     evidence = NativeObservation(
         route="native",
         status="native",
-        framework=plan.frontend,
-        reason=plan.reason,
-        operation=plan.operation,
-        line=plan.line,
+        framework=framework,
+        reason=reason,
+        operation=operation,
+        line=line,
         owner=owner,
         fields=tuple(name for name, _ in fields),
-        plan=plan.digest,
-        sources=plan.sources,
+        plan=digest,
+        sources=sources,
     )
     return Result(fields, evidence, named=isinstance(raw, dict))
 

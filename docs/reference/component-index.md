@@ -296,6 +296,9 @@ that the runtime observer saw every event.
 | [_metric_bank.py](../../src/viper/_metric_bank.py) | Lower a checked mean-product calculation over ordered selections. |
 | [_metric_batch.py](../../src/viper/_metric_batch.py) | Bind checked values to the issued batch, application and occurrence order. |
 | [_batch_publication.py](../../src/viper/_batch_publication.py) | Dispatch and atomically publish independently checked batches. |
+| [_project_lean.py](../../src/viper/_project_lean.py) | Isolate project Lean builds, compare exported declarations and maintain the stage evaluator. |
+| [ViperNat.lean](../../src/viper/_lean_metric/ViperNat.lean) | Prove the compiler rewrite for natural number recursion. |
+| [Run.lean](../../src/viper/_lean_metric/Run.lean) | Replay project declarations and evaluate a checked natural number function. |
 | [_metric_numpy.py](../../src/viper/_metric_numpy.py) | Check array calls against the captured source and two isolated CPU executions. |
 | [_portable_independent.py](../../src/viper/_portable_independent.py) | Bound original graph nodes once per audit and refine ambiguous dependencies. |
 | [_portable_rational_graph.py](../../src/viper/_portable_rational_graph.py) | Evaluate scoped v2 expressions with explicit uses and visits. |
@@ -485,6 +488,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_callable_metrics.py](../../tests/test_callable_metrics.py) | Check that stage metrics bind the declared callable and preserve saved IDs. |
 | [test_direct_metric_inputs.py](../../tests/test_direct_metric_inputs.py) | Check direct inputs, file dependencies and frozen metric settings. |
 | [test_metric_batch.py](../../tests/test_metric_batch.py) | Check occurrence order and exact values in verified batches. |
+| [test_project_lean.py](../../tests/test_project_lean.py) | Exercise sandbox admission, recursive evaluation, provenance and rejection of invalid proofs. |
 | [test_metric_stage_public.py](../../tests/test_metric_stage_public.py) | Run the public training metric workflow in a worker with declared file access. |
 | [test_paper.py](../../tests/test_paper.py) | Check paper bindings, exact formatting, TeX inputs and receipt integrity. |
 | [test_metric_interface.py](../../tests/test_metric_interface.py) | Check metric declaration, invocation and output contracts. |

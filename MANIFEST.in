@@ -19,6 +19,7 @@ recursive-include docs/tutorials *.md
 recursive-include examples *.md *.py *.csv
 recursive-include tests *.md *.py *.yaml *.json
 include docs/reference/ontology-*.csv
+recursive-include src/viper/_lean_metric *.lean
 include lean/lean-toolchain lean/lakefile.toml lean/lake-manifest.json
 recursive-include lean *.lean
 prune lean/.lake

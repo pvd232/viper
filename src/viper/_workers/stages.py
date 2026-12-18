@@ -17,6 +17,7 @@ from .._config.validation import config_type_path, instantiate_config
 from .._metric_numpy import check_registered_evaluator, stage_service
 from .._metric_records import stage_results
 from .._metric_signature import ArraySignature
+from .._project_lean import ProjectPlan, project_service
 from .._registered import RegisteredPlan
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
@@ -453,7 +454,12 @@ def main(argv: list[str] | None = None) -> int:
                     scope=(run.run_id, binding.attempt_id, binding.stage_id),
                     upstream=upstream,
                 ):
-                    with service:
+                    projects = tuple(
+                        h._proof
+                        for h in context.metrics.values()
+                        if isinstance(h._proof, ProjectPlan)
+                    )
+                    with service, project_service(projects):
                         if pinned:
                             for expected in pinned:
                                 check_registered_evaluator(expected)

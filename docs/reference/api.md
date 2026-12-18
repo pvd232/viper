@@ -294,6 +294,48 @@ and `at_most()` declare independent benchmark confirmation and criteria.
 Version 2 of [MetricSpec](../../src/viper/metrics.py) records the signature.
 VIPER rejects earlier records that omit it.
 
+### Evaluate a project Lean definition
+
+Use [LeanDefinition](../../src/viper/specifications.py) for a single
+`Nat → Nat` computation in a stage. The [factorial example](../../tests/test_project_lean.py)
+includes the Lean source, signature, diagnostic and reload checks.
+
+1. Put a reviewed `Challenge.lean` and a self-contained `Solution.lean` in
+   one workspace directory. In the challenge, declare the definition hole and
+   the statements that characterize it. Supply the definition and proofs in
+   the solution. Use qualified names under one namespace. The allowed axiom
+   list is empty.
+2. Construct `LeanDefinition(root, definition, theorems, sha256)`. Use an empty
+   digest once to obtain `fingerprint()` during review. Record that digest as a
+   literal in the declaration. Changing either file or the selected names
+   requires a new review.
+3. Attach `@metric(specification=spec)` to a typed declaration such as
+   `def factorial(n: int) -> int: ...`. The ellipsis is required. Declare the
+   metric in the stage and call `context.evaluate(factorial, 5)` for 120.
+
+This route needs Linux, a working `/usr/bin/bwrap`, `/usr/bin/prlimit`, and
+the official Lean 4.37.0 toolchain in the default Elan directory. VIPER
+isolates each source build, checks both exports with Lake Comparator and
+replays the solution in a clean Lean environment. Only safe definitions
+and theorems over the [approved primitives](../../src/viper/_project_lean.py)
+are eligible. Each stage reuses a dedicated worker per plan. Planning reads
+the pinned files without running Lean. Stage startup performs admission
+even when the first request will require certification.
+
+The public range is 0 through 2⁵³ − 1 for both input and output. VIPER
+rejects other values, unsupported types, failed checks and unavailable
+isolation. The [worker](../../src/viper/_lean_metric/Run.lean) receives only
+the validated declarations and trusted runtime. Project elaboration may run
+code inside the build sandbox. Trust the challenge author, VIPER, the local
+toolchain and the sandbox installation.
+
+The result has status `native` and reason `unverified_lean`. The record binds
+the source pin, challenge and solution exports, input and output. Comparator
+checks the supplied obligations. The scientific meaning of those obligations
+and the compiled result still require independent evidence for publication.
+Strict requests reject before invoking the metric. Verified dependencies and
+publication reject these native measurements.
+
 ### Verify a measurement and its document
 
 Use `@metric(specification=...)` to bind a calculation to a Lean definition.

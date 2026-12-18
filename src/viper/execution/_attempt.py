@@ -920,6 +920,7 @@ def execute_attempt(
                                 active_stage_id in producers
                                 and isinstance(spec.signature, ArraySignature)
                                 and spec.signature.specification is not None
+                                and spec.signature.specification.kind != "project-lean"
                             ):
                                 with measurement_path.open("rb") as lines:
                                     stream = tuple(
