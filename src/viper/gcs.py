@@ -24,6 +24,7 @@ from requests.adapters import HTTPAdapter
 
 from ._cloud import (
     GcsRepository,
+    MissingGcsPayload,
     PublicationSource,
     RevisionManifest,
     ViperCloudDestination,
@@ -325,11 +326,23 @@ class GcsProvider(ViperCloudProvider):
                 ) from None
             emit("upload_reuse")
             return
-        if (
-            path is not None
-            and self._verified_generation(blob, sha256=sha256, size=size) is None
-        ):
-            raise ViperCloudError("GCS uploaded bytes differ from their identity")
+        if path is not None:
+            created = blob.generation
+            if created is None:
+                raise ViperCloudError("GCS upload returned no generation")
+            if self._verified_generation(blob, sha256=sha256, size=size) is None:
+                # Only a confirmed mismatch on our own create permits deletion.
+                try:
+                    self.bucket.blob(key).delete(
+                        if_generation_match=created, timeout=self.operation_timeout
+                    )
+                except (NotFound, PreconditionFailed):
+                    pass
+                except GoogleAPIError as error:
+                    raise ViperCloudError(
+                        "GCS uploaded bytes differ and cleanup failed"
+                    ) from error
+                raise ViperCloudError("GCS uploaded bytes differ from their identity")
         emit("upload_done")
 
     def _matches(
@@ -718,6 +731,8 @@ class GcsProvider(ViperCloudProvider):
             )
             if generation is None:
                 raise ViperCloudError("GCS file identity changed")
+        except NotFound as error:
+            raise MissingGcsPayload("GCS payload is missing") from error
         except GoogleAPIError as error:
             raise ViperCloudError("GCS file could not be verified") from error
 

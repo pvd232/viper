@@ -15,6 +15,7 @@ from viper._discovery import copy_version_path
 from viper.repository import resolve_path
 
 from .._cloud import (
+    MissingGcsPayload,
     PublicationSource,
     RevisionManifest,
     SnapshotCopy,
@@ -149,9 +150,12 @@ class PublicationJournal:
             ):
                 raise RunPromotionError("publication journal differs")
             if saved.published is not None:
-                if not self.cloud.manifest_matches(saved.published, expected):
-                    raise RunPromotionError("destination snapshot differs")
-                return saved
+                try:
+                    return self.cloud.verify_copy(saved)
+                except MissingGcsPayload:
+                    if not sources:
+                        raise
+                    saved = saved.model_copy(update={"published": None})
 
         files = tuple(
             source_file(self.cloud.root, name, data)

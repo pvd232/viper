@@ -15,8 +15,9 @@ from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed
 from google.cloud import storage
 from google_crc32c import value as crc32c
 
+from tests.test_background_publication import _snapshot
 from tests.test_storage import _git_origin
-from viper import _subprocess
+from viper import _offload, _subprocess
 from viper._cloud import (
     GcsRepository,
     RevisionManifest,
@@ -30,6 +31,7 @@ from viper._discovery import copy_version_path, register_copy
 from viper._source import run_git
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
+from viper.execution._offload_worker import _finalize, _publish_job, _publish_snapshot
 from viper.execution._promotion_journal import PublicationJournal
 from viper.gcs import (
     GCS_OPERATION_TIMEOUT_SECONDS,
@@ -88,6 +90,15 @@ class _Blob:
             dict(self.metadata or {}),
             self.generation,
         )
+
+    def delete(self, *, if_generation_match: int, timeout: float) -> None:
+        """Remove only the live generation named by the uploader."""
+        assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
+        if self.name not in self.bucket.objects:
+            raise NotFound("missing")
+        if self.bucket.objects[self.name][2] != if_generation_match:
+            raise PreconditionFailed("replaced")
+        del self.bucket.objects[self.name]
 
     def upload_from_filename(
         self,
@@ -890,8 +901,9 @@ def test_alias_substitution_cannot_seal(tmp_path: Path) -> None:
     assert fake.value.objects == before
 
 
+@pytest.mark.parametrize("replace", [False, True])
 def test_upload_mutation_cannot_seal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace: bool
 ) -> None:
     """Refuse a new payload changed between the source check and transfer."""
     client, fake = _client(tmp_path)
@@ -901,11 +913,26 @@ def test_upload_mutation_cannot_seal(
     def corrupt(self, raw, **kwargs):
         return upload(self, b"forged" if "/blobs/" in self.name else raw, **kwargs)
 
+    if replace:
+        delete = _Blob.delete
+
+        def race(self, **kwargs):
+            _, metadata, generation = self.bucket.objects[self.name]
+            self.bucket.objects[self.name] = (b"shared", metadata, generation + 1)
+            return delete(self, **kwargs)
+
+        monkeypatch.setattr(_Blob, "delete", race)
     monkeypatch.setattr(_Blob, "upload_from_string", corrupt)
     with pytest.raises(ViperCloudError, match="publication failed"):
         client.publish(dest, {"a": b"shared"}, attempts=1)
     assert not any(key.endswith("/manifest.json") for key in fake.value.objects)
     assert not list((Path.home() / ".viper-gcs-v1").glob("*"))
+    assert [entry[0] for entry in fake.value.objects.values()] == (
+        [b"shared"] if replace else []
+    )
+    monkeypatch.setattr(_Blob, "upload_from_string", upload)
+    snapshot, _ = client.publish(dest, {"renamed": b"shared"}, attempts=1)
+    assert client.fetch(snapshot_location(snapshot, "renamed")) == b"shared"
 
 
 @pytest.mark.parametrize("winner", [b"shared", b"forged"])
@@ -931,3 +958,78 @@ def test_concurrent_creator_must_match(
             client.publish(dest, {"a": b"shared"}, attempts=1)
         assert not any(k.endswith("/manifest.json") for k in fake.value.objects)
     assert len(fake.value.stream_download_calls) == 1
+
+
+def test_resume_requires_live_payload(tmp_path: Path) -> None:
+    """A saved seal alone cannot authorize success or replace missing bytes."""
+    provider, fake = _client(tmp_path)
+    cloud = ViperCloud(
+        tmp_path, GcsRepository(bucket="mantra-fixture"), provider=provider
+    )
+    dest = ViperCloudDestination(owner="machina", workspace="mantra")
+    store = ArtifactStore(tmp_path)
+    sources = {"weights.bin": b"weights"}
+    source = store.snapshot(sources)
+    inventory = SnapshotInventory(
+        source=source, source_files=store.snapshot_files(source)
+    )
+    path = tmp_path / "journal.json"
+    with PublicationJournal(path, "a" * 64, cloud, dest) as journal:
+        copy = journal.publish(inventory, {**sources})
+    key = next(k for k in fake.value.objects if "/blobs/" in k)
+    generation = fake.value.objects.pop(key)[2]
+    with PublicationJournal(path, "a" * 64, cloud, dest) as journal:
+        with pytest.raises(ViperCloudError, match="payload is missing"):
+            journal.publish(inventory, {})
+        assert journal.publish(inventory, {**sources}) == copy
+    raw, metadata, new = fake.value.objects[key]
+    assert raw == b"weights" and new != generation
+    fake.value.objects[key] = (b"changed", metadata, new + 1)
+    with PublicationJournal(path, "a" * 64, cloud, dest) as journal:
+        with pytest.raises(ViperCloudError, match="identity changed"):
+            journal.publish(inventory, {**sources})
+    assert fake.value.objects[key][0] == b"changed"
+
+
+@pytest.mark.parametrize("new_operation", [False, True])
+def test_worker_rechecks_saved_gcs_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new_operation: bool
+) -> None:
+    """Repair a missing member on reuse of either a job proof or registry entry."""
+    provider, fake = _client(tmp_path)
+    target = PublicationTarget(
+        repository=GcsRepository(bucket="mantra-fixture"),
+        destination=ViperCloudDestination(owner="machina", workspace="mantra"),
+    )
+    cloud = ViperCloud(tmp_path, target.repository, provider=provider)
+    monkeypatch.setattr(_offload, "start_publication_worker", lambda *a, **kw: None)
+    monkeypatch.setattr(ViperCloud, "for_target", classmethod(lambda *args: cloud))
+    record = _snapshot(tmp_path, "weights.bin", b"weights")
+
+    def admit() -> Path:
+        with _offload.session_scope(tmp_path, targets=(target,)) as session:
+            session.admit(record.inventory, locations=record.locations)
+            return session.operation_path
+
+    path = admit()
+    copy = _publish_snapshot(
+        path, _offload.load_operation(path), record.inventory, target
+    )
+    key = next(k for k in fake.value.objects if "/blobs/" in k)
+    del fake.value.objects[key]
+    if new_operation:
+        path = admit()
+    assert (
+        _publish_snapshot(path, _offload.load_operation(path), record.inventory, target)
+        == copy
+    )
+    assert fake.value.objects[key][0] == b"weights"
+
+    # A crash after the job completed can leave only finalization pending.
+    operation = _offload.load_operation(path)
+    _publish_job(path, operation, next(iter(operation.jobs)))
+    assert _offload.completed_copies(path, operation) == (copy,)
+    del fake.value.objects[key]
+    result = _finalize(path, operation, [])
+    assert result is not None and not result.published
+    assert result.error and "payload is missing" in result.error

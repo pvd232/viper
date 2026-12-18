@@ -46,6 +46,10 @@ class ViperCloudError(RuntimeError):
     """Report invalid configuration or a failed cloud-storage operation."""
 
 
+class MissingGcsPayload(ViperCloudError):
+    """A sealed GCS member is absent and can be republished from verified sources."""
+
+
 class CloudRateLimitError(ViperCloudError):
     """Report a rejected provider operation and its retry delay."""
 

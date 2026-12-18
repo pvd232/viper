@@ -12,6 +12,7 @@ from pathlib import Path
 from .._cloud import (
     CloudRateLimitError,
     LocalSource,
+    MissingGcsPayload,
     PublicationSource,
     SnapshotCopy,
     SnapshotInventory,
@@ -36,6 +37,7 @@ from .._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from .._storage_registry import StorageRegistry
 from ..cloud import PublicationTarget, ViperCloud
 from ..references import (
+    GcsStageResultSnapshotRef,
     GitFileRef,
     ResolvedFileRef,
     _FileIdentity,
@@ -185,19 +187,30 @@ def _publish_snapshot(
             or not copy_matches_target(copy, target)
         ):
             raise ValueError("saved publication proof differs from its request")
-        registry.register_backing(
-            copy, proof_path.relative_to(operation.root).as_posix()
+        saved = copy
+    else:
+        saved = next(
+            (
+                item
+                for item in registry.backings(inventory.source)
+                if item.source_files == inventory.source_files
+                and copy_matches_target(item, target)
+            ),
+            None,
         )
-        return copy
-    for copy in registry.backings(inventory.source):
-        if copy.source_files == inventory.source_files and copy_matches_target(
-            copy, target
-        ):
-            registry.persist_backing(
-                copy, proof_path.relative_to(operation.root).as_posix()
-            )
-            return copy
+    relative = proof_path.relative_to(operation.root).as_posix()
+    if saved is not None and not isinstance(saved.published, GcsStageResultSnapshotRef):
+        registry.persist_backing(saved, relative)
+        return saved
     cloud = ViperCloud.for_target(operation.root, target)
+    if saved is not None:
+        try:
+            cloud.verify_copy(saved)
+        except MissingGcsPayload:
+            pass  # Rebuild from the original sources under the reader locks.
+        else:
+            registry.persist_backing(saved, relative)
+            return saved
     cloud.provider.configure_offload()
     request_hash = hashlib.sha256(f"{operation.id}/{target_key}".encode()).hexdigest()
     with WorkflowReaders(PayloadLocks(operation.root, operation.store)) as readers:
@@ -312,12 +325,18 @@ def _finalize(
         registry = StorageRegistry(operation.root, operation.store)
         for target in operation.targets:
             cloud = ViperCloud.for_target(operation.root, target)
+            selected = tuple(
+                copy for copy in copies if copy_matches_target(copy, target)
+            )
+            for copy in selected:
+                if isinstance(copy.published, GcsStageResultSnapshotRef):
+                    cloud.verify_copy(copy)
             register_discovery(
                 cloud,
                 target.destination,
                 registry,
                 operation.refs,
-                (copy for copy in copies if copy_matches_target(copy, target)),
+                selected,
                 operation.terminals.values(),
                 copies_registered=True,
             )
