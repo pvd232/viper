@@ -1283,11 +1283,14 @@ def import_publication_copies(
     targets: tuple[PublicationTarget, ...] = (),
     check_space: Callable[[int], None] | None = None,
     prepare_cloud: Callable[[ViperCloud], None] | None = None,
+    hydrate: bool = False,
 ) -> None:
     """Restore complete cloud snapshots and retain their original references.
 
     Verify the inventory and bytes before registering a new backing proof.
     Keep downloaded files in the shared cache and reuse matching proofs.
+    With hydrate=True, refill offloaded files and share checked bytes across
+    snapshots whose cloud generations match the committed version.
     Optional transfer hooks enforce a dedicated budget. Workflow completion
     remains a separate operation.
     """
@@ -1324,7 +1327,7 @@ def import_publication_copies(
                 raise StorageConfigurationError(
                     "publication target does not match cloud copy"
                 )
-            if copy in registry.backings(copy.source):
+            if not hydrate and copy in registry.backings(copy.source):
                 _import_git_file_proofs(store, copy)
                 continue
             cloud = (
@@ -1336,17 +1339,22 @@ def import_publication_copies(
                 prepare_cloud(cloud)
             if not ViperCloud.manifest_matches(cloud, published, copy.expected):
                 raise VerificationError("cloud inventory differs from its saved proof")
+            # Identical bytes alone cannot authenticate a second publication.
+            # Require its own committed generation proof before cache reuse.
+            reuse = hydrate and store._matches_committed_version(copy)
             locations: dict[RelPath, tuple[LocalSource, ...]] = {}
             for member in copy.source_files:
-                if check_space is not None:
-                    check_space(member.bytes)
                 original = resolve_snapshot_file_ref(copy.source, member)
-                installed = store._download(
-                    original,
-                    resolve_snapshot_file_ref(published, member),
-                    cloud,
-                    store._objects,
-                )
+                installed = store._objects.verified_path(original) if reuse else None
+                if installed is None:
+                    if check_space is not None:
+                        check_space(member.bytes)
+                    installed = store._download(
+                        original,
+                        resolve_snapshot_file_ref(published, member),
+                        cloud,
+                        store._objects,
+                    )
                 locations[member.path] = (store._observe(installed, custody="cache"),)
                 if check_space is not None:
                     check_space(0)
