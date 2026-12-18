@@ -1646,8 +1646,8 @@ def test_stage_receipts_require_the_original_occurrences(
         handle = metrics.MetricHandle(
             _float_value, sink, metrics._MetricInputs(config.MetricConfig())
         )
-        first = handle.record(2.0)
-        second = handle.record(2.0)
+        first = handle.evaluate(2.0).ref
+        second = handle.evaluate(2.0).ref
     rows = tuple(
         metrics.RecordedMetric.model_validate_json(line)
         for line in path.read_bytes().splitlines()

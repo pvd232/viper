@@ -895,7 +895,7 @@ def train(context: StageContext[TrainConfig]) -> None:
             sum(w * x for w, x in zip(weights, row, strict=True)) - target
             for row, target in zip(matrix, targets, strict=True)
         ]
-        context.metrics[training_loss].record(
+        context.metrics[training_loss].evaluate(
             [e * e for e in errors], epoch=epoch, step=epoch
         )
         weights = [

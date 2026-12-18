@@ -1396,14 +1396,16 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         metrics={namespace["mean_squared_error"]: mse},
         numpy_generators={},
     )
-    exec(compile(blocks[1], "documented_record_call", "exec"), namespace)
-    assert public_metrics.load(namespace["ref"]).value == 2.5
+    exec(compile(blocks[1], "documented_evaluate_call", "exec"), namespace)
+    result = namespace["result"]
+    assert result.ref == namespace["ref"]
+    assert result.value == public_metrics.load(result.ref).value == 2.5
     saved = json.loads(path.read_text())
     assert saved["fields"] == [["value", 0x4004000000000000]]
     assert (saved["producer"]["epoch"], saved["producer"]["step"]) == (1, 1)
     for predictions, targets in [((), ()), ((1.0,), (1.0, 2.0))]:
         with pytest.raises(ValueError):
-            mse.record(predictions, targets)
+            mse.evaluate(predictions, targets)
     assert len(path.read_text().splitlines()) == 1
 
     mae_sink = MeasurementSink(
@@ -1417,12 +1419,12 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         namespace["MeanAbsoluteError"], mae_sink, _MetricInputs(config=config)
     )
     with pytest.raises(ValueError, match="at least one observation"):
-        mae.record()
+        mae.evaluate()
     mae.update(1.0, 2.0)
     mae.update(3.0, 5.0)
-    assert public_metrics.load(mae.record(step=2)).value == 1.5
+    assert mae.evaluate(step=2).value == 1.5
     mae.update(5.0, 5.0)
-    assert public_metrics.load(mae.record(step=3)).value == 1.0
+    assert mae.evaluate(step=3).value == 1.0
     assert len(mae_sink.path.read_text().splitlines()) == 2
 
     for order, expected in [(1, 7.0), (2, 5.0)]:

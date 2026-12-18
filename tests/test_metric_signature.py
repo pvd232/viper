@@ -12,7 +12,6 @@ from pydantic import ValidationError
 
 from tests.test_entity_resolution import _fit, _source
 from viper import _subprocess as subprocess
-from viper import metrics as public_metrics
 from viper._entity_probe import Probe, ResolutionError
 from viper._entity_resolution import EntityWorker
 from viper._file_identity import identify_path
@@ -292,9 +291,9 @@ def test_context_name_is_ordinary_operand(tmp_path: Path, name: str) -> None:
     )
     handle = bind_stage_metric(tmp_path, ordinary, sink, _MetricInputs(MetricConfig()))
     with pytest.raises(MetricError, match="signature"):
-        handle.record()
+        handle.evaluate()
     assert not path.exists()
-    assert public_metrics.load(handle.record(3.0)).value == 3.0
+    assert handle.evaluate(3.0).value == 3.0
 
 
 @pytest.mark.parametrize(

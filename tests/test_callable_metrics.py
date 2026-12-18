@@ -2,6 +2,7 @@
 
 import hashlib
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -63,7 +64,7 @@ from viper.stages import build
 
 @build(config=BuildConfig)
 def run(context):
-    context.metrics[chosen].record(2.0, step=4)
+    context.metrics[chosen].evaluate(2.0, step=4)
 """
     path = tmp_path / "study.py"
     path.write_text(stage_source)
@@ -95,7 +96,7 @@ def run(context):
     clone = load_metric_object(tmp_path / filename, "score")
     for invalid in (spec.metric_id, clone):
         with pytest.raises(KeyError):
-            context.metrics[invalid].record(42)
+            context.metrics[cast(Any, invalid)].evaluate(42)
     assert not sink.path.exists()
     stage(context)
     row = RecordedMetric.model_validate_json(sink.path.read_bytes())
@@ -127,9 +128,9 @@ def test_accumulator_identity(tmp_path: Path) -> None:
     context = StageContext(BuildConfig(), {}, {}, {RunningMean: handle}, {})
     context.metrics[RunningMean].update(1)
     context.metrics[RunningMean].update(5)
-    assert public_metrics.load(context.metrics[RunningMean].record()).value == 3
+    assert context.metrics[RunningMean].evaluate().value == 3
     with pytest.raises(KeyError):
-        context.metrics["running_mean"].record()
+        context.metrics[cast(Any, "running_mean")].evaluate()
 
 
 def test_reject_ambiguous_registry(tmp_path: Path) -> None:
@@ -150,7 +151,7 @@ def test_reject_ambiguous_registry(tmp_path: Path) -> None:
         StageContext(BuildConfig(), {}, {}, {left: a, right: b}, {})
     for wrong in (right, "score"):
         with pytest.raises(MetricError, match="metric key"):
-            StageContext(BuildConfig(), {}, {}, {wrong: a}, {})
+            StageContext(BuildConfig(), {}, {}, {cast(Any, wrong): a}, {})
     assert not sink.path.exists()
 
 
@@ -182,6 +183,8 @@ class Mean(StatefulMetric):
     if member == "source":
         path.write_text(path.read_text() + "\n# changed\n")
     elif member == "compute_code":
+        assert isinstance(handle._implementation, type)
+        assert issubclass(handle._implementation, StatefulMetric)
         handle._implementation.compute.__code__ = substituted.__code__
     else:
         setattr(handle._implementation, member, substituted)
@@ -190,7 +193,7 @@ class Mean(StatefulMetric):
         if member == "update":
             handle.update(4)
         else:
-            handle.record()
+            handle.evaluate()
     assert not sink.path.exists()
 
 
@@ -213,7 +216,7 @@ def score(x):
 
 @build(config=BuildConfig)
 def run(context):
-    context.metrics[score].record(1)
+    context.metrics[score].evaluate(1)
 """
     path.write_text(source)
     timestamp = path.stat().st_mtime_ns
@@ -237,7 +240,7 @@ def run(context):
                 "from viper.config import BuildConfig\n"
                 "@build(config=BuildConfig)\n"
                 "def run(context):\n"
-                "    context.metrics[score].record(1)\n"
+                "    context.metrics[score].evaluate(1)\n"
             )
             raw = path.read_bytes()
         function = load_stage_callable(
@@ -258,6 +261,6 @@ def run(context):
         stage_function=function,
     )
     with stage_results(tmp_path):
-        handle.record(1)
+        handle.evaluate(1)
     row = RecordedMetric.model_validate_json((tmp_path / "measured.jsonl").read_bytes())
     assert recorded_value(row) == 10

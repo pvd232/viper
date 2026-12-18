@@ -308,7 +308,7 @@ def fit(context: StageContext[Settings]) -> None:
         momentum = 0.9 * momentum + gradient
         weight -= (0.01 + 0.001 * (random.random() + np.random.random())) * momentum
         position += 1
-    context.metrics[loss].record(float(np.sum(weight ** 2)), step=position)
+    context.metrics[loss].evaluate(float(np.sum(weight ** 2)), step=position)
     context.outputs["model"].write_text(json.dumps(weight.tolist()))
     saved = ResumeState(
         optimizer_state={"momentum": momentum.tolist()},

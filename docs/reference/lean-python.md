@@ -476,7 +476,7 @@ manifest at `manifest.json`, so the bundle path determines its location.
 
 The first submission and each resident submission carry one nonempty ordered
 batch of authorizations. Verification can score the first owner last. The
-worker restores the caller's order before replying. A metric handle binds
+worker restores the caller's order before replying. A stage metric binds
 either accumulated state or a callable with its context.
 
 A packed projection consumes a denominator and a supplier of numerators.

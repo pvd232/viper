@@ -47,12 +47,12 @@ Reason = Literal[
 
 
 class NativeObservation(ProtocolModel):
-    """Describe a complete original invocation without claiming numerical proof."""
+    """Distinguish observed scalars and native calls from certified evaluation."""
 
     route: Literal["native"]
     status: Literal["native"]
     framework: str = Field(min_length=1)
-    reason: Reason
+    reason: Reason | Literal["observed"]
     operation: str | None
     line: int | None
     owner: str = Field(min_length=1)
@@ -65,6 +65,15 @@ class NativeObservation(ProtocolModel):
         """Keep every field name unique and preserve mandatory reason detail."""
         if (
             not all(self.fields)
+            or (
+                self.reason == "observed"
+                and (
+                    self.operation != "log"
+                    or self.fields != ("value",)
+                    or self.sources
+                    or self.line is not None
+                )
+            )
             or len(set(self.fields)) != len(self.fields)
             or (
                 self.reason in ("unsupported_operation", "unsupported_option")
@@ -1033,6 +1042,51 @@ def _failure(message: str) -> ValueError:
     return VerificationError(message)
 
 
+def observed_scalar(value: Any) -> Result:
+    """Capture one finite floating-point scalar without invoking a metric."""
+    framework = _framework(value)
+    if type(value) is float:
+        scalar = value
+    elif framework == "PyTorch":
+        torch = sys.modules["torch"]
+        if (
+            type(value) not in (torch.Tensor, torch.nn.Parameter)
+            or value.ndim != 0
+            or not value.is_floating_point()
+            or value.layout != torch.strided
+            or value.device.type == "meta"
+        ):
+            raise TypeError("log expects a floating-point scalar")
+        scalar = float(value.detach().item())
+    elif framework in ("NumPy", "JAX"):
+        array = _array(value)
+        if (
+            array is None
+            or array.ndim != 0
+            or (array.dtype.kind != "f" and str(array.dtype) != "bfloat16")
+            or array.dtype.itemsize > 8
+        ):
+            raise TypeError("log expects a floating-point scalar through binary64")
+        scalar = float(array.item())
+    else:
+        raise TypeError("log expects a floating-point scalar")
+    if not math.isfinite(scalar):
+        raise ValueError("log expects a finite scalar")
+    observation = NativeObservation(
+        route="native",
+        status="native",
+        framework=framework or "Python",
+        reason="observed",
+        operation="log",
+        line=None,
+        owner=uuid.uuid4().hex,
+        plan=hashlib.sha256(b"viper/observed-scalar/1").hexdigest(),
+        sources=(),
+        fields=("value",),
+    )
+    return Result((("value", scalar),), observation)
+
+
 def stateful_observation(
     fn: Callable[..., Any], args: tuple[Any, ...]
 ) -> NativeObservation:
@@ -1141,3 +1195,36 @@ def selected_rows(
             )
         )
     return result
+
+
+def snapshot_inputs(
+    args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    """Bind live vectors to immutable binary32 rows for a certified request.
+
+    Retain the original arrays so admission and execution can both detect
+    changes. Each distinct object occupies one row, even when passed twice.
+    """
+    values = (*args, *kwargs.values())
+    if all(type(x) is _Rows or type(x) is Group for x in values):
+        return args, kwargs
+    unique = {id(x): x for x in values}
+    framework = _framework(values[0])
+    if framework is None or any(_framework(x) != framework for x in unique.values()):
+        raise _failure("VR-ENTRY: expected live vectors from one array framework")
+    arrays = tuple(_array(x) for x in unique.values())
+    if any(a is None or a.dtype != np.dtype("<f4") for a in arrays):
+        raise _failure("VR-ENTRY: certified vector inputs require float32")
+    shape = arrays[0].shape
+    if len(shape) != 1 or not shape[0] or any(a.shape != shape for a in arrays):
+        raise _failure("VR-ENTRY: expected nonempty vectors of equal length")
+
+    rows = tuple(a.tobytes() for a in arrays)
+    columns = tuple(str(i) for i in range(shape[0]))
+    groups = {
+        key: Group(rows, columns, (i,), value, origin=f"{framework} snapshot")
+        for i, (key, value) in enumerate(unique.items())
+    }
+    return tuple(groups[id(x)] for x in args), {
+        name: groups[id(x)] for name, x in kwargs.items()
+    }

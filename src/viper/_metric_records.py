@@ -7,7 +7,7 @@ import sqlite3
 import struct
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
-from typing import Annotated, Literal
+from typing import Annotated, Literal, overload
 from uuid import uuid4
 
 from pydantic import AwareDatetime, Field, TypeAdapter
@@ -91,7 +91,7 @@ def _recording(records, metric, app, *, expected=None):
     from .metrics import recording_coordinates  # noqa: PLC0415
 
     if len(app.arguments) == 1 and expected is None:
-        return {}
+        return None
     if (
         len(app.arguments) != 2
         or app.arguments[-1][0] != "recording"
@@ -122,7 +122,7 @@ def _recording(records, metric, app, *, expected=None):
         or (not named and tuple(k for k, _ in metric.fields) != ("value",))
     ):
         raise VerificationError("different stage or recorded fields")
-    return {"_metric_id": metric_id, "_epoch": epoch, "_step": step}
+    return coords
 
 
 def _native_observation(records, ref, metric, app):
@@ -233,17 +233,34 @@ def publish(plan: BoundPlan, owner: str, *, include_result: bool = False, stage=
     if not isinstance(observed, PortableObservation) or observed.executions != starts:
         raise VerificationError("unexpected metric worker identities")
     with _records(write=True) as records:
-        ref = records.complete(o.MetricResult(producer=producer, fields=observed.words))
+        metric = o.MetricResult(producer=producer, fields=observed.words)
+        ref = records.complete(metric)
         proof = records.attach(
             "authorization",
             ref,
             o.Data(format=_RECEIPT, content=observed.model_dump_json().encode()),
         )
         _verdict(records, ref, proof, observed)
-        return (ref, result) if include_result else ref
+        if include_result:
+            return _bind(metric, ref, exact=observed.exact, stage=stage), result
+        return ref
 
 
-def native(result: Result, *, stage=None) -> o.ArtifactRef:
+@overload
+def native(
+    result: Result, *, stage=None, include_result: Literal[False] = False
+) -> o.ArtifactRef: ...
+
+
+@overload
+def native(
+    result: Result, *, stage=None, include_result: Literal[True]
+) -> o.MetricResult: ...
+
+
+def native(
+    result: Result, *, stage=None, include_result: bool = False
+) -> o.ArtifactRef | o.MetricResult:
     """Record a native observation without issuing a numerical certificate."""
     obs = result.evidence
     if not isinstance(obs, NativeObservation):
@@ -263,7 +280,9 @@ def native(result: Result, *, stage=None) -> o.ArtifactRef:
             obs.owner,
             (uuid4().hex,),
         )
-        return records.complete(o.MetricResult(producer=producer, fields=fields))
+        metric = o.MetricResult(producer=producer, fields=fields)
+        ref = records.complete(metric)
+        return _bind(metric, ref, native=obs, stage=stage) if include_result else ref
 
 
 def _check(records, ref, metric, app, proof):
@@ -328,28 +347,35 @@ def _check(records, ref, metric, app, proof):
     return call, obs
 
 
-def _bind(metric, exact, *, recording=None):
-    if (
-        tuple(
-            (
-                k,
-                None
-                if x is None
-                else int.from_bytes(struct.pack(">d", float(x)), "big"),
-            )
-            for k, x in exact
+def _bind(metric, ref, *, exact=None, native=None, stage=None) -> o.MetricResult:
+    """Attach the issued reference and evidence without changing the stored result."""
+    details: dict[str, object] = {"_payload": (metric.producer, metric.fields, ref)}
+    if stage is not None:
+        _, _, _, metric_id, _, epoch, step, _, _ = stage
+        details.update(_metric_id=metric_id, _epoch=epoch, _step=step)
+    if native is not None:
+        details.update(
+            _status="native",
+            _reason=native.reason,
+            _line=native.line,
+            _operation=native.operation,
         )
-        != metric.fields
-    ):
-        raise VerificationError("exact values disagree with recorded fields")
-    return metric.model_copy(
-        update={
-            **(recording or {}),
-            "_exact": tuple(exact),
-            "_status": "certified",
-            "_payload": (metric.producer, metric.fields),
-        }
-    )
+    elif exact is not None:
+        if (
+            tuple(
+                (
+                    k,
+                    None
+                    if x is None
+                    else int.from_bytes(struct.pack(">d", float(x)), "big"),
+                )
+                for k, x in exact
+            )
+            != metric.fields
+        ):
+            raise VerificationError("exact values disagree with recorded fields")
+        details.update(_exact=tuple(exact), _status="certified")
+    return metric.model_copy(update=details)
 
 
 def load(ref: o.ArtifactRef) -> o.MetricResult:
@@ -361,29 +387,24 @@ def load(ref: o.ArtifactRef) -> o.MetricResult:
         proof = records.lookup("authorization", ref.digest)
         if proof is not None:
             _, obs = _check(records, ref, metric, app, proof)
-            return _bind(metric, obs.exact, recording=_recording(records, metric, app))
+            return _bind(
+                metric, ref, exact=obs.exact, stage=_recording(records, metric, app)
+            )
         if tuple(k for k, _ in app.arguments) in (
             ("observation",),
             ("observation", "recording"),
         ):
             native_obs = _native_observation(records, ref, metric, app)
-            return metric.model_copy(
-                update={
-                    **_recording(records, metric, app),
-                    "_status": "native",
-                    "_reason": native_obs.reason,
-                    "_line": native_obs.line,
-                    "_operation": native_obs.operation,
-                    "_payload": (metric.producer, metric.fields),
-                }
+            return _bind(
+                metric, ref, native=native_obs, stage=_recording(records, metric, app)
             )
         if tuple(k for k, _ in app.arguments) == ("request", "recording"):
             raise VerificationError("missing metric recording authorization")
         if records.lookup("portable", ref.digest) is None:
-            return checked_fields(records, ref) or metric
+            return checked_fields(records, ref) or _bind(metric, ref)
     from ._portable_run import evidence  # noqa: PLC0415
 
-    return _bind(metric, tuple(evidence(ref).exact.items()))
+    return _bind(metric, ref, exact=tuple(evidence(ref).exact.items()))
 
 
 def audit(ref: o.ArtifactRef) -> o.VerificationResult:
@@ -478,4 +499,4 @@ def checked_fields(records: o.Records, ref: o.ArtifactRef) -> o.MetricResult | N
     fields = selected_fields(records, ref)
     if fields is None:
         return None
-    return _bind(records.read(ref, o.MetricResult), fields)
+    return _bind(records.read(ref, o.MetricResult), ref, exact=fields)

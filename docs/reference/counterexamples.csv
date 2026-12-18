@@ -448,7 +448,7 @@ behavior,_portable_wide.Dot,calls,Charge a second reduction for a split residual
 behavior,_workers.diagnostic._Call,invoke,Reuse a previous zero outcome only when the binary64 sign agrees,0 / 9223372036854775808,True,False
 behavior,metrics.FloatComparator,validate_tolerance,Require zero tolerance in exact mode,0 / 1,True,False
 behavior,metrics.StatefulMetric,update,A summing implementation must account for every update before compute,"[1,2] / [1]",True,False
-behavior,metrics.MetricHandle,record,Reject new positional values when recording accumulated state,[] / [2],True,False
+behavior,metrics.MetricHandle,evaluate,Reject new positional values when evaluating accumulated state,[] / [2],True,False
 behavior,metrics.MeasurementSink,append,Keep two otherwise equal measurements tied to their own training steps,8 / 9,True,False
 behavior,_cloud.ViperCloudProvider,publish,Require a positive attempt budget before publishing a revision,1 / 0,True,False
 behavior,_graph.RunGraphReader,_record_file,Reject a second identity for a previously discovered file of the same size,"[64,""a""] / [64,""b""]",True,False

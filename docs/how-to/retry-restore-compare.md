@@ -276,6 +276,10 @@ jax_keys=keys)`. Restore with `restore_main_process_rng(..., jax_keys=keys)`
 using a mutable key mapping. VIPER checks the saved names and implementations.
 Mixed-framework PyTorch training retains its existing resume helpers.
 
+After the final update, the example computes the full-dataset loss once.
+`context.metrics[mean_squared_error].log(loss, step=int(state.step))` saves
+that JAX scalar as a native observation at the same step as the checkpoint.
+
 The example serializes application-owned parameters, momentum, sampler
 position and a `ResumeState` in JSON, with `data_state` instead of a
 PyTorch DataLoader. VIPER validates the resume record; the application

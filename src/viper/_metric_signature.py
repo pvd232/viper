@@ -71,7 +71,7 @@ class ArraySignature(ProtocolModel):
                 and self.names[-len(self.keyword_only) :] != self.keyword_only
             )
             or tuple(n for n in self.names if n in self.optional) != self.optional
-            or set(self.names).intersection(("epoch", "step"))
+            or set(self.names).intersection(("epoch", "step", "require_certified"))
         ):
             raise ValueError("VR-ENTRY: invalid signature layout")
         return self
@@ -129,7 +129,7 @@ def _array_shape(fn: ast.FunctionDef) -> ArraySignature:
         not params
         or args.vararg
         or args.kwarg
-        or any(p.arg in ("epoch", "step") for p in params)
+        or any(p.arg in ("epoch", "step", "require_certified") for p in params)
         or not _direct_parameters(args)
         or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
     ):

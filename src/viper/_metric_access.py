@@ -33,16 +33,29 @@ class MetricAccess:
             raise ValueError("select one named metric field")
         return self.fields[0][1]
 
-    @property
-    def status(self) -> str:
-        # Pydantic copies with updates bypass validation. Python also compares
-        # True == 1 and 0.0 == 0, so equality alone cannot protect the evidence.
+    def _issued_ref(self) -> ArtifactRef[Any, Any] | None:
+        # Copies with updates bypass validation and True == 1 == 1.0. Only
+        # expose the original reference while both immutable objects match.
         payload = getattr(self, "_payload", None)
         if (
             payload is None
             or payload[0] is not self.producer
             or payload[1] is not self.fields
         ):
+            return None
+        return payload[2]
+
+    @property
+    def ref(self) -> ArtifactRef[Any, Any]:
+        """Return the reference issued for this exact published occurrence."""
+        ref = self._issued_ref()
+        if ref is None:
+            raise ValueError("expected an unchanged published metric result")
+        return ref
+
+    @property
+    def status(self) -> str:
+        if self._issued_ref() is None:
             return "unverified"
         return getattr(self, "_status", "unverified")
 

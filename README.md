@@ -83,10 +83,11 @@ the model and checkpoint. See [the stage context guide](docs/how-to/stages.md#us
 
 The metric takes predictions and targets directly. Use the function itself
 as the key in `context.metrics[mean_squared_error]`. After each weight update,
-`record()` saves the loss and returns a reference. During training and after
-the run, `metrics.load(ref).value` reads the same saved scalar without running
-the metric again. The [metric guide](docs/how-to/metrics-and-benchmarks.md)
-also covers metrics computed from saved predictions.
+`evaluate()` computes and saves the loss. Read `result.value` immediately
+and keep `result.ref` to reload it later with `metrics.load(ref)`. When
+your training loop already computed the loss, use `log(loss, step=step)`.
+The [metric guide](docs/how-to/metrics-and-benchmarks.md) covers both
+workflows and recomputation from saved predictions.
 
 ```python
 """Run one complete VIPER training plan on the local CPU."""
@@ -95,7 +96,7 @@ from __future__ import annotations
 
 import json
 
-from viper import execution, metrics
+from viper import execution
 from viper.artifact_values import Readable
 from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
@@ -158,12 +159,12 @@ def fit(context: StageContext[TrainConfig]) -> None:
         )
         gradient = 2 * sum(error * x for error, (x, _) in zip(errors, rows)) / len(rows)
         weight -= 0.05 * gradient
-        # Record the loss of the same weights that the checkpoint will restore.
+        # Measure the weights saved in the checkpoint.
         updated = tuple(weight * x for x, _ in rows)
-        ref = context.metrics[mean_squared_error].record(
+        result = context.metrics[mean_squared_error].evaluate(
             updated, targets, epoch=epoch, step=epoch
         )
-        loss = metrics.load(ref).value
+        loss = result.value
 
     model = context.outputs["model"]
     model.parent.mkdir(parents=True, exist_ok=True)
@@ -233,8 +234,9 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
-        print(f"model: {stream.read().decode('utf-8').strip()}")
+    model = artifact(resolved_run.reference)
+    assert isinstance(model, Readable)
+    print(f"model: {model.read_text().strip()}")
     print(f"result: {resolved_run.path}")
 ```
 

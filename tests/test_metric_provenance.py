@@ -25,7 +25,6 @@ from tests.test_verification_acceptance import (
     yaml_bytes,
 )
 from viper import config
-from viper import metrics as public_metrics
 from viper._measurement import citations
 from viper.evidence import MetricVerificationReceipt, VerificationError
 from viper.journal import JournalEntry
@@ -301,10 +300,7 @@ def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> 
         metric_id="scaled",
     )
 
-    assert (
-        public_metrics.load(MetricHandle(scaled, sink, context).record(3.0)).value
-        == 6.0
-    )
+    assert MetricHandle(scaled, sink, context).evaluate(3.0).value == 6.0
     assert invoke_metric(scaled, context, 4.0) == 8.0
     assert received == [selected_config, selected_config]
 

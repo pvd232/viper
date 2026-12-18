@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from viper import execution, metrics
+from viper import execution
 from viper.artifact_values import Readable
 from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
@@ -67,12 +67,12 @@ def fit(context: StageContext[TrainConfig]) -> None:
         )
         gradient = 2 * sum(error * x for error, (x, _) in zip(errors, rows)) / len(rows)
         weight -= 0.05 * gradient
-        # Record the loss of the same weights that the checkpoint will restore.
+        # Measure the weights saved in the checkpoint.
         updated = tuple(weight * x for x, _ in rows)
-        ref = context.metrics[mean_squared_error].record(
+        result = context.metrics[mean_squared_error].evaluate(
             updated, targets, epoch=epoch, step=epoch
         )
-        loss = metrics.load(ref).value
+        loss = result.value
 
     model = context.outputs["model"]
     model.parent.mkdir(parents=True, exist_ok=True)
@@ -131,6 +131,7 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
-        print(f"model: {stream.read().decode('utf-8').strip()}")
+    model = artifact(resolved_run.reference)
+    assert isinstance(model, Readable)
+    print(f"model: {model.read_text().strip()}")
     print(f"result: {resolved_run.path}")

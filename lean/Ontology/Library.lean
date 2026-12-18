@@ -305,7 +305,7 @@ private def m__measurement : Module :=
 
 private def m__metric_access : Module :=
   ⟨"_metric_access.py", [
-    ⟨"MetricAccess", .view, [], [], ["__getitem__", "value", "bits", "status", "metric_id", "epoch", "step", "reason", "operation", "line", "exact"]⟩,
+    ⟨"MetricAccess", .view, [], [], ["__getitem__", "value", "bits", "_issued_ref", "ref", "status", "metric_id", "epoch", "step", "reason", "operation", "line", "exact"]⟩,
     ⟨"VerificationAccess", .view, [], [], ["subject"]⟩
   ], []⟩
 
@@ -325,7 +325,7 @@ private def m__metric_call : Module :=
       ⟨"route", .context, (.specialize "Literal" [(.name "'native'")]), none⟩,
       ⟨"status", .context, (.specialize "Literal" [(.name "'native'")]), none⟩,
       ⟨"framework", .context, (.name "str"), (some "Field(min_length=1)")⟩,
-      ⟨"reason", .behavior, (.name "Reason"), none⟩,
+      ⟨"reason", .behavior, (.either (.name "Reason") (.specialize "Literal" [(.name "'observed'")])), none⟩,
       ⟨"operation", .behavior, (.either (.name "str") (.name "None")), none⟩,
       ⟨"line", .context, (.either (.name "int") (.name "None")), none⟩,
       ⟨"owner", .producer, (.name "str"), (some "Field(min_length=1)")⟩,
@@ -396,7 +396,7 @@ private def m__metric_call : Module :=
       ⟨"evidence", .evidence, (.name "Observation"), none⟩,
       ⟨"named", .definition, (.name "bool"), (some "False")⟩
     ], ["value", "status"]⟩
-  ], ["_framework", "_array", "_names", "_cell_guard", "_builtin_class", "_gradient", "_quantization", "_guard_item", "_guard", "_source", "_binding", "_module_members", "_foreign_operation", "_library_function", "_limit", "_unwrap", "_check_option", "_operands", "prepare", "_scalar", "execute_bound", "_failure", "stateful_observation", "inspect_metric", "_row_values", "_selected_value", "selected_rows"]⟩
+  ], ["_framework", "_array", "_names", "_cell_guard", "_builtin_class", "_gradient", "_quantization", "_guard_item", "_guard", "_source", "_binding", "_module_members", "_foreign_operation", "_library_function", "_limit", "_unwrap", "_check_option", "_operands", "prepare", "_scalar", "execute_bound", "_failure", "observed_scalar", "stateful_observation", "inspect_metric", "_row_values", "_selected_value", "selected_rows", "snapshot_inputs"]⟩
 
 private def m__metric_numpy : Module :=
   ⟨"_metric_numpy.py", [
@@ -441,7 +441,7 @@ private def m__metric_numpy : Module :=
 private def m__metric_records : Module :=
   ⟨"_metric_records.py", [
 
-  ], ["require_workspace", "_records", "stage_results", "_coordinates", "_recording", "_native_observation", "validate_recording", "_verdict", "publish", "native", "_check", "_bind", "load", "audit", "read_references", "expression", "checked_fields"]⟩
+  ], ["require_workspace", "_records", "stage_results", "_coordinates", "_recording", "_native_observation", "validate_recording", "_verdict", "publish", "native", "native", "native", "_check", "_bind", "load", "audit", "read_references", "expression", "checked_fields"]⟩
 
 private def m__metric_signature : Module :=
   ⟨"_metric_signature.py", [
@@ -2709,7 +2709,7 @@ private def m_metrics : Module :=
       ⟨"joint", .definition, (.either (.name "JointRule") (.name "None")), none⟩
     ], []⟩,
     ⟨"StatefulMetric", .implementation, ["ABC", "Generic[MetricConfigT]"], [], ["__init__", "update", "compute"]⟩,
-    ⟨"MetricHandle", .implementation, [], [], ["__init__", "update", "record"]⟩,
+    ⟨"MetricHandle", .implementation, [], [], ["__init__", "update", "log", "evaluate", "_publish_native"]⟩,
     ⟨"MeasurementSink", .implementation, [], [], ["__init__", "append", "stamp", "coordinates", "append_result", "_write"]⟩,
     ⟨"MetricDraft", .definition, ["BaseModel", "Generic[MetricConfigT]"], [
       ⟨"implementation", .definition, (.name "DecoratedMetric"), none⟩,

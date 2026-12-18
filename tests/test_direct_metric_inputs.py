@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 
 from viper import metrics
-from viper import metrics as public_metrics
+from viper._file_identity import identify_path
 from viper._metric_signature import ArraySignature
+from viper.artifact_values import _FileObject
 from viper.authoring import _compile_metric
 from viper.config import MetricConfig
 from viper.metrics import (
@@ -62,9 +63,9 @@ def score(a: tuple[float, ...], b: list[float], offset: float = 0.0, *, config: 
     sink = _sink(tmp_path)
     handle = bind_stage_metric(tmp_path, spec, sink, _MetricInputs(config))
     with pytest.raises(MetricError, match="config is frozen"):
-        handle.record((2.0,), [3.0], config=Scale(factor=4))
+        handle.evaluate((2.0,), [3.0], config=Scale(factor=4))
     assert not sink.path.exists()
-    assert public_metrics.load(handle.record((2.0,), [3.0])).value == 15.0
+    assert handle.evaluate((2.0,), [3.0]).value == 15.0
 
 
 @pytest.mark.usefixtures("metric_workspace")
@@ -86,7 +87,7 @@ def test_configured_stateful_constructor(tmp_path: Path) -> None:
     handle = MetricHandle(Running, _sink(tmp_path), _MetricInputs(Scale(factor=2)))
     handle.update(2)
     handle.update(3)
-    assert public_metrics.load(handle.record()).value == 10.0
+    assert handle.evaluate().value == 10.0
 
 
 def test_file_bindings_checked_before_entry(tmp_path: Path) -> None:
@@ -117,7 +118,15 @@ def score(prior: Readable, model: Readable, *, config: MetricConfig):
     prior, model = tmp_path / "prior", tmp_path / "model"
     prior.write_text("2")
     model.write_text("6")
-    context = _MetricInputs(config, inputs={"prior": prior}, artifacts={"model": model})
+    context = _MetricInputs(
+        config,
+        inputs={
+            "prior": _FileObject(identify_path(prior)[0], lambda: prior.open("rb"))
+        },
+        artifacts={
+            "model": _FileObject(identify_path(model)[0], lambda: model.open("rb"))
+        },
+    )
     assert invoke_metric(fn, context) == 12
     for name in ("model", "unknown", "config"):
         changed = spec.model_dump()

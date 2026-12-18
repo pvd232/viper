@@ -5,11 +5,12 @@ classification accuracy. An objective selects a metric and the direction to
 optimize. A measurement records its value in a particular stage and run.
 Benchmarks independently evaluate artifacts from a completed run.
 
-The two stateless examples show different sources for the numbers:
+Choose the operation that matches where your value comes from.
 
 | Use case | How the metric gets its inputs | Complete program |
 | --- | --- | --- |
-| Record MSE during training | The training function passes predictions and targets to `.record()`. | [CPU quickstart](../../examples/cpu_quickstart.py) |
+| Compute MSE during training | Pass predictions and targets to `evaluate()`. | [CPU quickstart](../../examples/cpu_quickstart.py) |
+| Save a loss you already computed | Pass the native scalar to `log()`. | [JAX training](../../examples/jax_training.py) |
 | Recompute RMSE after evaluation | VIPER binds the saved prediction file to `predictions`. | [Evaluation and benchmark](../../examples/evaluation.py) |
 
 ## Declare a metric
@@ -21,7 +22,7 @@ the default ID in saved results. An explicit `metric_id` keeps that ID stable
 across a rename.
 
 Attach the configured metric with `stage(metrics=...)`. Inside the stage,
-select its handle with the decorated function or class itself. For example,
+select the metric with the decorated function or class itself. For example,
 `context.metrics[mean_squared_error]` selects the function defined below.
 The [stage context](stages.md#use-the-stage-context) keeps track of the run,
 attempt and stage for each recorded value.
@@ -34,7 +35,7 @@ The storage resolver can serve the same bytes locally or from cloud storage.
 
 ## Record a stateless metric
 
-The training function passes predictions and targets to `record()`.
+The training function passes predictions and targets to `evaluate()`.
 The same metric function accepts those two arguments in an ordinary Python call.
 
 ```python
@@ -59,29 +60,36 @@ mse = measure(mean_squared_error)
 
 Set `metrics=(mse,)` in the stage declaration, as in the
 [complete training example](../../examples/cpu_quickstart.py). Inside that
-stage's function, `context` is the stage argument. Pass predictions and targets
-to the attached metric's handle:
+stage's function, use the decorated function to choose the metric.
 
 ```python
-from viper import metrics
-
-ref = context.metrics[mean_squared_error].record(
+result = context.metrics[mean_squared_error].evaluate(
     predictions=(1.0, 3.0),
     targets=(2.0, 5.0),
     epoch=1,
     step=1,
 )
-print(metrics.load(ref).value)  # 2.5
+print(result.value)  # 2.5
+ref = result.ref
 ```
 
-`record()` calls the metric, returns a reference to the saved result.
-The metric receives predictions and targets. The `epoch` and `step` arguments
-label the saved measurement. Here the squared errors are 1 and 4, so their
-mean is 2.5. The function rejects empty inputs and unequal sequence lengths.
+`evaluate()` computes and saves a `MetricResult`. Here the squared errors
+are 1 and 4, so their mean is 2.5. The function rejects empty inputs and
+unequal sequence lengths. The `epoch` and `step` arguments label the saved
+measurement. Read `result.value` immediately or reload the same measurement
+later with `metrics.load(ref)`. For named outputs, use `result["name"]`.
 
-This records a calculation made during training. To check a value again from
-saved files, configure [recomputation](#recompute-a-stateless-metric). Live
-prediction and target arguments are absent from the saved measurement.
+If the training loop already computed the loss, use
+`context.metrics[mean_squared_error].log(loss, step=step)`. For a scalar
+PyTorch tensor, use `context.metrics[mean_squared_error].log(loss.detach(), step=step)`.
+This saves the supplied value as a native observation without calling the
+metric again. The returned `MetricResult` also has `.value` and `.ref`.
+Logging a value supplies no certificate for its calculation.
+
+To require a certified calculation, pass `require_certified=True` to
+`evaluate()` with supported inputs and a verifiable source. VIPER rejects
+a call that cannot be certified. For independent checks from saved files,
+configure [recomputation](#recompute-a-stateless-metric).
 
 Use `min(mse)` or `max(score)` to select the direction of the stage objective.
 
@@ -266,8 +274,9 @@ mae = measure(MeanAbsoluteError)
 
 Attach `mae` to the stage. Call
 `context.metrics[MeanAbsoluteError].update(prediction, target)` for each pair,
-then call `context.metrics[MeanAbsoluteError].record(step=step)` to save the
-mean absolute error. Accumulated state persists after recording.
+then call `result = context.metrics[MeanAbsoluteError].evaluate(step=step)`.
+Read the mean absolute error from `result.value`. Evaluation saves the current
+value and leaves the accumulated state intact for the next update.
 
 ## Configure a distance metric
 
@@ -307,5 +316,5 @@ distance = measure(vector_distance, config=DistanceConfig(order=2))
 ```
 
 Attach `distance` with `stage(metrics=(distance,))`. Inside that stage,
-`context.metrics[vector_distance].record((0.0, 0.0), (3.0, 4.0))` records `5.0`.
-Changing the configured order to `1` records `7.0` for the same vectors.
+`context.metrics[vector_distance].evaluate((0.0, 0.0), (3.0, 4.0)).value`
+is `5.0`. Changing the configured order to `1` gives `7.0` for the same vectors.

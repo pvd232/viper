@@ -465,11 +465,11 @@ def calculate(context: StageContext[BuildConfig]) -> None:
     raw=context.input_file("source").read_bytes()
     rows=metrics.select_rows((raw[:4],raw[4:]),columns=("x",),
         selections={"x":(0,),"y":(1,)},source="source")
-    ref=context.metrics[pair_score].record(**rows,step=3)
-    assert metrics.load(ref).exact("dot")==4
+    result=context.metrics[pair_score].evaluate(**rows,step=3)
+    assert result.exact("dot")==metrics.load(result.ref).exact("dot")==4
     for _ in range(2):
-        context.metrics[reading].record(1.5,step=3)
-    context.outputs["score"].write_text(ref.model_dump_json())
+        context.metrics[reading].evaluate(1.5,step=3)
+    context.outputs["score"].write_text(result.ref.model_dump_json())
 
 selected=stage(calculate,stage_id="measure",file_access="declared",
     inputs=(input("source",path="source.bin",data_role=DataRole.TRAIN),),

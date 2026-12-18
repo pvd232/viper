@@ -42,12 +42,15 @@ Calling `restart_separation(a_r, b_r, a_s, b_s)` directly on tensors always uses
 Attach the measured metric to the existing stage with `metrics=(separation,)`. Inside that stage, the following call records a scalar. Here `groups` maps the four parameter names to the corresponding groups supplied by the dataset adapter.
 
 ```text
-from viper import metrics
-
-ref = context.metrics[restart_separation].record(**groups)
-result = metrics.load(ref)
+result = context.metrics[restart_separation].evaluate(**groups)
 print(result.value, result.status)
+ref = result.ref
 ```
+
+Use `require_certified=True` on `evaluate()` if the stage needs a certificate.
+A live tensor alone provides no authenticated source. If PyTorch has already
+computed a scalar, `context.metrics[restart_separation].log(score.detach())`
+saves it as a native observation without rerunning the calculation.
 
 Launch the configured study as usual.
 
@@ -81,7 +84,9 @@ For example, when Python reaches `a_r.mean(dim=0)` with a proxy, it records whic
 
 The distinction matters for side effects. Ordinary Python statements can run during tracing. VIPER screens the source first and directs valid effectful code to native execution before any speculative call. A checked capture can be reused only while its recorded assumptions hold. Every new measurement must authenticate its own bindings.
 
-Calling a metric directly and then asking VIPER to record it requests two separate calculations. Pass the inputs to `record` once when a measurement is all you need. Recording can take time or synchronize a device. The contract gives no guarantee of asynchronous or zero-cost execution.
+Pass the inputs to `evaluate()` once when a measurement is all you need.
+If the training loop has already computed a scalar, `log()` saves it without
+calling the metric again. Saving the result can synchronize a device.
 
 ### Inspect, evaluate and read
 
@@ -146,9 +151,9 @@ the result and create a separately addressable check.
 The [publisher](../../src/viper/_metric_records.py) registers the ordered
 calculation before dispatch. A successful verification commits the result and
 verdict together. Each source occurrence stays tied to its producer and
-selector. Every stage recording returns a whole result reference, including
-scalar and stateful measurements. The catalog keeps the original position,
-epoch and step. Run verification authenticates the ordered result references
+selector. Stage evaluations and logged scalars return a `MetricResult`.
+Its `.ref` identifies the saved occurrence. The catalog keeps the original
+position, epoch and step. Run verification authenticates the ordered result references
 against the producing registry before catalog indexing. For transfer, use
 `execution.export_run()` to include the records and audits needed for
 verification on another machine. Keep the expected manifest digest separately.

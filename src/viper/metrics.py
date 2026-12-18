@@ -33,6 +33,7 @@ from ._metric_call import (
     _Rows,
     execute_bound,
     inspect_metric,
+    observed_scalar,
     prepare,
     selected_rows,
     stateful_observation,
@@ -539,51 +540,94 @@ class MetricHandle:
             self._check_update()
         self._bound.update(*args, **kwargs)
 
-    def record(
+    def log(
+        self,
+        value: Any,
+        *,
+        epoch: int | None = None,
+        step: int | None = None,
+    ) -> MetricResult:
+        """Save one observed scalar, preserving the value used for training.
+
+        The logged value carries native status and the reason "observed".
+        VIPER never invokes the declared function or retains the gradient graph.
+        """
+        if isinstance(self._bound, StatefulMetric):
+            raise MetricError("use update and evaluate for an accumulated metric")
+        if self._check_entry is not None:
+            self._check_entry()
+        stamp = self._sink.stamp(epoch, step)
+        return self._publish_native(observed_scalar(value), stamp)
+
+    def evaluate(
         self,
         *args: Any,
         epoch: int | None = None,
         step: int | None = None,
+        require_certified: bool = False,
         **kwargs: Any,
-    ) -> ArtifactRef:
-        """Publish a metric occurrence with its training coordinates."""
-        from . import _metric_records as records  # noqa: PLC0415
+    ) -> MetricResult:
+        """Compute and publish a measurement. Use result.ref to reopen it later.
 
+        Requiring certification rejects unsupported calls before native execution.
+        """
+        from . import _metric_records as records  # noqa: PLC0415
+        from ._metric_call import snapshot_inputs  # noqa: PLC0415
+
+        if type(require_certified) is not bool:
+            raise TypeError("require_certified must be a bool")
         if self._check_entry is not None:
             self._check_entry()
         stamp = self._sink.stamp(epoch, step)
         if isinstance(self._bound, StatefulMetric):
+            if require_certified:
+                raise MetricError("stateful metrics require native evaluation")
             if args or kwargs:
-                raise MetricError("stateful metric record uses accumulated state only")
+                raise MetricError("stateful metrics evaluate accumulated state only")
             observation = stateful_observation(self._bound.compute, ())
             value = float(self._bound.compute())
             if not math.isfinite(value):
                 raise MetricError("stateful measurements must be finite")
-            result = _Evaluation((("value", value),), observation)
-            named = False
-        else:
-            fn, context = self._bound
-            signature = inspect.signature(fn, follow_wrapped=False)
-            kwargs = _with_config(signature, context.config, kwargs)
-            try:
-                signature.bind(*args, **kwargs)
-            except TypeError as exc:
-                raise MetricError("VR-ENTRY: invalid signature binding") from exc
-            plan = prepare(fn, args, kwargs)
-            if plan.expression is not None:
-                named = plan.expression.trace.named
-                coordinates = self._sink.coordinates(stamp, named)
-                ref, result = execute_bound(
-                    plan,
-                    publish=lambda p, owner: records.publish(
-                        p, owner, include_result=True, stage=coordinates
-                    ),
-                )
-                return self._sink.append_result(ref, result, stamp, named)
-            result = execute_bound(plan)
-            named = result.named
-        ref = records.native(result, stage=self._sink.coordinates(stamp, named))
-        return self._sink.append_result(ref, result, stamp, named)
+            return self._publish_native(
+                _Evaluation((("value", value),), observation), stamp
+            )
+
+        fn, context = self._bound
+        signature = inspect.signature(fn, follow_wrapped=False)
+        kwargs = _with_config(signature, context.config, kwargs)
+        try:
+            signature.bind(*args, **kwargs)
+        except TypeError as exc:
+            raise MetricError("VR-ENTRY: invalid signature binding") from exc
+        if require_certified:
+            args, kwargs = snapshot_inputs(args, kwargs)
+        plan = prepare(fn, args, kwargs)
+        if plan.expression is None:
+            if require_certified:
+                raise MetricError(f"certification required: {plan.reason}")
+            return self._publish_native(execute_bound(plan), stamp)
+
+        named = plan.expression.trace.named
+        coordinates = self._sink.coordinates(stamp, named)
+        measurement, result = execute_bound(
+            plan,
+            publish=lambda p, owner: records.publish(
+                p, owner, include_result=True, stage=coordinates
+            ),
+        )
+        self._sink.append_result(measurement.ref, result, stamp, named)
+        return measurement
+
+    def _publish_native(self, result: _Evaluation, stamp: Recording) -> MetricResult:
+        from . import _metric_records as records  # noqa: PLC0415
+
+        measurement = records.native(
+            result,
+            stage=self._sink.coordinates(stamp, result.named),
+            include_result=True,
+        )
+        self._sink.append_result(measurement.ref, result, stamp, result.named)
+        return measurement
 
 
 def bind_stage_metric(

@@ -202,7 +202,7 @@ def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> N
     assert (saved["producer"]["epoch"], saved["producer"]["step"]) == (7, 7)
     for predictions, targets in (((), ()), ((1.0,), (1.0, 2.0))):
         with pytest.raises(ValueError):
-            handle.record(predictions, targets)
+            handle.evaluate(predictions, targets)
     assert len(sink.path.read_text().splitlines()) == 1
 
 

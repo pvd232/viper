@@ -686,7 +686,7 @@ def group3 : List Boundary := [
     test 0 1 (· == 0)⟩,
   ⟨"metrics.py", "StatefulMetric", "update", "A summing implementation must account for every update before compute",
     test [1,2] [1] (fun xs => xs.sum == 3)⟩,
-  ⟨"metrics.py", "MetricHandle", "record", "Reject new positional values when recording accumulated state",
+  ⟨"metrics.py", "MetricHandle", "evaluate", "Reject new positional values when evaluating accumulated state",
     test ([] : List Nat) [2] List.isEmpty⟩,
   ⟨"metrics.py", "MeasurementSink", "append", "Keep two otherwise equal measurements tied to their own training steps",
     test 8 9 (· == 8)⟩

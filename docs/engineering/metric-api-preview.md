@@ -37,10 +37,10 @@ def pair_score(x, y):
 Pass `metrics=(metrics.measure(pair_score),)` when declaring the stage. Inside the stage, use the same function object. Here `groups` contains the authenticated x and y selections from the data adapter.
 
 ```python
-ref = context.metrics[pair_score].record(**groups, epoch=1, step=2)
-result = metrics.load(ref)
+result = context.metrics[pair_score].evaluate(**groups, epoch=1, step=2)
 print(result.metric_id, result.epoch, result.step)
 print(result.status, result["dot"])
+ref = result.ref
 ```
 
 The callable determines its lifecycle. A function takes direct inputs and can request keyword-only config. Subclass StatefulMetric for an accumulator. String keys, the MetricContext import and mode arguments fail. StageContext remains the stage interface. The optional metric_id controls the persisted ID. The new API intentionally breaks older authoring code.
@@ -68,7 +68,7 @@ check = metrics.audit(ref)
 assert check.subject == ref and check.fields.decision == "passed"
 ```
 
-Each standalone evaluation issues a new occurrence. Scalar, stateful and named stage recordings return the same reference type. Native results expose reason, operation and line when available. A native result carries no exact certificate. Missing verification, stale bindings and disagreement fail closed. Opaque options fail during reusable inspection. One-shot native evaluation remains available for valid unsupported calls.
+Each standalone evaluation issues a new occurrence. Scalar, stateful and named stage evaluations return a `MetricResult` with an immutable `.ref`. Use `log(value)` for an existing native scalar. Native results expose reason, operation and line when available. A native result carries no exact certificate. Missing verification, stale bindings and disagreement fail closed. Opaque options fail during reusable inspection. One-shot native evaluation remains available for valid unsupported calls.
 
 The expression builder and NumPy, PyTorch and JAX adapters share aligned vector addition, subtraction, multiplication, division, powers and coordinate selection. The supported operations include dot products, sum, product, mean, population variance and count within the typed language. Each frontend retains its own accepted syntax. The checker enforces strict partial division. The domain excludes implicit broadcasting and arbitrary framework operations. The batch kernel specializes whole-group means, products and rational combinations with nonzero constant divisors. The checked BAMI path validates each output against Lean and the pinned reference. This preview adds no theorem for the entire Python batch implementation.
 
@@ -135,3 +135,13 @@ Fixed means the preview addresses the reported behavior. It conveys development 
 Focused runs included 162 VIPER tests, a subsequent 77-test API run, 15 checks after the final row selection change, and 31 BAMI tests on the final catalog. These runs overlap. The three frontend suites and the application-specific exact replay ran on CPU. Lean rebuilt the runtime checker and the affected entry and routing modules. The direct entry theorem guard passed. The complete axiom audit, full repository suites, wheel installation and GPU execution remain outside these results.
 
 The pre-change HTML review captures the initial diagnosis. This document supersedes its proposed API examples.
+
+## Deferred work
+
+**Certified gradients for training.** Define the forward arithmetic and backward
+rule for each admitted differentiable primitive, including rounding, domains
+and points where the derivative is undefined. Link the Lean statements to
+the framework backward pass and test both a matching and a substituted
+gradient before exposing a certified training loss with `.backward()`.
+Today PyTorch owns differentiation. Logging captures an observed scalar.
+A certified evaluation covers the admitted expression on its captured inputs.

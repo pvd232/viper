@@ -246,10 +246,23 @@ the lifecycle. The function name supplies the default saved ID. Set
 `@metric(metric_id="stable_id")` when a rename should preserve that ID.
 
 `measure()` supplies configuration and optional recomputation dependencies.
-Pass the resulting draft to `stage(metrics=...)`. Inside the stage, use
-`context.metrics[loss].record(values)` with the decorated function `loss`.
-Each call returns an `ArtifactRef`. Use `result = metrics.load(ref)` and
-`result.value` for a scalar or `result["name"]` for a named field.
+Pass the resulting draft to `stage(metrics=...)`. Inside the stage, select
+the metric with its decorated function or class.
+
+- `context.metrics[loss].evaluate(*args, epoch=epoch, step=step)` computes
+  and saves the result. The default `require_certified=False` allows native
+  results. Set `require_certified=True` to reject uncertifiable calls.
+- `context.metrics[loss].log(value, epoch=epoch, step=step)` saves a finite
+  floating-point scalar as a native observation without invoking the metric.
+  It carries no certificate for the calculation. You can pass a Python float
+  or a floating-point scalar from NumPy, PyTorch or JAX.
+- For an accumulator, call `context.metrics[Average].update(value)` for each
+  input, then `context.metrics[Average].evaluate()` to save its current value
+  and retain the accumulated state.
+
+Both `evaluate()` and `log()` return a `MetricResult`. Use `result.value` for
+a scalar or `result["name"]` for a named field. Keep `result.ref` to reopen
+the same occurrence later with `metrics.load(ref)`.
 `result.bits` returns the scalar’s original binary64 encoding, preserving
 the sign of zero. Both scalar properties reject multiple fields. Use
 `result.exact("name")` for a certified field’s exact rational value.
@@ -259,8 +272,7 @@ when its output has another name. `result.epoch` and `result.step` preserve
 the supplied training coordinates. Unspecified coordinates and identifiers
 unavailable outside a stage return `None`.
 
-Each accumulator update changes in-memory state. Calling `record()` publishes its
-current value. The catalog keeps the original zero-based position within
+The catalog keeps the original zero-based position within
 each stage metric stream, including when the epoch and step repeat.
 
 A metric that needs settings accepts `config` as a keyword-only argument.

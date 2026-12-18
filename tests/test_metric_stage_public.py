@@ -45,14 +45,14 @@ def calculate(context: StageContext[BuildConfig]) -> None:
     data=source.read_bytes()
     groups=metrics.select_rows((data[:4],data[4:]),columns=("x",),
         selections={"x":(0,),"y":(1,)},source="matrix")
-    ref=context.metrics[pair_score].record(**groups,epoch=1,step=2)
-    result=metrics.load(ref)
+    result=context.metrics[pair_score].evaluate(**groups,epoch=1,step=2,require_certified=True)
     assert result["dot"]==4 and result.exact("twice")==8
-    handle=context.metrics[scalar_score]
-    repeated=[handle.record(**groups,epoch=1,step=2) for _ in range(2)]
-    assert repeated[0]!=repeated[1]
-    assert all(metrics.load(r).exact("value")==4 for r in repeated)
-    context.outputs["score"].write_text(ref.model_dump_json())
+    assert (result.metric_id, result.epoch, result.step)==("pair_score",1,2)
+    repeated=[context.metrics[scalar_score].evaluate(**groups,epoch=1,step=2)
+              for _ in range(2)]
+    assert repeated[0].ref!=repeated[1].ref
+    assert all(r.exact("value")==4 for r in repeated)
+    context.outputs["score"].write_text(result.ref.model_dump_json())
 
 selected=stage(calculate,stage_id="measure",file_access="declared",
     inputs=(input("matrix",path="matrix.bin",data_role=DataRole.TRAIN),),
@@ -125,13 +125,18 @@ def test_recording_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         metric_id="loss",
     )
     handle = metrics.MetricHandle(reading, sink, metrics._MetricInputs(MetricConfig()))
-    ref = handle.record(-0.0, epoch=0, step=42)
-    saved = metrics.load(ref)
+    result = handle.evaluate(-0.0, epoch=0, step=42)
+    assert result.bits == 1 << 63 and result.status == "native"
+    saved = metrics.load(result.ref)
+    assert saved.ref == result.ref
+    assert result.model_dump() == saved.model_dump()
     assert saved.status == "native" and saved.bits == 1 << 63
     assert (saved.metric_id, saved.epoch, saved.step) == ("loss", 0, 42)
     assert set(saved.model_dump()) == {"producer", "fields"}
     altered = saved.model_copy(update={"fields": (("value", float(1 << 63)),)})
     assert altered.fields == saved.fields and altered.status == "unverified"
+    with pytest.raises(ValueError, match="unchanged"):
+        _ = altered.ref
     assert (altered.metric_id, altered.epoch, altered.step) == (None, None, None)
     coordinates = _metric_records._coordinates
     monkeypatch.setattr(
@@ -139,9 +144,85 @@ def test_recording_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         "_coordinates",
         lambda records, stage: coordinates(records, (*stage[:4], -1, *stage[5:])),
     )
-    forged = handle.record(1.0, step=1)
+    forged = handle.evaluate(1.0, step=1).ref
     with pytest.raises(VerificationError, match="stage recording"):
         metrics.load(forged)
+
+
+@pytest.mark.usefixtures("metric_workspace")
+def test_log_observes_once_without_reload(tmp_path, monkeypatch):
+    """Identical observed and computed scalars retain distinct provenance."""
+    calls = []
+
+    def loss(prediction, target):
+        calls.append(1)
+        return (prediction - target) ** 2
+
+    sink = metrics.MeasurementSink(
+        tmp_path / "observations",
+        run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",
+        attempt_id=1,
+        stage_id="train",
+        metric_id="loss",
+    )
+    handle = metrics.MetricHandle(loss, sink, metrics._MetricInputs(MetricConfig()))
+    assert not hasattr(handle, "record")
+    value = loss(3.0, 1.0)
+    with monkeypatch.context() as patch:
+        patch.setattr(_metric_records, "load", lambda *a: pytest.fail("storage reload"))
+        observed = handle.log(value, epoch=2, step=3)
+        assert calls == [1]
+        assert observed.value == 4 and observed.operation == "log"
+        assert observed.status == "native" and observed.reason == "observed"
+        assert (observed.metric_id, observed.epoch, observed.step) == ("loss", 2, 3)
+        with pytest.raises(ValueError, match="exact"):
+            observed.exact("value")
+        computed = handle.evaluate(3.0, 1.0, epoch=2, step=3)
+        assert calls == [1, 1]
+        assert computed.value == observed.value and computed.ref != observed.ref
+        assert computed.reason != observed.reason
+    for result in (observed, computed):
+        saved = metrics.load(result.ref)
+        assert (saved.ref, saved.reason, saved.bits) == (
+            result.ref,
+            result.reason,
+            result.bits,
+        )
+    with pytest.raises((metrics.MetricError, VerificationError, ValueError)):
+        handle.evaluate(3.0, 1.0, require_certified=True)
+    assert calls == [1, 1]
+    for invalid in (True, "4", np.array([1.0]), float("nan"), float("inf")):
+        with pytest.raises((TypeError, ValueError)):
+            handle.log(invalid)
+    assert len((tmp_path / "observations").read_text().splitlines()) == 2
+
+
+@pytest.mark.usefixtures("metric_workspace")
+def test_log_torch_training_loss(tmp_path):
+    """Use the same loss for autograd and the recorded observation."""
+    torch = pytest.importorskip("torch")
+
+    def training_loss(predictions, target):
+        return ((predictions - target) ** 2).mean()
+
+    sink = metrics.MeasurementSink(
+        tmp_path / "observations",
+        run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",
+        attempt_id=1,
+        stage_id="train",
+        metric_id="training_loss",
+    )
+    handle = metrics.MetricHandle(
+        training_loss, sink, metrics._MetricInputs(MetricConfig())
+    )
+    x = torch.tensor([3.0, 4.0], requires_grad=True)
+    y = torch.tensor([2.0, 1.0])
+    loss = training_loss(x, y)
+    loss.backward()
+    result = handle.log(loss.detach(), step=1)
+    assert torch.equal(x.grad, torch.tensor([1.0, 3.0]))
+    assert result.value == loss.item() == 5.0
+    assert metrics.load(result.ref).reason == "observed"
 
 
 def _comparison(x, y, z, w):

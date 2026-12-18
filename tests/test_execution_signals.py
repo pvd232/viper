@@ -128,7 +128,7 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
         b"        [sys.executable, '-c', 'import time; time.sleep(300)']\n"
         b"    )\n"
         b"    print('blocking train started', flush=True)\n"
-        b"    context.metrics[signal_objective].record(0.0, epoch=1, step=1)\n"
+        b"    context.metrics[signal_objective].evaluate(0.0, epoch=1, step=1)\n"
         b"    ready = output_root / 'worker-pids.pending'\n"
         b"    ready.write_text(\n"
         b"        f'{os.getpid()}\\n{child.pid}\\n', encoding='utf-8'\n"
@@ -150,7 +150,7 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
             b"        f'{device}:{result}'.encode()\n"
             b"    )\n"
             b"    context.outputs['resume_state'].write_bytes(b'resume')\n"
-            b"    context.metrics[signal_objective].record(\n"
+            b"    context.metrics[signal_objective].evaluate(\n"
             b"        result, epoch=1, step=1\n"
             b"    )\n"
         )

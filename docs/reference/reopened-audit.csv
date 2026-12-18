@@ -396,7 +396,7 @@ metrics.py,MetricError,failure,,independent observation,Separate metric contract
 metrics.py,_MetricInputs,execution,MetricContext,independent observation,Deliver the named holdout input to its declared metric argument via inputs
 metrics.py,MetricDefinition,definition,MetricDefinition,independent observation,Allow a file dependency with a comparator only for a stateless implementation via mode
 metrics.py,StatefulMetric,implementation,,independent observation,A summing implementation must account for every update before compute via update
-metrics.py,MetricHandle,implementation,,independent observation,Reject new positional values when recording accumulated state via record
+metrics.py,MetricHandle,implementation,,independent observation,Reject new positional values when evaluating accumulated state via evaluate
 metrics.py,MeasurementSink,implementation,,independent observation,Keep two otherwise equal measurements tied to their own training steps via append
 metrics.py,MetricDraft,definition,,independent observation,Select tolerance checking when configured via comparator
 metrics.py,MetricObjectiveDraft,definition,,independent observation,Choose the winning score when lower values are preferred via direction

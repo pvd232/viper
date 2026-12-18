@@ -151,7 +151,8 @@ def save_state(
     checkpoint_path.write_text(saved.model_dump_json() + "\n", encoding="utf-8")
 
 
-def squared_error(weight: jax.Array, x: jax.Array, y: jax.Array) -> jax.Array:
+@metric(metric_id="jax_mse")
+def mean_squared_error(weight: jax.Array, x: jax.Array, y: jax.Array) -> jax.Array:
     """Compute mean squared prediction error for the selected observations."""
     return jnp.mean(jnp.square(weight * x - y))
 
@@ -161,7 +162,7 @@ def update(state: TrainingState, x: jax.Array, y: jax.Array) -> TrainingState:
     """Split the key, sample one row and apply one momentum SGD update."""
     next_key, sample_key = jax.random.split(state.key)
     row = jax.random.randint(sample_key, (), 0, x.shape[0])
-    gradient = jax.grad(squared_error)(state.weight, x[row], y[row])
+    gradient = jax.grad(mean_squared_error)(state.weight, x[row], y[row])
     velocity = 0.9 * state.velocity + gradient
     return TrainingState(
         weight=state.weight - 0.01 * velocity,
@@ -169,12 +170,6 @@ def update(state: TrainingState, x: jax.Array, y: jax.Array) -> TrainingState:
         key=next_key,
         step=state.step + 1,
     )
-
-
-@metric(metric_id="jax_mse")
-def mean_squared_error(value: float) -> float:
-    """Record the training stage's full-dataset squared error."""
-    return value
 
 
 @train(config=JaxTrainConfig)
@@ -202,9 +197,8 @@ def fit(context: StageContext[JaxTrainConfig]) -> None:
         )
     for _ in range(context.config.steps):
         state = update(state, x, y)
-    context.metrics[mean_squared_error].record(
-        float(squared_error(state.weight, x, y)), step=int(state.step)
-    )
+    loss = mean_squared_error(state.weight, x, y)
+    context.metrics[mean_squared_error].log(loss, step=int(state.step))
     save_state(
         state,
         context.outputs["model"],

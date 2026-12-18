@@ -28,11 +28,13 @@ producer and the registry binding.
   Historical imports retain the verified assignment and its occurrence.
   Worker-start evidence is available only when recorded.
 - For a [metric](../../src/viper/metrics.py), use
-  `context.metrics[loss].record(values)` with the decorated function `loss`.
-  Standalone evaluation via `metrics.evaluate(loss, values)` also returns a
-  whole result reference. Read a scalar with `metrics.load(ref).value` or a
-  named field with `metrics.load(ref)["gap"]`. Certified expressions expose
-  their exact rational values through `metrics.load(ref).exact("gap")`.
+  `result = context.metrics[loss].evaluate(values)` with the decorated
+  function `loss`. Read a scalar with `result.value` or a named field with
+  `result["gap"]`. For an existing scalar, `context.metrics[loss].log(value)`
+  saves a native result. Both stage calls expose `result.ref`.
+  Standalone `metrics.evaluate(loss, values)` returns the reference directly.
+  Use `metrics.load(ref)` to reopen the result. Certified expressions expose
+  their exact rational values through `result.exact("gap")`.
   `metrics.audit(ref)` replays an eligible expression and issues a fresh
   verification result. Native observations carry their execution reason.
 - [Diagnostics](../../src/viper/diagnostics.py) expose their history through

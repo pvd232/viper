@@ -21,7 +21,6 @@ from tests import test_portable_plan
 from tests.test_documentation_workflows import run_documented_script
 from tests.test_portable_numpy_frontend import _distance, _gap, _ratio, _restart
 from viper import _metric_numpy, metrics
-from viper import metrics as public_metrics
 from viper._file_identity import identify_path
 from viper._metric_call import Group, PortableObservation
 from viper._metric_signature import ArraySignature
@@ -127,10 +126,12 @@ def test_ordinary_stage_and_direct_calls(tmp_path: Path, workspace: bool) -> Non
         stage_function=stage_fn,
     )
     out = tmp_path / "score.txt"
+    source = _groups()["a_r"].file
+    assert isinstance(source, _FileObject)
     stage_fn(
         StageContext(
             config=BuildConfig(),
-            inputs={"groups": _groups()["a_r"].file},
+            inputs={"groups": source},
             outputs={"score": out},
             metrics={stage_fn.__globals__["restart_separation"]: handle},
             numpy_generators={},
@@ -160,7 +161,7 @@ def _stage_source() -> str:
         SOURCE
         + """
 from pathlib import Path
-from viper import execution, metrics
+from viper import execution
 from viper._metric_call import Group
 from viper.authoring import stage, plan, input
 from viper.config import BuildConfig
@@ -176,10 +177,10 @@ def measure_groups(context: StageContext[BuildConfig]) -> None:
     data=torch.frombuffer(bytearray(file.read_bytes()),dtype=torch.float32).reshape(4,1)
     groups={name:Group(file,("x",),(i,),data[i:i+1])
             for i,name in enumerate(("a_r","b_r","a_s","b_s"))}
-    row=context.metrics[restart_separation].record(**groups,epoch=3,step=8)
+    score=context.metrics[restart_separation].evaluate(**groups,epoch=3,step=8)
     out=context.outputs["score"]
     out.parent.mkdir(parents=True,exist_ok=True)
-    out.write_text(str(metrics.load(row).value))
+    out.write_text(str(score.value))
 
 selected=stage(measure_groups,stage_id="measure",file_access="declared",
     inputs=(input("groups",path="groups.bin",data_role=DataRole.TRAIN),),
@@ -242,15 +243,15 @@ def test_injected_context(tmp_path: Path) -> None:
     path = tmp_path / "out"
     handle = MetricHandle(once, sink(path), _MetricInputs(MetricConfig()))
     x = torch.tensor(3.0)
-    assert public_metrics.load(handle.record(x)).value == 4.0
-    assert public_metrics.load(handle.record(x=x)).value == 4.0
+    assert handle.evaluate(x).value == 4.0
+    assert handle.evaluate(x=x).value == 4.0
     assert len(seen) == 2 and all(arg is x for arg in seen)
 
     def requires_arg(c, x=3):
         raise AssertionError("missing argument must fail before entry")
 
     with pytest.raises(MetricError, match="VR-ENTRY"):
-        MetricHandle(requires_arg, sink(path), _MetricInputs(MetricConfig())).record()
+        MetricHandle(requires_arg, sink(path), _MetricInputs(MetricConfig())).evaluate()
 
 
 @pytest.mark.usefixtures("metric_workspace")
@@ -275,11 +276,11 @@ def test_signature_substitution(tmp_path: Path) -> None:
     groups = _groups()
     groups["a_r"] = replace(groups["a_r"], rows=(1,))
     with pytest.raises(VerificationError, match="VR-ENTRY"):
-        handle.record(**groups, epoch=None, step=None)
+        handle.evaluate(**groups, epoch=None, step=None, require_certified=True)
     assert not path.exists()
     (tmp_path / "restart.py").write_bytes(raw + b"\n# changed after registration\n")
     with pytest.raises(MetricError, match="VR-ENTRY"):
-        handle.record(**_groups(), epoch=None, step=None)
+        handle.evaluate(**_groups(), epoch=None, step=None, require_certified=True)
     assert not path.exists()
 
 
@@ -296,9 +297,9 @@ def test_standalone_and_managed_agree(tmp_path: Path) -> None:
     stage = bind_stage_metric(
         tmp_path, spec, sink(tmp_path / "rows"), _MetricInputs(MetricConfig())
     )
-    ref = stage.record(**groups, epoch=None, step=None)
+    measured = stage.evaluate(**groups, epoch=None, step=None, require_certified=True)
     row = RecordedMetric.model_validate_json((tmp_path / "rows").read_bytes())
-    assert metrics.load(ref).value == recorded_value(row)
+    assert measured.value == metrics.load(measured.ref).value == recorded_value(row)
     assert direct.fields == compiled.fields == (("value", recorded_value(row)),)
     obs = recorded_observation(row)
     assert obs is not None
@@ -460,7 +461,7 @@ def test_unread_group_checked_before_native_entry(
     path = tmp_path / "observations"
     handle = MetricHandle(ignored, sink(path), _MetricInputs(MetricConfig()))
     with pytest.raises(VerificationError, match="VR-ENTRY"):
-        handle.record(x=x, y=y)
+        handle.evaluate(x=x, y=y)
     assert not events and not path.exists()
 
 
@@ -600,14 +601,10 @@ def test_unannotated_array_record(tmp_path: Path) -> None:
         constant, sink(path), _MetricInputs(MetricConfig()), declaration
     )
     with pytest.raises(MetricError, match="VR-ENTRY"):
-        handle.record()
+        handle.evaluate()
     assert not calls and not path.exists()
     x = torch.ones(1)
-    assert (
-        public_metrics.load(handle.record(x)).value == 1.0
-        and len(calls) == 1
-        and calls[0] is x
-    )
+    assert handle.evaluate(x).value == 1.0 and len(calls) == 1 and calls[0] is x
 
 
 def test_tensor_subclass_cannot_reuse_an_opaque_binding() -> None:
@@ -948,9 +945,9 @@ def test_numpy_bound_execution(tmp_path: Path, checker: Path) -> None:
     assert result.evidence.executions[0] != result.evidence.executions[1]
     path = tmp_path / "numpy"
     handle = MetricHandle(_gap, sink(path), _MetricInputs(MetricConfig()))
-    ref = handle.record(*groups, epoch=2, step=7)
+    measured = handle.evaluate(*groups, epoch=2, step=7)
     row = RecordedMetric.model_validate_json(path.read_bytes())
-    assert metrics.load(ref).value == recorded_value(row)
+    assert measured.value == metrics.load(measured.ref).value == recorded_value(row)
     obs = recorded_observation(row)
     assert obs is not None
     assert obs.status == "certified" and recorded_value(row) == 0.5

@@ -61,12 +61,15 @@ def test_log_and_control_flow_run(tmp_path: Path) -> None:
         result = portable.evaluate(plan)
         assert len(calls) == 1 and calls[0] is p
         path = tmp_path / "entropy.jsonl"
-        ref = MetricHandle(entropy, sink(path), _MetricInputs(MetricConfig())).record(p)
+        measured = MetricHandle(
+            entropy, sink(path), _MetricInputs(MetricConfig())
+        ).evaluate(p)
     finally:
         sys.setprofile(old)
     assert len(calls) == 2 and calls[1] is p
     row = RecordedMetric.model_validate_json(path.read_bytes())
-    assert metrics.load(ref).value == recorded_value(row) == result.value == expected
+    assert measured.value == metrics.load(measured.ref).value == recorded_value(row)
+    assert measured.value == result.value == expected
     evidence = recorded_observation(row)
     assert evidence is not None
     assert evidence and RecordedMetric.model_validate_json(path.read_bytes()) == row
@@ -133,9 +136,10 @@ def test_double_invocation(tmp_path: Path) -> None:
     handle = MetricHandle(Running, measurement, context)
     for step in (1, 2, 3):
         handle.update(step)
-        ref = handle.record(step=step)
+        measured = handle.evaluate(step=step)
         row = RecordedMetric.model_validate_json(path.read_bytes().splitlines()[-1])
-        saved = metrics.load(ref)
+        saved = metrics.load(measured.ref)
+        assert measured == saved
         assert saved.value == recorded_value(row)
         assert saved.bits == row.fields[0][1]
         assert (saved.metric_id, saved.epoch, saved.step) == ("running", None, step)
@@ -199,8 +203,11 @@ def test_partial_certification(tmp_path: Path, monkeypatch) -> None:
         isolated.chdir(tmp_path)
         (tmp_path / "viper.toml").touch()
         path = tmp_path / "mixed"
-        ref = MetricHandle(mixed, sink(path), _MetricInputs(MetricConfig())).record(p)
-        saved = metrics.load(ref)
+        measured = MetricHandle(
+            mixed, sink(path), _MetricInputs(MetricConfig())
+        ).evaluate(p)
+        saved = metrics.load(measured.ref)
+        assert measured == saved
         assert saved.status == "native" and saved.reason == result.evidence.reason
         assert saved.operation == "torch.log" and saved.line == result.evidence.line
         assert (saved.metric_id, saved.epoch, saved.step) == (
@@ -215,7 +222,7 @@ def test_partial_certification(tmp_path: Path, monkeypatch) -> None:
             saved.exact("z")
         record = RecordedMetric.model_validate_json(path.read_bytes())
         recording = metrics.stage_recording(record)
-        assert recording is not None and recording.ref == ref
+        assert recording is not None and recording.ref == measured.ref
     project = Path(__file__).resolve().parents[1] / "lean"
     subprocess.run(["lake", "build", "verifyPortableOutput"], cwd=project, check=True)
     checker = project / ".lake/build/bin/verifyPortableOutput"
@@ -249,7 +256,7 @@ def test_swallow_exception(tmp_path: Path) -> None:
     path = tmp_path / "rows"
     context = _MetricInputs(MetricConfig())
     with pytest.raises(RuntimeError) as caught:
-        MetricHandle(broken, sink(path), context).record(torch.tensor(1.0))
+        MetricHandle(broken, sink(path), context).evaluate(torch.tensor(1.0))
     assert caught.value is error and len(seen) == 1 and not path.exists()
 
     def invalid(x):
@@ -257,7 +264,7 @@ def test_swallow_exception(tmp_path: Path) -> None:
 
     for value in (torch.tensor(float("nan")), torch.tensor([1.0, 2.0])):
         with pytest.raises(ValueError, match="VR-NATIVE"):
-            MetricHandle(invalid, sink(path), context).record(value)
+            MetricHandle(invalid, sink(path), context).evaluate(value)
         assert not path.exists()
 
 

@@ -22,7 +22,7 @@ validated `BuildConfig` as `context.config`.
 | `config` | Validated settings from `stage(config=...)`, using the config class named in the decorator. |
 | `inputs` | Read-only mapping from declared input names to `Readable` values or mappings of bundle-member names to `Readable` values. A source-and-config stage receives an empty mapping. |
 | `outputs` | Mapping from the names in the stage's output declaration to destination `Path` objects. VIPER creates the parent directories; your function writes the files. |
-| `metrics` | Select a handle by its attached function or class. For example, `context.metrics[loss].record(values)` saves a measurement. Metrics configured for recomputation run separately. |
+| `metrics` | Select a metric by its decorated function or class. Use `context.metrics[loss].evaluate(values)` to compute a result or `context.metrics[loss].log(value)` for a scalar you already computed. Both return a `MetricResult`. Metrics configured for recomputation run separately. |
 | `numpy_generators` | Mapping from generator names in the run's reproducibility settings to initialized NumPy generators. Use these generators for random sampling and checkpoint their state when saving training progress. |
 | `jax_keys` | Mapping from declared JAX key names to initialized typed PRNG keys. Copy or split keys in the stage and checkpoint the next unused keys. |
 
@@ -79,7 +79,7 @@ the ordinary stage execution path.
 See Python's [`sys.addaudithook()` documentation](https://docs.python.org/3/library/sys.html#sys.addaudithook)
 and [audit-event table](https://docs.python.org/3/library/audit_events.html).
 
-Metric functions receive the values supplied to `record()` or the files
+Metric functions receive the values supplied to `evaluate()` or the files
 selected for [recomputation](metrics-and-benchmarks.md#recompute-a-stateless-metric).
 
 ## Choose a stage kind

@@ -10,7 +10,8 @@ The quickstart's training function is `fit(context: StageContext[TrainConfig])`.
 VIPER creates this `StageContext` for the running stage and passes it to `fit`.
 Its `config` contains the stage's validated training settings. Its `inputs`
 map names to read-only values. Its `outputs` map names to write paths.
-Use `metrics` to select a recording handle by the attached function or class. The [stage context reference](../how-to/stages.md#use-the-stage-context)
+Use `context.metrics` to select a metric by its decorated function or class.
+The [stage context reference](../how-to/stages.md#use-the-stage-context)
 describes every attribute.
 
 The declarations below select a `dataset` input, `model` and `resume_state`
@@ -20,7 +21,7 @@ files and the function itself for `context.metrics[mean_squared_error]`.
 ## Define a metric
 
 A metric accepts the values its calculation needs. The training stage
-passes predictions and targets to `record()`.
+passes predictions and targets to `evaluate()`.
 
 ```python
 @metric
@@ -47,22 +48,20 @@ Create a configured metric with `measure()`:
 mse = measure(mean_squared_error)
 ```
 
-Attaching `mse` through `stage(metrics=(mse,))`, as shown below, makes a
-`MetricHandle` available as `context.metrics[mean_squared_error]` inside
-`fit()`. The function itself selects the handle.
+Attach `mse` through `stage(metrics=(mse,))`. Inside `fit()`, select the
+metric by its decorated function and pass the predictions and targets.
 
 ```python
-from viper import metrics
-
-ref = context.metrics[mean_squared_error].record(
+result = context.metrics[mean_squared_error].evaluate(
     predictions, targets, epoch=epoch, step=epoch
 )
-loss = metrics.load(ref).value
+loss = result.value
 ```
 
-`record()` calls `mean_squared_error` with the predictions and targets. It
-returns an `ArtifactRef` for this occurrence. The catalog retains its original
-position, epoch and step. See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for
+`evaluate()` computes and saves the mean squared error. The returned
+`MetricResult` exposes the scalar immediately. Use `result.ref` to retrieve
+the same measurement later. The catalog retains its original position,
+epoch and step. See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for
 stateful metrics and recomputation from saved files.
 
 ## Declare a stage
@@ -143,6 +142,7 @@ from its entry point:
 
 ```python
 from viper import execution
+from viper.artifact_values import Readable
 from viper.artifacts import artifact
 from viper.authoring import plan
 
@@ -151,8 +151,9 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
-        print(f"model: {stream.read().decode('utf-8').strip()}")
+    model = artifact(resolved_run.reference)
+    assert isinstance(model, Readable)
+    print(f"model: {model.read_text().strip()}")
     print(f"result: {resolved_run.path}")
 ```
 

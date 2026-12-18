@@ -11,9 +11,10 @@ import pytest
 import torch
 
 from tests import _compiler as legacy
-from viper import _metric_numpy, _portable_numpy, compiler, metrics
+from viper import _metric_call, _metric_numpy, _portable_numpy, compiler, metrics
 from viper import _portable_tree as tree
 from viper.artifact_values import _FileObject
+from viper.config import MetricConfig
 from viper.evidence import VerificationError
 from viper.references import _FileIdentity
 
@@ -278,3 +279,73 @@ def test_distinct_mean_members(group):
     data = np.asarray(((3, 4), (2, 1)), dtype="<f4")
     with pytest.raises(ValueError, match="strictly increasing"):
         compiler.mean_products(data, [(group, (0,))])
+
+
+def _mse(predictions, targets):
+    return ((predictions - targets) ** 2).mean()
+
+
+def _stage_handle(path, fn=_mse):
+    sink = metrics.MeasurementSink(
+        path,
+        run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",
+        attempt_id=1,
+        stage_id="train",
+        metric_id="loss",
+    )
+    return metrics.MetricHandle(fn, sink, metrics._MetricInputs(MetricConfig()))
+
+
+@pytest.mark.usefixtures("metric_workspace")
+@pytest.mark.parametrize("convert", [np.asarray, torch.as_tensor, jnp.asarray])
+def test_certified_live_vectors(convert, tmp_path):
+    """Compute MSE on actual binary32 words and retain them across mutations."""
+    data = np.array([[0.1, 0.2, 0.7], [0.0, 0.3, 0.9]], dtype="<f4")
+    expected = sum((Fraction(float(x)) - Fraction(float(y))) ** 2 for x, y in data.T)
+    predictions, targets = map(convert, data)
+    if convert is torch.as_tensor:
+        predictions.requires_grad_(True)
+    result = _stage_handle(tmp_path / "loss").evaluate(
+        predictions, targets=targets, require_certified=True, step=7
+    )
+    data.fill(0)
+    for saved in (result, metrics.load(result.ref)):
+        assert saved.status == "certified"
+        assert saved.exact("value") == expected / 3
+        assert saved.step == 7
+
+
+def test_live_snapshot_bindings():
+    """Honor repeated object identity and detect even a signed zero change."""
+    x = torch.zeros(2)
+    (first,), kwargs = _metric_call.snapshot_inputs((x,), {"other": x})
+    assert first is kwargs["other"]
+    x[0] = -0.0
+    with pytest.raises(VerificationError, match="differs from source"):
+        first.check()
+
+
+@pytest.mark.usefixtures("metric_workspace")
+def test_certified_live_rejections(tmp_path):
+    """Reject unaligned or inexact inputs before any native call or recording."""
+    path = tmp_path / "loss"
+    handle = _stage_handle(path)
+    x = torch.ones(2)
+    for y in (
+        x.double(),
+        x.reshape(1, 2),
+        x[:1],
+        torch.tensor([1.0, float("nan")]),
+        x.numpy(),
+    ):
+        with pytest.raises(VerificationError):
+            handle.evaluate(x, y, require_certified=True)
+    calls = []
+
+    def unsupported(value):
+        calls.append(value)
+        return value.sum()
+
+    with pytest.raises(metrics.MetricError, match="certification required"):
+        _stage_handle(path, unsupported).evaluate(x, require_certified=True)
+    assert not calls and not path.exists()

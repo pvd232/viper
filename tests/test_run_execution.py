@@ -777,7 +777,7 @@ def test_train_stage_captures_local_external_input(
             b"    live_metric = context.metrics[EpochMean]\n"
             b"    live_metric.update(1.0)\n"
             b"    live_metric.update(3.0)\n"
-            b"    live_metric.record(epoch=0, step=1)\n"
+            b"    live_metric.evaluate(epoch=0, step=1)\n"
         ),
         "inputs/raw/prior.bin": b"prior",
         "experiments/example/spec.yaml": serialize_document(experiment),
@@ -3316,7 +3316,7 @@ def test_verified_reuse_skips_stage_process(
         "    model.parent.mkdir(parents=True, exist_ok=True)\n"
         "    model.write_bytes(context.inputs['dataset'].read_bytes())\n"
         "    context.outputs['resume_state'].write_bytes(b'state')\n"
-        "    context.metrics[loss].record([1.0], epoch=0, step=1)\n\n"
+        "    context.metrics[loss].evaluate([1.0], epoch=0, step=1)\n\n"
         "def load(path):\n"
         "    return path.read_bytes()\n\n"
         "def load_state(path):\n"

@@ -82,8 +82,8 @@ def test_metric_record_persists_one_measurement(tmp_path: Path) -> None:
     )
     handle.update(1.25)
     handle.update(2.75)
-    ref = handle.record(epoch=2, step=40)
-    assert metrics.load(ref).value == 4
+    result = handle.evaluate(epoch=2, step=40)
+    assert result.value == metrics.load(result.ref).value == 4
     saved = metrics.RecordedMetric.model_validate_json(sink.path.read_bytes())
     assert (saved.producer.epoch, saved.producer.step) == (2, 40)
 

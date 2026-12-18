@@ -41,7 +41,7 @@ and targets.
 
 ### 1. Define the metric and output loaders
 
-The training function passes predictions and targets to `record()`. The
+The training function passes predictions and targets to `evaluate()`. The
 metric accepts those values directly. VIPER infers from the function
 declaration that each call computes a fresh value. The output loaders
 read the files that the training function writes.
@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import json
 
-from viper import execution, metrics
+from viper import execution
 from viper.artifact_values import Readable
 from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
@@ -106,9 +106,9 @@ stage runs. The declaration in step 3 supplies the names used here:
 - `context.outputs["model"]` and `context.outputs["resume_state"]` are the
   destinations for the two output files.
 - `context.metrics[mean_squared_error]` selects the metric by function.
-  After each weight update, `record()` saves the loss for the updated weights
-  and returns a reference. `metrics.load(ref).value` reads the same scalar
-  during training and after the run without recomputing it.
+  After each weight update, `evaluate()` computes and saves the loss. The
+  checkpoint uses `result.value` directly. Keep `result.ref` if you want
+  to reload the same measurement later with `metrics.load(ref)`.
 - `context.numpy_generators` contains the initialized generators whose state
   the checkpoint saves for resuming training.
 
@@ -136,12 +136,12 @@ def fit(context: StageContext[TrainConfig]) -> None:
         )
         gradient = 2 * sum(error * x for error, (x, _) in zip(errors, rows)) / len(rows)
         weight -= 0.05 * gradient
-        # Record the loss of the same weights that the checkpoint will restore.
+        # Measure the weights saved in the checkpoint.
         updated = tuple(weight * x for x, _ in rows)
-        ref = context.metrics[mean_squared_error].record(
+        result = context.metrics[mean_squared_error].evaluate(
             updated, targets, epoch=epoch, step=epoch
         )
-        loss = metrics.load(ref).value
+        loss = result.value
 
     model = context.outputs["model"]
     model.parent.mkdir(parents=True, exist_ok=True)
@@ -213,8 +213,9 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
-        print(f"model: {stream.read().decode('utf-8').strip()}")
+    model = artifact(resolved_run.reference)
+    assert isinstance(model, Readable)
+    print(f"model: {model.read_text().strip()}")
     print(f"result: {resolved_run.path}")
 ```
 
@@ -239,7 +240,8 @@ references to its plan and outputs. The model's logical snapshot member is:
 experiments/cpu_quickstart/runs/baseline/<run-id>/artifacts/train/model/model.json
 ```
 
-The quickstart opens its declared estimator through `artifact(resolved_run.reference).open()`.
+The quickstart retrieves its declared estimator with `artifact(resolved_run.reference)`
+and reads the single model file with `model.read_text()`.
 The same accessor accepts the printed YAML path in a later process. VIPER finds
 the current verified bytes, restores missing payloads, and manages the reader
 lifetime. Reused outputs may share an earlier run's physical file.
