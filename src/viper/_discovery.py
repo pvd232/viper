@@ -22,16 +22,16 @@ from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
 from ._storage_registry import StorageRegistry
 from .cloud import PublicationTarget, ViperCloud
 from .references import (
-    FileIdentity,
+    BenchmarkFile,
     GitFileRef,
     GitSource,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    _FileIdentity,
+    is_local_file,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -132,7 +132,7 @@ def git_proof_backing(
     """Find a verified proof and its source file in the same cloud snapshot."""
     metadata = SnapshotFileRef(
         path=proof_member_path(proof.reference),
-        **FileIdentity.from_bytes(canonical_json_bytes(proof)).model_dump(),
+        **_FileIdentity._from_bytes(canonical_json_bytes(proof)).model_dump(),
     )
     reference = proof.reference
     for copies in (
@@ -168,7 +168,7 @@ def register_discovery(
     registry: StorageRegistry,
     refs: Iterable[ResolvedFileRef],
     copies: Iterable[SnapshotCopy],
-    terminals: Iterable[RunResultRef | ResolvedBenchmarkResultRef],
+    terminals: Iterable[RunFile | BenchmarkFile],
     *,
     verify_only: bool = False,
     copies_registered: bool = False,
@@ -239,7 +239,7 @@ def register_discovery(
             record = registry.snapshot(source)
             known_inventories[source] = None if record is None else record.inventory
         inventory = known_inventories[source]
-        if isinstance(reference.stored_at, LocalFileRef) and inventory is None:
+        if is_local_file(reference.stored_at) and inventory is None:
             raise ViperCloudError("original snapshot inventory is unavailable")
         if inventory is not None and member not in inventory.source_files:
             raise ViperCloudError("reference differs from original inventory")
@@ -271,7 +271,7 @@ def register_discovery(
                 if files:
                     backing = files[0]
         if backing is None:
-            if terminal_refs and isinstance(reference.stored_at, LocalFileRef):
+            if terminal_refs and is_local_file(reference.stored_at):
                 raise MissingDiscoveryBacking(
                     reference, "result dependency has no verified cloud backing"
                 )
@@ -301,7 +301,7 @@ def register_discovery(
 
 def terminal_type(
     path: RelPath,
-) -> type[RunResultRef] | type[ResolvedBenchmarkResultRef] | None:
+) -> type[RunFile] | type[BenchmarkFile] | None:
     """Return the reference type for a canonical terminal path."""
     match = re.fullmatch(
         r"experiments/[a-z][a-z0-9_]*/runs/[a-z][a-z0-9_]*/"
@@ -310,7 +310,7 @@ def terminal_type(
     )
     if match is None:
         return None
-    return RunResultRef if match[1] == "resolved.yaml" else ResolvedBenchmarkResultRef
+    return RunFile if match[1] == "resolved.yaml" else BenchmarkFile
 
 
 _Record = TypeVar("_Record", bound=ProtocolModel)
@@ -354,9 +354,9 @@ def read_records(
 
 def terminal_records(
     clients: Iterable[tuple[PublicationTarget, ViperCloud]],
-) -> Iterator[RunResultRef | ResolvedBenchmarkResultRef]:
+) -> Iterator[RunFile | BenchmarkFile]:
     """List distinct run and benchmark references in the path index."""
-    seen: set[RunResultRef | ResolvedBenchmarkResultRef] = set()
+    seen: set[RunFile | BenchmarkFile] = set()
     for target, cloud in clients:
         for path in cloud.provider.iter_discovery(target.destination, "paths"):
             directory = path.rsplit("/", 1)[0]

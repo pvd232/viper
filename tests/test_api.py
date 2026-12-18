@@ -1,12 +1,22 @@
 """Tests for VIPER's typed Python API."""
 
+import inspect
 import json
 import sqlite3
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast, get_type_hints
+from typing import (
+    Any,
+    Literal,
+    assert_type,
+    cast,
+    get_args,
+    get_origin,
+    get_overloads,
+    get_type_hints,
+)
 
 import pytest
 from mcp import types
@@ -15,24 +25,34 @@ from pydantic import TypeAdapter
 from tests.fixtures import catalog_artifact
 from tests.test_verification_acceptance import POLICY, build_complete_fixture
 from viper import _subprocess as subprocess
-from viper import api
+from viper import (
+    api,
+    artifact,
+    artifact_values,
+    artifacts,
+    authoring,
+    benchmark,
+    bundles,
+    catalog,
+    cloud,
+    diagnostics,
+    execution,
+    http,
+    metrics,
+    ontology,
+    outputs,
+    references,
+    runs,
+    stages,
+)
+from viper._batch_publication import Publication, _Inputs, _Verifier
+from viper._metric_batch import _Values
 from viper.api import (
     HANDLER_REGISTRY,
     REQUEST_REGISTRY,
-    CapabilitiesRequest,
-    CatalogRefreshRequest,
     CompareRunsSuccess,
-    KnowledgeRefreshRequest,
-    KnowledgeSearchRequest,
-    LocalRunPath,
     OperationName,
-    RestoreRequest,
-    RunManyRequest,
-    SchemaRequest,
-    SearchRunsRequest,
-    StatusRequest,
     SuccessModel,
-    ValidateStageRequest,
     ViperError,
     ViperFailure,
     catalog_refresh,
@@ -62,39 +82,37 @@ from viper.evidence import VerificationError
 from viper.execution._stage import StageExecutionError
 from viper.execution.errors import (
     BenchmarkExecutionError,
+    RestoreError,
     RunError,
 )
 from viper.execution.results import (
     ExperimentExecutionResult,
     ExperimentRunResult,
     RunExecutionResult,
+    RunRegistration,
 )
-from viper.inspection import RunChange
+from viper.inspection import AttemptJournalStatus, Change
 from viper.journal import DurableJournal
 from viper.knowledge import (
+    CatalogKnowledgeRecord,
     JournalAssertion,
-    KnowledgePage,
     KnowledgeRecordEnvelope,
-    SimilarityPage,
+    SimilarityMatch,
 )
 from viper.mcp import (
     build_server,
     call_tool,
     tool_registry,
 )
-from viper.references import (
-    LocalFileRef,
-    RunResultRef,
-)
+from viper.references import LocalStageResultSnapshotRef, RunFile, StoredFile
 from viper.repository import InitConflict, RootError
 from viper.restoration import (
-    ArtifactRestoreSelector,
     RestoredArtifact,
     RestoredFile,
     RestoreResult,
 )
 from viper.serialization import document_digest, serialize_document
-from viper.storage import StorageConfigurationError
+from viper.storage import StorageConfigurationError, TransferLimits
 
 
 @pytest.mark.parametrize("explicit_roots", (False, True))
@@ -116,9 +134,9 @@ def test_compare_runs_resolves_each_workspace_once(
         else root.relative_to(tmp_path) / "saved/resolved.yaml"
         for root in roots
     )
-    request = api.CompareRunsRequest(
-        left_path=paths[0],
-        right_path=paths[1],
+    request = dict(
+        left=paths[0],
+        right=paths[1],
         left_root=roots[0] if explicit_roots else None,
         right_root=roots[1] if explicit_roots else None,
         trusted_source_repositories=POLICY.trusted_source_repositories,
@@ -134,20 +152,36 @@ def test_compare_runs_resolves_each_workspace_once(
 
     monkeypatch.setattr(subprocess, "run", observe_git)
     result = api.compare_runs(
-        request, left_fetcher=store.fetch, right_fetcher=store.fetch
+        **request, left_fetcher=store.fetch, right_fetcher=store.fetch
     )
     assert result.identical
     assert probes == list(roots)
 
     (roots[1] / "saved/resolved.yaml").write_text("invalid: document\n")
     with pytest.raises(ViperError) as raised:
-        api.compare_runs(request, left_fetcher=store.fetch, right_fetcher=store.fetch)
+        api.compare_runs(**request, left_fetcher=store.fetch, right_fetcher=store.fetch)
     assert raised.value.failure.operation == "compare_runs"
     assert raised.value.failure.code == "invalid_document"
     assert raised.value.failure.details == {
         "left_path": str(paths[0]),
         "right_path": str(paths[1]),
     }
+
+
+def test_python_return_types_match_transport_payloads() -> None:
+    """Expose the declared payload to introspection for every registered operation."""
+    for operation in api.OPERATIONS:
+        success = api.operation_success_model(operation)
+        expected = (
+            success.model_fields["result"].annotation
+            if issubclass(success, api.Response)
+            else success
+        )
+        python_call = getattr(api, HANDLER_REGISTRY[operation].__name__)
+        assert get_type_hints(python_call)["return"] == expected
+        assert (
+            inspect.signature(python_call, eval_str=True).return_annotation == expected
+        )
 
 
 def test_mcp_tool_schemas_match_typed_operations() -> None:
@@ -164,7 +198,7 @@ def test_mcp_tool_schemas_match_typed_operations() -> None:
         request = REQUEST_REGISTRY[operation]
         success = get_type_hints(HANDLER_REGISTRY[operation])["return"]
         assert isinstance(success, type) and issubclass(success, SuccessModel)
-        schema = request.model_json_schema()
+        schema = request.json_schema()
         roots = {"root", "repository_root", "left_root", "right_root"}
         for field in roots:
             schema.get("properties", {}).pop(field, None)
@@ -197,7 +231,7 @@ def test_mcp_tool_schemas_match_typed_operations() -> None:
     result = call_tool(Path.cwd(), "read", "get_capabilities")
     assert result.is_error is False
     assert result.structured_content["operation"] == "get_capabilities"
-    expected = get_capabilities(CapabilitiesRequest()).model_copy(
+    expected = get_capabilities().model_copy(
         update={"operations": tuple(tool.name for tool in first)}
     )
     assert isinstance(result.content[0], types.TextContent)
@@ -207,68 +241,70 @@ def test_mcp_tool_schemas_match_typed_operations() -> None:
 def test_compare_runs_summary_filters_noise_and_preserves_artifact_changes() -> None:
     """Summarize verified run differences without hiding artifact byte changes."""
     result = CompareRunsSuccess(
-        left_run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
-        right_run_id="01BRZ3NDEKTSV4RRFFQ69G5FAV",
-        identical=False,
-        changes=(
-            RunChange(
-                path="benchmark_spec.benchmark_id",
-                kind="added",
-                right="cluster64_hopfield",
-            ),
-            RunChange(
-                path="experiment_spec.experiment_id",
-                kind="changed",
-                left="experiment_v10",
-                right="experiment_v17",
-            ),
-            RunChange(
-                path="run_spec.stages[0].spec.path",
-                kind="changed",
-                left="experiments/a/runs/base/stages/build/spec.yaml",
-                right="experiments/b/runs/base/stages/build/spec.yaml",
-            ),
-            RunChange(
-                path="run_spec.stages[1].spec.path",
-                kind="changed",
-                left="experiments/a/runs/base/stages/train/spec.yaml",
-                right="experiments/b/runs/base/stages/train/spec.yaml",
-            ),
-            RunChange(
-                path="resolved_stages.train.application.sha256",
-                kind="changed",
-                left="e" * 64,
-                right="f" * 64,
-            ),
-            RunChange(
-                path="resolved_stages.train.completed_at",
-                kind="changed",
-                left="2026-09-21T01:00:00Z",
-                right="2026-09-21T02:00:00Z",
-            ),
-            RunChange(
-                path="stage_specs.build.config.cluster_dimensions",
-                kind="changed",
-                left=None,
-                right=64,
-            ),
-            RunChange(
-                path="resolved_stages.train.completion.source.stored_at.commit",
-                kind="changed",
-                left="a" * 40,
-                right="b" * 40,
-            ),
-            RunChange(
-                path="resolved_stages.train.artifacts.model.file.sha256",
-                kind="changed",
-                left="c" * 64,
-                right="d" * 64,
-            ),
-            RunChange(
-                path="measurements[0].value",
-                kind="changed",
-                left=0.57,
-                right=0.56,
+        operation="compare_runs",
+        result=api.Comparison(
+            left_run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            right_run_id="01BRZ3NDEKTSV4RRFFQ69G5FAV",
+            changes=(
+                Change(
+                    path="benchmark_spec.benchmark_id",
+                    kind="added",
+                    right="cluster64_hopfield",
+                ),
+                Change(
+                    path="experiment_spec.experiment_id",
+                    kind="changed",
+                    left="experiment_v10",
+                    right="experiment_v17",
+                ),
+                Change(
+                    path="run_spec.stages[0].spec.path",
+                    kind="changed",
+                    left="experiments/a/runs/base/stages/build/spec.yaml",
+                    right="experiments/b/runs/base/stages/build/spec.yaml",
+                ),
+                Change(
+                    path="run_spec.stages[1].spec.path",
+                    kind="changed",
+                    left="experiments/a/runs/base/stages/train/spec.yaml",
+                    right="experiments/b/runs/base/stages/train/spec.yaml",
+                ),
+                Change(
+                    path="resolved_stages.train.application.sha256",
+                    kind="changed",
+                    left="e" * 64,
+                    right="f" * 64,
+                ),
+                Change(
+                    path="resolved_stages.train.completed_at",
+                    kind="changed",
+                    left="2026-09-21T01:00:00Z",
+                    right="2026-09-21T02:00:00Z",
+                ),
+                Change(
+                    path="stage_specs.build.config.cluster_dimensions",
+                    kind="changed",
+                    left=None,
+                    right=64,
+                ),
+                Change(
+                    path="resolved_stages.train.completion.source.stored_at.commit",
+                    kind="changed",
+                    left="a" * 40,
+                    right="b" * 40,
+                ),
+                Change(
+                    path="resolved_stages.train.artifacts.model.file.sha256",
+                    kind="changed",
+                    left="c" * 64,
+                    right="d" * 64,
+                ),
+                Change(
+                    path="measurements[0].value",
+                    kind="changed",
+                    left=0.57,
+                    right=0.56,
+                ),
             ),
         ),
     )
@@ -307,7 +343,7 @@ def test_knowledge_query_schemas_are_discoverable_and_enforced(tmp_path: Path) -
         "similar",
     }
     for kind, model in schema["discriminator"]["mapping"].items():
-        assert get_schema(SchemaRequest(name=model.split("/")[-1])).json_schema
+        assert get_schema(name=model.split("/")[-1]).json_schema
         failed = call_tool(
             tmp_path,
             "read",
@@ -339,9 +375,11 @@ def test_knowledge_operations_match_python_cli_and_mcp(
                         "sha256": "a" * 64,
                         "bytes": 10,
                         "stored_at": {
-                            "kind": "local",
-                            "workspace": str(tmp_path),
-                            "commit": "f" * 64,
+                            "snapshot": {
+                                "kind": "local",
+                                "workspace": str(tmp_path),
+                                "commit": "f" * 64,
+                            },
                             "path": "first.yaml",
                         },
                     },
@@ -380,9 +418,11 @@ def test_knowledge_operations_match_python_cli_and_mcp(
         == 0
     )
     published = json.loads(capsys.readouterr().out)
-    knowledge_refresh(KnowledgeRefreshRequest(root=tmp_path))
+    knowledge_refresh(root=tmp_path)
     query = {"kind": "assertions", "kinds": ["note"]}
-    python_result = search_knowledge(KnowledgeSearchRequest(root=tmp_path, query=query))
+    python_result = search_knowledge(
+        root=tmp_path, query=TypeAdapter(api.KnowledgeQuery).validate_python(query)
+    )
 
     assert (
         main(
@@ -406,9 +446,9 @@ def test_knowledge_operations_match_python_cli_and_mcp(
         {"query": query},
     )
 
-    assert published["publication"]["record"]["sha256"]
-    assert cli_result["page"] == python_result.page.model_dump(mode="json")
-    assert mcp_result.structured_content["page"] == cli_result["page"]
+    assert published["result"]["record"]["sha256"]
+    assert cli_result["result"] == python_result.model_dump(mode="json")
+    assert mcp_result.structured_content["result"] == cli_result["result"]
     read_tools = {tool.name for tool in tool_registry("read")}
     execute_tools = {tool.name for tool in tool_registry("execute")}
     assert "search_knowledge" in read_tools
@@ -420,8 +460,8 @@ def test_knowledge_operations_match_python_cli_and_mcp(
 
 def test_api_schema_and_capability_discovery() -> None:
     """Return registered schemas and the installed operation inventory."""
-    schema = get_schema(SchemaRequest(name="RunPlan"))
-    capabilities = get_capabilities(CapabilitiesRequest())
+    schema = get_schema(name="RunPlan")
+    capabilities = get_capabilities()
 
     assert schema.name == "RunPlan"
     assert schema.json_schema["title"] == "RunPlan"
@@ -434,7 +474,7 @@ def test_validate_stage_returns_typed_success() -> None:
     """Validate a local stage through the public Python operation."""
     path = Path(__file__).parent / "data/download_stage.yaml"
 
-    result = validate_stage(ValidateStageRequest(path=path))
+    result = validate_stage(path=path)
 
     assert result.status == "ok"
     assert result.operation == "validate_stage"
@@ -452,7 +492,7 @@ def test_dispatch_returns_typed_request_failure() -> None:
 
 def test_result_json_is_deterministic_and_newline_terminated() -> None:
     """Encode the same result into identical compact JSON bytes."""
-    result = get_capabilities(CapabilitiesRequest())
+    result = get_capabilities()
 
     first = result_json_bytes(result)
     second = result_json_bytes(result)
@@ -486,7 +526,9 @@ def test_failure_details_redact_credentials() -> None:
     assert value["details"]["secret_name"] == "<redacted>"
 
 
-def test_status_returns_latest_durable_attempt_state(tmp_path: Path) -> None:
+def test_status_returns_latest_durable_attempt_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Expose a local attempt journal through the typed API."""
     journal_path = tmp_path / "journal.jsonl"
     journal = DurableJournal(journal_path)
@@ -496,10 +538,21 @@ def test_status_returns_latest_durable_attempt_state(tmp_path: Path) -> None:
         recorded_at=datetime(2026, 8, 22, tzinfo=UTC),
     )
 
-    result = status(StatusRequest(path=journal_path))
+    result = assert_type(status(path=journal_path), AttemptJournalStatus)
 
     assert result.state == "allocated"
     assert result.next_states == ("preflighting", "terminal")
+
+    success = api.StatusSuccess
+    monkeypatch.setattr(
+        api, "StatusSuccess", lambda **kwargs: success(**kwargs, warnings=("stale",))
+    )
+    with pytest.warns(UserWarning, match="stale"):
+        assert status(path=journal_path) == result
+    response = dispatch("status", {"path": journal_path})
+    assert isinstance(response, success)
+    assert response.warnings == ("stale",)
+    assert response.result == result
 
 
 def test_restore_result_matches_python_api_and_cli(
@@ -512,14 +565,15 @@ def test_restore_result_matches_python_api_and_cli(
         "[workspace]\nschema_version = 2\n",
         encoding="utf-8",
     )
-    selector = ArtifactRestoreSelector(stage_id="train", artifact_name="model")
+    selector = StageArtifactRef(stage_id="train", artifact_name="model")
     expected = RestoreResult(
-        run=RunResultRef(
+        run=RunFile.at(
             sha256="a" * 64,
             bytes=12,
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="b" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=Path("/workspace"), commit="b" * 64
+                ),
                 path="runs/example/resolved.yaml",
             ),
         ),
@@ -542,7 +596,7 @@ def test_restore_result_matches_python_api_and_cli(
         run_reference: Path,
         *,
         root: Path,
-        artifacts: tuple[ArtifactRestoreSelector, ...],
+        artifacts: tuple[StageArtifactRef, ...],
         output: Path | None,
     ) -> RestoreResult:
         """Record the normalized public arguments and return one result."""
@@ -551,14 +605,14 @@ def test_restore_result_matches_python_api_and_cli(
 
     monkeypatch.setattr("viper.api.restore_run_artifacts", fake_restore)
     monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
-    request = RestoreRequest(
-        run_reference=LocalRunPath(path=Path("runs/example/resolved.yaml")),
-        repository_root=tmp_path,
+    request = dict(
+        run=Path("runs/example/resolved.yaml"),
+        root=tmp_path,
         artifacts=(selector,),
         output=Path("model.bin"),
     )
 
-    direct = restore_artifacts(request)
+    direct = restore_artifacts(**request)
     status = main(
         [
             "--json",
@@ -575,7 +629,10 @@ def test_restore_result_matches_python_api_and_cli(
     output = capsys.readouterr().out
 
     assert status == 0
-    assert json.loads(output) == json.loads(result_json_bytes(direct))
+    assert direct == expected
+    assert json.loads(output) == api.RestoreSuccess(
+        operation="restore", result=direct
+    ).model_dump(mode="json")
     assert calls == [
         (
             tmp_path,
@@ -590,10 +647,15 @@ def test_restore_result_matches_python_api_and_cli(
             Path("model.bin"),
         ),
     ]
+    assert isinstance(expected.run.stored_at, StoredFile)
     local = expected.run.model_copy(
         update={
             "stored_at": expected.run.stored_at.model_copy(
-                update={"workspace": tmp_path}
+                update={
+                    "snapshot": expected.run.stored_at.snapshot.model_copy(
+                        update={"workspace": tmp_path}
+                    )
+                }
             )
         }
     )
@@ -621,6 +683,22 @@ def test_restore_result_matches_python_api_and_cli(
     assert foreign.is_error
     assert foreign.structured_content["origin"] == "request"
     assert len(calls) == previous
+
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    monkeypatch.chdir(nested)
+    manifest = Path("experiments/example/resolved.yaml")
+    target = tmp_path / manifest
+    target.parent.mkdir(parents=True)
+    target.touch()
+    for path in (Path("..") / manifest, manifest, target):
+        restore_artifacts(
+            run=path,
+            artifacts=(selector,),
+            output=Path("model.bin"),
+        )
+        assert calls[-1] == (tmp_path, target, (selector,), Path("model.bin"))
 
 
 def test_run_many_result_matches_python_api_and_cli(
@@ -672,7 +750,7 @@ def test_run_many_result_matches_python_api_and_cli(
 
     monkeypatch.setattr("viper.api.execute_many", fake_run_many)
     monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
-    request = RunManyRequest(
+    request = dict(
         run_specs=(run_spec,),
         root=tmp_path,
         max_concurrency=2,
@@ -680,7 +758,7 @@ def test_run_many_result_matches_python_api_and_cli(
         stop_on_failure=True,
     )
 
-    direct = run_many(request)
+    direct = run_many(**request)
     status = main(
         [
             "--json",
@@ -698,8 +776,10 @@ def test_run_many_result_matches_python_api_and_cli(
     output = capsys.readouterr().out
 
     assert status == 0
-    assert direct.result == expected
-    assert json.loads(output) == json.loads(result_json_bytes(direct))
+    assert direct == expected
+    assert json.loads(output) == api.RunManySuccess(
+        operation="run_many", result=direct
+    ).model_dump(mode="json")
     assert calls == [
         (tmp_path, (run_spec,), 2, 5.0, True),
         (tmp_path, (run_spec,), 2, 5.0, True),
@@ -748,13 +828,13 @@ def test_catalog_result_matches_python_api_and_cli(
         lambda root, path, repositories, fetcher: path,
     )
     monkeypatch.setattr("viper.api.catalog", lambda root: FakeCatalog())
-    request = CatalogRefreshRequest(
+    request = dict(
         root=tmp_path,
         run_paths=(run_path,),
         trusted_source_repositories=frozenset({"https://example.test/source"}),
     )
 
-    direct = catalog_refresh(request)
+    direct = catalog_refresh(**request)
     status_code = main(
         [
             "--json",
@@ -769,19 +849,24 @@ def test_catalog_result_matches_python_api_and_cli(
     output = capsys.readouterr().out
 
     assert status_code == 0
-    assert json.loads(output) == json.loads(result_json_bytes(direct))
+    assert direct == expected
+    assert json.loads(output) == api.CatalogRefreshSuccess(
+        operation="catalog_refresh", result=direct
+    ).model_dump(mode="json")
     assert calls == [(run_path,), (run_path,)]
 
     monkeypatch.setattr("viper.api.catalog", lambda root: Catalog(root))
     actual_catalog = Catalog(tmp_path)
     actual_catalog.refresh()
-    search = search_runs(SearchRunsRequest(root=tmp_path))
+    search = search_runs(root=tmp_path)
     status_code = main(
         ["--json", "search-runs", "--root", str(tmp_path), "--query", "{}"]
     )
     output = capsys.readouterr().out
     assert status_code == 0
-    assert json.loads(output) == json.loads(result_json_bytes(search))
+    assert json.loads(output) == api.SearchRunsSuccess(
+        operation="search_runs", result=search
+    ).model_dump(mode="json")
 
 
 @pytest.mark.parametrize(
@@ -794,9 +879,11 @@ def test_configuration_only_workspace_queries_match_all_surfaces(
     """Query the local catalog without a checkout or any cloud request."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     Catalog(tmp_path).refresh()
-    request = REQUEST_REGISTRY[operation].model_validate({"root": tmp_path})
-    direct = HANDLER_REGISTRY[operation](request)
-    expected = json.loads(result_json_bytes(direct))
+    request = REQUEST_REGISTRY[operation].validate_python({"root": tmp_path})
+    response = HANDLER_REGISTRY[operation](**request)
+    assert isinstance(response, api.Response)
+    assert getattr(api, operation)(**request) == response.result
+    expected = json.loads(result_json_bytes(response))
     assert main(["--json", operation.replace("_", "-"), "--root", str(tmp_path)]) == 0
     assert json.loads(capsys.readouterr().out) == expected
     assert build_server(tmp_path, "read")
@@ -831,10 +918,13 @@ def test_stage_api_matches_cli_and_mcp(
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
     stage = root / "stage.yaml"
     stage.write_text("frozen stage")
-    reference = RunResultRef(
+    reference = RunFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(workspace=root, commit="b" * 64, path="resolved.yaml"),
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=root, commit="b" * 64),
+            path="resolved.yaml",
+        ),
     )
     result = SimpleNamespace(
         run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -853,12 +943,10 @@ def test_stage_api_matches_cli_and_mcp(
 
     monkeypatch.setattr(api, "execute_stage_run", execute)
     monkeypatch.chdir(tmp_path)
-    python_result = api.execute_stage(api.ExecuteStageRequest(stage_spec=stage))
+    python_result = api.execute_stage(path=stage)
     assert main(["--json", "stage", str(stage)]) == 0
     cli_result = json.loads(capsys.readouterr().out)
-    mcp_result = call_tool(
-        root, "execute", "execute_stage", {"stage_spec": "stage.yaml"}
-    )
+    mcp_result = call_tool(root, "execute", "execute_stage", {"path": "stage.yaml"})
     assert not mcp_result.is_error
     assert python_result.model_dump(mode="json") == cli_result
     assert mcp_result.structured_content == cli_result
@@ -866,9 +954,11 @@ def test_stage_api_matches_cli_and_mcp(
     assert all(path == stage and kwargs["root"] == root for path, kwargs in calls)
     assert "execute_stage" not in {tool.name for tool in tool_registry("read")}
     for field in ("bindings", "output"):
-        assert field not in api.ExecuteStageRequest.model_fields
+        assert (
+            field not in REQUEST_REGISTRY["execute_stage"].json_schema()["properties"]
+        )
         rejected = call_tool(
-            root, "execute", "execute_stage", {"stage_spec": "stage.yaml", field: {}}
+            root, "execute", "execute_stage", {"path": "stage.yaml", field: {}}
         )
         assert rejected.is_error
     assert len(calls) == 3
@@ -921,11 +1011,12 @@ def test_run_api_uses_verified_execution_identity(
     plan = tmp_path / "spec.yaml"
     plan.write_text("original input")
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-    reference = RunResultRef(
+    reference = RunFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=tmp_path, commit="b" * 64, path="resolved.yaml"
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="b" * 64),
+            path="resolved.yaml",
         ),
     )
     result = SimpleNamespace(
@@ -961,10 +1052,10 @@ def test_run_api_uses_verified_execution_identity(
 
     monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "execute_run", execute)
-    request = REQUEST_REGISTRY[operation].model_validate(
-        {"root": tmp_path, "run_spec": plan, "timeout_seconds": 4.0}
+    request = REQUEST_REGISTRY[operation].validate_python(
+        {"root": tmp_path, "path": plan, "timeout_seconds": 4.0}
     )
-    success = HANDLER_REGISTRY[operation](request)
+    success = HANDLER_REGISTRY[operation](**request)
     expected = {
         "status": "ok",
         "operation": operation,
@@ -976,10 +1067,11 @@ def test_run_api_uses_verified_execution_identity(
         "reference": reference.model_dump(mode="json"),
         "publication_path": None,
     }
-    if operation == "run":
-        expected["resolved_attempt"] = str(
-            tmp_path / "attempts" / str(attempt_id) / "resolved.yaml"
-        )
+    assert isinstance(success, api.RunCompletion)
+    assert (
+        success.resolved_attempt
+        == tmp_path / "attempts" / str(attempt_id) / "resolved.yaml"
+    )
     assert json.loads(result_json_bytes(success)) == expected
     assert "run_id" not in RunExecutionResult.model_json_schema()["properties"]
 
@@ -1019,8 +1111,8 @@ def test_run_api_preserves_failure_envelopes(
 
     monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "execute_run", execute)
-    payload = {"root": tmp_path, "run_spec": path}
-    request = REQUEST_REGISTRY[operation].model_validate(payload)
+    payload = {"root": tmp_path, "path": path}
+    request = REQUEST_REGISTRY[operation].validate_python(payload)
     translated = code not in {"execution_failed", "cancelled"}
     expected = ViperFailure(
         operation=operation,
@@ -1030,7 +1122,7 @@ def test_run_api_preserves_failure_envelopes(
         details={"path": path.as_posix()} if translated else {},
     )
     with pytest.raises(ViperError) as raised:
-        HANDLER_REGISTRY[operation](request)
+        HANDLER_REGISTRY[operation](**request)
     assert raised.value.__cause__ is error
     assert raised.value.failure == expected
     assert dispatch(operation, payload) == expected
@@ -1049,11 +1141,12 @@ def test_api_failed_run_retains_durable_recovery_handles(
     DurableJournal(journal).append(
         "allocated", "allocated", recorded_at=datetime.now(UTC)
     )
-    reference = RunResultRef(
+    reference = RunFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=tmp_path, commit="b" * 64, path="resolved.yaml"
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="b" * 64),
+            path="resolved.yaml",
         ),
     )
     attempt = SimpleNamespace(
@@ -1080,10 +1173,10 @@ def test_api_failed_run_retains_durable_recovery_handles(
     monkeypatch.setattr(api, "execute_benchmark_run", fail)
     payload = (
         {
-            "resolved_run": tmp_path / "resolved.yaml",
+            "path": tmp_path / "resolved.yaml",
         }
         if operation == "execute_benchmark"
-        else {"run_spec": tmp_path / "spec.yaml"}
+        else {"path": tmp_path / "spec.yaml"}
     )
     failed = dispatch(operation, {"root": tmp_path, **payload})
     assert isinstance(failed, ViperFailure)
@@ -1098,7 +1191,7 @@ def test_api_failed_run_retains_durable_recovery_handles(
     assert failed.details["stage_id"] == "train"
     observed = dispatch("status", {"path": failed.details["journal"]})
     assert isinstance(observed, api.StatusSuccess)
-    assert observed.state == "allocated"
+    assert observed.result.state == "allocated"
 
 
 @pytest.mark.parametrize(
@@ -1115,15 +1208,20 @@ def test_knowledge_query_routes_to_the_selected_catalog_method(
     query: dict[str, Any],
 ) -> None:
     """Pass each validated query to the catalog method named by its kind."""
-    request = KnowledgeSearchRequest(root=tmp_path, query=query)
+    request = REQUEST_REGISTRY["search_knowledge"].validate_python(
+        dict(root=tmp_path, query=query)
+    )
+    typed = request["query"]
     page = (
-        SimilarityPage(items=())
-        if request.query.kind == "similar"
-        else KnowledgePage(items=())
+        CatalogPage[SimilarityMatch](items=())
+        if typed.kind == "similar"
+        else CatalogPage[CatalogKnowledgeRecord](items=())
     )
     calls = []
 
-    def search(value: Any) -> KnowledgePage | SimilarityPage:
+    def search(
+        value: Any,
+    ) -> CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]:
         """Observe the typed query reaching the selected method."""
         calls.append(value)
         return page
@@ -1132,12 +1230,10 @@ def test_knowledge_query_routes_to_the_selected_catalog_method(
     monkeypatch.setattr(
         api,
         "catalog",
-        lambda **kwargs: SimpleNamespace(
-            knowledge=SimpleNamespace(**{request.query.kind: search})
-        ),
+        lambda **kwargs: SimpleNamespace(**{typed.kind: search}),
     )
-    assert search_knowledge(request).page == page
-    assert calls == [request.query]
+    assert search_knowledge(**request) == page
+    assert calls == [typed]
 
 
 @pytest.mark.parametrize(
@@ -1261,9 +1357,11 @@ def test_application_errors_preserve_failure_contract(
     }
     request_type = REQUEST_REGISTRY[operation]
     payload = {
-        key: value for key, value in fields.items() if key in request_type.model_fields
+        key: value
+        for key, value in fields.items()
+        if key in request_type.json_schema()["properties"]
     }
-    request = request_type.model_validate(payload)
+    request = request_type.validate_python(payload)
 
     def fail(*args: Any, **kwargs: Any) -> Any:
         """Raise the selected collaborator error without performing work."""
@@ -1274,7 +1372,7 @@ def test_application_errors_preserve_failure_contract(
     monkeypatch.setattr(api, "_publication_path", lambda *args: Path("operation.json"))
     monkeypatch.setattr(api, target, fail)
     with pytest.raises(ViperError) as raised:
-        HANDLER_REGISTRY[operation](request)
+        HANDLER_REGISTRY[operation](**request)
     failure = raised.value.failure
     assert failure.operation == operation
     assert failure.origin == "application"
@@ -1288,9 +1386,9 @@ def test_application_errors_preserve_failure_contract(
 
 def test_unknown_schema_failure_preserves_application_origin() -> None:
     """Keep an unknown schema distinct from a malformed schema request."""
-    request = SchemaRequest(name="MissingSchema")
+    request = dict(name="MissingSchema")
     with pytest.raises(ViperError) as raised:
-        get_schema(request)
+        get_schema(**request)
     assert raised.value.failure == ViperFailure(
         operation="get_schema",
         origin="application",
@@ -1298,7 +1396,7 @@ def test_unknown_schema_failure_preserves_application_origin() -> None:
         message="schema name is not registered",
         details={"name": "MissingSchema"},
     )
-    assert dispatch("get_schema", request.model_dump()) == raised.value.failure
+    assert dispatch("get_schema", request) == raised.value.failure
 
 
 @pytest.mark.parametrize(
@@ -1335,7 +1433,7 @@ def test_catalog_backend_failures_remain_distinct(
     monkeypatch.setattr(
         api,
         "catalog",
-        lambda **kwargs: SimpleNamespace(knowledge=SimpleNamespace(assertions=fail)),
+        lambda **kwargs: SimpleNamespace(assertions=fail),
     )
     result = dispatch(
         "search_knowledge",
@@ -1358,11 +1456,11 @@ def test_unknown_operation_failure_retains_cause_for_python_callers(
         raise error
 
     monkeypatch.setattr(api, "load_stage_spec", fail)
-    request = ValidateStageRequest(path="stage.yaml")
+    request = dict(path=Path("stage.yaml"))
     with pytest.raises(RuntimeError) as raised:
-        validate_stage(request)
+        validate_stage(**request)
     assert raised.value is error
-    result = dispatch("validate_stage", request.model_dump())
+    result = dispatch("validate_stage", request)
     assert isinstance(result, ViperFailure)
     assert result.origin == "internal"
     assert result.code == "internal_error"
@@ -1381,10 +1479,13 @@ def test_artifact_status_matches_domain_cli_and_read_mcp(
     before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     payload = {"root": tmp_path, "run_id": item.run_id, "artifact": selection}
     result = dispatch("artifact_status", payload)
-    assert isinstance(result, api.ArtifactStatusSuccess)
+    assert isinstance(result, api.Response) and result.operation == "artifact_status"
     assert result.result == expected
     assert (
-        api.ArtifactStatusSuccess.model_validate_json(result_json_bytes(result))
+        api.Response[
+            Literal["artifact_status"],
+            ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
+        ].model_validate_json(result_json_bytes(result))
         == result
     )
     assert call_tool(
@@ -1491,7 +1592,7 @@ def test_artifact_status_checks_selector_ambiguity_beyond_one_catalog_page(
             "artifact": {"stage_id": "prepare", "artifact_name": "atlas"},
         },
     )
-    assert isinstance(exact, api.ArtifactStatusSuccess)
+    assert isinstance(exact, api.Response) and exact.operation == "artifact_status"
     assert isinstance(exact.result, ArtifactStorageStatus)
     assert exact.result.artifact == item
 
@@ -1527,6 +1628,8 @@ def test_artifact_status_rejects_multiple_run_records_for_one_id(
     assert result.operation == operation
     assert result.code == "invalid_request"
     assert "multiple indexed run records" in result.message
+    with pytest.raises(RestoreError, match="ambiguous"):
+        runs.resolve(item.run_id, root=tmp_path)
 
 
 @pytest.mark.parametrize("invalid", [False, True])
@@ -1684,12 +1787,15 @@ def test_artifact_status_query_pages_match_cli_and_mcp(tmp_path, capsys) -> None
     before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     query: dict[str, Any] = {"artifact_names": ["atlas", "slim_atlas"], "limit": 1}
     result = dispatch("artifact_status", {"root": tmp_path, "query": query})
-    assert isinstance(result, api.ArtifactStatusSuccess)
+    assert isinstance(result, api.Response) and result.operation == "artifact_status"
     assert isinstance(result.result, CatalogPage)
     assert [item.artifact for item in result.result.items] == [first]
     assert result.result.next_cursor is not None
     assert (
-        api.ArtifactStatusSuccess.model_validate_json(result_json_bytes(result))
+        api.Response[
+            Literal["artifact_status"],
+            ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
+        ].model_validate_json(result_json_bytes(result))
         == result
     )
     assert (
@@ -1712,7 +1818,10 @@ def test_artifact_status_query_pages_match_cli_and_mcp(tmp_path, capsys) -> None
     assert capsys.readouterr().out.encode() == result_json_bytes(result)
     query["cursor"] = result.result.next_cursor
     next_result = dispatch("artifact_status", {"root": tmp_path, "query": query})
-    assert isinstance(next_result, api.ArtifactStatusSuccess)
+    assert (
+        isinstance(next_result, api.Response)
+        and next_result.operation == "artifact_status"
+    )
     assert isinstance(next_result.result, CatalogPage)
     assert [item.artifact for item in next_result.result.items] == [second]
     assert next_result.result.next_cursor is None
@@ -1737,3 +1846,134 @@ def test_artifact_status_rejects_mixed_selection_modes(payload) -> None:
     result = dispatch("artifact_status", payload)
     assert isinstance(result, ViperFailure)
     assert result.code == "invalid_request"
+
+
+def _annotation_classes(hint: Any) -> set[type]:
+    """Expand unions, generics and callable argument lists after alias resolution."""
+    target = get_origin(hint) or hint
+    found: set[type] = set()
+    if inspect.isclass(target) and target.__module__.startswith("viper."):
+        found.add(target)
+    for arg in hint if isinstance(hint, list) else get_args(hint):
+        found.update(_annotation_classes(arg))
+    return found
+
+
+def _public_classes(entry: Any) -> set[type]:
+    """Inspect fields, overloads, inherited methods and properties."""
+    members = [entry]
+    if inspect.isclass(entry):
+        for name, member in inspect.getmembers_static(entry):
+            if name.startswith("_") and name not in {"__init__", "__call__"}:
+                continue
+            if isinstance(member, property):
+                member = member.fget
+            if isinstance(member, (classmethod, staticmethod)):
+                member = member.__func__
+            if inspect.isfunction(member) and member.__module__.startswith("viper."):
+                members.append(member)
+    # Deferred imports in these modules keep the worker dependency set small.
+    imports = {
+        artifact_values.__name__: dict(_SavedInput=benchmark._SavedInput),
+        cloud.__name__: dict(TransferLimits=TransferLimits),
+        runs.__name__: dict(RunRegistration=RunRegistration),
+        diagnostics.__name__: dict(
+            o=ontology,
+            Publication=Publication,
+            _Inputs=_Inputs,
+            _Values=_Values,
+            _Verifier=_Verifier,
+        ),
+        "viper._metric_access": dict(ArtifactRef=ontology.ArtifactRef),
+    }
+    classes: set[type] = set()
+    for member in members:
+        for fn in (member, *get_overloads(member)):
+            hints = get_type_hints(
+                inspect.unwrap(fn), localns=imports.get(fn.__module__)
+            )
+            for name, hint in hints.items():
+                if not name.startswith("_"):
+                    classes.update(_annotation_classes(hint))
+    return classes
+
+
+def test_public_run_operations() -> None:
+    """Expose each saved-run operation in its owning module only."""
+    for module, name in (
+        (execution, "export"),
+        (bundles, "verify"),
+        (cloud, "publish"),
+        (runs, "resolve"),
+        (runs, "register_for_publication"),
+    ):
+        assert callable(getattr(module, name))
+    for old in (
+        "export_run",
+        "verify_run_bundle",
+        "promote_run_to_cloud",
+        "resolve_run_reference",
+        "enroll",
+    ):
+        assert not hasattr(execution, old)
+
+
+def test_no_storage_types_in_authoring() -> None:
+    """Keep storage implementation types out of calls and directly reached objects."""
+    assert not hasattr(authoring, "run_artifact")
+    assert not hasattr(authoring, "RunArtifactDraft")
+    assert not hasattr(artifact_values, "FileObject")
+    assert not hasattr(artifact_values, "ArtifactObject")
+    assert not hasattr(artifact_values, "artifact_value")
+    assert not hasattr(references, "FileIdentity")
+    entry_points = (
+        authoring.input,
+        artifact,
+        authoring.download,
+        authoring.stage,
+        authoring.plan,
+        authoring.experiment,
+        authoring.variant,
+        authoring.replicate,
+        authoring.factor,
+        authoring.matrix,
+        execution.run,
+        execution.run_many,
+        execution.stage,
+        execution.retry,
+        execution.benchmark,
+        runs.resolve,
+        execution.restore,
+        execution.export,
+        bundles.verify,
+        cloud.publish,
+        runs.register_for_publication,
+        outputs.output,
+        benchmark.benchmark,
+        stages.StageContext,
+        artifact_values.Readable,
+        *(getattr(artifacts, name) for name in artifacts.__all__),
+        http.http,
+        http.invoke_http,
+        http.HttpContext,
+        http.HttpResult,
+        metrics.metric,
+        metrics.measure,
+        metrics.select_rows,
+        metrics.compile,
+        metrics.evaluate,
+        metrics.load,
+        metrics.audit,
+        metrics.MetricHandle,
+        catalog.CatalogMeasurement,
+        *(getattr(diagnostics, name) for name in diagnostics.__all__),
+    )
+    forbidden = {artifact_values._FileObject, references._FileIdentity}
+    direct: set[type] = set()
+    for entry in entry_points:
+        assert entry not in forbidden
+        classes = _public_classes(entry)
+        assert classes.isdisjoint(forbidden), entry
+        direct.update(classes)
+    for cls in direct:
+        assert _public_classes(cls).isdisjoint(forbidden), cls

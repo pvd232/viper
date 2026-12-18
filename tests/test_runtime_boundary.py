@@ -24,8 +24,7 @@ def _stateful_metric_type(metrics_module: Any) -> type[Any]:
     class TestMetric(metrics_module.StatefulMetric):
         """Accumulate raw values without constructing protocol records."""
 
-        def __init__(self, context: object) -> None:
-            del context
+        def __init__(self) -> None:
             self.total = 0.0
 
         def update(self, value: Any) -> None:
@@ -55,41 +54,38 @@ def test_metric_update_does_not_validate_or_persist(
 
     def reject_measurement(*args: object, **kwargs: object) -> object:
         del args, kwargs
-        raise AssertionError("MetricHandle.update constructed Measurement")
+        raise AssertionError("MetricHandle.update constructed RecordedMetric")
 
-    monkeypatch.setattr(metrics, "Measurement", reject_measurement)
+    monkeypatch.setattr(metrics, "RecordedMetric", reject_measurement)
     handle = metrics.MetricHandle(
         _stateful_metric_type(metrics),
         cast("Any", _ExplodingSink()),
         cast("Any", object()),
     )
     handle.update(2.5)
-    assert handle._stateful is not None
-    assert getattr(handle._stateful, "total") == 2.5
+    assert not isinstance(handle._bound, tuple)
+    assert getattr(handle._bound, "total") == 2.5
 
 
-class _RecordingSink:
-    """Record append calls without performing file I/O."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[float, dict[str, object]]] = []
-
-    def append(self, value: float, **kwargs: object) -> object:
-        """Retain one measurement publication request."""
-        self.calls.append((value, kwargs))
-        return object()
-
-
-def test_metric_record_persists_one_measurement() -> None:
+@pytest.mark.usefixtures("metric_workspace")
+def test_metric_record_persists_one_measurement(tmp_path: Path) -> None:
     """Publish exactly one measurement at an explicit reporting boundary."""
-    sink = _RecordingSink()
+    sink = metrics.MeasurementSink(
+        tmp_path / "record",
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        attempt_id=1,
+        stage_id="train",
+        metric_id="score",
+    )
     handle = metrics.MetricHandle(
         _stateful_metric_type(metrics), cast("Any", sink), cast("Any", object())
     )
     handle.update(1.25)
     handle.update(2.75)
-    handle.record(epoch=2, step=40)
-    assert sink.calls == [(4.0, {"epoch": 2, "step": 40})]
+    result = handle.evaluate(epoch=2, step=40)
+    assert result.value == metrics.load(result.ref).value == 4
+    saved = metrics.RecordedMetric.model_validate_json(sink.path.read_bytes())
+    assert (saved.producer.epoch, saved.producer.step) == (2, 40)
 
 
 def test_measurement_sink_writes_expected_record(tmp_path: Path) -> None:
@@ -109,23 +105,22 @@ def test_measurement_sink_writes_expected_record(tmp_path: Path) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
 
-    saved = metrics.Measurement.model_validate_json(lines[0])
+    saved = metrics.RecordedMetric.model_validate_json(lines[0])
     assert saved == returned
-    assert saved.run_id == "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-    assert saved.attempt_id == 1
-    assert saved.stage_id == "train"
-    assert saved.metric_id == "loss"
-    assert saved.value == 0.5
-    assert saved.measured_at == measured_at
-    assert saved.epoch == 1
-    assert saved.step is None
+    assert saved.producer.run_id == "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    assert saved.producer.attempt_id == 1
+    assert saved.producer.stage_id == "train"
+    assert saved.fields[0][0] == "loss"
+    assert metrics.recorded_value(saved) == 0.5
+    assert saved.producer.measured_at == measured_at
+    assert saved.producer.epoch == 1
+    assert saved.producer.step is None
 
 
 def test_execution_policy_reproducible_default() -> None:
     """Require deterministic operations and conservative default parallelism."""
     policy, settings = resolve_execution_policy()
-    assert policy.mode == "reproducible"
-    assert policy.version == 2
+    assert policy == "reproducible"
     assert settings.determinism.model_dump() == {
         "deterministic_algorithms": True,
         "deterministic_warn_only": False,
@@ -142,7 +137,7 @@ def test_execution_policy_relaxed_allows_nondeterminism() -> None:
     """Permit nondeterministic algorithms without reducing numerical precision."""
     _, strict = resolve_execution_policy()
     policy, relaxed = resolve_execution_policy("relaxed")
-    assert policy.mode == "relaxed"
+    assert policy == "relaxed"
     assert relaxed.determinism.model_dump() == {
         "deterministic_algorithms": False,
         "deterministic_warn_only": False,
@@ -153,7 +148,7 @@ def test_execution_policy_relaxed_allows_nondeterminism() -> None:
     assert relaxed.precision == strict.precision
     assert relaxed.precision.float32_matmul_precision == "highest"
     assert relaxed.precision.cudnn_allow_tf32 is False
-    assert relaxed.precision.autocast_enabled is False
+    assert relaxed.precision.autocast_dtype is None
     assert relaxed.numpy_randomness == strict.numpy_randomness
     assert relaxed.parallelism.torch_intraop_threads == torch.get_num_threads()
     assert relaxed.parallelism.torch_interop_threads == torch.get_num_interop_threads()
@@ -169,7 +164,7 @@ def test_execution_policy_parallelism_is_independent(mode: str) -> None:
         dataloader=DataLoaderConfiguration(workers=2, prefetch_factor=2),
     )
     policy, settings = resolve_execution_policy(cast(Any, mode), parallelism=resources)
-    assert policy.mode == mode
+    assert policy == mode
     assert settings.parallelism == resources
     assert settings.parallelism is not resources
     assert settings.determinism.deterministic_algorithms == (mode == "reproducible")
@@ -180,7 +175,7 @@ def test_execution_policy_custom_preserves_and_copies_settings() -> None:
     _, settings = resolve_execution_policy()
     settings.numpy_randomness.generators["sampling"] = "PCG64"
     policy, copied = resolve_execution_policy(settings)
-    assert policy.mode == "custom"
+    assert policy == "custom"
     assert copied == settings
     settings.numpy_randomness.generators.clear()
     assert copied.numpy_randomness.generators == {"sampling": "PCG64"}
@@ -189,16 +184,16 @@ def test_execution_policy_custom_preserves_and_copies_settings() -> None:
 
 
 def test_execution_policy_revalidates_custom_settings() -> None:
-    """Reject unchecked custom copies with inconsistent autocast settings."""
+    """Reject unchecked custom copies with unsupported autocast types."""
     _, settings = resolve_execution_policy()
     invalid = settings.model_copy(
         update={
             "precision": settings.precision.model_copy(
-                update={"autocast_enabled": True, "autocast_dtype": None}
+                update={"autocast_dtype": "float64"}
             )
         }
     )
-    with pytest.raises(ValidationError, match="autocast_dtype is required"):
+    with pytest.raises(ValidationError, match="autocast_dtype"):
         resolve_execution_policy(invalid)
 
 
@@ -207,3 +202,32 @@ def test_execution_policy_rejects_unknown_names(selection: str) -> None:
     """Require a supported preset name or explicit custom settings."""
     with pytest.raises(ValueError, match="execution policy must be"):
         resolve_execution_policy(cast(Any, selection))
+
+
+def test_recording_requires_one_finite_word(tmp_path: Path) -> None:
+    """Preserve signed zero and reject alternate or redundant scalar encodings."""
+    sink = metrics.MeasurementSink(
+        tmp_path / "history.jsonl",
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        attempt_id=1,
+        stage_id="train",
+        metric_id="loss",
+    )
+    row = sink.append(-0.0)
+    assert row.fields == (("loss", 1 << 63),)
+    assert metrics.recorded_value(row).hex() == "-0x0.0p+0"
+    decoded = row.model_dump()
+    for fields in (
+        (),
+        row.fields * 2,
+        (("loss", float("nan")),),
+        (("loss", True),),
+        (("loss", 0x7FF0000000000000),),
+        (("loss", 0xFFF8000000000001),),
+    ):
+        with pytest.raises(ValidationError):
+            metrics.RecordedMetric.model_validate({**decoded, "fields": fields})
+    with pytest.raises(ValidationError):
+        metrics.RecordedMetric.model_validate(
+            dict(**row.producer.model_dump(), metric_id="loss", value=-0.0)
+        )

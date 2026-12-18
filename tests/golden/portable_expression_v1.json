@@ -1,0 +1,114 @@
+{
+  "operations": [
+    {
+      "fields": [
+        [
+          "role",
+          "String"
+        ],
+        [
+          "axis",
+          "List String"
+        ]
+      ],
+      "op": "input",
+      "result": "vector",
+      "sharedAxis": false
+    },
+    {
+      "fields": [
+        [
+          "collectionName",
+          "String"
+        ],
+        [
+          "axis",
+          "List String"
+        ],
+        [
+          "expectedPositions",
+          "List Nat"
+        ]
+      ],
+      "op": "mean",
+      "result": "vector",
+      "sharedAxis": false
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "vector"
+        ],
+        [
+          "right",
+          "vector"
+        ]
+      ],
+      "op": "vsub",
+      "result": "vector",
+      "sharedAxis": true
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "vector"
+        ],
+        [
+          "right",
+          "vector"
+        ]
+      ],
+      "op": "dot",
+      "result": "scalar",
+      "sharedAxis": true
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "scalar"
+        ],
+        [
+          "right",
+          "scalar"
+        ]
+      ],
+      "op": "add",
+      "result": "scalar",
+      "sharedAxis": false
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "scalar"
+        ],
+        [
+          "right",
+          "scalar"
+        ]
+      ],
+      "op": "sub",
+      "result": "scalar",
+      "sharedAxis": false
+    },
+    {
+      "fields": [
+        [
+          "factor",
+          "Rat"
+        ],
+        [
+          "operand",
+          "scalar"
+        ]
+      ],
+      "op": "scale",
+      "result": "scalar",
+      "sharedAxis": false
+    }
+  ],
+  "version": 1
+}

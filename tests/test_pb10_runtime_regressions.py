@@ -19,8 +19,7 @@ from tests.test_verification_acceptance import (
 )
 from viper._verification.attempt import _verify_invocations
 from viper._verification.storage import RecordResolver, read_resolved_file
-from viper.evidence import VerificationError
-from viper.metrics import MetricVerificationReceipt
+from viper.evidence import MetricVerificationReceipt, VerificationError
 from viper.serialization import parse_yaml_bytes
 from viper.verification import verify_run_result
 from viper.worker import worker_python_path
@@ -35,7 +34,8 @@ def test_post_flock_failure_releases_descriptor(
     """Every post-acquisition PID write failure relinquishes the shared lock."""
     run_id = "01JABCDEFGHJKMNPQRSTVWXYZ"
     run_lock = RunWorkspaceLock.for_run(tmp_path, run_id)
-    attempt_lock = AttemptWorkspace.create(tmp_path, run_id, 1)
+    attempt = AttemptWorkspace.create(tmp_path, run_id, 1)
+    attempt_lock = RunWorkspaceLock(attempt.root.parent / ".active.lock")
     owner = attempt_lock if attempt_owner else run_lock
     competitor = run_lock if attempt_owner else attempt_lock
 
@@ -74,7 +74,7 @@ def test_worker_environment_preserves_pythonpath(
     )
     assert worker_python_path(existing) == expected
     _, controls = runtime.resolve_execution_policy("relaxed")
-    env = runtime.child_process_environment(7, controls, runtime.CPUComputeSpec())
+    env = runtime.child_process_environment(7, controls, "cpu")
     assert env["PYTHONPATH"] == expected
     assert env["VIPER_TEST_INHERITED"] == "keep"
     assert env["CUDA_VISIBLE_DEVICES"] == ""

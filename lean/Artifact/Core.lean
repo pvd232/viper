@@ -15,6 +15,7 @@ variable {A K V W : Type}
 
 /-- A claim about one key. Absence requires the full inverse image to be empty. -/
 def Supports (spec : K → V → Prop) (k : K) : Option V → Prop
+  -- The successful and absent cases have different proof obligations.
   | some v => spec k v
   | none => ∀ v, ¬ spec k v
 

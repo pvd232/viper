@@ -1,0 +1,7 @@
+✔ [102/105] Built VerifyPortableOutput (512ms)
+✔ [104/105] Built VerifyPortableOutput:c.o (585ms)
+✔ [105/105] Built verifyPortableOutput:exe (5.2s)
+Build completed successfully (105 jobs).
+replaying Portable.Certification.Replay
+.....................................................                    [100%]
+53 passed in 65.26s (0:01:05)

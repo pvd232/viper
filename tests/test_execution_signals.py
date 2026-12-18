@@ -55,12 +55,11 @@ from viper.runs import (
     RunResult,
 )
 from viper.runtime import (
-    CPUBackendContext,
-    CPUComputeSpec,
+    ComputeSpec,
     CUDABackendContext,
     CUDAComputeSpec,
-    ExecutionPolicyRef,
     LocalEnvSpec,
+    backend_kind,
 )
 from viper.serialization import (
     parse_yaml_bytes,
@@ -129,7 +128,7 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
         b"        [sys.executable, '-c', 'import time; time.sleep(300)']\n"
         b"    )\n"
         b"    print('blocking train started', flush=True)\n"
-        b"    context.metrics['signal_objective'].record(0.0, epoch=1, step=1)\n"
+        b"    context.metrics[signal_objective].evaluate(0.0, epoch=1, step=1)\n"
         b"    ready = output_root / 'worker-pids.pending'\n"
         b"    ready.write_text(\n"
         b"        f'{os.getpid()}\\n{child.pid}\\n', encoding='utf-8'\n"
@@ -139,7 +138,6 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
         b"        time.sleep(1)\n"
         if blocking
         else (
-            b"    import torch\n"
             b"    assert context.inputs['prior'].read_bytes() == b'prior'\n"
             b"    device = 'cuda' if torch.cuda.is_available() else 'cpu'\n"
             b"    values = torch.tensor([2.0, 3.0], device=device)\n"
@@ -151,7 +149,7 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
             b"        f'{device}:{result}'.encode()\n"
             b"    )\n"
             b"    context.outputs['resume_state'].write_bytes(b'resume')\n"
-            b"    context.metrics['signal_objective'].record(\n"
+            b"    context.metrics[signal_objective].evaluate(\n"
             b"        result, epoch=1, step=1\n"
             b"    )\n"
         )
@@ -164,15 +162,16 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
             b"import subprocess\n"
             b"import sys\n"
             b"import time\n\n"
-            b"from viper import config\n"
-            b"from viper.metrics import metric\n"
+            + (b"" if blocking else b"import torch\n")
+            + b"from viper import config\n"
+            b"from viper.metrics import observation\n"
             b"from viper.stages import train\n\n"
             b"def load_bytes(path):\n"
             b"    return path.read_bytes()\n\n"
             b"def load_resume_state(path):\n"
             + f"    return {resume_state().model_dump(mode='python')!r}\n\n".encode()
-            + b"@metric(metric_id='signal_objective', mode='stateless')\n"
-            b"def signal_objective(_context, value):\n"
+            + b"@observation\n"
+            b"def signal_objective(value):\n"
             b"    return value\n\n"
             b"@train(config=config.TrainConfig)\n"
             b"def train(context):\n" + train_operation
@@ -199,7 +198,7 @@ def _freeze_signal_plan(
     host: str,
     port: int,
     *,
-    compute: CPUComputeSpec | CUDAComputeSpec | None = None,
+    compute: ComputeSpec | None = None,
 ) -> Path:
     """Freeze one download-then-blocking-train plan for a real coordinator."""
     _git(root, "add", ".")
@@ -244,7 +243,7 @@ def _freeze_signal_plan(
                 data_role=DataRole.TRAIN,
             ),
         },
-        metrics=(objective,),
+        computations=(objective,),
         objective=min(objective),
     )
     study = experiment(
@@ -263,7 +262,7 @@ def _freeze_signal_plan(
         """Compile the plan against one committed source snapshot."""
         source = GitSource.model_validate({"repository": REPOSITORY, "commit": commit})
         environment = LocalEnvSpec(
-            compute=CPUComputeSpec() if compute is None else compute,
+            compute="cpu" if compute is None else compute,
             lockfile=GitFileRef.model_validate(
                 {
                     "repository": REPOSITORY,
@@ -282,7 +281,7 @@ def _freeze_signal_plan(
                 source=source,
                 env=environment,
                 reproducibility=reproducibility(),
-                execution_policy=ExecutionPolicyRef(mode="custom"),
+                execution_policy="custom",
             ),
             root=root,
         )
@@ -303,7 +302,7 @@ def _freeze_signal_plan(
 @pytest.mark.parametrize(
     ("compute", "expected_backend_type", "expected_artifact"),
     (
-        (CPUComputeSpec(), CPUBackendContext, b"cpu:13.0"),
+        ("cpu", str, b"cpu:13.0"),
         (
             CUDAComputeSpec(model="NVIDIA L4", count=1),
             CUDABackendContext,
@@ -315,14 +314,14 @@ def _freeze_signal_plan(
 def test_live_l4_stage_records_requested_backend(
     tmp_path: Path,
     signal_http_source: tuple[str, int],
-    compute: CPUComputeSpec | CUDAComputeSpec,
-    expected_backend_type: type[CPUBackendContext] | type[CUDABackendContext],
+    compute: ComputeSpec,
+    expected_backend_type: type[str] | type[CUDABackendContext],
     expected_artifact: bytes,
 ) -> None:
     """Execute and verify separate CPU and CUDA plans on the L4 host."""
     assert torch.cuda.is_available()
 
-    root = tmp_path / compute.kind
+    root = tmp_path / backend_kind(compute)
     root.mkdir()
     _git(root, "init", "--quiet")
     _git(root, "config", "user.email", "viper@example.com")
@@ -355,7 +354,7 @@ def test_live_l4_stage_records_requested_backend(
     assert verified.attempts[-1].status == "succeeded"
     assert isinstance(backend, expected_backend_type)
     assert train_result.completion.startup.env["CUDA_VISIBLE_DEVICES"] == (
-        "" if compute.kind == "cpu" else "0"
+        "" if compute == "cpu" else "0"
     )
 
     if isinstance(backend, CUDABackendContext):

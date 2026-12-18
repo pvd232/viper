@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import viper.artifacts as artifact_access
 from viper import execution
-from viper.artifact_values import FileObject, StageArtifactRef
+from viper.artifact_values import Readable, StageArtifactRef
 from viper.authoring import (
     StageDraft,
     experiment,
@@ -26,8 +26,8 @@ from viper.authoring import (
     stage,
     variant,
 )
-from viper.config import MetricConfig, TrainConfig
-from viper.metrics import MetricContext, measure, metric, min
+from viper.config import TrainConfig
+from viper.metrics import measure, min, observation
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.references import GitFileRef
@@ -35,7 +35,6 @@ from viper.repository import read_source, resolve_root
 from viper.resume import ResumeState
 from viper.roles import DataRole
 from viper.runtime import (
-    CPUComputeSpec,
     CUDAComputeSpec,
     JaxReproducibilitySpec,
     LocalEnvSpec,
@@ -86,12 +85,12 @@ class TrainingState:
     step: jax.Array
 
 
-def load_model(value: Path | FileObject) -> Model:
+def load_model(value: Path | Readable) -> Model:
     """Validate one prediction parameter from its JSON artifact."""
     return Model.model_validate_json(value.read_bytes())
 
 
-def load_checkpoint(value: Path | FileObject) -> ResumeState:
+def load_checkpoint(value: Path | Readable) -> ResumeState:
     """Validate optimizer, sampler, and shared JAX key state."""
     state = ResumeState.model_validate_json(value.read_bytes())
     saved = Checkpoint.model_validate(state.optimizer_state)
@@ -103,8 +102,8 @@ def load_checkpoint(value: Path | FileObject) -> ResumeState:
 
 
 def restore_state(
-    model_path: Path | FileObject,
-    checkpoint_path: Path | FileObject,
+    model_path: Path | Readable,
+    checkpoint_path: Path | Readable,
     jax_keys: Mapping[str, jax.Array],
     numpy_generators: Mapping[str, np.random.Generator] | None = None,
 ) -> TrainingState:
@@ -152,7 +151,8 @@ def save_state(
     checkpoint_path.write_text(saved.model_dump_json() + "\n", encoding="utf-8")
 
 
-def squared_error(weight: jax.Array, x: jax.Array, y: jax.Array) -> jax.Array:
+@observation(metric_id="jax_mse")
+def training_mse(weight: jax.Array, x: jax.Array, y: jax.Array) -> jax.Array:
     """Compute mean squared prediction error for the selected observations."""
     return jnp.mean(jnp.square(weight * x - y))
 
@@ -162,7 +162,7 @@ def update(state: TrainingState, x: jax.Array, y: jax.Array) -> TrainingState:
     """Split the key, sample one row and apply one momentum SGD update."""
     next_key, sample_key = jax.random.split(state.key)
     row = jax.random.randint(sample_key, (), 0, x.shape[0])
-    gradient = jax.grad(squared_error)(state.weight, x[row], y[row])
+    gradient = jax.grad(training_mse)(state.weight, x[row], y[row])
     velocity = 0.9 * state.velocity + gradient
     return TrainingState(
         weight=state.weight - 0.01 * velocity,
@@ -170,12 +170,6 @@ def update(state: TrainingState, x: jax.Array, y: jax.Array) -> TrainingState:
         key=next_key,
         step=state.step + 1,
     )
-
-
-@metric(metric_id="jax_mse", mode="stateless")
-def mean_squared_error(_context: MetricContext[MetricConfig], value: float) -> float:
-    """Record the training stage's full-dataset squared error."""
-    return value
 
 
 @train(config=JaxTrainConfig)
@@ -203,9 +197,8 @@ def fit(context: StageContext[JaxTrainConfig]) -> None:
         )
     for _ in range(context.config.steps):
         state = update(state, x, y)
-    context.metrics["jax_mse"].record(
-        float(squared_error(state.weight, x, y)), step=int(state.step)
-    )
+    loss = training_mse(state.weight, x, y)
+    context.metrics[training_mse].log(loss, step=int(state.step))
     save_state(
         state,
         context.outputs["model"],
@@ -214,7 +207,7 @@ def fit(context: StageContext[JaxTrainConfig]) -> None:
     )
 
 
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 
 
 def training_stage(
@@ -242,7 +235,7 @@ def training_stage(
                 data_role=DataRole.TRAIN,
             ),
         },
-        metrics=(mse,),
+        computations=(mse,),
         objective=min(mse),
         reuse="never",
     )
@@ -275,15 +268,15 @@ if __name__ == "__main__":
         python_env=observe_python_env(),
         compute=CUDAComputeSpec(model=os.environ["VIPER_JAX_CUDA_MODEL"], count=1)
         if "VIPER_JAX_CUDA_MODEL" in os.environ
-        else CPUComputeSpec(),
+        else "cpu",
     )
-    reproducibility = JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})
+    runtime = JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})
     result = execution.run(
         plan(
             experiment=study,
             source=source,
             env=environment,
-            reproducibility=reproducibility,
+            runtime=runtime,
         )
     )
     with workflow(root):

@@ -30,7 +30,7 @@ from .evidence import VerificationPolicy
 from .references import (
     GitSource,
     ResolvedFileRef,
-    RunResultRef,
+    RunKey,
     StageResultSnapshotRef,
     snapshot_for,
 )
@@ -177,7 +177,7 @@ def _remove_copy(
 def cleanup_operation(root: Path, operation: Operation) -> bool | None:
     """Remove eligible copies after publication, retrying transient holds."""
     storage = ArtifactStore(root, operation.store)
-    selected = tuple((item.reference, item.location) for item in operation.locations)
+    selected = operation.locations
     if selected:
         current_default = load_storage_settings(root).offload
         with storage.registry._transaction() as cnx:
@@ -237,7 +237,7 @@ def set_artifact_retention(
 
 
 def set_artifact_policy(
-    run: RunResultRef | CatalogArtifact | Path | str,
+    run: RunKey | CatalogArtifact,
     preference: RetentionPreference,
     *,
     artifact: StageArtifactRef | ArtifactName | None = None,

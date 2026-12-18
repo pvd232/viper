@@ -1,0 +1,625 @@
+module,original,current,concept,original fields,ordered field roles,host methods
+_cloud.py,ViperCloudError,ViperCloudError,failure,,,
+_cloud.py,CloudRateLimitError,CloudRateLimitError,failure,,,__init__
+_cloud.py,ViperCloudDestination,ViperCloudDestination,locator,kind owner workspace,kind=context owner=producer workspace=storage,
+_cloud.py,GcsRepository,GcsRepository,locator,provider bucket prefix,provider=storage bucket=storage prefix=storage,
+_cloud.py,HuggingFaceRepository,HuggingFaceRepository,locator,provider repository repo_type,provider=storage repository=storage repo_type=storage,
+_cloud.py,RevisionManifest,RevisionManifest,representation,schema_version owner workspace revision files,schema_version=context owner=producer workspace=storage revision=value files=storage,require_revision_identity
+_cloud.py,SnapshotInventory,SnapshotInventory,representation,source source_files,source=source source_files=value,require_original_inventory
+_cloud.py,LocalSource,LocalSource,locator,path observed_stat custody retired,path=storage observed_stat=storage custody=storage retired=storage,observation
+_cloud.py,SnapshotSources,SnapshotSources,locator,inventory locations,inventory=source locations=storage,require_known_members
+_cloud.py,SnapshotCopy,SnapshotCopy,locator,source source_files expected dependencies_sha256 previous_head published,source=source source_files=storage expected=constraints dependencies_sha256=storage previous_head=storage published=storage,
+_cloud.py,ViperCloudProvider,ViperCloudProvider,implementation,,,__init__ publish configure_fetch configure_offload configure_transfer publication_head recover_publication write_discovery read_discovery iter_discovery publish_revision fetch fetch_to_path read_manifest list_files file_version verify_file
+_config/validation.py,ConfigValidationError,ConfigValidationError,failure,,,
+_diagnostic.py,Runtime,Runtime,execution,viper python numpy platform numpy_config controls,viper=context python=context numpy=context platform=context numpy_config=context controls=context,current
+_diagnostic.py,Invocation,Invocation,application,field request,field=arguments request=arguments,
+_diagnostic.py,DiagnosticPlan,DiagnosticPlan,definition,source inventory metric checker runtime policy domain calls,source=source inventory=source metric=definition checker=evidence runtime=definition policy=constraints domain=definition calls=arguments,validate_profile
+_diagnostic.py,Origin,Origin,provenance,run attempt stage file,run=producer attempt=producer stage=producer file=storage,owned_path
+_diagnostic.py,Authorization,Authorization,authorization,origin plan measurement verification,origin=producer plan=definition measurement=evidence verification=evidence,separate
+_diagnostic.py,Outcome,Outcome,observation,value reason,value=fields reason=fields,exclusive
+_diagnostic.py,Observation,Observation,observation,,,
+_diagnostic.py,Execution,Execution,execution,execution purpose origin plan runtime source observations,execution=producer purpose=context origin=producer plan=definition runtime=context source=source observations=fields,
+_diagnostic.py,FieldValue,FieldValue,observation,field execution ordinal outcome,field=selector execution=producer ordinal=selector outcome=fields,
+_diagnostic.py,BoundMeasurement,BoundMeasurement,observation,origin field measurement verification verifier source metric policy,origin=producer field=selector measurement=evidence verification=evidence verifier=fields source=source metric=definition policy=constraints citation=source,address
+_diagnostic.py,DiagnosticRecord,DiagnosticRecord,result,plan measurement verification,plan=definition measurement=evidence verification=evidence citation=source,_field fields select
+_diagnostic.py,DiagnosticRef,DiagnosticReceipt,evidence,authorization identity bitwise_anchor,authorization=evidence identity=source bitwise_anchor=evidence,
+_diagnostic.py,Job,Job,application,root path binary checked_file plan authorization purpose following,root=storage path=storage binary=arguments checked_file=arguments plan=definition authorization=evidence purpose=arguments following=arguments,check
+_diagnostic.py,ZeroNorm,ZeroNorm,failure,,,
+_diagnostic_session.py,Session,Session,implementation,,,__init__
+_diagnostic_session.py,Workers,Workers,implementation,,,__init__ reserve run check close
+_discovery.py,MissingDiscoveryBacking,MissingDiscoveryBacking,failure,,,__init__
+_entity_probe.py,ResolutionError,ResolutionError,failure,,,__init__
+_entity_probe.py,Probe,Probe,implementation,,,__init__ checked_file _require_owner _guard __enter__ __exit__ _exchange _send portable packed check
+_entity_resolution.py,EntitySource,EntitySource,value,run attempt stage output identity declaration,run=producer attempt=producer stage=producer output=value identity=source declaration=value,scope header
+_entity_resolution.py,MetricInput,MetricInput,value,source role key row value,source=source role=value key=value row=value value=value,
+_entity_resolution.py,_Table,_Table,implementation,genes keys rows,genes=behavior keys=behavior rows=behavior,packed absent
+_entity_resolution.py,_Index,_Index,implementation,owner source file reference positions genes rows value_type,owner=producer source=source file=storage reference=behavior positions=behavior genes=behavior rows=behavior value_type=behavior,read_metric_input
+_entity_resolution.py,EntityWorker,EntityWorker,implementation,,,__init__ _index resolve prepare certify collect
+_gcs_progress.py,GcsProgressEvent,GcsProgressEvent,observation,phase bucket key owner workspace revision path bytes file_count,phase=fields bucket=storage key=selector owner=producer workspace=storage revision=fields path=storage bytes=fields file_count=fields,
+_git_proof.py,GitFileProof,GitFileProof,evidence,reference commit_object tree_objects,reference=evidence commit_object=evidence tree_objects=evidence,_check_objects
+_graph.py,_ReadBudget,_ReadBudget,implementation,,,prepare_reader check
+_graph.py,PromotionInventory,PromotionInventory,evidence,schema_version roots supporting_roots required_files,schema_version=context roots=evidence supporting_roots=evidence required_files=evidence,
+_graph.py,RunGraphReader,RunGraphReader,implementation,,,__init__ _record_file discover_snapshot discover_inventory read_document document_decoder discover_reference discover_snapshot_document discover_plan_document discover_plan_members discover_stage_reference discover_typed
+_metric_signature.py,MetricSignature,MetricSignature,signature,names positional_only value_type result joint,names=constraints positional_only=constraints value_type=constraints result=constraints joint=constraints,validate_roles wire
+_occurrence.py,ObservationModel,ObservationModel,observation,ordinal field binding outcome,ordinal=selector field=selector binding=fields outcome=fields,
+_offload.py,PublicationError,PublicationError,failure,,,
+_offload.py,PublicationRetryError,PublicationRetryError,failure,,,
+_offload.py,PublicationStatus,PublicationStatus,view,operation_path status completed total error,operation_path=fields status=fields completed=fields total=fields error=fields,
+_offload.py,_Location,_Location,locator,reference location,reference=storage location=storage,
+_offload.py,Operation,Operation,value,id root store targets status refs locations jobs terminals published cleaned attempts ready_at error,id=value root=storage store=value targets=value status=value refs=value locations=value jobs=value terminals=value published=value cleaned=value attempts=evidence ready_at=value error=value,
+_offload.py,PublicationJob,PublicationJob,execution,inventory status attempts ready_at copies error,inventory=source status=context attempts=evidence ready_at=context copies=storage error=context,
+_offload.py,PublicationSession,PublicationSession,execution,,,__init__ hold _remember has_verified_copies admit record_path record_terminal note_result refs close _has_backed_selections
+_offload.py,_PublicationWait,_PublicationWait,implementation,,,__init__ pause
+_ontology.py,,ArtifactRef,reference,,digest=source selector=selector,select
+_ontology.py,,Definition,definition,,purpose=definition implementation=definition inputs=arguments outputs=definition nullable=definition,
+_ontology.py,,Application,application,,definition=definition arguments=arguments,
+_ontology.py,,Assignment,authorization,,scope=producer calls=arguments,
+_ontology.py,,Execution,execution,,assignment=context starts=context,
+_ontology.py,,Data,representation,,format=context content=value,
+_ontology.py,,Verdict,verification,,decision=evidence reason=fields,
+_ontology.py,,Result,result,,producer=producer fields=fields,
+_ontology.py,,History,representation,,scope=producer observations=value,
+_packed_diagnostics.py,,Grouping,selector,,size=selector offsets=selector indices=selector complement=selector lengths=selector,__init__
+_packed_diagnostics.py,,Source,value,,,run
+_portable_bank.py,,Demand,authorization,,ordinal=context pin=context root=storage fields=context bindings=arguments,
+_portable_batch.py,Call,Call,application,ordinal plan artifact,ordinal=arguments plan=definition artifact=source,
+_portable_batch.py,ProjectedCall,ProjectedCall,application,ordinal pin artifact fields bindings projection,ordinal=arguments pin=arguments artifact=source fields=arguments bindings=arguments projection=arguments,
+_portable_energy.py,,_Job,application,,owners=arguments,
+_portable_energy.py,,Energy,implementation,,mode=behavior count=behavior batch=behavior digit=behavior bound=behavior costs=behavior run=producer,
+_portable_energy.py,,PairMean,implementation,,mode=behavior costs=behavior run=producer,
+_portable_execution.py,_Job,_Job,application,plan artifact checker authorization purpose,plan=definition artifact=source checker=evidence authorization=evidence purpose=arguments,
+_portable_execution.py,_Execution,_Execution,execution,execution purpose origin plan uses result trace trace_sha256,execution=producer purpose=context origin=producer plan=definition uses=context result=fields exact=context trace=evidence trace_sha256=context,
+_portable_execution.py,Record,Record,evidence,plan measurement verification,plan=definition measurement=evidence verification=evidence,address
+_portable_expression.py,Input,Input,definition,op role axis,op=definition role=definition axis=definition,
+_portable_expression.py,Mean,Mean,definition,op collection_name axis expected_positions,op=definition collection_name=definition axis=definition expected_positions=definition,
+_portable_expression.py,VectorSub,VectorSub,definition,op left right,op=definition left=definition right=definition,_aligned axis
+_portable_expression.py,Dot,Dot,definition,op left right,op=definition left=definition right=definition,_aligned
+_portable_expression.py,Add,Add,definition,op left right,op=definition left=definition right=definition,
+_portable_expression.py,Sub,Sub,definition,op left right,op=definition left=definition right=definition,
+_portable_expression.py,Scale,Scale,definition,op factor operand,op=definition factor=definition operand=definition,
+_portable_gram.py,,Prices,implementation,,integer=behavior native=behavior gather=behavior plane=behavior launch=behavior regroup=behavior,__post_init__
+_portable_gram.py,,Block,implementation,,width=behavior removed=behavior shift=behavior planes=behavior bound=behavior wide_total=behavior,
+_portable_gram.py,,Decision,implementation,,layouts=behavior costs=behavior winner=behavior,
+_portable_gram.py,,Moments,implementation,,count=behavior denominator=behavior first=behavior second=behavior,total mean population_variance
+_portable_gram.py,,_Kernel,implementation,,stream=behavior total=behavior decision=behavior energies=behavior reduction_costs=behavior,__call__
+_portable_gram.py,,Gram,implementation,,addresses=behavior denominator=behavior shift=behavior norm_bound=behavior numerators=behavior,total mean moments population_variance evaluate
+_portable_gram.py,,Ordered,implementation,,addresses=behavior weights=behavior batch=behavior,evaluate
+_portable_plan.py,Formula,Formula,definition,name expression,name=definition expression=definition,
+_portable_plan.py,Argument,Argument,application,role position key,role=arguments position=arguments key=arguments,
+_portable_plan.py,InputUse,InputUse,selector,field role key row,field=selector role=selector key=selector row=selector,
+_portable_plan.py,Plan,Plan,definition,version rounding source inventory checker fields arguments,version=context rounding=definition source=source inventory=source checker=evidence fields=definition arguments=arguments,check_arguments to_bytes restore
+_portable_planning.py,,Factor,implementation,,node=behavior left=behavior right=behavior multiplier=behavior checks=behavior,
+_portable_planning.py,,Guard,policy,,children=constraints,
+_portable_planning.py,,Program,definition,,nodes=definition roots=definition,
+_portable_planning.py,,Candidate,implementation,,factors=behavior program=behavior,
+_portable_planning.py,,Prices,implementation,,dot=behavior vsub=behavior scalar=behavior,__post_init__ work
+_portable_planning.py,,Decision,implementation,,options=behavior costs=behavior winner=behavior,
+_portable_prepared.py,,Prepared,implementation,,decision=behavior denominator=behavior int64=behavior evaluate=behavior dots=behavior,
+_portable_projection.py,Pin,Pin,authorization,run attempt stage output artifact inventory checker interpretation axis_field label_field value_field axis shape label_dtype labels_sha256 values_sha256 declaration_sha256,run=producer attempt=producer stage=producer output=context artifact=source inventory=source checker=evidence interpretation=context axis_field=context label_field=context value_field=context axis=context shape=context label_dtype=context labels_sha256=context values_sha256=context declaration_sha256=context,from_producer
+_portable_projection.py,BoundPin,BoundPin,authorization,pin checker,pin=context checker=evidence,
+_portable_projection.py,Selection,Selection,selector,restart keys,restart=selector keys=selector,tensor
+_portable_projection.py,Member,Member,selector,restart column label words,restart=selector column=selector label=selector words=selector,
+_portable_projection.py,Projection,Projection,evidence,identity axis selection groups,identity=source axis=evidence selection=evidence groups=evidence,to_bytes read
+_portable_projection.py,_Source,_Source,implementation,identity tensor axis width labels words,identity=source tensor=behavior axis=behavior width=behavior labels=behavior words=behavior,
+_portable_radix.py,,Layout,representation,,mode=value shift=value bulk=value bits=value digits=value planes=value bound=value workspace=storage nnz=value visits=value,
+_portable_radix.py,,Decision,implementation,,layouts=behavior costs=behavior winner=behavior,selected
+_portable_radix.py,,Batch,implementation,,decision=behavior denominator=behavior run=producer,numerators values
+_portable_resident.py,,Dot,implementation,,name=behavior left=behavior right=behavior,
+_portable_resident.py,,Shared,implementation,,numerators=behavior denominator=behavior,
+_portable_resident.py,,Program,definition,,values=definition evaluate=definition shared=definition project=definition,
+_portable_results.py,,Metric,definition,,plan=definition,fields measure
+_portable_results.py,,Finding,evidence,,selection=evidence summary_id=evidence statistics=evidence,
+_portable_results.py,,DiagnosticResult,result,,findings=fields,diagnostic check_groups
+_portable_results.py,,Cell,view,,diagnostic_id=fields group=fields summary_id=fields field=selector value=fields,
+_portable_results.py,,Report,view,,title=fields kind=context field=selector diagnostics=fields cells=fields,save
+_portable_results.py,,_Session,implementation,,,__init__ binary read check bind project
+_portable_run.py,MetricResult,MetricEvidence,evidence,schema_version path authorization calculation source checker,schema_version=context path=storage authorization=evidence calculation=evidence source=source checker=evidence,check_evidence fields exact scalar __getitem__ address
+_portable_scalar.py,Constant,Constant,definition,op value,op=definition value=definition,
+_portable_scalar.py,ScalarInput,ScalarInput,definition,op binding,op=definition binding=definition,
+_portable_scalar.py,Add,Add,definition,op left right,op=definition left=definition right=definition,
+_portable_scalar.py,Sub,Sub,definition,op left right,op=definition left=definition right=definition,
+_portable_scalar.py,Mul,Mul,definition,op left right,op=definition left=definition right=definition,
+_portable_scalar.py,Div,Div,definition,op left right,op=definition left=definition right=definition,
+_portable_scalar_inputs.py,SourceBinding,SourceBinding,application,name selection,name=arguments selection=arguments,
+_portable_scalar_inputs.py,Binding,Binding,application,name selection coordinate,name=arguments selection=arguments coordinate=arguments,
+_portable_scalar_inputs.py,IndexedBinding,IndexedBinding,application,positions index,positions=arguments index=arguments,
+_portable_scalar_inputs.py,VectorReduction,VectorReduction,value,selection positions reduction,selection=value positions=value reduction=value,
+_portable_scalar_inputs.py,GeometryBinding,GeometryBinding,application,name op left right,name=arguments op=arguments left=arguments right=arguments,
+_portable_scalar_inputs.py,ReducedBinding,ReducedBinding,application,positions reduction,positions=arguments reduction=arguments,
+_portable_scalar_inputs.py,_Plan,_Plan,definition,version bindings source checker,version=context bindings=arguments source=source checker=evidence,
+_portable_scalar_inputs.py,ScalarPlan,ScalarPlan,definition,expression,expression=definition,
+_portable_scalar_inputs.py,ExpressionPlan,ExpressionPlan,definition,expression,expression=definition,
+_portable_scheduling.py,Slot,Slot,selector,call ordinal,call=selector ordinal=selector,
+_portable_scheduling.py,Schedule,Schedule,implementation,graph tiles,graph=behavior tiles=behavior factors=behavior prices=behavior,
+_portable_scheduling.py,Attempt,Attempt,execution,tile slot node error,tile=context slot=context node=context error=context,
+_portable_scheduling.py,Result,Result,result,fields failed attempts evictions,fields=fields failed=fields attempts=evidence evictions=fields decision=fields,
+_portable_sharing.py,Scope,Scope,authorization,owner workload authorization purpose execution,owner=producer workload=context authorization=evidence purpose=context execution=producer,
+_portable_sharing.py,Request,Request,application,scope calls batches,scope=producer calls=arguments batches=arguments,
+_portable_sharing.py,Source,Source,implementation,pin selection members,pin=behavior selection=behavior members=behavior,
+_portable_sharing.py,KeyedSource,KeyedSource,implementation,plan members,plan=definition members=behavior,
+_portable_sharing.py,Op,Op,implementation,tag axis source factor positions schema policy,tag=behavior axis=behavior source=source factor=behavior positions=behavior schema=behavior policy=constraints,
+_portable_sharing.py,Address,Address,selector,scope call ordinal batch field name,scope=producer call=selector ordinal=selector batch=selector field=selector name=selector,
+_portable_sharing.py,Use,Use,provenance,address path role op reads,address=evidence path=storage role=evidence op=evidence reads=evidence,
+_portable_sharing.py,Node,Node,implementation,op children,op=behavior children=behavior,
+_portable_sharing.py,Graph,Graph,implementation,uses links nodes roots sharing,uses=behavior links=behavior nodes=behavior roots=behavior sharing=behavior,
+_portable_summary.py,,Observation,observation,,subject=fields group=fields metric_id=definition exclusion=fields,require_evidence
+_portable_summary.py,,Diagnostic,definition,,question=definition field=definition group_by=definition inclusion=definition interpretation=definition comparison=definition,save
+_portable_summary.py,,Member,selector,,observation=selector address=selector decision=selector,
+_portable_summary.py,,SummaryPlan,definition,,diagnostic=definition group=definition members=definition,check_members fingerprint
+_portable_summary.py,,Statistics,evidence,,denominator=evidence ties=evidence mean=evidence reversal_fraction=evidence,check_defined exact
+_portable_trace.py,Operation,Operation,implementation,tag children axis rows factor,tag=behavior children=behavior axis=behavior rows=behavior factor=behavior,
+_portable_trace.py,Trace,Trace,evidence,route authorization purpose execution nodes uses roots visits,route=evidence authorization=evidence purpose=evidence execution=producer nodes=evidence uses=evidence roots=evidence visits=evidence,
+_portable_tree.py,Binary,Binary,definition,op left right,op=definition left=definition right=definition,
+_portable_tree.py,Power,Power,definition,op base exponent,op=definition base=definition exponent=definition,
+_portable_tree.py,Select,Select,definition,op binding positions,op=definition binding=definition positions=definition,
+_portable_tree.py,Index,Index,definition,op source index,op=definition source=source index=definition,
+_portable_tree.py,VectorInput,VectorInput,definition,op axis binding,op=definition axis=definition binding=definition,
+_portable_tree.py,Tabulate,Tabulate,definition,op axis cells,op=definition axis=definition cells=definition,
+_portable_tree.py,Coordinate,Coordinate,definition,op vector name,op=definition vector=definition name=definition,
+_portable_tree.py,Coordinates,Coordinates,definition,op vector,op=definition vector=definition,
+_portable_tree.py,Map,Map,definition,op source body,op=definition source=source body=definition,
+_portable_tree.py,ZipWith,ZipWith,definition,op left right body,op=definition left=definition right=definition body=definition,
+_portable_tree.py,Reduce,Reduce,definition,op source,op=definition source=source,
+_portable_types.py,Rational,Rational,representation,numerator denominator,numerator=value denominator=value,_reduced
+_portable_types.py,Expression,Expression,definition,,,__bool__
+_portable_wide.py,,Dot,implementation,,span=behavior left=behavior right=behavior direct=behavior,calls _block run
+_progress.py,Reporter,Reporter,implementation,,,__init__ _write stage update tick run
+_schema.py,ProtocolModel,ProtocolModel,representation,,,
+_source.py,RunFetcher,RunFetcher,implementation,,,__init__ close __enter__ __exit__ _reader_hold _cloud_service _hold _record_path _local_git_file _actual_git_file _git_object _restore_git_payload _git_file read_executable_source _route __call__ _access read path observe_path open remember_path read_verified_producer remember_verified_producer snapshot_files list_snapshot_files
+_storage_locks.py,PayloadLocks,PayloadLocks,implementation,,,__init__ _path reader exclusive
+_storage_locks.py,WorkflowReaders,WorkflowReaders,implementation,,,__init__ __enter__ hold close __exit__
+_storage_registry.py,_ArtifactVersion,_ArtifactVersion,reference,source selection,source=source selection=selector,
+_storage_registry.py,StorageRegistryError,StorageRegistryError,failure,,,
+_storage_registry.py,StorageRegistry,StorageRegistry,implementation,,,__init__ _transaction _location _inventory snapshot references_at register_frozen_plan frozen_plan _prepare _bind register_snapshot record_materialization register_artifact retire_materialization _retention retention artifact_policy set_retention artifact_files _artifact_files offload_permitted persist_backing register_backing _proof_bytes backings pin_source unpin_source source_is_pending binding register_verified_file register_git_file _register_file_proof git_file_proof git_file_proof_by_key file_backings locations
+_subprocess.py,Popen,Popen,implementation,,,__init__
+_terminal.py,RestoreError,RestoreError,failure,,,
+_torch_runtime.py,TorchRuntime,TorchRuntime,implementation,,,version thread_counts thread_pools capture_rng restore_rng save_checkpoint load_checkpoint observe_controls initialize observe_cuda select_cuda_device autocast checkpoint_load_context
+_verification/storage.py,RecordResolver,RecordResolver,implementation,,,__init__ resolve
+_verification/storage.py,_FileReader,_FileReader,implementation,,,read
+_verification/storage.py,_ExecutableSourceReader,_ExecutableSourceReader,implementation,,,read_executable_source
+_verification/storage.py,_FilePathReader,_FilePathReader,implementation,,,path
+_verified_cache.py,VerifiedObjectCache,VerifiedObjectCache,implementation,root,root=storage,read_path observe_path verify_path read verified_path adopt_verified_path temporary_path path write _path
+_workers/diagnostic.py,_Call,_Call,application,function args binding zero,function=arguments args=arguments binding=arguments zero=arguments,invoke
+_workers/file_access.py,StageFileAccessError,StageFileAccessError,failure,,,
+_workers/file_access.py,StageFileAccessObserver,StageFileAccessObserver,implementation,,,__init__ __enter__ __exit__ _path _is_runtime_path _is_null_device _location _check_read _check_write observe record_successful_open require_every_input _recorded_locations receipt
+_workers/objects.py,LiveOutputObjects,LiveOutputObjects,implementation,,,__init__ __getitem__ __iter__ __len__
+api.py,APIModel,APIModel,representation,,,
+api.py,ViperFailure,ViperFailure,failure,status operation origin code message details warnings,status=value operation=definition origin=producer code=value message=value details=value warnings=value,redact_details
+api.py,ViperError,ViperError,failure,,,__init__
+api.py,SuccessModel,SuccessModel,representation,status operation warnings,status=value operation=definition warnings=value,
+api.py,PathRequest,PathRequest,application,path,path=storage,
+api.py,ValidateStageRequest,ValidateStageRequest,application,,,
+api.py,ValidateStageSuccess,ValidateStageSuccess,result,operation path stage_kind,operation=definition path=storage stage_kind=fields,
+api.py,ValidateResolvedStageRequest,ValidateResolvedStageRequest,application,,,
+api.py,ValidateResolvedStageSuccess,ValidateResolvedStageSuccess,result,operation path stage_kind,operation=definition path=storage stage_kind=fields,
+api.py,ValidateRunSpecRequest,ValidateRunSpecRequest,application,,,
+api.py,ValidateRunSpecSuccess,ValidateRunSpecSuccess,result,operation path run_id stage_ids,operation=definition path=storage run_id=producer stage_ids=fields,
+api.py,_OptionalSourceTrust,_OptionalSourceTrust,value,trusted_source_repositories,trusted_source_repositories=value,
+api.py,PreflightRequest,PreflightRequest,application,run_spec root,run_spec=arguments root=storage,
+api.py,PreflightSuccess,PreflightSuccess,result,operation run_id ready checks,operation=definition run_id=producer ready=fields checks=fields,
+api.py,StageInputSelection,StageInputSelection,selector,name run_path stage_id artifact_name,name=selector run_path=selector stage_id=producer artifact_name=selector,validate_selection
+api.py,FreezeStagePlanRequest,FreezeStagePlanRequest,application,stage_spec root inputs output,stage_spec=arguments root=storage inputs=arguments output=arguments,validate_input_names
+api.py,FreezeStagePlanSuccess,FreezeStagePlanSuccess,result,operation run_id stage_spec run_spec reference publication_path,operation=definition run_id=producer stage_spec=fields run_spec=fields reference=fields publication_path=fields,
+api.py,ExecuteStageRequest,ExecuteStageRequest,application,stage_spec root timeout_seconds,stage_spec=arguments root=storage timeout_seconds=arguments,
+api.py,RunRequest,RunRequest,application,run_spec root timeout_seconds,run_spec=arguments root=storage timeout_seconds=arguments,
+api.py,_RunCompletion,_RunCompletion,value,run_id attempt_id resolved_run journal reference publication_path,run_id=producer attempt_id=producer resolved_run=value journal=value reference=value publication_path=value,_from_execution
+api.py,RunSuccess,RunSuccess,result,operation resolved_attempt,operation=definition resolved_attempt=fields,
+api.py,ExecuteStageSuccess,ExecuteStageSuccess,result,operation resolved_attempt,operation=definition resolved_attempt=fields,
+api.py,RetryRequest,RetryRequest,application,,,
+api.py,RetrySuccess,RetrySuccess,result,operation attempt_id,operation=definition attempt_id=producer,
+api.py,ExecuteBenchmarkRequest,ExecuteBenchmarkRequest,application,resolved_run root timeout_seconds,resolved_run=arguments root=storage timeout_seconds=arguments,
+api.py,ExecuteBenchmarkSuccess,ExecuteBenchmarkSuccess,result,operation result result_path publication_path,operation=definition result=fields result_path=fields publication_path=fields,
+api.py,ExportRunRequest,ExportRunRequest,application,resolved_run output root trusted_source_repositories,resolved_run=arguments output=arguments root=storage trusted_source_repositories=arguments,
+api.py,ExportRunSuccess,ExportRunSuccess,result,operation result,operation=definition result=fields,
+api.py,PlanDiffRequest,PlanDiffRequest,application,left_run_spec right_run_spec left_root right_root,left_run_spec=arguments right_run_spec=arguments left_root=arguments right_root=arguments,
+api.py,PlanDiffSuccess,PlanDiffSuccess,result,operation,operation=definition,
+api.py,StatusRequest,StatusRequest,application,path run_id root,path=storage run_id=producer root=storage,validate_selection
+api.py,StatusSuccess,StatusSuccess,result,operation path entry_count state event recorded_at details next_states terminal,operation=definition path=storage entry_count=fields state=fields event=fields recorded_at=fields details=fields next_states=fields terminal=fields,
+api.py,PublicationRequest,PublicationRequest,application,root operation_path,root=storage operation_path=arguments,
+api.py,PublicationStatusSuccess,PublicationStatusSuccess,result,operation result,operation=definition result=fields,
+api.py,RetryPublicationSuccess,RetryPublicationSuccess,result,operation result,operation=definition result=fields,
+api.py,VerificationRequest,VerificationRequest,application,root trusted_source_repositories,root=storage trusted_source_repositories=arguments,
+api.py,VerifyRunRequest,VerifyRunRequest,application,,,
+api.py,VerifyRunSuccess,VerifyRunSuccess,result,operation run_id run_status successful_attempt_id stage_ids measurement_count,operation=definition run_id=producer run_status=fields successful_attempt_id=fields stage_ids=fields measurement_count=fields,
+api.py,LineageRequest,LineageRequest,application,,,
+api.py,LineageSuccess,LineageSuccess,result,operation,operation=definition,
+api.py,CompareRunsRequest,CompareRunsRequest,application,left_path right_path left_root right_root trusted_source_repositories,left_path=arguments right_path=arguments left_root=arguments right_root=arguments trusted_source_repositories=arguments,
+api.py,CompareRunsSuccess,CompareRunsSuccess,result,operation,operation=definition,
+api.py,VerifyBenchmarkRequest,VerifyBenchmarkRequest,application,,,
+api.py,VerifyBenchmarkSuccess,VerifyBenchmarkSuccess,result,operation benchmark_id run_id benchmark_status confirmation_attempt_id,operation=definition benchmark_id=fields run_id=producer benchmark_status=fields confirmation_attempt_id=fields,
+api.py,VerifyPointerRequest,VerifyPointerRequest,application,,,
+api.py,VerifyPointerSuccess,VerifyPointerSuccess,result,operation file_count,operation=definition file_count=fields,
+api.py,SchemaRequest,SchemaRequest,application,name,name=arguments,
+api.py,SchemaSuccess,SchemaSuccess,result,operation name json_schema,operation=definition name=selector json_schema=fields,
+api.py,EnvDoctorRequest,EnvDoctorRequest,application,,,
+api.py,EnvDoctorSuccess,EnvDoctorSuccess,result,operation diagnosis,operation=definition diagnosis=fields,
+api.py,CapabilitiesRequest,CapabilitiesRequest,application,,,
+api.py,CapabilitiesSuccess,CapabilitiesSuccess,result,operation protocol_version operations schemas execution_backends stage_kinds authoring_vocabulary,operation=definition protocol_version=fields operations=fields schemas=fields execution_backends=fields stage_kinds=fields authoring_vocabulary=fields,
+api.py,InitWorkspaceRequest,InitWorkspaceRequest,application,path package,path=storage package=arguments,validate_package
+api.py,InitWorkspaceSuccess,InitWorkspaceSuccess,result,operation repository_root files,operation=definition repository_root=fields files=storage,
+api.py,LocalRunPath,LocalRunPath,locator,kind path,kind=context path=storage,
+api.py,ViperCloudRunReference,ViperCloudRunReference,locator,kind uri,kind=context uri=storage,
+api.py,RestoreRequest,RestoreRequest,application,run_reference repository_root artifacts output,run_reference=arguments repository_root=arguments artifacts=arguments output=arguments,
+api.py,RestoreSuccess,RestoreSuccess,result,operation result,operation=definition result=fields,
+api.py,ArtifactPolicyRequest,ArtifactPolicyRequest,application,path run_id preference artifact root,path=storage run_id=producer preference=arguments artifact=source root=storage,validate_selection
+api.py,ArtifactPolicySuccess,ArtifactPolicySuccess,result,operation artifact preference,operation=definition artifact=source preference=fields,
+api.py,ArtifactStatusRequest,ArtifactStatusRequest,application,run_id artifact query root,run_id=producer artifact=source query=arguments root=storage,validate_selection
+api.py,ArtifactStatusSuccess,ArtifactStatusSuccess,result,operation result,operation=definition result=fields,
+api.py,RunManyRequest,RunManyRequest,application,run_specs root max_concurrency timeout_seconds stop_on_failure,run_specs=arguments root=storage max_concurrency=arguments timeout_seconds=arguments stop_on_failure=arguments,
+api.py,RunManySuccess,RunManySuccess,result,operation result,operation=definition result=fields,
+api.py,CatalogRefreshRequest,CatalogRefreshRequest,application,root run_paths benchmark_paths trusted_source_repositories,root=storage run_paths=arguments benchmark_paths=arguments trusted_source_repositories=arguments,
+api.py,CatalogRefreshSuccess,CatalogRefreshSuccess,result,operation result,operation=definition result=fields,
+api.py,CatalogSyncRequest,CatalogSyncRequest,application,root trusted_source_repositories,root=storage trusted_source_repositories=arguments,
+api.py,CatalogSyncSuccess,CatalogSyncSuccess,result,operation result,operation=definition result=fields,
+api.py,SearchRunsRequest,SearchRunsRequest,application,root query,root=storage query=arguments,
+api.py,SearchRunsSuccess,SearchRunsSuccess,result,operation page,operation=definition page=fields,
+api.py,SearchArtifactsRequest,SearchArtifactsRequest,application,root query,root=storage query=arguments,
+api.py,SearchArtifactsSuccess,SearchArtifactsSuccess,result,operation page,operation=definition page=fields,
+api.py,SearchMeasurementsRequest,SearchMeasurementsRequest,application,root query,root=storage query=arguments,
+api.py,SearchMeasurementsSuccess,SearchMeasurementsSuccess,result,operation page,operation=definition page=fields,
+api.py,SearchBenchmarksRequest,SearchBenchmarksRequest,application,root query,root=storage query=arguments,
+api.py,SearchBenchmarksSuccess,SearchBenchmarksSuccess,result,operation page,operation=definition page=fields,
+api.py,KnowledgeRefreshRequest,KnowledgeRefreshRequest,application,root heads,root=storage heads=arguments,
+api.py,PublishRunJournalRequest,PublishRunJournalRequest,application,root resolved_run trusted_source_repositories,root=storage resolved_run=arguments trusted_source_repositories=arguments,
+api.py,PublishRunJournalSuccess,PublishRunJournalSuccess,result,operation result,operation=definition result=fields,
+api.py,KnowledgeRefreshSuccess,KnowledgeRefreshSuccess,result,operation result,operation=definition result=fields,
+api.py,KnowledgeSearchRequest,KnowledgeSearchRequest,application,root query,root=storage query=arguments,
+api.py,KnowledgeSearchSuccess,KnowledgeSearchSuccess,result,operation page,operation=definition page=fields,
+api.py,PublishKnowledgeRequest,PublishKnowledgeRequest,application,root record,root=storage record=arguments,
+api.py,PublishKnowledgeSuccess,PublishKnowledgeSuccess,result,operation publication,operation=definition publication=fields,
+artifact_loaders.py,ArtifactLoaderError,ArtifactLoaderError,failure,,,
+artifact_loaders.py,ArtifactLoaderWorkerContext,ArtifactLoaderWorkerContext,execution,workspace_root loader loader_path artifact_name members run result_path,workspace_root=context loader=context loader_path=context artifact_name=context members=context run=producer result_path=context,validate_paths
+artifact_loaders.py,ArtifactValidationResult,ArtifactValidationResult,verification,guarantee,guarantee=evidence,
+artifact_loaders.py,ArtifactLoaderWorkerResult,ArtifactLoaderWorkerResult,result,validation error,validation=fields error=fields,validate_outcome
+artifact_values.py,StageArtifactRef,StageArtifactRef,reference,stage_id artifact_name,stage_id=producer artifact_name=selector,
+artifact_values.py,ArtifactPointer,ArtifactPointer,reference,schema_version run artifact benchmark_result,schema_version=context run=producer artifact=source benchmark_result=source,
+artifact_values.py,ResolvedSingleFileArtifact,ResolvedSingleFileArtifact,evidence,kind relative_path file,kind=context relative_path=evidence file=storage,
+artifact_values.py,ResolvedBundleMember,ResolvedBundleMember,evidence,relative_path file,relative_path=evidence file=storage,
+artifact_values.py,ResolvedBundleArtifact,ResolvedBundleArtifact,evidence,kind relative_path members,kind=context relative_path=evidence members=evidence,validate_member_paths
+artifact_values.py,FileObject,FileObject,evidence,identity _opener,identity=source _opener=evidence,open read_bytes read_text
+artifacts.py,ArtifactLocalCopy,ArtifactLocalCopy,locator,location state,location=storage state=storage,
+artifacts.py,ArtifactMemberStorage,ArtifactMemberStorage,locator,file offload_allowed_by_policy local remote,file=storage offload_allowed_by_policy=storage local=storage remote=storage,
+artifacts.py,ArtifactStorageStatus,ArtifactStorageStatus,view,workspace artifact preference default_offload members,workspace=storage artifact=source preference=fields default_offload=fields members=fields,retention_policy effective_policy
+authoring.py,StageDraftOutputRef,StageDraftOutputRef,selector,producer output_name,producer=producer output_name=selector,
+authoring.py,ExternalInputDraft,ExternalInputDraft,definition,name path data_role,name=definition path=storage data_role=definition,
+authoring.py,InputBinding,InputBinding,application,name source,name=arguments source=source,
+authoring.py,BaseSpecDraft,BaseSpecDraft,definition,kind outputs env,kind=context outputs=definition env=definition,validate_output_names
+authoring.py,DownloadSpecDraft,DownloadSpecDraft,definition,kind inputs http policy,kind=context inputs=arguments http=definition policy=constraints,validate_transport
+authoring.py,ComputationDraft,ComputationDraft,definition,kind implementation config metrics reuse file_access inputs input_roots objective eval_id split_inputs,kind=context implementation=definition config=arguments metrics=definition reuse=definition file_access=definition inputs=arguments input_roots=definition objective=definition eval_id=definition split_inputs=definition,validate_config
+authoring.py,StageDraft,StageDraft,definition,spec stage_id,spec=definition stage_id=producer,outputs
+authoring.py,FactorLevel,FactorLevel,value,factor_id level_id,factor_id=value level_id=value,
+authoring.py,FactorDraft,FactorDraft,definition,levels factor_id,levels=definition factor_id=definition,level
+authoring.py,VariantDraft,VariantDraft,definition,levels stages estimator variant_id,levels=definition stages=definition estimator=definition variant_id=definition,
+authoring.py,ReplicateDraft,ReplicateDraft,definition,seed replicate_id,seed=definition replicate_id=definition,
+authoring.py,ExperimentDraft,ExperimentDraft,definition,experiment_id factors variants replicates,experiment_id=definition factors=definition variants=definition replicates=definition,validate_variants
+authoring.py,RunPlanDraft,RunPlanDraft,definition,schema_version run_id experiment variant replicate benchmark source env reproducibility execution_policy,schema_version=context run_id=producer experiment=definition variant=definition replicate=definition benchmark=definition source=source env=definition reproducibility=definition execution_policy=definition,
+authoring.py,FrozenPlanFiles,FrozenPlanFiles,value,run reference files publication_path,run=producer reference=value files=storage publication_path=value,stage_path
+authoring.py,_CompiledPlan,_CompiledPlan,value,run run_path files,run=producer run_path=value files=storage,
+authoring.py,StageSelectionError,StageSelectionError,failure,,,
+benchmark.py,MetricCriterion,MetricCriterion,definition,metric_id comparison threshold,metric_id=definition comparison=definition threshold=definition,
+benchmark.py,RunArtifactDraft,RunArtifactDraft,definition,run artifact benchmark_result path data_role,run=producer artifact=source benchmark_result=definition path=storage data_role=definition,
+benchmark.py,BenchmarkDraft,BenchmarkDraft,definition,benchmark_id eval_id test splits metrics criteria execution_count,benchmark_id=definition eval_id=definition test=definition splits=definition metrics=definition criteria=definition execution_count=definition,validate_metrics
+benchmark.py,BenchmarkSpec,BenchmarkSpec,definition,schema_version benchmark_id eval_id test splits metric_ids criteria execution_count,schema_version=context benchmark_id=definition eval_id=definition test=definition splits=definition metric_ids=definition criteria=definition execution_count=definition,validate_unique_metrics
+benchmark.py,ArtifactComparisonReceipt,ArtifactComparisonReceipt,verification,artifact candidate_stage confirmation_stage candidate_digest confirmation_digest passed,artifact=source candidate_stage=evidence confirmation_stage=evidence candidate_digest=evidence confirmation_digest=evidence passed=evidence,validate_result
+benchmark.py,MetricCriterionResult,MetricCriterionResult,result,criterion candidate_passed confirmation_passed passed,criterion=fields candidate_passed=fields confirmation_passed=fields passed=fields,validate_passed
+benchmark.py,BenchmarkMetricResult,BenchmarkMetricResult,result,metric_id candidate_verification confirmation_verification candidate_value confirmation_value matched criterion,metric_id=definition candidate_citation=fields confirmation_citation=fields candidate_verification=fields confirmation_verification=fields candidate_value=fields confirmation_value=fields matched=fields criterion=fields,
+benchmark.py,BenchmarkResult,BenchmarkResult,result,schema_version benchmark run confirmation artifacts metrics status completed_at,schema_version=context benchmark=fields run=producer confirmation=fields artifacts=fields metrics=fields status=fields completed_at=producer,validate_receipt_sets
+catalog.py,CatalogRun,CatalogRun,view,run run_id experiment_id variant_id replicate_id status source_commit env_sha256 reproducibility_sha256 benchmark_id verification completed_at,run=producer run_id=producer experiment_id=fields variant_id=fields replicate_id=fields status=fields source_commit=fields env_sha256=fields reproducibility_sha256=fields benchmark_id=fields verification=evidence completed_at=producer,
+catalog.py,CatalogFile,CatalogFile,selector,snapshot file,snapshot=source file=storage,
+catalog.py,CatalogArtifact,CatalogArtifact,view,run run_id stage_id artifact_name kind data_role files,run=producer run_id=producer stage_id=producer artifact_name=selector kind=context data_role=fields files=storage citation=source,
+catalog.py,CatalogMeasurement,CatalogMeasurement,observation,run measurement run_id attempt_id ordinal stage_id metric_id value epoch step origin measured_at,run=producer measurement=evidence citation=source run_id=producer attempt_id=producer ordinal=selector stage_id=producer metric_id=definition value=fields epoch=producer step=producer origin=producer measured_at=producer,address
+catalog.py,CatalogBenchmark,CatalogBenchmark,view,result run benchmark_id status metrics,result=fields run=producer benchmark_id=fields status=fields metrics=fields,
+catalog.py,_RunQueryContext,_RunQueryContext,execution,experiment_id variant_ids run_ids limit cursor,experiment_id=context variant_ids=context run_ids=context limit=context cursor=context,
+catalog.py,RunQuery,RunQuery,application,replicate_ids statuses source_commit env_sha256 reproducibility_sha256 benchmark_id input_sha256 artifact_sha256,replicate_ids=arguments statuses=arguments source_commit=arguments env_sha256=arguments reproducibility_sha256=arguments benchmark_id=arguments input_sha256=arguments artifact_sha256=arguments,
+catalog.py,ArtifactQuery,ArtifactQuery,application,stage_ids artifact_names data_roles sha256 source_commit,stage_ids=arguments artifact_names=arguments data_roles=arguments sha256=source source_commit=arguments,
+catalog.py,MeasurementQuery,MeasurementQuery,application,run_ids stage_ids metric_ids input_sha256 env_sha256 minimum maximum origins,run_ids=arguments stage_ids=arguments metric_ids=arguments input_sha256=arguments env_sha256=arguments minimum=arguments maximum=arguments origins=arguments,
+catalog.py,BenchmarkQuery,BenchmarkQuery,application,benchmark_ids statuses metric_ids source_commit env_sha256 input_sha256 artifact_sha256,benchmark_ids=arguments statuses=arguments metric_ids=arguments source_commit=arguments env_sha256=arguments input_sha256=arguments artifact_sha256=arguments,
+catalog.py,CatalogPage,CatalogPage,view,items next_cursor,items=fields next_cursor=fields,
+catalog.py,RunPage,RunPage,view,,,
+catalog.py,ArtifactPage,ArtifactPage,view,,,
+catalog.py,MeasurementPage,MeasurementPage,view,,,
+catalog.py,BenchmarkPage,BenchmarkPage,view,,,
+catalog.py,CatalogRefreshResult,CatalogRefreshResult,result,database sha256 accepted rejected,database=fields sha256=source accepted=fields rejected=fields,
+catalog.py,CatalogRunSource,CatalogRunSource,view,reference verified reuse_candidates,reference=fields verified=fields reuse_candidates=fields,from_verified
+catalog.py,CatalogBenchmarkSource,CatalogBenchmarkSource,view,reference verified,reference=fields verified=fields,
+catalog.py,_InvalidCatalog,_InvalidCatalog,failure,,,
+catalog.py,Catalog,Catalog,implementation,,,__init__ resolve refresh sync register_run register_benchmark refresh_knowledge _refresh runs artifacts measurements benchmarks lineage reuse_candidate knowledge
+catalog.py,KnowledgeCatalog,KnowledgeCatalog,implementation,,,__init__ _records diagnostics assertions similar
+cli.py,CliParseError,CliParseError,failure,,,
+cli.py,ViperArgumentParser,ViperArgumentParser,implementation,,,error
+cli.py,_StageInputAction,_StageInputAction,implementation,,,__call__
+cloud.py,PublicationTarget,PublicationTarget,locator,repository destination google_project_id gcp_service_account,repository=storage destination=storage google_project_id=storage gcp_service_account=storage,require_attached_identity_configuration
+cloud.py,ViperCloud,ViperCloud,implementation,,,__init__ _create_provider _repository_for for_target for_reference publish fetch fetch_to_path list_files verify_file manifest_matches matches_copy_version verify_copy verify_copy_with_versions _service_for
+config.py,Config,Config,implementation,schema_version,schema_version=context,validate_extra_values
+config.py,BuildConfig,BuildConfig,policy,,,
+config.py,EmbedConfig,EmbedConfig,policy,,,
+config.py,TrainConfig,TrainConfig,policy,,,
+config.py,EvalConfig,EvalConfig,policy,,,exclude_shared_fields
+config.py,MetricConfig,MetricConfig,policy,,,
+config.py,HttpConfig,HttpConfig,policy,,,
+config.py,DiagnosticConfig,DiagnosticConfig,policy,,,
+config.py,ConfigTypeRef,ConfigTypeRef,signature,owner path symbol sha256 bytes definition_sha256 schema_sha256,owner=producer path=storage symbol=constraints sha256=source bytes=constraints definition_sha256=constraints schema_sha256=constraints,
+evidence.py,VerificationError,VerificationError,failure,,,
+evidence.py,VerificationPolicy,VerificationPolicy,verification,trusted_source_repositories,trusted_source_repositories=evidence,permits_source
+evidence.py,MetricExecutionReceipt,MetricExecutionReceipt,evidence,schema_version run_id attempt_id metric_id stage_id purpose implementation config_type config dependencies startup execution_context python_env value started_at completed_at outcome,schema_version=context run_id=producer attempt_id=producer metric_id=definition stage_id=producer purpose=evidence implementation=evidence config_type=evidence config=arguments dependencies=arguments startup=evidence execution_context=evidence python_env=evidence value=evidence started_at=producer completed_at=producer outcome=evidence,
+evidence.py,MetricVerificationReceipt,MetricVerificationReceipt,verification,schema_version metric_id stage_id measurement production recomputation comparator passed completed_at,schema_version=context metric_id=definition stage_id=producer measurement=evidence citation=source production=evidence recomputation=evidence comparator=constraints passed=evidence completed_at=producer,validate_execution_ownership
+evidence.py,VerifiedSnapshotFile,VerifiedSnapshotFile,evidence,reference content local_path,reference=evidence content=evidence local_path=storage,__post_init__
+evidence.py,VerifiedArtifact,VerifiedArtifact,evidence,artifact files data_role references,artifact=source files=storage data_role=evidence references=evidence,
+evidence.py,VerifiedInput,VerifiedInput,evidence,path data_role artifact files references,path=storage data_role=evidence artifact=source files=storage references=evidence,
+evidence.py,VerifiedRunPlan,VerifiedRunPlan,evidence,run reference experiment variant benchmark stages,run=producer reference=evidence experiment=evidence variant=evidence benchmark=evidence stages=evidence,
+evidence.py,VerifiedRunResult,VerifiedRunResult,evidence,result plan attempts resolved_stages measurements measurement_references inputs reuse attempt_stages attempt_inputs attempt_reuse,result=evidence plan=definition attempts=evidence resolved_stages=evidence measurements=evidence measurement_references=evidence inputs=arguments reuse=evidence attempt_stages=evidence attempt_inputs=evidence attempt_reuse=evidence,
+evidence.py,VerifiedProducerRun,VerifiedProducerRun,evidence,result plan attempts resolved_stages,result=evidence plan=definition attempts=evidence resolved_stages=evidence,
+evidence.py,VerifiedBenchmarkResult,VerifiedBenchmarkResult,evidence,result run confirmation confirmation_stages confirmation_measurements,result=evidence run=producer confirmation=evidence confirmation_stages=evidence confirmation_measurements=evidence,
+execution/_attempt.py,_AttemptAllocation,_AttemptAllocation,authorization,plan stages previous_run previous_reference verified_previous previous_attempts established_downloads attempt_id workspace journal,plan=definition stages=context previous_run=context previous_reference=context verified_previous=context previous_attempts=context established_downloads=context attempt_id=producer workspace=storage journal=context,
+execution/_export.py,_RecordingFetcher,_RecordingFetcher,implementation,,,__init__ __call__ read_executable_source read _retain_local read_viper_source read_plan_source read_external_executable read_external_executable_spec list_snapshot_files observe_snapshot
+execution/_export.py,_BundleFetcher,_BundleFetcher,implementation,,,__init__ __call__ read read_executable_source _read_local read_viper_source read_plan_source read_external_executable read_external_executable_spec list_snapshot_files observe_snapshot
+execution/_metric.py,MetricExecutionError,MetricExecutionError,failure,,,
+execution/_metric.py,MetricWorkerContext,MetricWorkerContext,execution,schema_version repository_root run attempt_id stage_id stage metric purpose member_names targets dependencies result_path reader_store,schema_version=context repository_root=context run=producer attempt_id=producer stage_id=producer stage=producer metric=definition purpose=context member_names=context targets=context dependencies=arguments result_path=context reader_store=context,
+execution/_metric.py,MetricWorkerResult,MetricWorkerResult,result,receipt error,receipt=evidence error=fields,
+execution/_promotion.py,CopyRequest,CopyRequest,application,schema_version repository_root inventory policy destination limits trusted_source_repositories,schema_version=context repository_root=arguments inventory=source policy=constraints destination=storage limits=arguments trusted_source_repositories=arguments,
+execution/_promotion_journal.py,_Progress,_Progress,implementation,schema_version operation_sha256 copies versions,schema_version=context operation_sha256=behavior copies=storage versions=behavior,
+execution/_promotion_journal.py,PublicationJournal,PublicationJournal,implementation,,,__init__ __enter__ __exit__ _save publish
+execution/_promotion_transfer.py,TransferSpace,TransferSpace,value,,,__init__ check configure_cloud prepare_reader release
+execution/_recovery.py,AbandonedAttempt,AbandonedAttempt,execution,attempt_id path raw entries purpose plan attempt,attempt_id=producer path=storage raw=context entries=context purpose=context plan=definition attempt=producer,
+execution/_restore.py,_PlannedFile,_PlannedFile,value,selector reference destination,selector=value reference=value destination=storage,
+execution/_restore.py,_IndexedFile,_IndexedFile,value,reference declared_path,reference=value declared_path=value,
+execution/_reuse.py,ReuseStageResult,ReuseStageResult,provenance,resolved snapshot files,resolved=evidence snapshot=source files=storage,
+execution/_stage.py,StageExecutionError,StageExecutionError,failure,,,__init__
+execution/_stage.py,StageProcessInterrupted,StageProcessInterrupted,failure,,,__init__
+execution/_stage.py,StageWorkerContext,StageWorkerContext,execution,schema_version repository_root run_spec_path binding implementation plan_identity experiment_identity result_path physical_inputs input_identities producer_inputs targets reader_store,schema_version=context repository_root=context run_spec_path=context binding=context implementation=context plan_identity=context experiment_identity=context result_path=context physical_inputs=context input_identities=context producer_inputs=context targets=context reader_store=context,
+execution/_stage.py,StageWorkerResult,StageWorkerResult,result,execution_context python_env startup invocation error,execution_context=fields python_env=fields startup=fields invocation=producer error=fields,
+execution/_stage.py,StageProcessResult,StageProcessResult,result,command artifacts publication_sources execution_context python_env startup invocation stdout stderr output_paths,command=fields artifacts=fields publication_sources=fields execution_context=fields python_env=fields startup=fields invocation=producer stdout=fields stderr=fields output_paths=fields,
+execution/errors.py,RunError,RunError,failure,,,__init__
+execution/errors.py,RunAdmissionError,RunAdmissionError,failure,,,__init__
+execution/errors.py,RunPromotionError,RunPromotionError,failure,,,
+execution/errors.py,BenchmarkExecutionError,BenchmarkExecutionError,failure,,,
+execution/errors.py,RunExportError,RunExportError,failure,,,
+execution/results.py,EnrolledRun,EnrolledRun,evidence,operation_path sources,operation_path=evidence sources=evidence,
+execution/results.py,RunExecutionResult,RunExecutionResult,result,record reference path journal_path latest_attempt publication_path _run_id,record=fields reference=fields path=storage journal_path=fields latest_attempt=fields publication_path=fields _run_id=fields,run_id status completed_stage_ids failed_stage_id
+execution/results.py,RunBundleEntry,RunBundleEntry,representation,path bytes sha256 source,path=storage bytes=value sha256=source source=source,
+execution/results.py,RunBundleSnapshot,RunBundleSnapshot,representation,source_sha256 members,source_sha256=source members=value,validate_members
+execution/results.py,RunBundleManifest,RunBundleManifest,representation,schema_version root_run entries snapshots,schema_version=context root_run=value entries=value snapshots=value,validate_manifest
+execution/results.py,RunExportResult,RunExportResult,result,bundle_path manifest_path manifest_sha256 file_count total_bytes,bundle_path=fields manifest_path=fields manifest_sha256=fields file_count=fields total_bytes=fields,
+execution/results.py,ConfirmationRunResult,ConfirmationRunResult,result,attempt attempt_reference attempt_path journal_path,attempt=producer attempt_reference=fields attempt_path=fields journal_path=fields,
+execution/results.py,BenchmarkExecutionResult,BenchmarkExecutionResult,result,record reference path publication_path,record=fields reference=fields path=storage publication_path=fields,status
+execution/results.py,ExperimentRunFailure,ExperimentRunFailure,failure,code message,code=value message=value,
+execution/results.py,ExperimentRunResult,ExperimentRunResult,result,variant_id replicate_id run_id run_spec_path status result failure skip_reason,variant_id=fields replicate_id=fields run_id=producer run_spec_path=fields status=fields result=fields failure=fields skip_reason=fields,validate_status
+execution/results.py,ExperimentExecutionResult,ExperimentExecutionResult,result,runs publication_path,runs=fields publication_path=fields,
+experiments.py,FactorSpec,FactorSpec,definition,factor_id levels,factor_id=definition levels=definition,validate_unique_levels
+experiments.py,ReplicateSpec,ReplicateSpec,definition,replicate_id seed,replicate_id=definition seed=definition,
+experiments.py,ExperimentSpec,ExperimentSpec,definition,schema_version experiment_id factors variant_ids replicates metrics,schema_version=context experiment_id=definition factors=definition variant_ids=definition replicates=definition metrics=definition,validate_common_invariants
+experiments.py,VariantSpec,VariantSpec,definition,schema_version experiment_id variant_id levels config_digests,schema_version=context experiment_id=definition variant_id=definition levels=definition config_digests=definition,
+gcs.py,_DigestWriter,_DigestWriter,implementation,,,__init__ write
+gcs.py,GcsProvider,GcsProvider,implementation,,,__init__ for_identity configure_transfer _emit_progress _run_parallel _revision_prefix _file_key _manifest_key write_discovery read_discovery iter_discovery _upload_exact _matches _verified_generation _load_manifest publish_revision _member _event fetch fetch_to_path _download _download_python_to_path _download_sliced_to_path read_manifest file_version verify_file
+http.py,HttpOrigin,HttpOrigin,value,scheme host port,scheme=value host=value port=value,validate_normalized_host
+http.py,EnvSecretRef,EnvSecretRef,locator,kind variable header prefix authorized_origins,kind=context variable=storage header=storage prefix=storage authorized_origins=storage,validate_variable_name
+http.py,HttpRequestSpec,HttpRequestSpec,definition,kind method url headers version expected_body_sha256 expected_body_bytes credentials,kind=context method=definition url=storage headers=definition version=context expected_body_sha256=definition expected_body_bytes=definition credentials=definition,validate_public_headers_and_credential_origin
+http.py,HttpRetrievalPolicy,HttpRetrievalPolicy,policy,allowed_schemes allowed_hosts allowed_ports accepted_statuses max_redirects max_body_bytes timeout_seconds request_scope allow_https_cross_origin_redirects inactivity_timeout_seconds,allowed_schemes=constraints allowed_hosts=constraints allowed_ports=constraints accepted_statuses=constraints max_redirects=constraints max_body_bytes=constraints timeout_seconds=constraints request_scope=constraints allow_https_cross_origin_redirects=constraints inactivity_timeout_seconds=constraints,validate_normalized_hosts
+http.py,ExternalExecutableSpec,ExternalExecutableSpec,definition,executable_id command sha256 bytes,executable_id=definition command=definition sha256=source bytes=definition,
+http.py,BuiltinHttpImplementationSpec,BuiltinHttpImplementationSpec,definition,kind id executables,kind=context id=definition executables=definition,validate_executables
+http.py,WorkspaceHttpImplementationSpec,WorkspaceHttpImplementationSpec,definition,kind id implementation config_type config executables,kind=context id=definition implementation=definition config_type=definition config=arguments executables=definition,validate_unique_executables
+http.py,ObservedHttpResponse,ObservedHttpResponse,observation,response_url status response_headers,response_url=fields status=fields response_headers=fields,validate_persisted_headers
+http.py,ResolvedExternalExecutable,ResolvedExternalExecutable,value,spec path,spec=definition path=storage,
+http.py,ResolvedHttpImplementation,ResolvedHttpImplementation,value,spec external_executables,spec=definition external_executables=value,validate_executable_resolution
+http.py,ResolvedHttpRetrieval,ResolvedHttpRetrieval,value,input_name request http response body started_at completed_at,input_name=value request=arguments http=value response=value body=value started_at=producer completed_at=producer,validate_timing_and_content
+http.py,HttpRetrievalError,HttpRetrievalError,failure,,,
+http.py,RuntimeHttpCredential,RuntimeHttpCredential,value,header prefix value,header=value prefix=value value=value,
+http.py,HttpContext,HttpContext,execution,request credential workspace destination policy config executables,request=arguments credential=context workspace=storage destination=storage policy=constraints config=arguments executables=context,
+http.py,HttpResult,HttpResult,result,body response identity,body=fields response=fields identity=source,
+http.py,CustomHttpDraft,CustomHttpDraft,definition,implementation config executables,implementation=definition config=arguments executables=definition,
+http.py,HttpDefinition,HttpDefinition,definition,id config_type executables,id=definition config_type=definition executables=definition,
+http.py,HttpCallable,HttpCallable,implementation,,,__call__
+http.py,_BorrowedTransport,_BorrowedTransport,implementation,,,__init__ handle_request
+huggingface.py,HuggingFaceProvider,HuggingFaceProvider,implementation,,,__init__ configure_fetch configure_offload configure_transfer _api_repo_type publish_revision publication_head _head _read_discovery_at write_discovery read_discovery iter_discovery recover_publication _download _member fetch file_version verify_file _chunks _transfer fetch_to_path read_manifest
+inputs.py,LocalSource,LocalSource,locator,kind path,kind=context path=storage,
+inputs.py,ExternalInputRef,ExternalInputRef,locator,kind source data_role,kind=context source=source data_role=storage,
+inputs.py,ResolvedExternalInputRef,ResolvedExternalInputRef,locator,kind source file data_role,kind=context source=source file=storage data_role=storage,
+inputs.py,StoredInputRef,StoredInputRef,locator,kind pointer path data_role materialization,kind=context pointer=storage path=storage data_role=storage materialization=storage,validate_materialization_path
+inputs.py,FutureInputRef,FutureInputRef,locator,kind producer_stage_id name,kind=context producer_stage_id=storage name=selector,
+inputs.py,ResolvedProducerInputRef,ResolvedProducerInputRef,reference,kind producer name pointer,kind=context producer=producer name=selector pointer=source,
+inputs.py,VerifiedDownloadSource,VerifiedDownloadSource,evidence,run_id attempt_id stage_id stage_receipt input_name request body,run_id=producer attempt_id=producer stage_id=producer stage_receipt=evidence input_name=evidence request=arguments body=evidence,validate_stage_receipt
+inputs.py,DownloadSourceNode,DownloadSourceNode,provenance,node_id kind,node_id=evidence kind=context,
+inputs.py,DownloadSourceEdge,DownloadSourceEdge,provenance,source target relation,source=source target=evidence relation=evidence,
+inputs.py,DownloadSourceClosureReceipt,DownloadSourceClosureReceipt,provenance,schema_version roots nodes edges,schema_version=context roots=evidence nodes=evidence edges=evidence,validate_roots
+inspection.py,InspectionError,InspectionError,failure,,,
+inspection.py,PlanChange,PlanChange,view,path kind left right,path=storage kind=context left=fields right=fields,
+inspection.py,PlanDiff,PlanDiff,view,left_run_id right_run_id identical changes,left_run_id=fields right_run_id=fields identical=fields changes=fields,
+inspection.py,RunChange,RunChange,view,,,
+inspection.py,RunComparison,RunComparison,view,changes,changes=fields,
+inspection.py,AttemptJournalStatus,AttemptJournalStatus,view,journal entry_count state event recorded_at details next_states terminal,journal=fields entry_count=fields state=fields event=fields recorded_at=fields details=fields next_states=fields terminal=fields,
+inspection.py,LineageNode,LineageNode,provenance,node_id kind data_role path reuse_key_sha256,node_id=evidence kind=context data_role=evidence path=storage reuse_key_sha256=evidence,
+inspection.py,LineageEdge,LineageEdge,provenance,source target relation,source=source target=evidence relation=evidence,
+inspection.py,RunLineage,RunLineage,provenance,run_id nodes edges,run_id=producer nodes=evidence edges=evidence,
+journal.py,JournalEntry,JournalEntry,observation,sequence state recorded_at event details,sequence=fields state=fields recorded_at=fields event=fields details=fields,
+journal.py,DurableJournal,DurableJournal,implementation,,,__init__ read append latest
+journals.py,JournalSettings,JournalSettings,policy,enabled authored_by timeout_seconds,enabled=constraints authored_by=constraints timeout_seconds=constraints,
+journals.py,JournalPassage,JournalPassage,view,text byte_start byte_end section kind fields,text=fields byte_start=fields byte_end=fields section=fields kind=context fields=fields,
+journals.py,JournalPublicationResult,JournalPublicationResult,result,source assertions vectors skipped,source=source assertions=fields vectors=fields skipped=fields,
+journals.py,JournalEncodingResult,JournalEncodingResult,result,encoder values encodings,encoder=fields values=fields encodings=fields,
+keys.py,Train,Train,value,MODEL RESUME_STATE,MODEL=value RESUME_STATE=value,
+keys.py,Eval,Eval,value,MODEL TEST PREDICTIONS,MODEL=value TEST=value PREDICTIONS=value,
+knowledge.py,DiagnosticComponent,DiagnosticComponent,view,metric_id measurement value,metric_id=definition measurement=evidence value=fields,
+knowledge.py,DiagnosticSignature,DiagnosticSignature,signature,schema_version run stage_id components component_sha256 created_at,schema_version=context run=producer stage_id=producer components=constraints component_sha256=constraints created_at=constraints,validate_components
+knowledge.py,JournalEvidence,JournalEvidence,view,kind reference,kind=context reference=fields citation=source,
+knowledge.py,JournalSource,JournalSource,view,document byte_start byte_end text_sha256 section fields,document=fields byte_start=fields byte_end=fields text_sha256=fields section=fields fields=fields,validate_span
+knowledge.py,JournalAssertion,JournalAssertion,view,schema_version assertion_id kind text evidence status authored_by created_at reviewed_by reviewed_at source,schema_version=context assertion_id=fields kind=context text=fields evidence=evidence status=fields authored_by=fields created_at=fields reviewed_by=fields reviewed_at=fields source=source,validate_source_text validate_review
+knowledge.py,DiagnosticVectorView,DiagnosticVectorView,view,kind view_id version metric_ids dimensions distance,kind=context view_id=fields version=context metric_ids=fields dimensions=fields distance=fields,validate_metrics
+knowledge.py,JournalEncoderFile,JournalEncoderFile,view,path sha256 bytes,path=storage sha256=source bytes=fields,
+knowledge.py,JournalEncoderSpec,JournalEncoderSpec,definition,model_id revision pooling normalization prompt truncation max_tokens dimensions device dtype attention threads transformers_version torch_version python_version platform tokenizers_version safetensors_version files,model_id=definition revision=definition pooling=definition normalization=definition prompt=definition truncation=definition max_tokens=definition dimensions=definition device=definition dtype=definition attention=definition threads=definition transformers_version=definition torch_version=definition python_version=definition platform=definition tokenizers_version=definition safetensors_version=definition files=storage,validate_files
+knowledge.py,JournalEncoding,JournalEncoding,view,text_sha256 encoder_sha256 token_count,text_sha256=fields encoder_sha256=fields token_count=fields,
+knowledge.py,JournalVectorView,JournalVectorView,view,kind view_id version embedder dimensions distance,kind=context view_id=fields version=context embedder=fields dimensions=fields distance=fields,
+knowledge.py,KnowledgeVector,KnowledgeVector,view,schema_version view source values created_at encoding,schema_version=context view=fields source=source values=fields created_at=fields encoding=context,validate_values
+knowledge.py,KnowledgeRecordEnvelope,KnowledgeRecordEnvelope,representation,schema_version record_kind value,schema_version=context record_kind=value value=value,validate_kind
+knowledge.py,KnowledgeManifest,KnowledgeManifest,view,schema_version record previous published_at,schema_version=context record=fields previous=fields published_at=fields,
+knowledge.py,KnowledgePublicationResult,KnowledgePublicationResult,result,record manifest,record=fields manifest=fields,
+knowledge.py,DiagnosticQuery,DiagnosticQuery,application,kind runs stage_ids metric_ids limit cursor,kind=context runs=arguments stage_ids=arguments metric_ids=arguments limit=arguments cursor=arguments,
+knowledge.py,AssertionQuery,AssertionQuery,application,kind kinds statuses evidence_kinds limit cursor,kind=context kinds=arguments statuses=arguments evidence_kinds=arguments limit=arguments cursor=arguments,
+knowledge.py,SimilarityQuery,SimilarityQuery,application,kind view_id view_version values metric_ids assertion_statuses limit,kind=context view_id=arguments view_version=arguments values=arguments metric_ids=arguments assertion_statuses=arguments limit=arguments,validate_values
+knowledge.py,CatalogKnowledgeRecord,CatalogKnowledgeRecord,view,reference record,reference=fields record=fields,
+knowledge.py,SimilarityMatch,SimilarityMatch,view,source vector distance,source=source vector=fields distance=fields,
+knowledge.py,KnowledgePage,KnowledgePage,view,items next_cursor,items=fields next_cursor=fields,
+knowledge.py,SimilarityPage,SimilarityPage,view,items,items=fields,
+knowledge.py,KnowledgeStore,KnowledgeStore,implementation,,,__init__ _previous publish
+mcp.py,MCPAdapter,MCPAdapter,implementation,,,__init__ list_tools call_tool
+metrics.py,FloatComparator,FloatComparator,verification,mode tolerance,mode=evidence tolerance=constraints,validate_tolerance
+metrics.py,MetricDependency,MetricDependency,signature,source name data_role,source=source name=constraints data_role=constraints,
+metrics.py,MetricSpec,MetricSpec,definition,schema_version signature metric_id implementation config_type config mode dependencies comparator,schema_version=context signature=definition metric_id=definition implementation=definition config_type=definition config=arguments mode=definition dependencies=arguments comparator=constraints,validate_lifecycle
+metrics.py,ResolvedMetricDependency,ResolvedMetricDependency,evidence,dependency files,dependency=evidence files=storage,
+metrics.py,MeasurementAddress,MeasurementAddress,selector,run_id attempt_id stage_id file ordinal,run_id=producer attempt_id=producer stage_id=producer file=storage ordinal=selector,
+metrics.py,Measurement,Measurement,observation,run_id attempt_id stage_id metric_id value measured_at epoch step,run_id=producer attempt_id=producer stage_id=producer metric_id=definition value=fields measured_at=producer epoch=producer step=producer,result
+metrics.py,MetricError,MetricError,failure,,,
+metrics.py,MetricContext,MetricContext,execution,config inputs artifacts,config=arguments inputs=arguments artifacts=fields,
+metrics.py,MetricDefinition,MetricDefinition,definition,metric_id mode joint,metric_id=definition mode=definition joint=definition,
+metrics.py,StatefulMetric,StatefulMetric,implementation,,,__init__ update compute
+metrics.py,MetricHandle,MetricHandle,implementation,,,__init__ update record
+metrics.py,MeasurementSink,MeasurementSink,implementation,,,__init__ append
+metrics.py,MetricDraft,MetricDraft,definition,implementation config dependencies comparator,implementation=definition config=arguments dependencies=arguments comparator=constraints,
+metrics.py,MetricObjectiveDraft,MetricObjectiveDraft,definition,metric direction,metric=definition direction=definition,
+metrics.py,MetricCriterionDraft,MetricCriterionDraft,definition,metric comparison threshold,metric=definition comparison=definition threshold=definition,
+metrics.py,MetricObjectiveSpec,MetricObjectiveSpec,definition,metric_id direction,metric_id=definition direction=definition,
+ontology.py,,PublicationError,failure,,,
+ontology.py,,Catalog,implementation,,,__init__ transaction
+ontology.py,,Records,implementation,,,__init__ lookup _register attach link_check checks _owner resolve read publish issue start _validate complete seal _archive _seal
+outputs.py,EntitySpec,EntitySpec,signature,profile bank_type value_type key_field shared_field row_field dependencies,profile=constraints bank_type=constraints value_type=constraints key_field=constraints shared_field=constraints row_field=constraints dependencies=arguments,validate_fields
+outputs.py,OutputDraft,OutputDraft,signature,kind path loader data_role entity,kind=context path=storage loader=constraints data_role=constraints entity=constraints,validate_loader
+outputs.py,OutputSpec,OutputSpec,signature,kind path relative_path loader data_role entity,kind=context path=storage relative_path=constraints loader=constraints data_role=constraints entity=constraints,validate_storage_path
+preflight.py,PreflightCheck,PreflightCheck,verification,code status target message,code=evidence status=evidence target=evidence message=evidence,
+preflight.py,PreflightReport,PreflightReport,view,run_id checks,run_id=producer checks=fields,ready
+randomness.py,PythonRNGState,PythonRNGState,value,version internal_state gaussian_cache,version=context internal_state=value gaussian_cache=value,validate_restorable
+randomness.py,PCG64InternalState,PCG64InternalState,value,state inc,state=value inc=value,
+randomness.py,PCG64GeneratorState,PCG64GeneratorState,value,bit_generator state has_uint32 uinteger,bit_generator=value state=value has_uint32=value uinteger=value,
+randomness.py,LegacyNumPyRNGState,LegacyNumPyRNGState,value,bit_generator keys position has_gaussian cached_gaussian,bit_generator=value keys=value position=value has_gaussian=value cached_gaussian=value,
+randomness.py,NumPyRNGState,NumPyRNGState,value,generators legacy_global,generators=value legacy_global=value,
+randomness.py,JaxKeyState,JaxKeyState,value,implementation words,implementation=value words=value,validate_word_count
+randomness.py,MainProcessRNGState,MainProcessRNGState,value,python numpy torch_cpu torch_cuda jax_keys,python=value numpy=value torch_cpu=value torch_cuda=value jax_keys=value,validate_torch_state
+references.py,GitSource,GitSource,locator,kind repository commit,kind=context repository=storage commit=storage,normalize_ssh_repository
+references.py,GitFileRef,GitFileRef,locator,path,path=storage,
+references.py,ArtifactPointerRef,ArtifactPointerRef,locator,,,validate_pointer_path
+references.py,HuggingFaceFileRef,HuggingFaceFileRef,locator,kind repository commit path repo_type,kind=context repository=storage commit=storage path=storage repo_type=storage,
+references.py,LocalFileRef,LocalFileRef,locator,kind workspace store commit path,kind=context workspace=storage store=storage commit=storage path=storage,
+references.py,LocalStageResultSnapshotRef,LocalStageResultSnapshotRef,locator,kind workspace store commit,kind=context workspace=storage store=storage commit=storage,
+references.py,HuggingFaceStageResultSnapshotRef,HuggingFaceStageResultSnapshotRef,locator,kind repository commit repo_type,kind=context repository=storage commit=storage repo_type=storage,
+references.py,GcsFileRef,GcsFileRef,locator,kind bucket prefix owner workspace revision path,kind=context bucket=storage prefix=storage owner=producer workspace=storage revision=storage path=storage,
+references.py,GcsStageResultSnapshotRef,GcsStageResultSnapshotRef,locator,kind bucket prefix owner workspace revision,kind=context bucket=storage prefix=storage owner=producer workspace=storage revision=storage,
+references.py,FileIdentity,FileIdentity,representation,sha256 bytes,sha256=source bytes=value,from_bytes
+references.py,CallableRef,CallableRef,reference,path symbol sha256 bytes,path=storage symbol=source sha256=source bytes=source,
+references.py,ResolvedFileRef,ResolvedFileRef,locator,stored_at,stored_at=storage,snapshot_member
+references.py,SnapshotFileRef,SnapshotFileRef,locator,path,path=storage,
+references.py,ResolvedGitFileRef,ResolvedGitFileRef,locator,stored_at,stored_at=storage,
+references.py,StageResultRef,StageResultRef,reference,stage_id snapshot resolved_spec,stage_id=producer snapshot=source resolved_spec=source,
+references.py,ResolvedStageInvocationRef,ResolvedStageInvocationRef,reference,kind,kind=context,
+references.py,ResolvedArtifactPointerRef,ResolvedArtifactPointerRef,reference,kind,kind=context,validate_pointer_path
+references.py,RunPlanRef,RunPlanRef,reference,kind,kind=context,
+references.py,RunResultRef,RunResultRef,reference,kind,kind=context,
+references.py,ResolvedBenchmarkSpecRef,ResolvedBenchmarkSpecRef,reference,kind,kind=context,
+references.py,ResolvedBenchmarkResultRef,ResolvedBenchmarkResultRef,reference,kind,kind=context,
+repository.py,InitError,InitError,failure,,,
+repository.py,InitConflict,InitConflict,failure,,,
+repository.py,RepositorySettings,RepositorySettings,policy,schema_version,schema_version=context,
+repository.py,RootError,RootError,failure,,,
+repository.py,PathError,PathError,failure,,,
+restoration.py,ArtifactRestoreSelector,ArtifactRestoreSelector,selector,stage_id artifact_name,stage_id=producer artifact_name=selector,__hash__
+restoration.py,RestoredFile,RestoredFile,value,path status,path=storage status=value,
+restoration.py,RestoredArtifact,RestoredArtifact,value,selector files,selector=value files=storage,
+restoration.py,RestoreResult,RestoreResult,result,run artifacts,run=producer artifacts=fields,
+resume.py,DataLoaderConfiguration,DataLoaderConfiguration,value,workers prefetch_factor persistent_workers in_order,workers=value prefetch_factor=value persistent_workers=value in_order=value,validate_worker_configuration
+resume.py,DataLoaderResumeState,DataLoaderResumeState,value,configuration state_dict,configuration=value state_dict=value,
+resume.py,ResumeState,ResumeState,value,schema_version optimizer_state main_process_rng dataloader data_state,schema_version=context optimizer_state=value main_process_rng=value dataloader=value data_state=value,validate_resume_state
+retention.py,RunFileEvictionError,RunFileEvictionError,failure,,,
+reuse.py,ReuseFileIdentity,ReuseFileIdentity,representation,relative_path,relative_path=value,
+reuse.py,ReuseInputIdentity,ReuseInputIdentity,value,input_name data_role files,input_name=value data_role=value files=storage,validate_members
+reuse.py,StageReuseKey,StageReuseKey,value,schema_version stage_id stage_sha256 inputs seed env_sha256 reproducibility_sha256 policy_version metric_sha256s,schema_version=context stage_id=producer stage_sha256=value inputs=arguments seed=value env_sha256=value reproducibility_sha256=value policy_version=value metric_sha256s=value,
+reuse.py,ReusedStageFile,ReusedStageFile,locator,artifact_name source target,artifact_name=selector source=source target=storage,validate_identity
+reuse.py,ReusedMetricEvidence,ReusedMetricEvidence,provenance,metric_id measurement verification,metric_id=definition measurement=evidence verification=evidence,
+reuse.py,StageReuseReceipt,StageReuseReceipt,provenance,schema_version stage_id key source_run source_attempt source_stage files metrics completed_at,schema_version=context stage_id=producer key=selector source_run=evidence source_attempt=evidence source_stage=evidence files=storage metrics=evidence completed_at=producer,
+reuse.py,ResolvedStageReuseRef,ResolvedStageReuseRef,reference,kind,kind=context,
+reuse.py,ExecutedStageCompletion,ExecutedStageCompletion,execution,kind source env execution_context startup invocation command,kind=context source=source env=context execution_context=context startup=context invocation=producer command=context,
+reuse.py,ReusedStageCompletion,ReusedStageCompletion,provenance,kind receipt lockfile,kind=context receipt=evidence lockfile=evidence,
+reuse.py,StageReuseCandidate,StageReuseCandidate,provenance,key source_run source_attempt attempt_id source_stage completed_at,key=selector source_run=evidence source_attempt=evidence attempt_id=producer source_stage=evidence completed_at=producer,
+roles.py,DataRole,DataRole,value,,,
+runs.py,AttemptFailure,AttemptFailure,failure,code stage_id message occurred_at,code=value stage_id=producer message=value occurred_at=value,
+runs.py,AttemptJournalRef,AttemptJournalRef,reference,kind,kind=context,
+runs.py,RunAttempt,RunAttempt,execution,schema_version attempt_id purpose status started_at completed_at resolved_stages invocations journal measurement_files metric_verification_files log_files failure,schema_version=context attempt_id=producer purpose=context status=context started_at=producer completed_at=producer resolved_stages=context invocations=context journal=context measurement_files=context metric_verification_files=context log_files=context failure=context,validate_common_invariants
+runs.py,ResolvedAttemptRef,ResolvedAttemptRef,reference,kind,kind=context,
+runs.py,RunStageRef,RunStageRef,reference,stage_id spec sha256 bytes,stage_id=producer spec=definition sha256=source bytes=source,resolve
+runs.py,RunPlan,RunPlan,definition,schema_version run_id experiment_id variant_id replicate_id benchmark_id seed source env reproducibility execution_policy stages estimator,schema_version=context run_id=producer experiment_id=definition variant_id=definition replicate_id=definition benchmark_id=definition seed=definition source=source env=definition reproducibility=definition execution_policy=definition stages=definition estimator=definition,validate_common_invariants
+runs.py,RunResult,RunResult,result,schema_version spec status attempts successful_attempt_id completed_at,schema_version=context spec=definition status=fields attempts=evidence successful_attempt_id=fields completed_at=producer,validate_common_invariants
+runtime.py,GCEBootImageRef,GCEBootImageRef,reference,kind project name id,kind=context project=source name=selector id=source,
+runtime.py,GCEMachineImageRef,GCEMachineImageRef,reference,kind project name id,kind=context project=source name=selector id=source,
+runtime.py,PythonDistributionSpec,PythonDistributionSpec,definition,name version,name=definition version=context,
+runtime.py,PythonDistributionObservation,PythonDistributionObservation,observation,name version root,name=selector version=context root=storage,
+runtime.py,PythonDistributionConflict,PythonDistributionConflict,policy,name installations,name=constraints installations=constraints,
+runtime.py,PythonEnvironmentDiagnosis,PythonEnvironmentDiagnosis,policy,interpreter python_version search_paths distributions conflicts violations healthy,interpreter=constraints python_version=constraints search_paths=constraints distributions=constraints conflicts=constraints violations=constraints healthy=constraints,validate_health
+runtime.py,PythonEnvironmentError,PythonEnvironmentError,failure,,,__init__
+runtime.py,CPUComputeSpec,CPUComputeSpec,definition,kind,kind=context,
+runtime.py,CUDAComputeSpec,CUDAComputeSpec,definition,kind model count,kind=context model=definition count=definition,
+runtime.py,NumPyRandomnessSpec,NumPyRandomnessSpec,definition,generators capture_legacy_global,generators=definition capture_legacy_global=definition,
+runtime.py,TorchDeterminismSpec,TorchDeterminismSpec,definition,deterministic_algorithms deterministic_warn_only cudnn_deterministic cudnn_benchmark cublas_workspace_config,deterministic_algorithms=definition deterministic_warn_only=definition cudnn_deterministic=definition cudnn_benchmark=definition cublas_workspace_config=definition,
+runtime.py,TorchPrecisionSpec,TorchPrecisionSpec,definition,float32_matmul_precision cudnn_allow_tf32 autocast_enabled autocast_dtype,float32_matmul_precision=definition cudnn_allow_tf32=definition autocast_enabled=definition autocast_dtype=definition,validate_autocast
+runtime.py,ParallelismSpec,ParallelismSpec,definition,process_count torch_intraop_threads torch_interop_threads dataloader,process_count=definition torch_intraop_threads=definition torch_interop_threads=definition dataloader=definition,
+runtime.py,ReproducibilitySpec,ReproducibilitySpec,policy,determinism precision parallelism numpy_randomness jax_keys framework,determinism=constraints precision=constraints parallelism=constraints numpy_randomness=constraints jax_keys=constraints framework=constraints,
+runtime.py,NumPyReproducibilitySpec,NumPyReproducibilitySpec,policy,framework threads numpy_randomness jax_keys,framework=constraints threads=constraints numpy_randomness=constraints jax_keys=constraints,
+runtime.py,JaxReproducibilitySpec,JaxReproducibilitySpec,policy,framework deterministic_algorithms matmul_precision enable_x64 threefry_partitionable threads numpy_randomness jax_keys,framework=constraints deterministic_algorithms=constraints matmul_precision=constraints enable_x64=constraints threefry_partitionable=constraints threads=constraints numpy_randomness=constraints jax_keys=constraints,
+runtime.py,ExecutionPolicyRef,ExecutionPolicyRef,authorization,mode version,mode=context version=context,
+runtime.py,GeneratorInitializationReceipt,GeneratorInitializationReceipt,evidence,family seed name device_index state_sha256 jax_implementation,family=evidence seed=evidence name=evidence device_index=evidence state_sha256=evidence jax_implementation=evidence,validate_identity_fields
+runtime.py,PythonEnvSpec,PythonEnvSpec,definition,python_version distributions,python_version=definition distributions=definition,validate_distribution_order
+runtime.py,GCEEnvSpec,GCEEnvSpec,definition,kind provisioning machine_type compute lockfile python_env,kind=context provisioning=definition machine_type=definition compute=definition lockfile=definition python_env=definition,
+runtime.py,ResolvedGCEEnv,ResolvedGCEEnv,policy,kind provisioning machine_type compute lockfile python_env,kind=context provisioning=constraints machine_type=constraints compute=constraints lockfile=constraints python_env=constraints,
+runtime.py,LocalEnvSpec,LocalEnvSpec,definition,kind compute lockfile python_env,kind=context compute=definition lockfile=definition python_env=definition,
+runtime.py,ResolvedLocalEnv,ResolvedLocalEnv,policy,kind compute lockfile python_env,kind=context compute=constraints lockfile=constraints python_env=constraints,
+runtime.py,TorchCUDAControls,TorchCUDAControls,policy,linalg_library blas_library nvidia_tf32_override torch_allow_tf32_cublas_override,linalg_library=constraints blas_library=constraints nvidia_tf32_override=constraints torch_allow_tf32_cublas_override=constraints,
+runtime.py,RuntimeControlsReceipt,RuntimeControlsReceipt,evidence,backend cuda deterministic_algorithms deterministic_warn_only cudnn_deterministic cudnn_benchmark cudnn_allow_tf32 float32_matmul_precision torch_intraop_threads torch_interop_threads autocast_enabled autocast_dtype,backend=evidence cuda=evidence deterministic_algorithms=evidence deterministic_warn_only=evidence cudnn_deterministic=evidence cudnn_benchmark=evidence cudnn_allow_tf32=evidence float32_matmul_precision=evidence torch_intraop_threads=evidence torch_interop_threads=evidence autocast_enabled=evidence autocast_dtype=evidence,
+runtime.py,NumPyRuntimeControlsReceipt,NumPyRuntimeControlsReceipt,evidence,framework backend,framework=evidence backend=evidence,
+runtime.py,JaxRuntimeControlsReceipt,JaxRuntimeControlsReceipt,evidence,framework backend matmul_precision enable_x64 threefry_partitionable default_prng_impl random_seed_offset disable_jit enable_compilation_cache,framework=evidence backend=evidence matmul_precision=evidence enable_x64=evidence threefry_partitionable=evidence default_prng_impl=evidence random_seed_offset=evidence disable_jit=evidence enable_compilation_cache=evidence,
+runtime.py,ProcessStartupReceipt,ProcessStartupReceipt,execution,env observed_controls reproducibility generators,env=context observed_controls=context reproducibility=context generators=context,
+runtime.py,GCEHostContext,GCEHostContext,execution,provider project_id provisioning machine_type zone guest_os_name guest_os_version kernel_release,provider=context project_id=context provisioning=context machine_type=context zone=context guest_os_name=context guest_os_version=context kernel_release=context,
+runtime.py,LocalHostContext,LocalHostContext,execution,provider operating_system release architecture,provider=context operating_system=context release=context architecture=context,
+runtime.py,CPUContext,CPUContext,execution,architecture model instruction_features,architecture=context model=context instruction_features=context,
+runtime.py,CPUBackendContext,CPUBackendContext,execution,kind device,kind=context device=context,
+runtime.py,CUDADeviceContext,CUDADeviceContext,execution,ordinal model compute_capability_major compute_capability_minor memory_bytes,ordinal=context model=context compute_capability_major=context compute_capability_minor=context memory_bytes=context,
+runtime.py,CUDABackendContext,CUDABackendContext,execution,kind gpu_devices nvidia_driver_version pytorch_cuda_version cudnn_version jax_platform_version,kind=context gpu_devices=context nvidia_driver_version=context pytorch_cuda_version=context cudnn_version=context jax_platform_version=context,validate_unique_device_ordinals
+runtime.py,NativeLibraryContext,NativeLibraryContext,execution,implementation version,implementation=context version=context,
+runtime.py,NativeThreadPoolContext,NativeThreadPoolContext,execution,threads,threads=context,
+runtime.py,NumericalRuntimeContext,NumericalRuntimeContext,execution,python_version pytorch_version numpy_version blas lapack native_thread_pools framework jax_version jaxlib_version,python_version=context pytorch_version=context numpy_version=context blas=context lapack=context native_thread_pools=context framework=context jax_version=context jaxlib_version=context,validate_framework
+runtime.py,ExecutionContext,ExecutionContext,execution,host cpu backend numerical_runtime,host=context cpu=context backend=context numerical_runtime=context,
+runtime.py,RuntimeInitialization,RuntimeInitialization,execution,numpy_generators jax_keys generators,numpy_generators=context jax_keys=context generators=context,
+serialization.py,UniqueKeySafeLoader,UniqueKeySafeLoader,representation,,,
+serialization.py,_UniqueKeyCSafeLoader,_UniqueKeyCSafeLoader,representation,,,
+stages.py,StageContext,StageContext,execution,config inputs outputs metrics numpy_generators jax_keys,config=arguments inputs=arguments outputs=fields metrics=context numpy_generators=context jax_keys=context,input_file input_dir
+stages.py,StageDependencyRef,StageDependencyRef,reference,path sha256 bytes,path=storage sha256=source bytes=source,
+stages.py,StageImplementationRef,StageImplementationRef,reference,dependencies,dependencies=arguments,
+stages.py,StageContextBinding,StageContextBinding,evidence,schema_version run_id attempt_id stage_id config_type config_digest inputs outputs metric_ids numpy_generator_names jax_key_names,schema_version=context run_id=producer attempt_id=producer stage_id=producer config_type=evidence config_digest=evidence inputs=arguments outputs=evidence metric_ids=evidence numpy_generator_names=evidence jax_key_names=evidence,
+stages.py,StageFileAccessReceipt,StageFileAccessReceipt,evidence,schema_version reads writes,schema_version=context reads=evidence writes=evidence,validate_paths
+stages.py,StageInvocationReceipt,StageInvocationReceipt,evidence,implementation context context_digest started_at completed_at outcome file_access,implementation=evidence context=evidence context_digest=evidence started_at=producer completed_at=producer outcome=evidence file_access=evidence,validate_timing
+stages.py,StageApplication,StageApplication,application,kind schema_version env metric_ids outputs,kind=context schema_version=context env=arguments metric_ids=arguments outputs=arguments,validate_output_paths
+stages.py,DownloadApplication,DownloadApplication,application,kind inputs http policy,kind=context inputs=arguments http=arguments policy=constraints,validate_download_outputs
+stages.py,ComputationApplication,ComputationApplication,application,implementation config_type reuse file_access inputs input_roots,implementation=arguments config_type=arguments reuse=arguments file_access=arguments inputs=arguments input_roots=arguments,validate_local_path_collisions
+stages.py,BuildApplication,BuildApplication,application,kind config,kind=context config=arguments,
+stages.py,EmbedApplication,EmbedApplication,application,kind objective config,kind=context objective=arguments config=arguments,validate_objective
+stages.py,DiagnosticApplication,DiagnosticApplication,application,kind config,kind=context config=arguments,
+stages.py,TrainApplication,TrainApplication,application,kind metric_ids objective config,kind=context metric_ids=arguments objective=arguments config=arguments,validate_training_contract
+stages.py,EvalApplication,EvalApplication,application,kind eval_id metric_ids objective split_inputs config,kind=context eval_id=arguments metric_ids=arguments objective=arguments split_inputs=arguments config=arguments,validate_eval_contract
+stages.py,StageResult,StageResult,result,schema_version kind application artifacts completed_at,schema_version=context kind=context application=arguments artifacts=fields completed_at=producer,
+stages.py,DownloadResult,DownloadResult,result,kind env execution_context retrievals,kind=context env=fields execution_context=fields retrievals=fields,validate_execution_environment validate_download_retrievals
+stages.py,ComputationResult,ComputationResult,result,kind completion inputs download_source_closure,kind=context completion=fields inputs=arguments download_source_closure=fields,validate_closure_coverage
+stages.py,StageDefinition,StageDefinition,definition,kind config_type,kind=context config_type=definition,
+stages.py,StageDefinitionError,StageDefinitionError,failure,,,
+storage.py,LocalStoreError,LocalStoreError,failure,,,
+storage.py,StorageConfigurationError,StorageConfigurationError,failure,,,
+storage.py,LocalStorageDestination,LocalStorageDestination,locator,kind,kind=context,
+storage.py,StorageSettings,StorageSettings,policy,destination repository offload,destination=storage repository=storage offload=constraints,require_matching_repository
+storage.py,RunPromotionPolicy,RunPromotionPolicy,policy,hosts,hosts=constraints,
+storage.py,TransferLimits,TransferLimits,policy,staging_bytes cache_bytes connections,staging_bytes=constraints cache_bytes=constraints connections=constraints,
+storage.py,ArtifactStore,ArtifactStore,implementation,,,__init__ discovery_clients discover_terminal discover_snapshot _matches_committed_version _discovered_remotes _check_remote_member discover_git write _publish capture hold record_path adopt_verified_reference _observe snapshot resolved_files _local_snapshot _register_snapshot _snapshot_record snapshot_files list_snapshot_files reference resolve read read_resolved _check_git_reference cache_verified_bytes _download _resolve _target _cloud
+test_impact.py,TestSelection,TestSelection,value,tests unresolved,tests=value unresolved=value,
+verification.py,_ProofWalk,_ProofWalk,implementation,,,__init__ walk
+verification.py,_StageContext,_StageContext,execution,run attempt_id stage,run=producer attempt_id=producer stage=producer,
+verification.py,_VerifiedProducerCache,_VerifiedProducerCache,implementation,,,read_verified_producer remember_verified_producer
+verification.py,VerificationSession,VerificationSession,implementation,,,__init__ verify_benchmark verify_benchmark_reference verify_plan verify_run verify_run_reference verify_producer _prove_producer
+worker.py,WorkerError,WorkerError,failure,,,
+worker.py,ExecutionPolicy,ExecutionPolicy,authorization,backend timeout_seconds,backend=context timeout_seconds=context,
+worker.py,WorkerRequest,WorkerRequest,application,workspace_root working_directory context_path command environment policy,workspace_root=arguments working_directory=arguments context_path=arguments command=arguments environment=arguments policy=constraints,validate_paths
+worker.py,WorkerResult,WorkerResult,result,backend command started_at completed_at returncode stdout stderr,backend=fields command=fields started_at=producer completed_at=producer returncode=fields stdout=fields stderr=fields,
+workspace.py,WorkspaceError,WorkspaceError,failure,,,
+workspace.py,RunWorkspaceLock,RunWorkspaceLock,implementation,path _descriptor,path=storage _descriptor=behavior,for_run acquire held __enter__ __exit__ release
+workspace.py,AttemptWorkspace,AttemptWorkspace,implementation,root control source inputs stages measurements logs terminal lock _lock_descriptor,root=storage control=behavior source=source inputs=arguments stages=behavior measurements=behavior logs=behavior terminal=behavior lock=behavior _lock_descriptor=behavior,create resolve acquire release

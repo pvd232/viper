@@ -1,4 +1,11 @@
-import Std
+/-!
+# What makes a lookup correct?
+
+Fix an interpretation of a source. The relation S says which values are
+allowed for each key. A lookup function returns at most one value. For
+these two descriptions to coincide, we need soundness, completeness and
+uniqueness. The rest of the file applies that idea to a row index.
+-/
 
 namespace ViperResolution
 variable {K V I : Type}
@@ -14,17 +21,33 @@ theorem contract_iff (S : K → V → Prop) (f : K → Option V) :
     (∀ k, (∃ v, S k v) → ∃ w, f k = some w) ∧
     (∀ k v w, S k v → S k w → v = w) := by
   constructor
-  · intro c
-    refine ⟨fun k v => (c k v).mp, ?_, ?_⟩
-    · rintro k ⟨v, hv⟩
-      exact ⟨v, (c k v).mpr hv⟩
-    · intro k v w hv hw
-      exact Option.some.inj (((c k v).mpr hv).symm.trans ((c k w).mpr hw))
-  · rintro ⟨sound, complete, unique⟩ k v
-    refine ⟨sound k v, ?_⟩
-    intro hv
-    obtain ⟨w, hw⟩ := complete k ⟨v, hv⟩
-    exact hw.trans (congrArg some (unique k w v (sound k w hw) hv))
+  · intro agrees
+    -- The forward direction gives soundness. The reverse direction
+    -- produces a successful lookup whenever the relation has a value.
+    constructor
+    · intro key value found
+      exact (agrees key value).mp found
+    constructor
+    · intro key existsValue
+      obtain ⟨value, supported⟩ := existsValue
+      exact ⟨value, (agrees key value).mpr supported⟩
+    · intro key first second firstSupported secondSupported
+      -- A single function call cannot return two different values.
+      have left := (agrees key first).mpr firstSupported
+      have right := (agrees key second).mpr secondSupported
+      exact Option.some.inj (left.symm.trans right)
+
+  · intro properties key value
+    obtain ⟨sound, complete, unique⟩ := properties
+    constructor
+    · exact sound key value
+    · intro supported
+      -- Completeness gives some answer. Uniqueness identifies it with
+      -- this particular value, which is stronger than mere existence.
+      obtain ⟨answer, found⟩ := complete key ⟨value, supported⟩
+      have same := unique key answer value (sound key answer found) supported
+      rw [same] at found
+      exact found
 
 /-- Index certificate for an ID column: every key is present exactly at its
     row, and missing keys have no entry. -/
@@ -52,6 +75,3 @@ theorem projection_correct (key : I → K) (index : K → Option I)
     rw [(ok k i).mpr hit]
     rfl
 end ViperResolution
-#print axioms ViperResolution.contract_iff
-#print axioms ViperResolution.rows_unique
-#print axioms ViperResolution.projection_correct

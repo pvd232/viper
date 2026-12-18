@@ -23,6 +23,7 @@ from viper._cloud import (
     ViperCloudDestination,
     ViperCloudProvider,
 )
+from viper._metric_signature import ArraySignature
 from viper.artifact_values import ResolvedSingleFileArtifact, StageArtifactRef
 from viper.authoring import _spec_path
 from viper.benchmark import BenchmarkSpec
@@ -40,12 +41,10 @@ from viper.metrics import FloatComparator, MetricDependency, MetricKind, MetricS
 from viper.randomness import (
     LegacyNumPyRNGState,
     MainProcessRNGState,
-    NumPyRNGState,
     PCG64GeneratorState,
-    PCG64InternalState,
     PythonRNGState,
 )
-from viper.references import CallableRef, GitFileRef, RunResultRef, StorageModel
+from viper.references import ArtifactRef, CallableRef, GitFileRef, RunFile, StorageRef
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -55,7 +54,6 @@ from viper.retention import RetentionPreference
 from viper.roles import DataRole
 from viper.runs import RunPlan
 from viper.runtime import (
-    CPUComputeSpec,
     GeneratorInitializationReceipt,
     ProcessStartupReceipt,
     ReproducibilitySpec,
@@ -78,11 +76,11 @@ DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()
 class SyntheticSourceReader:
     """Supply test bytes in place of a real authenticated Git reader."""
 
-    def __init__(self, read: Callable[[StorageModel], bytes]) -> None:
+    def __init__(self, read: Callable[[StorageRef], bytes]) -> None:
         """Bind the synthetic source fixture."""
         self.read_source = read
 
-    def __call__(self, location: StorageModel) -> bytes:
+    def __call__(self, location: StorageRef) -> bytes:
         """Read fixture evidence."""
         return self.read_source(location)
 
@@ -119,12 +117,25 @@ def python_environment() -> PythonEnvironmentSpec:
     return observe_python_environment()
 
 
+def metric_signature(*names: str, keyword_only: tuple[str, ...] = ()) -> ArraySignature:
+    """Freeze one ordinary, unannotated test function with required parameters."""
+    return ArraySignature(
+        version="metric/array/v1",
+        names=(*names, *keyword_only),
+        positional_only=0,
+        keyword_only=keyword_only,
+        optional=(),
+        annotated=False,
+    )
+
+
 def metric_source(metric_id: str, kind: MetricKind) -> bytes:
-    """Build one decorated metric implementation matched by ``metric_spec``."""
+    """Build one decorated metric implementation matched by metric_spec."""
+    parameter = "predictions" if kind == "evaluation" else "values"
     return (
-        "from viper.metrics import metric\n\n"
-        f'@metric(metric_id="{metric_id}", mode="stateless")\n'
-        "def compute(context):\n"
+        "from viper.metrics import observation\n\n"
+        f'@observation(metric_id="{metric_id}")\n'
+        f"def compute({parameter}):\n"
         "    return 0.91\n"
     ).encode()
 
@@ -244,7 +255,6 @@ def reproducibility() -> ReproducibilitySpec:
             "precision": {
                 "float32_matmul_precision": "highest",
                 "cudnn_allow_tf32": False,
-                "autocast_enabled": False,
                 "autocast_dtype": None,
             },
             "parallelism": {
@@ -303,8 +313,7 @@ def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
         env=process_environment(
             run.seed,
             run.reproducibility,
-            CPUComputeSpec(),
-            policy_version=run.execution_policy.version,
+            "cpu",
         ),
         observed_controls=RuntimeControlsReceipt(
             backend="cpu",
@@ -316,7 +325,7 @@ def startup_receipt(run: RunPlan) -> ProcessStartupReceipt:
             float32_matmul_precision=settings.precision.float32_matmul_precision,
             torch_intraop_threads=settings.parallelism.torch_intraop_threads,
             torch_interop_threads=settings.parallelism.torch_interop_threads,
-            autocast_enabled=settings.precision.autocast_enabled,
+            autocast_enabled=settings.precision.autocast_dtype is not None,
             autocast_dtype=settings.precision.autocast_dtype,
         ),
         reproducibility=run.reproducibility,
@@ -346,6 +355,7 @@ def metric_spec(
     )
     if kind == "evaluation":
         return MetricSpec(
+            signature=metric_signature("predictions"),
             config_type=config.type_ref(config.MetricConfig),
             metric_id=metric_id,
             implementation=implementation,
@@ -361,6 +371,7 @@ def metric_spec(
             comparator=FloatComparator(),
         )
     return MetricSpec(
+        signature=metric_signature("values"),
         config_type=config.type_ref(config.MetricConfig),
         metric_id=metric_id,
         implementation=implementation,
@@ -384,20 +395,19 @@ def resume_state(
                 internal_state=random.Random(0).getstate()[1],
                 gaussian_cache=None,
             ),
-            numpy=NumPyRNGState(
-                generators={
-                    "training": PCG64GeneratorState(
-                        state=PCG64InternalState(state=1, inc=1),
-                        has_uint32=0,
-                        uinteger=0,
-                    )
-                },
-                legacy_global=LegacyNumPyRNGState(
-                    keys=(0,) * 624,
-                    position=0,
-                    has_gaussian=0,
-                    cached_gaussian=0.0,
-                ),
+            numpy_generators={
+                "training": PCG64GeneratorState(
+                    state=1,
+                    inc=1,
+                    has_uint32=0,
+                    uinteger=0,
+                )
+            },
+            numpy_legacy=LegacyNumPyRNGState(
+                keys=(0,) * 624,
+                position=0,
+                has_gaussian=0,
+                cached_gaussian=0.0,
             ),
             torch_cpu=b"torch-cpu",
             torch_cuda=(),
@@ -495,8 +505,8 @@ class MemoryHub:
 
     def download(self, location: Any) -> Path:
         """Write the exact committed file into the test download cache."""
-        raw = self.commits[location.commit][location.path]
-        path = self.cache / location.commit / location.path
+        raw = self.commits[location.snapshot.commit][location.path]
+        path = self.cache / location.snapshot.commit / location.path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(raw)
         return path
@@ -580,9 +590,9 @@ from pathlib import Path
 
 from viper._source import RunFetcher
 from viper.execution import restore
-from viper.references import RunResultRef
+from viper.references import RunFile, StoredFile
 from viper.storage import import_publication_copies
-from viper.restoration import ArtifactRestoreSelector
+from viper.artifact_values import StageArtifactRef
 
 root = Path.cwd()
 settings = json.loads(Path(sys.argv[1]).read_text())
@@ -591,7 +601,8 @@ original_client = RunFetcher._cloud_service
 
 def allowed_client(self, reference):
     """Reject an attempted read from any original storage location."""
-    if reference.kind != "huggingface" or reference.repository != "owner/additional":
+    snapshot = reference.snapshot if isinstance(reference, StoredFile) else reference
+    if snapshot.kind != "huggingface" or snapshot.repository != "owner/additional":
         (root / "blocked.json").write_text(reference.model_dump_json())
         raise RuntimeError("original storage is blocked")
     return original_client(self, reference)
@@ -604,9 +615,9 @@ if not output.exists():
     assert not (root / "hf").exists()
     import_publication_copies(settings["copies"], root=root)
     restored = restore(
-        RunResultRef.model_validate(settings["run"]), root=root,
+        RunFile.model_validate(settings["run"]), root=root,
         artifacts=(
-            ArtifactRestoreSelector(stage_id="embed", artifact_name="embedding"),
+            StageArtifactRef(stage_id="embed", artifact_name="embedding"),
         ),
         output=root / "model.json",
     )
@@ -658,10 +669,11 @@ def catalog_artifact(
     (reference,) = store.resolved_files(
         {f"runs/{run_id}/resolved.yaml": b"fixture run\n"}
     )
-    run = RunResultRef(
+    run = RunFile.at(
         sha256=reference.sha256, bytes=reference.bytes, stored_at=reference.stored_at
     )
     item = CatalogArtifact(
+        citation=ArtifactRef(digest=run.sha256).select(artifact_name),
         run=run,
         run_id=run_id,
         stage_id=stage_id,

@@ -133,7 +133,7 @@ are defined in this program.
 import json
 from pathlib import Path
 
-from viper.artifacts import artifact
+from viper import artifact
 
 run_path = Path(input("Run YAML path: ").strip())
 batch = [4.0, 5.0, 6.0]
@@ -166,7 +166,7 @@ IDs, stage IDs, and artifact names, and lets the user choose one.
 ```python
 import json
 
-from viper.artifacts import artifact
+from viper import artifact
 from viper.catalog import ArtifactQuery, catalog
 from viper.roles import DataRole
 
@@ -203,8 +203,9 @@ print(predictions)
 
 A catalog artifact supplies its immutable run reference and exact stage and
 output names. The saved YAML form instead selects the frozen plan's estimator.
-For another output, call `artifact(run_path, stage_id, artifact_name)` with
-both declared names. A benchmarked estimator requires passed benchmark evidence.
+For another output, call `artifact(run_path, name)`. If several stages
+use the same name, supply `artifact(run_path, name, stage=stage_id)`.
+A benchmarked estimator requires passed benchmark evidence.
 The accessor discovers its registered canonical result when available; supply
 `benchmark_result` explicitly for separately available evidence. See
 [benchmark confirmation](metrics-and-benchmarks.md).
@@ -298,10 +299,10 @@ change after restoration; serialized references remain unchanged.
 
 For a saved YAML path, the accessor discovers its containing workspace.
 For a reference or catalog row, it discovers the current workspace; pass
-`root=root` to select another workspace. A single file returns a
-`FileObject` with its byte count and SHA-256. A bundle returns a read-only
-mapping of relative names to file objects. Opening a file restores missing
-bytes from verified cloud backing and protects the seekable read-only stream.
+`root=root` to select another workspace. The selector returns an `Artifact`.
+Open a single file with `.open()` or a bundle member with
+`.members["weights.bin"].open()`. Opening a file restores missing bytes from
+verified cloud backing and protects the seekable read-only stream.
 The stream context owns the read scope. With `storage.offload = true`, successful
 exit queues eligible local copies for removal. Verified backing, retention and
 active-reader checks govern deletion. Use an enclosing `workflow(root)` to keep
@@ -338,7 +339,7 @@ unnecessary for individual artifact access. For the quickstart:
 ```python
 import json
 
-from viper.artifacts import artifact
+from viper import artifact
 
 run_path = input("Published relative run path: ").strip()
 trusted = frozenset({input("Approved source repository URL: ").strip()})
@@ -347,6 +348,17 @@ with artifact(run_path, trusted_source_repositories=trusted).open() as stream:
     predictions = [weight * x for x in [4.0, 5.0, 6.0]]
 print(predictions)
 ```
+
+To check the run in a fresh workspace while the producer is offline, use
+`from viper import api, metrics, runs`. Resolve the published path with
+`run = runs.resolve(run_path)`, then call
+`api.verify_run(run=run, trusted_source_repositories=trusted)`.
+VIPER authenticates each recorded metric and restores its original reference
+in the receiving workspace. You can then use `metrics.load(measurement_ref)` with
+the original measurement reference, even after closing the cloud reader. The snapshot
+includes checks available at publication time. Later audits stay in the
+workspace where they ran. Older snapshots that omit the metric evidence
+cannot restore those records on their own.
 
 A saved immutable run reference works as well. Discovery preserves its original
 workspace, snapshot, and file identity. When several original references share
@@ -386,7 +398,7 @@ prediction file and publish it under the configured cloud destination.
 import json
 from pathlib import Path
 
-from viper.artifacts import artifact
+from viper import artifact
 from viper.storage import (
     publication_status,
     ArtifactStore,
@@ -442,42 +454,53 @@ explicit immutable reference pins a particular version. If the logical key
 matches several original references, select an exact one instead. Discovery
 reads snapshot metadata, not unrelated file payloads.
 
-## Promote a saved local run
+## Register a saved run for publication
 
-Use this explicit operation for a quickstart run created with
-`destination = "local"`. Configure the cloud repository and retain that local
-destination. Supply the path of the existing run's canonical YAML.
+Use `from viper import runs` and call
+`registration = runs.register_for_publication(run)` to include a saved run
+in the workspace publication workflow. Pass the same key you would use with
+`runs.resolve(run)`, such as a manifest path, an indexed run ID, a cloud URI
+or a saved reference.
+
+VIPER verifies the run and registers the snapshots it needs. An active
+`storage.workflow()` supplies the destinations. Outside a workflow, VIPER
+opens one with the workspace settings. The returned `RunRegistration` lists
+the snapshots in `registration.sources`. Use `registration.operation_path` to
+track publication. Registration alone does not confirm a completed upload.
+
+## Publish a copy of a saved run
+
+Use `cloud.publish()` to choose a destination and wait for a verified cloud
+copy. For a quickstart run created with `destination = "local"`, configure
+the cloud repository and keep that local default. Supply the path of the
+existing run's canonical YAML.
 
 ```python
 import json
 from pathlib import Path
 
-from viper import execution
-from viper.artifacts import artifact
-from viper.repository import resolve_root
+from viper import artifact, cloud
 from viper.storage import ViperCloudDestination
 
-root = resolve_root()
 run_path = Path(input("Run YAML path: ").strip())
-run_ref = execution.resolve_run_reference(run_path, root=root)
-promoted = execution.promote_run_to_cloud(
-    run_ref,
+promoted = cloud.publish(
+    run_path,
     ViperCloudDestination(owner="researcher", workspace="model_runs"),
 )
 print(promoted.model_dump_json())
-with artifact(promoted, root=root).open() as stream:
+with artifact(promoted).open() as stream:
     print(json.load(stream))
 ```
 
 Replace the owner and workspace names with your own. The returned reference
 locates an exact cloud copy of the original run record, retaining its SHA-256
-and size. Promotion preserves the existing evidence and publishes individual discovery
+and size. VIPER preserves the existing evidence and publishes individual discovery
 records for the original inventory and pinned Git membership.
 
 ## Plan an additional cloud publication
 
-`RunPromotionPolicy` in `viper.storage` names the target repositories in its
-`hosts` tuple. Each entry uses the existing GCS or Hugging Face repository type.
+Supply the target repositories in a nonempty `hosts` tuple. Each entry
+uses the GCS or Hugging Face repository type.
 The source workspace and existing saved references stay unchanged.
 
 Graph discovery reads saved plans, run records, stage records, and cloud
@@ -490,12 +513,12 @@ when publication prepares the snapshot.
 
 ### Publish to additional hosts
 
-Pass `policy=RunPromotionPolicy(hosts=(host, ...))` and `limits=TransferLimits(...)`
-to `execution.promote_run_to_cloud(source, destination, ...)`. A host is an
+Pass `hosts=(host, ...)` and `limits=TransferLimits(...)`
+to `cloud.publish(source, destination, ...)`. A host is an
 existing `GcsRepository` or `HuggingFaceRepository`. `destination` supplies its
 logical owner and workspace. Each target repository must already be accessible.
 
-The policy form accepts one run reference or a tuple of run references. It
+The multi-host form accepts one run key or a tuple of run references. It
 returns a tuple ordered by host, then by the supplied runs. `required_files`
 can name exact input or output references that must appear in the discovered
 graph. `trusted_source_repositories` permits additional pinned code repositories

@@ -25,16 +25,17 @@ from .artifact_values import (
 )
 from .ids import InputName, MetricId, StageId
 from .references import (
-    FileIdentity,
+    Document,
+    GitFileRef,
+    InvocationFile,
     ResolvedFileRef,
-    ResolvedGitFileRef,
-    ResolvedStageInvocationRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
+    _FileIdentity,
 )
 from .roles import DataRole
-from .runs import ResolvedAttemptRef
+from .runs import AttemptFile
 from .runtime import (
     ExecutionContext,
     ProcessStartupReceipt,
@@ -44,7 +45,7 @@ from .runtime import (
 StageReuseMode = Literal["never", "verified"]
 
 
-class ReuseFileIdentity(FileIdentity):
+class ReuseFileIdentity(_FileIdentity):
     """Identify one input file independently of its run-specific path."""
 
     relative_path: RelPath | None = None
@@ -72,16 +73,13 @@ class ReuseInputIdentity(ProtocolModel):
 class StageReuseKey(ProtocolModel):
     """Bind one versioned computation to its stage-scoped reuse selection."""
 
-    schema_version: Literal[5] = 5
+    schema_version: Literal[6] = 6
     stage_id: StageId
     stage_sha256: SHA256
     inputs: tuple[ReuseInputIdentity, ...]
     seed: RNGSeed
     env_sha256: SHA256
     reproducibility_sha256: SHA256
-    policy_version: int = Field(
-        default=1, ge=1, exclude_if=lambda version: version == 1
-    )
     metric_sha256s: tuple[SHA256, ...]
 
 
@@ -114,31 +112,27 @@ class StageReuseReceipt(ProtocolModel):
     """Record the verified source and remapping for one reused stage."""
 
     schema_version: Literal[1] = 1
-    stage_id: StageId
     key: StageReuseKey
-    source_run: RunResultRef
-    source_attempt: ResolvedAttemptRef
+    source_run: RunFile
+    source_attempt: AttemptFile
     source_stage: StageResultRef
     files: tuple[ReusedStageFile, ...] = Field(min_length=1)
     metrics: tuple[ReusedMetricEvidence, ...]
     completed_at: AwareDatetime
 
 
-class ResolvedStageReuseRef(ResolvedFileRef):
-    """Identify one immutable stage-reuse receipt."""
-
-    kind: Literal["stage_reuse"] = "stage_reuse"
+ReuseFile = Document[Literal["stage_reuse"]]
 
 
 class ExecutedStageCompletion(ProtocolModel):
     """Record evidence created by an actual workspace stage process."""
 
     kind: Literal["executed"] = "executed"
-    source: ResolvedGitFileRef
+    source: ResolvedFileRef[GitFileRef]
     env: ResolvedEnv
     execution_context: ExecutionContext
     startup: ProcessStartupReceipt
-    invocation: ResolvedStageInvocationRef
+    invocation: InvocationFile
     command: tuple[str, ...] = Field(min_length=1)
 
 
@@ -146,8 +140,8 @@ class ReusedStageCompletion(ProtocolModel):
     """Record that a workspace stage selected verified prior output."""
 
     kind: Literal["reused"] = "reused"
-    receipt: ResolvedStageReuseRef
-    lockfile: ResolvedGitFileRef
+    receipt: ReuseFile
+    lockfile: ResolvedFileRef[GitFileRef]
 
 
 StageCompletion = Annotated[
@@ -160,8 +154,8 @@ class StageReuseCandidate(ProtocolModel):
     """Retain one catalog candidate and every source reference needed to verify it."""
 
     key: StageReuseKey
-    source_run: RunResultRef
-    source_attempt: ResolvedAttemptRef
+    source_run: RunFile
+    source_attempt: AttemptFile
     attempt_id: int = Field(ge=1)
     source_stage: StageResultRef
     completed_at: AwareDatetime
@@ -191,7 +185,7 @@ def input_identity(
         if single
         else tuple(sorted(selected.rglob("*"), key=lambda path: path.as_posix()))
     )
-    members: dict[RelPath | None, FileIdentity] = {}
+    members: dict[RelPath | None, _FileIdentity] = {}
     for path in paths:
         if path.is_symlink():
             raise ValueError("stage input contains a symbolic link")
@@ -217,7 +211,7 @@ def artifact_input_identity(
 def member_input_identity(
     input_name: InputName,
     data_role: DataRole,
-    members: Mapping[RelPath | None, FileIdentity],
+    members: Mapping[RelPath | None, _FileIdentity],
 ) -> ReuseInputIdentity:
     """Convert an ordered immutable member mapping to a named input identity."""
     return ReuseInputIdentity(
@@ -247,7 +241,7 @@ def stage_reuse_key_sha256(key: StageReuseKey) -> SHA256:
 
 __all__ = [
     "ExecutedStageCompletion",
-    "ResolvedStageReuseRef",
+    "ReuseFile",
     "ReuseFileIdentity",
     "ReuseInputIdentity",
     "ReusedMetricEvidence",

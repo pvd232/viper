@@ -34,8 +34,8 @@ from viper import _subprocess as subprocess
 import sys
 from pathlib import Path
 
-command = Path(sys.argv[0]).name
-arguments = sys.argv[1:]
+executable, *arguments = sys.argv[1:]
+command = Path(executable).name
 cwd = Path.cwd()
 trace = Path(os.environ["VIPER_DOC_TRACE"])
 request = {
@@ -85,7 +85,7 @@ elif command == "python":
     if arguments[:2] == ["-m", "venv"]:
         activate_environment(cwd / arguments[2])
     elif arguments == ["-c", "import sys; print(sys.executable)"]:
-        print(sys.argv[0])
+        print(executable)
     elif arguments == ["-m", "build"]:
         distribution = cwd / "dist"
         distribution.mkdir()
@@ -129,9 +129,15 @@ def _run_fence(
     boundary.mkdir()
     binary = boundary / "bin"
     binary.mkdir()
+    # A shebang splits interpreter paths at spaces. Let the shell quote the
+    # active Python path and pass the invoked command through unchanged.
+    (binary / "boundary.py").write_text(_BOUNDARY)
     for name in ("python", "uv", "git", "viper", "make", "gcloud", "hf"):
         executable = binary / name
-        executable.write_text(f"#!{sys.executable}\n" + _BOUNDARY)
+        executable.write_text(
+            "#!/bin/sh\n"
+            'exec "$VIPER_DOC_PYTHON" "$VIPER_DOC_BIN/boundary.py" "$0" "$@"\n'
+        )
         executable.chmod(0o755)
     for directory in ("tests", "tools", "src", "examples"):
         if "viper init\n" not in script and not initialize:
@@ -145,6 +151,7 @@ def _run_fence(
         PYTHONPATH=str(ROOT / "src"),
         VIPER_DOC_TRACE=str(boundary / "requests.jsonl"),
         VIPER_DOC_BIN=str(binary),
+        VIPER_DOC_PYTHON=sys.executable,
         VIPER_DOC_SOURCE=str(ROOT),
         VIPER_DOC_GIT=shutil.which("git") or "/usr/bin/git",
         VIPER_DOC_VERSION=(

@@ -1,0 +1,54 @@
+"""Observe authenticated request latency with transparent, nested wall clocks."""
+
+from functools import wraps
+import json, sys
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns
+import numpy as np
+from viper import _portable_sharing as cs, _portable_gram as gram
+from tests.test_portable_gram import _bank
+
+n = 19
+a = np.random.default_rng(241717).standard_normal((n, 2000)).astype("<f4")
+req = _bank(a, [(i, j) for i in range(n) for j in range(i + 1, n)])
+
+
+def track(module, name):
+    call = getattr(module, name)
+
+    @wraps(call)
+    def timed(*args, **kwargs):
+        t = perf_counter_ns()
+        result = call(*args, **kwargs)
+        now[name] = now.get(name, 0) + perf_counter_ns() - t
+        return result
+
+    setattr(module, name, timed)
+
+
+for name in ("verify_projection", "authenticate", "_intern"):
+    track(cs, name)
+track(gram, "_match")
+track(gram, "_words")
+track(gram, "_full")
+results = {"direct": [], "panel": []}
+expected = json.loads(Path(sys.argv[1]).read_text())["data"][0]["exact"]
+for i in range(7):
+    for op in list(results)[:: 1 if i % 2 else -1]:
+        now = {}
+        t = perf_counter_ns()
+        value = (
+            gram.prepare_mean(req).run() if op == "direct" else gram.prepare(req).mean()
+        )
+        now["total"] = perf_counter_ns() - t
+        assert str(value) == expected
+        now["after_match"] = now["total"] - now["_match"]
+        now["other_auth"] = now["authenticate"] - now["verify_projection"]
+        results[op].append(now)
+for op, items in results.items():
+    print(
+        op,
+        {name: round(median(row[name] for row in items) / 1e6, 3) for name in items[0]},
+    )
+Path("auth.json").write_text(json.dumps(results, separators=(",", ":")) + "\n")

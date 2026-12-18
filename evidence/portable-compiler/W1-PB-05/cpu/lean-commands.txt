@@ -1,0 +1,4 @@
+python tools/verify_lean.py
+cd lean
+lake env lean "$c/AuditBoth.lean"
+lake env lean "$c/Weakened.lean" # expect versioned_scalar_semantics type changed

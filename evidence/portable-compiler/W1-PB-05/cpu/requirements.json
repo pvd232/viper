@@ -1,0 +1,18 @@
+{
+  "RAT-01/VR-SCALAR": [
+    "tests/test_portable_rational.py::test_read_v1_and_v2",
+    "tests/test_portable_rational.py::test_wrong_version",
+    "tests/test_portable_rational.py::test_invalid_fraction",
+    "tests/test_portable_rational.py::test_zero_divisor"
+  ],
+  "RAT-02/VR-DERIVE": [
+    "tests/test_portable_reductions.py::test_agreement_with_expansions",
+    "tests/test_portable_reductions.py::test_bad_member",
+    "tests/test_portable_reductions.py::test_bad_domain",
+    "tests/test_portable_reductions.py::test_unsafe_simplification",
+    "tests/test_portable_reductions.py::test_ambiguous_literal_coordinate",
+    "tests/test_portable_reductions.py::test_empty_map_invented_failure",
+    "tests/test_portable_reductions.py::test_empty_map_unbound_capture",
+    "tests/test_portable_reductions.py::test_ignored_applied_failure"
+  ]
+}

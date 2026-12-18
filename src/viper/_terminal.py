@@ -7,9 +7,11 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TypeVar
 
+from pydantic import TypeAdapter, ValidationError
 from yaml import YAMLError
 
 from ._cloud import ViperCloudError
+from ._deferred import catalog
 from ._source import RunFetcher
 from ._storage_registry import StorageRegistryError
 from ._verification.paths import run_root
@@ -17,19 +19,28 @@ from ._verification.storage import read_resolved_file
 from .benchmark import BenchmarkResult
 from .cloud import ViperCloud
 from .evidence import StorageFetcher, VerificationError
+from .ids import RunId
 from .references import (
-    GcsFileRef,
+    BenchmarkFile,
     GcsStageResultSnapshotRef,
-    HuggingFaceFileRef,
-    LocalFileRef,
-    ResolvedBenchmarkResultRef,
+    LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
+    RunKey,
+    StoredFile,
+    is_cloud_file,
+    is_local_file,
     snapshot_for,
     snapshot_location,
 )
-from .repository import RootError, read_source, resolve_execution_path, resolve_path
-from .restoration import RestoreRunReference, validate_viper_cloud_run_uri
+from .repository import (
+    RootError,
+    read_source,
+    resolve_execution_path,
+    resolve_path,
+    resolve_root,
+)
+from .restoration import validate_viper_cloud_run_uri
 from .runs import RunPlan, RunResult
 from .serialization import parse_yaml_bytes, serialize_document
 from .storage import (
@@ -51,9 +62,7 @@ def terminal_reference_path(path: Path) -> Path:
     return path.with_suffix(".ref.yaml")
 
 
-_TerminalReference = TypeVar(
-    "_TerminalReference", RunResultRef, ResolvedBenchmarkResultRef
-)
+_TerminalReference = TypeVar("_TerminalReference", RunFile, BenchmarkFile)
 
 
 def read_verified_bytes(fetcher: StorageFetcher, reference: ResolvedFileRef) -> bytes:
@@ -92,7 +101,7 @@ def _terminal_reference(
         reference = reference_type.model_validate(
             parse_yaml_bytes(sidecar.read_bytes())
         )
-        if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
+        if not is_cloud_file(reference.stored_at):
             raise RestoreError(
                 "stored terminal reference differs from terminal identity"
             )
@@ -100,10 +109,12 @@ def _terminal_reference(
         reference = reference_type(
             sha256=member.sha256,
             bytes=member.bytes,
-            stored_at=LocalFileRef(
-                workspace=root,
-                store=fetcher.store.store,
-                commit=content_revision((member,)),
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=root,
+                    store=fetcher.store.store,
+                    commit=content_revision((member,)),
+                ),
                 path=relative,
             ),
         )
@@ -122,7 +133,7 @@ def _terminal_reference(
     ):
         raise RestoreError("stored terminal reference differs from terminal identity")
     location = reference.stored_at
-    if not isinstance(location, (GcsFileRef, HuggingFaceFileRef, LocalFileRef)):
+    if not isinstance(location, StoredFile):
         raise RestoreError("stored terminal reference differs from terminal identity")
     source = snapshot_for(location)
     try:
@@ -204,12 +215,12 @@ def _terminal_reader(root: Path, fetcher: RunFetcher | None) -> Iterator[RunFetc
 
 def read_local_run_terminal(
     root: Path, path: Path, *, fetcher: RunFetcher | None = None
-) -> tuple[RunResultRef, RunResult]:
+) -> tuple[RunFile, RunResult]:
     """Read a canonical saved run and recover its exact original reference."""
     root = root.resolve(strict=True)
     with _terminal_reader(root, fetcher) as reader:
         terminal = _terminal_path(root, path)
-        reference, raw = _terminal_bytes(root, terminal, RunResultRef, reader)
+        reference, raw = _terminal_bytes(root, terminal, RunFile, reader)
         result = RunResult.model_validate(parse_yaml_bytes(raw))
         if serialize_document(result) != raw:
             raise RestoreError("terminal run bytes are not canonical")
@@ -221,14 +232,12 @@ def read_local_run_terminal(
 
 def read_local_benchmark_terminal(
     root: Path, path: Path, *, fetcher: RunFetcher | None = None
-) -> tuple[ResolvedBenchmarkResultRef, BenchmarkResult]:
+) -> tuple[BenchmarkFile, BenchmarkResult]:
     """Read a canonical saved benchmark result and its original reference."""
     root = root.resolve(strict=True)
     with _terminal_reader(root, fetcher) as reader:
         selected = _terminal_path(root, path)
-        reference, raw = _terminal_bytes(
-            root, selected, ResolvedBenchmarkResultRef, reader
-        )
+        reference, raw = _terminal_bytes(root, selected, BenchmarkFile, reader)
         result = BenchmarkResult.model_validate(parse_yaml_bytes(raw))
         if serialize_document(result) != raw:
             raise RestoreError("benchmark result bytes are not canonical")
@@ -247,12 +256,12 @@ def read_local_benchmark_terminal(
 
 def resolve_benchmark_reference(
     root: Path, path: Path, *, fetcher: RunFetcher | None = None
-) -> ResolvedBenchmarkResultRef:
+) -> BenchmarkFile:
     """Recover the original reference of a saved benchmark result."""
     return read_local_benchmark_terminal(root, path, fetcher=fetcher)[0]
 
 
-def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
+def _cloud_run_reference(root: Path, uri: str) -> RunFile:
     """Resolve one cloud URI through its sealed manifest entry."""
     validate_viper_cloud_run_uri(uri)
     address = uri.removeprefix("viper://")
@@ -274,32 +283,103 @@ def _cloud_run_reference(root: Path, uri: str) -> RunResultRef:
     if len(files) != 1:
         raise RestoreError("Viper Cloud URI does not identify one terminal run")
     file = files[0]
-    return RunResultRef(
+    return RunFile.at(
         sha256=file.sha256,
         bytes=file.bytes,
         stored_at=snapshot_location(snapshot, file.path),
     )
 
 
+_RUN_ID = TypeAdapter(RunId)
+
+
+def run_key(selected: RunKey, root: Path | None) -> tuple[Path, RunKey]:
+    """Resolve the workspace once for a run ID, manifest, URI or reference.
+
+    A Path always names a file. A full ID string always selects a catalog entry.
+    A local reference supplies its original workspace when no workspace is active.
+    """
+    if isinstance(selected, str) and "://" not in selected:
+        try:
+            selected = _RUN_ID.validate_python(selected, strict=True)
+        except ValidationError:
+            selected = Path(selected)
+    if root is None and isinstance(selected, Path):
+        return resolve_execution_path(selected, require_git=False, operation="write")
+    try:
+        workspace = storage_root(root)
+    except RootError:
+        if (
+            root is not None
+            or not isinstance(selected, RunFile)
+            or not is_local_file(selected.stored_at)
+        ):
+            raise
+        workspace = selected.stored_at.snapshot.workspace
+        if resolve_root(workspace, require_git=False) != workspace:
+            raise RestoreError("local run reference must name an exact workspace")
+    return workspace, selected
+
+
 def resolve_run_reference(
-    selected: RestoreRunReference,
+    selected: RunKey,
     *,
     root: Path | None = None,
-    fetcher: RunFetcher | None = None,
-) -> RunResultRef:
-    """Find the immutable run reference for a path or cloud URI.
+) -> RunFile:
+    """Resolve a saved manifest, indexed run ID, cloud URI or immutable reference.
 
-    The returned reference can connect artifacts from an existing run to a new
-    run plan through the public restoration boundary.
+    Pass a full run ID to require a unique verified catalog entry. Use the
+    resolved.yaml path to select a specific publication directly.
     """
-    if root is None and isinstance(selected, Path):
-        root, selected = resolve_execution_path(
-            selected, require_git=False, operation="write"
-        )
-    else:
-        root = storage_root(root)
-    if isinstance(selected, RunResultRef):
+    root, selected = run_key(selected, root)
+    if isinstance(selected, RunFile):
         return selected
     if isinstance(selected, Path):
-        return read_local_run_terminal(root, selected, fetcher=fetcher)[0]
-    return _cloud_run_reference(root, selected)
+        return read_local_run_terminal(root, selected)[0]
+    if "://" in selected:
+        return _cloud_run_reference(root, selected)
+
+    try:
+        matches = catalog.Catalog(root).runs(
+            catalog.RunQuery(run_ids=(selected,), limit=2)
+        )
+    except FileNotFoundError as exc:
+        raise RestoreError(
+            "catalog unavailable. Supply the resolved.yaml path"
+        ) from exc
+    if not matches.items:
+        raise RestoreError(f"run ID {selected} is absent from the catalog")
+    if len(matches.items) > 1 or matches.next_cursor is not None:
+        raise RestoreError(
+            f"run ID {selected} is ambiguous. Supply the resolved.yaml path"
+        )
+    item = matches.items[0]
+    expected = run_root(item)
+    if (
+        item.run_id != selected
+        or item.run.stored_at.path != f"{expected}/resolved.yaml"
+    ):
+        raise RestoreError("indexed run differs from its canonical manifest")
+    return item.run
+
+
+def read_run_document(
+    selected: RunKey, *, root: Path, fetcher: StorageFetcher | None = None
+) -> tuple[bytes, RunResult]:
+    """Read a normalized run key, authenticating references before parsing."""
+    if isinstance(selected, Path):
+        _, path = resolve_execution_path(selected, root, require_git=False)
+        raw = path.read_bytes()
+        return raw, RunResult.model_validate(parse_yaml_bytes(raw))
+
+    reference = resolve_run_reference(selected, root=root)
+    if fetcher is None:
+        with local_terminal_fetcher(root) as reader:
+            raw = read_verified_bytes(reader, reference)
+    else:
+        raw = read_verified_bytes(fetcher, reference)
+    document = RunResult.model_validate(parse_yaml_bytes(raw))
+    terminal = Path(document.spec.stored_at.path).with_name("resolved.yaml")
+    if reference.stored_at.path != terminal.as_posix():
+        raise RestoreError("run reference differs from its plan location")
+    return raw, document

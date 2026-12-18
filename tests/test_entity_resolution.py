@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -17,10 +17,10 @@ from viper import _entity_resolution as er
 from viper import _subprocess as subprocess
 from viper._entity_probe import Probe, ResolutionError
 from viper._file_identity import identify_path
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable, _FileObject
 from viper.authoring import _freeze_output
 from viper.outputs import EntitySpec, OutputSpec, output
-from viper.references import FileIdentity, SnapshotFileRef
+from viper.references import SnapshotFileRef, _FileIdentity
 from viper.roles import DataRole
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +51,7 @@ class _Bank:
     rows: NDArray[np.float32]
 
 
-def _load(file: FileObject) -> _Bank:
+def _load(file: Readable) -> _Bank:
     """Return data with independent immutable owners."""
     with file.open() as stream, np.load(stream) as data:
         rows = data["rows"]
@@ -62,7 +62,7 @@ def _load(file: FileObject) -> _Bank:
         )
 
 
-def _mutable(file: FileObject) -> _Bank:
+def _mutable(file: Readable) -> _Bank:
     """Return a read-only view onto mutable storage."""
     bank = _load(file)
     rows = bank.rows.copy().view()
@@ -70,22 +70,27 @@ def _mutable(file: FileObject) -> _Bank:
     return replace(bank, rows=rows)
 
 
-def _fit(keys: tuple[int, ...] = KEYS, words: NDArray[np.uint32] = WORDS) -> FileObject:
+def _fit(
+    keys: tuple[int, ...] = KEYS,
+    words: NDArray[np.uint32] = WORDS,
+    genes: tuple[str, ...] = GENES,
+) -> _FileObject:
     """Write an in-memory archive with an independently identified payload."""
     stream = BytesIO()
     np.savez(
         stream,
-        genes=np.array(GENES),
+        genes=np.array(genes),
         keys=np.array(keys, dtype="<i4"),
         rows=words.view("<f4"),
     )
     raw = stream.getvalue()
-    return FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    return _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
 
 
-def _source(file: FileObject, *, mutable: bool = False) -> er.EntitySource:
+def _source(file: _FileObject, *, mutable: bool = False) -> er.EntitySource:
     """Freeze the test loader and columns for one producing occurrence."""
     entity = EntitySpec(
+        profile="control-fit/v1",
         bank_type="_Bank",
         value_type="_Value",
         key_field="keys",
@@ -106,7 +111,8 @@ def _source(file: FileObject, *, mutable: bool = False) -> er.EntitySource:
         attempt=1,
         stage="fit",
         output="centers",
-        identity=file.identity,
+        artifact_sha256=file.identity.sha256,
+        artifact_bytes=file.identity.bytes,
         declaration=pinned,
     )
 
@@ -161,6 +167,8 @@ def test_resolve_unique_row(worker: er.EntityWorker) -> None:
         "foreign",
         "false_absence",
         "negative_witness",
+        "oversized_witness",
+        "mixed_axis",
         "wrong_row",
     ],
 )
@@ -179,6 +187,10 @@ def test_reject_false_selection(worker: er.EntityWorker, fault: str) -> None:
             return replace(metric_input, row=2)
         if fault == "negative_witness":
             return replace(metric_input, row=-1)
+        if fault == "oversized_witness":
+            return replace(metric_input, row=row + 2**32)
+        if fault == "mixed_axis" and row == 1:
+            return metric_input
         if fault == "foreign":
             return replace(
                 metric_input, source=source.model_copy(update={"attempt": 2})
@@ -189,7 +201,7 @@ def test_reject_false_selection(worker: er.EntityWorker, fault: str) -> None:
             return replace(metric_input, role="other")
         if fault == "wrong_row":
             return replace(metric_input, value=read_metric_input(index, role, 0).value)
-        if fault == "axis":
+        if fault in ("axis", "mixed_axis"):
             return replace(
                 metric_input, value=replace(metric_input.value, gene_ids=GENES[::-1])
             )
@@ -211,6 +223,76 @@ def test_reject_false_selection(worker: er.EntityWorker, fault: str) -> None:
         else:
             with patch.object(er._Index, "read_metric_input", corrupt):
                 worker.resolve(source, file, source, PAIR)
+
+
+@pytest.mark.parametrize("genes", [GENES, ("AAA", "BBB", "CCC"), ("A", "AA", "AAA")])
+def test_packed_bank(
+    worker: er.EntityWorker, probe: Probe, genes: tuple[str, ...]
+) -> None:
+    """Compare all three sections to the wire specification and reuse checked slots."""
+    file = _fit(genes=genes)
+    source = _source(file)
+    with (
+        patch.object(probe, "packed", wraps=probe.packed) as packed,
+        patch.object(er, "_observe", wraps=er._observe) as observed,
+        patch.object(probe, "check", side_effect=AssertionError),
+    ):
+        bank = worker.certify(source, file, source)
+        assert isinstance(bank, MappingProxyType)
+        assert tuple(bank) == KEYS
+        assert observed.call_count == len(KEYS)
+        for k in (*KEYS, *reversed(KEYS)):
+            assert bank[k] is observed.call_args_list[KEYS.index(k)].args[0]
+        with pytest.raises(KeyError):
+            _ = bank[99]
+
+    def field(x: int | str) -> bytes:
+        """Encode a primitive independently of the optimized serializer."""
+        if isinstance(x, int):
+            return x.to_bytes(4, "little")
+        data = x.encode()
+        return field(len(data)) + data
+
+    header = b"".join(map(field, source.scope()))
+    axis = field(len(genes)) + b"".join(map(field, genes))
+    count = field(len(KEYS))
+    table = request = hits = b""
+    for i, k in enumerate(KEYS):
+        raw = WORDS[i].tobytes()
+        slot = field(f"row{i}") + field(k)
+        table += field(k) + raw
+        request += slot
+        hits += slot + field(i) + raw
+    packed.assert_called_once_with(
+        header + axis + count + table,
+        header + count + request,
+        header + axis + count + hits,
+        full=True,
+    )
+
+
+@pytest.mark.parametrize("fault", ["mutable", "width", "dtype"])
+def test_reject_ambiguous_payload(
+    worker: er.EntityWorker, probe: Probe, fault: str
+) -> None:
+    """Stop before serializing mutable or misrepresented coordinates."""
+    file = _fit()
+    source = _source(file)
+    original = er._Index.read_metric_input
+
+    def alter(index: er._Index, role: str, row: int) -> er.MetricInput:
+        slot = original(index, role, row)
+        w = slot.value.weights
+        bad = {"mutable": w.copy(), "width": w[:-1], "dtype": w.view("<u4")}
+        return replace(slot, value=replace(slot.value, weights=bad[fault]))
+
+    with (
+        patch.object(er._Index, "read_metric_input", alter),
+        patch.object(probe, "packed") as packed,
+        pytest.raises(ResolutionError, match="mutable argument|invalid weight vector"),
+    ):
+        worker.certify(source, file, source)
+    packed.assert_not_called()
 
 
 def test_missing_required_key_stops_invocation(worker: er.EntityWorker) -> None:
@@ -273,8 +355,11 @@ def test_reuse_index_within_worker(worker: er.EntityWorker, probe: Probe) -> Non
         inputs = worker.resolve(other, file, other, PAIR)
         assert validate.call_count == 3
         assert all(s.source == other for s in inputs)
-        assert source.identity == other.identity and source.scope() != other.scope()
-        clone = FileObject(file.identity, file.open)
+        assert (
+            source.artifact_sha256 == other.artifact_sha256
+            and source.scope() != other.scope()
+        )
+        clone = _FileObject(file.identity, file.open)
         worker.resolve(source, clone, source, PAIR)
         assert validate.call_count == 4
         changed = _fit(words=WORDS[::-1])
@@ -320,7 +405,7 @@ def test_source_and_interpretation_pins(worker: er.EntityWorker) -> None:
     other = source.model_copy(update={"attempt": 2})
     with pytest.raises(ResolutionError, match="foreign source"):
         worker.resolve(source, file, other, PAIR)
-    forged = FileObject(file.identity, lambda: BytesIO(b"changed"))
+    forged = _FileObject(file.identity, lambda: BytesIO(b"changed"))
     with pytest.raises(ResolutionError, match="file identity"):
         worker.resolve(source, forged, source, PAIR)
     spec = source.declaration.entity
@@ -342,7 +427,7 @@ def test_full_size_checked_snapshot(worker: er.EntityWorker) -> None:
     stream = BytesIO()
     np.savez(stream, genes=np.array(genes), keys=np.array(keys, dtype="<i4"), rows=rows)
     raw = stream.getvalue()
-    file = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
+    file = _FileObject(_FileIdentity._from_bytes(raw), lambda: BytesIO(raw))
     source = _source(file)
     selected = worker.resolve(source, file, source, PAIR)
     assert [metric_input.row for metric_input in selected] == [7, 8]

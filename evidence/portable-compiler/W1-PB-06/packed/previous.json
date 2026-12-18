@@ -1,0 +1,35 @@
+{
+  "main_sha256": "0be97da3417b9f16abd03c7a8e1f7b5c062a1cb8e7d6b4c7c59877c0567667f5",
+  "checker_sha256": "b6b360a86f48efec828364f6a20424e0c4b9257b3b7cba0a212e3fba961d690b",
+  "scope_checks": [
+    "foreign role",
+    "cloned scope",
+    "expired scope"
+  ],
+  "reversed_request": true,
+  "comparisons": 1978,
+  "fields_verified": 13846,
+  "groups": 64,
+  "packet_bytes": 1559176,
+  "denominator": "93461343453626897313548933925961728",
+  "limbs": 3,
+  "source_and_declaration_ms": 176.23725,
+  "issue_ms": 1205.079708,
+  "admit_ms": 300.803167,
+  "compile_ms": 4.927,
+  "initial_to_replay_ms": 1694.475292,
+  "warm_ms": 6.542792,
+  "warm_samples_ns": [
+    6623959,
+    6542792,
+    6387166,
+    6303708,
+    6573833,
+    6584041,
+    6797000,
+    6737833,
+    6359833,
+    6425042,
+    6398292
+  ]
+}

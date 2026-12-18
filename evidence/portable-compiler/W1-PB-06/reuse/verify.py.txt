@@ -1,0 +1,103 @@
+from pathlib import Path
+import hashlib,json,re,subprocess,sys,xml.etree.ElementTree as tree
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+def passed(host):
+    names=[]
+    for suite,n in [('reuse',20),('bindings',30)]:
+        root=tree.parse(f'{host}/{suite}.xml')
+        cases=root.findall('.//testcase')
+        assert len(cases)==n and not any(c.findall('failure') or c.findall('error') or c.findall('skipped') for c in cases)
+        names.extend(c.attrib['classname'].replace('.','/')+'.py::'+c.attrib['name'] for c in cases)
+        log=Path(f'{host}/{suite}.log').read_text()
+        assert f'{n} passed' in log
+        print(host,suite,log.splitlines()[-1])
+    assert len(set(names)) == 50
+    assert '0 errors' in Path(host+'/types.log').read_text()
+    assert all('All checks passed!' in Path(host+'/'+f+'.log').read_text() for f in ['docs','ruff'])
+    assert '3 files already formatted' in Path(host+'/format.log').read_text()
+    assert 'Axiom audit passed' in Path(host+'/axioms.log').read_text()
+    assert 'replaying Portable.Certification.Reuse' in Path(host+'/kernel.log').read_text()
+    assert 'Build completed successfully' in Path(host+'/build.log').read_text()
+
+    return sorted(set(names))
+
+names=passed('mac')
+assert names==passed('linux')
+for line in Path('linux/SHA256SUMS').read_text().splitlines():
+    digest,file=line.split()
+    where=Path('linux')/file
+    assert sha(where if where.exists() else file)==digest
+prev=json.loads(Path('../direct/preview.json').read_text())
+from contract_protocol import load_current_execution_state,select_current_pair_block
+from pathlib import PurePosixPath
+state=load_current_execution_state(Path('../../../../checklists/portable-compiler.toml').resolve(),PurePosixPath('evidence/compiled/portable-compiler/current.json'))
+assert select_current_pair_block(state).spec.id=='W1-PB-06'
+assert state.contract('portable-compiler').package.sha256==prev['contract']
+raw=sha('../../../../contracts/portable-compiler.toml')
+assert raw=='d6aaeec69cc7b735fe25c4365d1a1428ab4e7f7dd539388853e2fdbf421ede11'
+assert raw+'  contracts/portable-compiler.toml' in Path('base.sha256').read_text().splitlines()
+assert len(Path('base.sha256').read_text().splitlines())==352
+assert sha('base.sha256')=='9d27e5e37e8f8488b5f254da1ae4f097b9feb24463841d1a96d8ff27031d9fb2'
+assert sha('pb06-combined.patch')=='7c0e57ab4b8573f9c8339307ec5e0d0ae29ee95559dd9f8ac67fb999fbed4a9a'
+assert sha('linux/SHA256SUMS') in Path('install.sh').read_text()
+import tomllib
+pkg=tomllib.loads(Path('../../../../contracts/portable-compiler.toml').read_text())
+verifiers={v['id']:v for v in pkg['verifiers'] if v['id'] in ('VR-USE','VR-MAP','VR-KEY','VR-GRAPH','VR-PLAN','VR-REPLAY')}
+assert len(verifiers)==6
+declared={vid:[x['path']+'::'+x['symbol'] for x in [v['success_case'],*v['rejection_cases']]] for vid,v in verifiers.items()}
+
+from statistics import median
+
+for line in Path('control.sha256').read_text().splitlines():
+    digest,file=line.split()
+    assert sha(file)==digest
+assert Path('reuse.sha256').read_text().splitlines()[:3]==Path('numeric.sha256').read_text().splitlines()[:3]
+assert len(Path('after.sha256').read_text().splitlines())==356
+assert sha("install.sh")=="a524aa063864dae02411f50076dc60ff8a0985f49a10d7a56fff3b3a63c34046"
+def report(host):
+    data=json.loads(Path(f'{host}/{host}.json').read_text())
+    for kind in ('mean','distance'):
+        r=data[kind]
+        times=r.pop('times')
+        assert all(len(v)==(7 if k in ('fresh','enter') else 151) and min(v)>0 for k,v in times.items())
+        us={k:median(v)/1000 for k,v in times.items()}
+        r['median_us']=us
+        r['guarded_p95_us']=sorted(times['guarded'])[143]/1000
+        r['recheck_vs_repeat_ratio']=us['fresh']/us['guarded']
+        print(host,kind,us,r['guarded_p95_us'])
+    trials=[json.loads(Path(f'{host}/different{suffix}.json').read_text()) for suffix in ('','2')]
+    for t in trials:
+        assert t['answers']==144 and t['mutations']==6 and t['unique_edges']==116
+        assert t['digest']==trials[0]['digest']
+        assert all(len(v)==3 and min(v)>0 for v in t['times'].values())
+    samples={k:[ns/1e6 for t in trials for ns in t['times'][k]] for k in trials[0]['times']}
+    med={k:median(v) for k,v in samples.items()}
+    data['different']=dict(digest=trials[0]['digest'],answers=144,unique_edges=116,median_ms=med,
+        range_ms={k:[min(v),max(v)] for k,v in samples.items()},
+        ratios={k:med['separate']/v for k,v in med.items()})
+    print(host,'different',data['different'])
+    return data
+stats={h:report(h) for h in ('mac','linux')}
+m,l=stats.values()
+assert m['input_sha']==l['input_sha']
+assert m['mean']['exact']==l['mean']['exact']
+assert m['distance']['exact']==l['distance']['exact']=='40'
+assert m['different']['digest']==l['different']['digest']
+Path('timings.json').write_text(json.dumps(stats,indent=2)+'\n')
+info=dict(block='W1-PB-06',requirement='GPU-03',stage='Guarded lifetime for one immutable request. Fixed-projection experiment on different fields is research only.',
+    contract=prev['contract'],declaration_file_sha256=raw,mac_base='f30be7c219bdde51ad6d84bac62bbefd16ef9c8b',
+    vm_base='d0f8d65c218ee934f456ae89473902d6856c06e3 plus direct steps',
+    base_sha256=sha('base.sha256'),direct_sha256=sha('admitted.sha256'),after_sha256=sha('after.sha256'),combined_sha256=sha('pb06-combined.patch'),patch_sha256=sha('pb06-reuse.patch'),
+    commands=["export PYTHONPATH=\"$PWD/src:$PWD\" OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 BLIS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1;  export RUFF_CACHE_DIR=\"$PWD/ruff\"; python -m viper._portable_energy | tee energy-build.log; python -c \"from viper import _portable_energy as e; assert e._LIB is not None\"","files=($(awk '{print $2}' reuse.sha256 | grep -E '^(src|tests)/.*\\.py$'))\nexport PYTHONPATH=\"$PWD/src:$PWD\" RUFF_CACHE_DIR=\"$PWD/ruff\" PYTHONDONTWRITEBYTECODE=1\nruff format --check \"${files[@]}\" | tee format.log\nruff check --select D100,D101,D102,D103,D104,D105,D106,D107 \"${files[@]}\" | tee docs.log\nruff check \"${files[@]}\" | tee ruff.log\npyrefly check --python-interpreter-path \"$(command -v python)\" \"${files[@]}\" 2>&1 | tee types.log","python -m pytest -q -p no:cacheprovider tests/test_portable_reuse.py -o junit_family=xunit1 --junitxml=reuse.xml >reuse.log 2>&1 || { tail -48 reuse.log|cut -c1-145;exit 1; }; tail -4 reuse.log","python -m pytest -q -p no:cacheprovider tests/test_portable_projection.py tests/test_portable_uses.py tests/test_portable_sharing.py tests/test_portable_gram.py::test_direct_admission tests/test_portable_gram.py::test_direct_fallback -o junit_family=xunit1 --junitxml=bindings.xml >bindings.log 2>&1 || { tail -25 bindings.log | cut -c1-170;exit 1; }; tail -4 bindings.log","(cd lean\nlake build Portable.Certification.Reuse > ../build.log 2>&1 || { grep -A6 '^error:' ../build.log | cut -c1-180 | head -34; exit 1; }\ntail -2 ../build.log\nlake env leanchecker -v Portable.Certification.Reuse > ../kernel.log 2>&1 || { tail -12 ../kernel.log; exit 1; }\ntail -3 ../kernel.log\nlake env lean VerifyAxioms.lean > ../axioms.log 2>&1 || { tail -12 ../axioms.log; exit 1; }\necho \"Axiom audit passed\" | tee -a ../axioms.log\n)","export PYTHONPATH=\"$PWD/src:$PWD\" OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 BLIS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1;  export RUFF_CACHE_DIR=\"$PWD/ruff\"; python bench.py HOST.json; python different.py; cp different.json first.json; python different.py; cp different.json different2.json; mv first.json different.json"],
+    passed_on_both=names,
+    tests='20 reuse cases and 30 binding and graph regression cases per host. Final Lean-only addition verified by fresh build, kernel replay and axiom audit. Python and test hashes match the numerical candidate.',
+    named_passes={v:[t for t in ts if t in names] for v,ts in declared.items()},
+    outside_preview={v:[t for t in ts if t not in names] for v,ts in declared.items()},
+    timings='timings.json', vm_directory='~/evidence/viper/checks/W1-PB-06-reuse-01',
+    pending=['Production worker integration','Cross-request implementation','Transport of proof evidence','Full gate, GPU and acceptance'])
+Path('preview.json').write_text(json.dumps(info,indent=2)+'\n')
+files=sorted(f for f in Path().rglob('*') if f.is_file() and str(f)!='SHA256SUMS')
+Path('SHA256SUMS').write_text(''.join(f'{sha(f)}  {f}\n' for f in files))

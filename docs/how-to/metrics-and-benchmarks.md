@@ -5,102 +5,96 @@ classification accuracy. An objective selects a metric and the direction to
 optimize. A measurement records its value in a particular stage and run.
 Benchmarks independently evaluate artifacts from a completed run.
 
-The two stateless examples show different sources for the numbers:
+Choose the operation that matches where your value comes from.
 
 | Use case | How the metric gets its inputs | Complete program |
 | --- | --- | --- |
-| Record MSE during training | The training function passes predictions and targets to `.record()`. | [CPU quickstart](../../examples/cpu_quickstart.py) |
-| Recompute RMSE after evaluation | VIPER supplies the saved prediction file through `context.artifacts`. | [Evaluation and benchmark](../../examples/evaluation.py) |
+| Compute MSE during training | Pass predictions and targets to `evaluate()`. | [CPU quickstart](../../examples/cpu_quickstart.py) |
+| Save a loss you already computed | Pass the native scalar to `log()`. | [JAX training](../../examples/jax_training.py) |
+| Recompute RMSE after evaluation | VIPER binds the saved prediction file to `predictions`. | [Evaluation and benchmark](../../examples/evaluation.py) |
 
-## Use the metric context
+## Declare a metric
 
-VIPER passes a `MetricContext` as the first argument to a stateless metric
-function, or to a stateful metric's constructor. `context.config` holds the
-metric settings selected by `measure(config=...)`.
+Use `@metric(specification=...)` for a Lean-backed calculation. The
+[publication workflow](../reference/api.md) uses a result from a successful
+stage. For training history or calculations without a publication specification,
+use `@observation`. Each declared direct measurement must produce a result.
 
-The context argument is required even when a calculation needs only the
-numbers passed by its caller. VIPER uses the same calling convention for
-metrics that need settings or saved files. For example, the
-[recomputed RMSE metric below](#recompute-a-stateless-metric) reads
-the saved prediction bytes through `context.artifacts["predictions"]`.
+Use `@observation` on a function to compute a value from its arguments. For a
+calculation that accumulates observations, decorate a `StatefulMetric` subclass.
+VIPER infers the lifecycle from the declaration. The function name supplies
+the default ID in saved results. An explicit `metric_id` keeps that ID stable
+across a rename.
 
-For a metric recorded during a stage, `context.inputs` contains the stage's
-immutable inputs and `context.artifacts` provides read-only views of current output values.
-Selecting a live output binds its current bytes; opening a selected file checks
-that identity again. Select the output again after rewriting it. This check
-detects changes before opening. Cooperative stage code must keep the bytes
-stable throughout the read.
-For a recomputed metric, these mappings contain the files selected by
-`MetricDependency`.
-Each name selects a read-only `FileObject` or a mapping of bundle-relative names
-to file objects. VIPER binds the original producing references automatically.
-Independent metric receipts retain those exact references, while the storage
-resolver can serve their verified bytes from local or cloud backing copies.
-Verification requires the original producing reference, even when another
-occurrence contains identical bytes. The metric declaration remains the only
-input the author supplies.
+Attach the configured metric with `stage(computations=...)`. Inside the stage,
+select the metric with the decorated function or class itself. For example,
+`context.metrics[training_mse]` selects the function defined below.
+The [stage context](stages.md#use-the-stage-context) keeps track of the run,
+attempt and stage for each recorded value.
 
-The stage itself receives a different object, [`StageContext`](stages.md#use-the-stage-context).
-Its `metrics` mapping contains `MetricHandle` objects for the stage-recorded
-metrics attached with `stage(metrics=...)`. The decorator's `metric_id`
-supplies each key. Calling a handle's `record()` method computes the value
-and saves a measurement associated with the current run, attempt, and stage.
-For stateless metrics it calls the function with the metric context and your
-arguments; for stateful metrics it calls the instance's `compute()` method.
+When a calculation needs settings, declare a keyword-only `config` parameter
+with the corresponding `MetricConfig` subclass. For [recomputation](#recompute-a-stateless-metric),
+name each file argument after its declared `MetricDependency`. VIPER resolves
+the original producing references and supplies the verified file values.
+The storage resolver can serve the same bytes locally or from cloud storage.
 
 ## Record a stateless metric
 
-Use a stateless metric to calculate one measurement from the current inputs.
-This function computes mean squared error from predictions and targets.
-VIPER supplies its first argument; the training function supplies `predictions`
-and `targets` through `.record()`. `_context` marks the required context
-argument as unused because this calculation needs only those numbers:
+The training function passes predictions and targets to `evaluate()`.
+The same metric function accepts those two arguments in an ordinary Python call.
 
 ```python
-from viper.config import MetricConfig
-from viper.metrics import MetricContext, measure, metric, min, max
+from viper.metrics import measure, min, max, observation
 
 
-@metric(metric_id="mean_squared_error", mode="stateless")
-def mean_squared_error(
-    _context: MetricContext[MetricConfig],
+@observation
+def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
     if not targets:
-        raise ValueError("mean_squared_error requires at least one target")
+        raise ValueError("training_mse requires at least one target")
     return sum(
         (prediction - target) ** 2
         for prediction, target in zip(predictions, targets, strict=True)
     ) / len(targets)
 
 
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 ```
 
-Set `metrics=(mse,)` in the stage declaration, as in the
+Set `computations=(mse,)` in the stage declaration, as in the
 [complete training example](../../examples/cpu_quickstart.py). Inside that
-stage's function, `context` is the stage argument. Pass predictions and targets
-to the attached metric's handle:
+stage's function, use the decorated function to choose the metric.
 
 ```python
-measurement = context.metrics["mean_squared_error"].record(
-    predictions=(1.0, 3.0),
+result = context.evaluate(
+    training_mse, predictions=(1.0, 3.0),
     targets=(2.0, 5.0),
     epoch=1,
     step=1,
 )
-print(measurement.value)  # 2.5
+print(result.value)  # 2.5
+ref = result.ref
 ```
 
-`record()` calls the metric, saves its result, and returns the measurement.
-The metric receives the prediction and target arguments; `epoch` and `step`
-label the saved measurement. Here the squared errors are 1 and 4, so their
-mean is 2.5. The function rejects empty inputs and unequal sequence lengths.
+`evaluate()` computes and saves a `Result`. Here the squared errors
+are 1 and 4, so their mean is 2.5. The function rejects empty inputs and
+unequal sequence lengths. The `epoch` and `step` arguments label the saved
+measurement. Read `result.value` immediately or reload the same measurement
+later with `metrics.load(ref)`. For named outputs, use `result["name"]`.
 
-This records a calculation made during training. To check a value again from
-saved files, configure [recomputation](#recompute-a-stateless-metric). Live
-prediction and target arguments are absent from the saved measurement.
+If the training loop already computed the loss, use
+`context.metrics[training_mse].log(loss, step=step)`. For a scalar
+PyTorch tensor, use `context.metrics[training_mse].log(loss.detach(), step=step)`.
+This saves the supplied value as a native observation without calling the
+metric again. The returned `Result` also has `.value` and `.ref`.
+Logging a value supplies no certificate for its calculation.
+
+To require a certified calculation, pass `require_certified=True` to
+`evaluate()` with supported inputs and a verifiable source. VIPER rejects
+a call that cannot be certified. For independent checks from saved files,
+configure [recomputation](#recompute-a-stateless-metric).
 
 Use `min(mse)` or `max(score)` to select the direction of the stage objective.
 
@@ -116,27 +110,27 @@ The [evaluation stage](stages.md#evaluate-against-saved-test-data) includes
 `[prediction, target]` pairs to the stage's `predictions` output.
 
 Attach the metric below to that stage. `MetricDependency` selects its
-`predictions` output, and `context.artifacts["predictions"]` supplies the immutable file value. For example, `[[2.0, 3.0], [6.0, 7.0]]` gives RMSE `1.0`.
+`predictions` output. VIPER supplies its immutable file value to the
+`predictions` argument. For example, `[[2.0, 3.0], [6.0, 7.0]]` gives RMSE `1.0`.
 
 ```python
 from viper.roles import DataRole
 
 import json
 
-from viper.config import MetricConfig
+from viper.artifact_values import Readable
 from viper.metrics import (
     FloatComparator,
-    MetricContext,
     MetricDependency,
     measure,
-    metric,
+    observation,
 )
 
 
-@metric(metric_id="root_mean_squared_error", mode="stateless")
-def root_mean_squared_error(context: MetricContext[MetricConfig]) -> float:
+@observation
+def root_mean_squared_error(predictions: Readable) -> float:
     """Read predict's saved [prediction, target] pairs and return their RMSE."""
-    pairs = json.loads(context.artifacts["predictions"].read_text(encoding="utf-8"))
+    pairs = json.loads(predictions.read_text(encoding="utf-8"))
     if not pairs:
         raise ValueError("root_mean_squared_error requires at least one prediction")
     squared_errors = [(prediction - target) ** 2 for prediction, target in pairs]
@@ -156,11 +150,11 @@ rmse = measure(
 )
 ```
 
-Set `metrics=(rmse,)` on the evaluation stage. VIPER computes RMSE after
+Set `computations=(rmse,)` on the evaluation stage. VIPER computes RMSE after
 `predict` returns and repeats it from the saved file during verification.
 
-Supply `dependencies` and `comparator` together; the function must accept its
-context alone. The dependency's data role must match the output. This comparator
+Supply `dependencies` and `comparator` together. The dependency name must match
+its parameter and the data role must match the output. This comparator
 allows an absolute difference of `1e-12`; `exact` requires equality, and
 `relative` applies a positive relative tolerance.
 
@@ -255,17 +249,18 @@ shows where VIPER stores specifications and run evidence.
 ## Accumulate a stateful metric
 
 Use a stateful metric when the metric itself must retain observations between updates.
-Subclass `StatefulMetric`, implement `update()` and `compute()`, and declare
-`mode="stateful"`. The metric instance owns its state during the stage. File
+Decorate a `StatefulMetric` subclass and implement `update()` and `compute()`.
+The metric instance owns its state during the stage. File
 dependencies and comparators apply only to stateless metrics.
 
 ```python
-from viper.metrics import StatefulMetric
+from viper.config import MetricConfig
+from viper.metrics import StatefulMetric, measure, observation
 
 
-@metric(metric_id="mean_absolute_error", mode="stateful")
+@observation(metric_id="mean_absolute_error")
 class MeanAbsoluteError(StatefulMetric[MetricConfig]):
-    def __init__(self, context: MetricContext[MetricConfig]) -> None:
+    def __init__(self) -> None:
         self.total = 0.0
         self.count = 0
 
@@ -283,22 +278,22 @@ mae = measure(MeanAbsoluteError)
 ```
 
 Attach `mae` to the stage. Call
-`context.metrics["mean_absolute_error"].update(prediction, target)` for each pair,
-then call `context.metrics["mean_absolute_error"].record(step=step)` to save the
-mean absolute error. Accumulated state persists after recording.
+`context.metrics[MeanAbsoluteError].update(prediction, target)` for each pair,
+then call `result = context.evaluate(MeanAbsoluteError, step=step)`.
+Read the mean absolute error from `result.value`. Evaluation saves the current
+value and leaves the accumulated state intact for the next update.
 
 ## Configure a distance metric
 
-A metric can read its own settings from `context.config`. This example measures
-the distance between two vectors. `order=1` sums absolute coordinate differences;
-`order=2` computes Euclidean distance. The setting belongs to the metric,
-independently of the training algorithm:
+Set `config` on the metric draft. VIPER passes it to the keyword-only
+argument when the stage records a value. Here `order=1` sums absolute
+coordinate differences and `order=2` computes Euclidean distance.
 
 ```python
 from typing import Literal
 
 from viper.config import MetricConfig
-from viper.metrics import MetricContext, measure, metric
+from viper.metrics import measure, observation
 
 
 class DistanceConfig(MetricConfig):
@@ -307,16 +302,17 @@ class DistanceConfig(MetricConfig):
     order: Literal[1, 2] = 2
 
 
-@metric(metric_id="vector_distance", mode="stateless")
+@observation
 def vector_distance(
-    context: MetricContext[DistanceConfig],
     left: tuple[float, ...],
     right: tuple[float, ...],
+    *,
+    config: DistanceConfig,
 ) -> float:
     """Compute L1 or L2 distance between nonempty, equally sized vectors."""
     if not left:
         raise ValueError("vector_distance requires nonempty vectors")
-    order = context.config.order
+    order = config.order
     total = sum(abs(a - b) ** order for a, b in zip(left, right, strict=True))
     return total ** (1 / order)
 
@@ -324,6 +320,6 @@ def vector_distance(
 distance = measure(vector_distance, config=DistanceConfig(order=2))
 ```
 
-Attach `distance` with `stage(metrics=(distance,))`. Inside that stage,
-`context.metrics["vector_distance"].record((0.0, 0.0), (3.0, 4.0))` records `5.0`.
-Changing the configured order to `1` records `7.0` for the same vectors.
+Attach `distance` with `stage(computations=(distance,))`. Inside that stage,
+`context.evaluate(vector_distance, (0.0, 0.0), (3.0, 4.0)).value`
+is `5.0`. Changing the configured order to `1` gives `7.0` for the same vectors.

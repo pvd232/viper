@@ -1,0 +1,108 @@
+{
+  "mac": {
+    "machine": "arm64",
+    "baseline_ms": {
+      "resident": 1.387812,
+      "resident_group": 0.876198,
+      "rebuild": 31.258291
+    },
+    "final_ms": {
+      "cold": 17.568333,
+      "compile": 0.233446,
+      "typed": 0.895092,
+      "changed": 0.581408,
+      "new_values": 0.495167,
+      "addressed": 0.27505,
+      "ordered": 0.196258,
+      "grouped": 0.138704,
+      "grouped_addr": 0.208275,
+      "shared": 0.116772,
+      "shared_group": 0.078114,
+      "numpy64": 0.072192,
+      "numpy32": 0.049685,
+      "numpy_eight": 0.582738,
+      "scalar64": 0.134033,
+      "lags64": 0.07677,
+      "lags32": 0.048662
+    },
+    "interleaved_us": {
+      "shared_group": 84.576,
+      "shared": 132.146,
+      "numpy64": 77.691,
+      "numpy32": 56.378,
+      "lags64": 76.372,
+      "lags32": 47.16,
+      "scalar64": 130.847,
+      "numpy_eight": 612.851
+    },
+    "ratios": {
+      "rebuild_vs_new_addressed": 53.763090635147776,
+      "resident_vs_compact_addressed": 5.045671696055263,
+      "resident_vs_new_addressed": 2.386984699212945,
+      "resident_group_vs_compact_addressed": 4.206928339935183,
+      "eight_gram_vs_shared": 4.637681049748006,
+      "scalar64_vs_shared": 0.990169963525192,
+      "shared_time_over_grouped_gram64": 1.088620303510059,
+      "shared_time_over_fastest_grouped64": 1.1074215681139683
+    },
+    "median_us": 69.8125,
+    "p95_us": 90.417,
+    "digest_144": "2f920ac8b35df9f179d3b7a7ac8b2ed544ba340e4bd0bec0fea7ca91e03a18b9",
+    "digest_2304": "9266ff9c9fcee3b95c4c45c76b07408af54efeeb777aa951ead1a01b36f8d335",
+    "unequal_exact": 144,
+    "unequal_rounded": 126
+  },
+  "linux": {
+    "machine": "x86_64",
+    "baseline_ms": {
+      "resident": 2.862362,
+      "resident_group": 1.29939,
+      "rebuild": 38.944117
+    },
+    "final_ms": {
+      "cold": 30.013398,
+      "compile": 0.79581,
+      "typed": 1.662459,
+      "changed": 1.070755,
+      "new_values": 0.907563,
+      "addressed": 0.443964,
+      "ordered": 0.312127,
+      "grouped": 0.21377,
+      "grouped_addr": 0.322969,
+      "shared": 0.195201,
+      "shared_group": 0.126403,
+      "numpy64": 0.060579,
+      "numpy32": 0.04371,
+      "numpy_eight": 0.50069,
+      "scalar64": 0.196231,
+      "lags64": 0.080386,
+      "lags32": 0.045038
+    },
+    "interleaved_us": {
+      "shared_group": 132.799,
+      "shared": 202.485,
+      "numpy64": 63.782,
+      "numpy32": 46.416,
+      "lags64": 80.479,
+      "lags32": 50.133,
+      "scalar64": 199.538,
+      "numpy_eight": 495.932
+    },
+    "ratios": {
+      "rebuild_vs_new_addressed": 36.370707584835,
+      "resident_vs_compact_addressed": 6.4472840140191545,
+      "resident_vs_new_addressed": 2.6732184299863184,
+      "resident_group_vs_compact_addressed": 4.023265390796021,
+      "eight_gram_vs_shared": 2.4492283379015727,
+      "scalar64_vs_shared": 0.9854458354939872,
+      "shared_time_over_grouped_gram64": 2.0820764479006617,
+      "shared_time_over_fastest_grouped64": 2.0820764479006617
+    },
+    "median_us": 131.21,
+    "p95_us": 202.489,
+    "digest_144": "2f920ac8b35df9f179d3b7a7ac8b2ed544ba340e4bd0bec0fea7ca91e03a18b9",
+    "digest_2304": "9266ff9c9fcee3b95c4c45c76b07408af54efeeb777aa951ead1a01b36f8d335",
+    "unequal_exact": 144,
+    "unequal_rounded": 122
+  }
+}

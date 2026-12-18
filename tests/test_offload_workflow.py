@@ -21,27 +21,34 @@ import viper.execution._metric as metric_execution
 from tests.test_authoring import _compiled_plan
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
+from viper import Artifact, artifact
 from viper._cloud import (
     GcsRepository,
+    HuggingFaceRepository,
     SnapshotInventory,
     SnapshotSources,
+    ViperCloudError,
     manifest_revision,
+    restore_path,
 )
 from viper._offload import PublicationError, current_session, load_operation
 from viper._source import RunFetcher, run_git
 from viper._storage_locks import PayloadLocks
+from viper._verification.paths import run_root
 from viper._verification.plan import verify_run_plan
 from viper.artifact_values import (
     ArtifactPointer,
-    FileObject,
+    Readable,
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
+    _FileObject,
 )
 from viper.authoring import freeze_run_plan
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import (
+    MetricExecutionReceipt,
+    MetricVerificationReceipt,
     VerificationError,
     VerificationPolicy,
     VerifiedProducerRun,
@@ -52,29 +59,29 @@ from viper.execution._offload_worker import drain_once
 from viper.execution.errors import RunError
 from viper.execution.results import RunExecutionResult
 from viper.experiments import ExperimentSpec, VariantSpec
-from viper.metrics import MetricExecutionReceipt, MetricVerificationReceipt
 from viper.outputs import OutputSpec
 from viper.references import (
-    FileIdentity,
-    GcsFileRef,
     GitFileRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
+    StoredFile,
+    _FileIdentity,
+    is_gcs_file,
+    is_local_file,
     resolve_snapshot_file_ref,
     snapshot_location,
     storage_file,
 )
+from viper.roles import DataRole
 from viper.runs import RunAttempt, RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import ComputationApplication, ComputationResult, TrainApplication
 from viper.storage import (
     ArtifactStore,
-    LocalStorageDestination,
     LocalStoreError,
     ViperCloudDestination,
     load_storage_settings,
@@ -108,7 +115,9 @@ def _result(root: Path, operation: Path) -> RunExecutionResult:
     """Supply a terminal result to tests of runner ownership."""
     return RunExecutionResult.model_construct(
         record=RunResult.model_construct(status="succeeded"),
-        reference=RunResultRef.model_construct(),
+        reference=RunFile.model_construct(
+            kind="resolved_run",
+        ),
         path=root / "resolved.yaml",
         journal_path=root / "journal.jsonl",
         latest_attempt=RunAttempt.model_construct(),
@@ -127,7 +136,7 @@ def test_native_freeze_admits_plan_without_constructing_cloud_client(
     monkeypatch.setattr(ViperCloud, "for_target", forbidden)
     with workflow(tmp_path, targets=(_GCS_TARGET,)) as owner:
         frozen = freeze_run_plan(draft, root=tmp_path)
-        assert isinstance(frozen.reference.stored_at, LocalFileRef)
+        assert is_local_file(frozen.reference.stored_at)
         assert frozen.publication_path == owner.operation_path
         assert current_session() is owner
         assert load_operation(owner.operation_path).status == "running"
@@ -173,7 +182,14 @@ def test_failed_batch_does_not_authorize_cleanup(
     )
     monkeypatch.setattr(batch, "_load_run_spec", lambda root, path: (root / path, spec))
     monkeypatch.setattr(
-        batch, "_check_batch_plan", lambda *args: (RunPlanRef.model_construct(), {})
+        batch,
+        "_check_batch_plan",
+        lambda *args: (
+            PlanFile.model_construct(
+                kind="run_spec",
+            ),
+            {},
+        ),
     )
     monkeypatch.setattr(batch, "enroll_plan_inputs", lambda *args, **kwargs: None)
 
@@ -199,13 +215,14 @@ def test_queued_input_is_held_before_its_consumer_starts(
         for run_id in ("01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAW")
     )
     identities = tuple(
-        FileIdentity(sha256=hashlib.sha256(bytes([index])).hexdigest(), bytes=1)
+        _FileIdentity(sha256=hashlib.sha256(bytes([index])).hexdigest(), bytes=1)
         for index in range(2)
     )
     admitted = []
     trusted = frozenset({"https://example.com/approved"})
     plans = tuple(
-        RunPlanRef.model_construct(sha256=identity.sha256) for identity in identities
+        PlanFile.model_construct(kind="run_spec", sha256=identity.sha256)
+        for identity in identities
     )
     monkeypatch.setattr(
         batch,
@@ -282,15 +299,17 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
         ),
         fetcher=documents.fetch,
     )
-    stage = verified.plan.stages[template.stage_id]
-    resolved = verified.resolved_stages[template.stage_id]
+    stage = verified.plan.stages[template.production.stage_id]
+    resolved = verified.resolved_stages[template.production.stage_id]
     assert isinstance(stage, ComputationApplication) and isinstance(
         resolved, ComputationResult
     )
     current_stage = next(
-        ref for ref in attempt.resolved_stages if ref.stage_id == template.stage_id
+        ref
+        for ref in attempt.resolved_stages
+        if ref.stage_id == template.production.stage_id
     )
-    inputs = verified.inputs.get(template.stage_id, {})
+    inputs = verified.inputs.get(template.production.stage_id, {})
     calls = []
 
     def execute(*args: Any, **kwargs: Any) -> MetricExecutionReceipt:
@@ -311,7 +330,7 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
     metric_execution.run_after_stage_metrics(
         tmp_path,
         run,
-        template.stage_id,
+        template.production.stage_id,
         stage,
         resolved,
         current_stage,
@@ -362,14 +381,20 @@ def _reference_selection(
         estimator=selected,
     )
     spec = TrainApplication.model_construct(
-        outputs={"model": OutputSpec.model_construct(data_role="train")}
+        outputs={
+            "model": OutputSpec.model_construct(
+                kind="bundle" if bundle else "file",
+                relative_path="model" if bundle else "weights.bin",
+                data_role=DataRole.TRAIN,
+            )
+        }
     )
     artifact = (
         ResolvedBundleArtifact(
             relative_path="model",
             members=(
-                ResolvedBundleMember(relative_path="weights.bin", file=member),
-                ResolvedBundleMember(relative_path="z/config.json", file=other),
+                ResolvedSingleFileArtifact(relative_path="weights.bin", file=member),
+                ResolvedSingleFileArtifact(relative_path="z/config.json", file=other),
             ),
         )
         if bundle
@@ -381,7 +406,9 @@ def _reference_selection(
         result=RunResult.model_construct(successful_attempt_id=1),
         plan=VerifiedRunPlan(
             run=run,
-            reference=RunPlanRef.model_construct(),
+            reference=PlanFile.model_construct(
+                kind="run_spec",
+            ),
             experiment=ExperimentSpec.model_construct(),
             variant=VariantSpec.model_construct(),
             benchmark=None,
@@ -392,12 +419,11 @@ def _reference_selection(
             "train": ComputationResult.model_construct(artifacts={"model": artifact})
         },
     )
-    run_reference = RunResultRef(
+    run_reference = RunFile.at(
         sha256="c" * 64,
         bytes=20,
-        stored_at=LocalFileRef(
-            workspace=root,
-            commit="d" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=root, commit="d" * 64),
             path=f"experiments/example/runs/baseline/{run.run_id}/resolved.yaml",
         ),
     )
@@ -451,17 +477,22 @@ def test_artifact_object_binds_before_opening_selected_payload(
     )
     forbidden = Mock(side_effect=AssertionError("binding materialized the payload"))
     monkeypatch.setattr(fetcher, "path", forbidden)
-    value = artifact_access.artifact(pointer.run, "train", "model", root=tmp_path)
+    value = artifact(pointer.run, "model", stage="train", root=tmp_path)
     forbidden.assert_not_called()
     assert not (tmp_path / ".viper/store/objects").exists()
+    assert isinstance(value, Artifact)
+    assert value.data_role == DataRole.TRAIN
+    assert value.name == "model" and value.stage_id == "train"
+    assert value.run_id == producer.plan.run.run_id
     if bundle:
-        assert not isinstance(value, FileObject)
-        assert tuple(value) == ("weights.bin", "z/config.json")
-        selected = value["weights.bin"]
+        assert tuple(value.members) == ("weights.bin", "z/config.json")
+        selected = value.members["weights.bin"]
+        assert isinstance(selected, Readable)
     else:
-        assert isinstance(value, FileObject)
+        with pytest.raises(TypeError):
+            _ = value.members
         selected = value
-    assert selected.identity == FileIdentity(sha256=member.sha256, bytes=member.bytes)
+    assert not hasattr(selected, "identity")
     assert not hasattr(selected, "path")
     with pytest.raises(LocalStoreError, match="unavailable"), selected.open():
         pytest.fail("absent bytes must not be served")
@@ -469,7 +500,7 @@ def test_artifact_object_binds_before_opening_selected_payload(
     # Populate the existing cache through a distinct immutable occurrence.
     store = ArtifactStore(tmp_path)
     resident = store.resolved_files({"independent/other.bin": b"weights"})[0]
-    identity = selected.identity
+    identity = _FileIdentity(sha256=member.sha256, bytes=member.bytes)
     with workflow(tmp_path):
         with selected.open() as stream:
             assert stream.seekable() and not stream.writable()
@@ -486,10 +517,9 @@ def test_artifact_object_binds_before_opening_selected_payload(
     with PayloadLocks(tmp_path).exclusive(identity) as acquired:
         assert acquired
     if bundle:
-        assert not isinstance(value, FileObject)
         with (
             pytest.raises(LocalStoreError, match="unavailable"),
-            value["z/config.json"].open(),
+            value.members["z/config.json"].open(),
         ):
             pytest.fail("unopened bundle members must remain absent")
 
@@ -550,8 +580,8 @@ def test_cloud_checkpoint_inference_manages_local_lifetime(
     monkeypatch.chdir(tmp_path)
     model = torch.nn.Linear(2, 2, bias=False)
     assert not provider.fetch_to_path_calls
-    weights = artifact_access.artifact(pointer.run)
-    assert isinstance(weights, FileObject)
+    weights = artifact(pointer.run)
+    assert isinstance(weights, Artifact)
     with weights.open() as stream:
         model.load_state_dict(torch.load(stream, map_location="cpu", weights_only=True))
         with torch.inference_mode():
@@ -577,8 +607,8 @@ def test_object_open_rejects_corrupt_payload(tmp_path: Path) -> None:
     reference = store.resolved_files({"weights.bin": b"weights"})[0]
     store.resolve(reference).write_bytes(b"corrupt")
     with RunFetcher(tmp_path, store, "local") as fetcher:
-        value = FileObject(
-            FileIdentity(sha256=reference.sha256, bytes=reference.bytes),
+        value = _FileObject(
+            _FileIdentity(sha256=reference.sha256, bytes=reference.bytes),
             lambda: fetcher.open(reference),
         )
         with pytest.raises((VerificationError, LocalStoreError)):
@@ -641,10 +671,7 @@ def test_native_reuse_keeps_the_existing_original_without_another_payload(
         assert record is not None
         assert record.locations["new/model.pt"][0].path == "checkpoint.pt"
         assert (
-            store.resolve(
-                LocalFileRef(**reused.model_dump(exclude={"kind"}), path="new/model.pt")
-            )
-            == original
+            store.resolve(StoredFile(snapshot=reused, path="new/model.pt")) == original
         )
         assert original.read_bytes() == raw
 
@@ -746,13 +773,13 @@ def test_storage_defaults_follow_the_owning_workspace(
     )
     assert ArtifactStore().repository_root == project
     assert ArtifactStore(root=other).repository_root == other
-    assert load_storage_settings(root=other).destination == LocalStorageDestination()
+    assert load_storage_settings(root=other).destination == "local"
 
     # An unowned publication uses the configured destination synchronously.
     direct = ArtifactStore().write({"direct.bin": b"direct"})["direct.bin"]
-    assert isinstance(direct.stored_at, GcsFileRef)
-    assert direct.stored_at.owner == "owner"
-    assert direct.stored_at.workspace == "models"
+    assert is_gcs_file(direct.stored_at)
+    assert direct.stored_at.snapshot.owner == "owner"
+    assert direct.stored_at.snapshot.workspace == "models"
     assert ArtifactStore().read(direct) == b"direct"
 
     with workflow() as publication:
@@ -766,8 +793,8 @@ def test_storage_defaults_follow_the_owning_workspace(
             reference = ArtifactStore().write({"embedding.bin": b"embedding"})[
                 "embedding.bin"
             ]
-            assert isinstance(reference.stored_at, LocalFileRef)
-            assert reference.stored_at.workspace == project
+            assert is_local_file(reference.stored_at)
+            assert reference.stored_at.snapshot.workspace == project
             assert ArtifactStore().read(reference) == b"embedding"
         assert load_operation(publication.operation_path).jobs
         with pytest.raises(PublicationError, match="another workspace"):
@@ -776,9 +803,7 @@ def test_storage_defaults_follow_the_owning_workspace(
         with pytest.raises(PublicationError, match="another workspace"):
             ArtifactStore(other).write({"wrong.bin": b"wrong"})
         with pytest.raises(PublicationError, match="changes publication destinations"):
-            ArtifactStore().write(
-                {"wrong.bin": b"wrong"}, destination=LocalStorageDestination()
-            )
+            ArtifactStore().write({"wrong.bin": b"wrong"}, destination="local")
 
     drain_once(project)
     assert publication_status(publication.operation_path).status == "complete"
@@ -809,7 +834,7 @@ def test_storage_defaults_follow_the_owning_workspace(
         for key in provider.uploads
     )
 
-    with workflow(root=project, destination=LocalStorageDestination()) as local:
+    with workflow(root=project, destination="local") as local:
         reference = ArtifactStore().write({"local.bin": b"local"})["local.bin"]
         assert not local.targets
         assert not load_operation(local.operation_path).jobs
@@ -838,10 +863,9 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
     """A matching cached SHA cannot override the committed source at its address."""
     compiled, _ = _compiled_plan(tmp_path)
     store = ArtifactStore(tmp_path)
-    original = compiled.run.stages[0]
-    spec = TrainApplication.model_validate(
-        parse_yaml_bytes(compiled.files[original.spec])
-    )
+
+    original = compiled[0].stages[0]
+    spec = TrainApplication.model_validate(parse_yaml_bytes(compiled[1][original.spec]))
     other = b"def fit(context):\n    return None\n"
     changed_spec = spec.model_copy(
         update={
@@ -854,7 +878,7 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
         }
     )
     changed_raw = serialize_document(changed_spec)
-    changed_run = compiled.run.model_copy(
+    changed_run = compiled[0].model_copy(
         update={
             "stages": (
                 original.model_copy(
@@ -866,12 +890,14 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
             )
         }
     )
-    files = dict(compiled.files)
+    files = dict(compiled[1])
     files[original.spec] = changed_raw
-    files[compiled.run_path] = serialize_document(changed_run)
+    files[f"{run_root(compiled[0])}/spec.yaml"] = serialize_document(changed_run)
     references = {ref.stored_at.path: ref for ref in store.resolved_files(files)}
     terminal = RunResult.model_construct(
-        spec=RunPlanRef.model_validate(references[compiled.run_path].model_dump())
+        spec=PlanFile.model_validate(
+            references[f"{run_root(compiled[0])}/spec.yaml"].model_dump()
+        )
     )
     if cache_unrelated_bytes:
         store.resolved_files({"unrelated/source.py": other})
@@ -907,3 +933,30 @@ def test_publication_wait_respects_deadline_and_changes(monkeypatch, tmp_path, c
     for completed in (0, 0, 1):
         pauses.pause(operation, "timeout", completed)
     assert sleeps == pytest.approx([0.1, 0.2, 0.1])
+
+
+def test_restore_preserves_concurrent_destination(tmp_path: Path) -> None:
+    """An in-flight restore cannot replace a file that arrived first."""
+    target = tmp_path / "result"
+    with pytest.raises(ViperCloudError, match="already exists"):
+        with restore_path(tmp_path, Path("result")) as (_, temporary):
+            temporary.write_bytes(b"download")
+            target.write_bytes(b"other writer")
+    assert target.read_bytes() == b"other writer"
+    assert list(tmp_path.iterdir()) == [target]
+    with restore_path(tmp_path, Path("restored")) as (other, temporary):
+        temporary.write_bytes(b"complete")
+    assert other.read_bytes() == b"complete" and not temporary.exists()
+
+
+def test_publication_identity_requires_a_complete_gcs_target() -> None:
+    """Keep quota project and attached identity together at construction."""
+    dest = ViperCloudDestination(owner="owner", workspace="models")
+    for repository in (
+        GcsRepository(bucket="saved"),
+        HuggingFaceRepository(repository="owner/data", repo_type="dataset"),
+    ):
+        with pytest.raises(ValueError, match="service account"):
+            PublicationTarget(
+                repository=repository, destination=dest, google_project_id="project"
+            )

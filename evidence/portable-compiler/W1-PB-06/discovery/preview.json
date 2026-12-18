@@ -1,0 +1,47 @@
+{
+  "block": "W1-PB-06",
+  "requirement": "GPU-03",
+  "stage": "Guided discovery preview on reconstructed shared v1 graphs",
+  "contract": "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd",
+  "mac_base": "fb19f251c5a50b3636b43fc07968deb200512618",
+  "vm_base": "d0f8d65c218ee934f456ae89473902d6856c06e3 plus applied bilinear patch",
+  "input_sha256": "835395c802acc1ea5793fdcbcc665f357cdb52e1357ca3b80a9bfacf947b17b3",
+  "patch_sha256": "5213651067a572873f998f812b3521004f4b39e4bde3f47dc63f6d454fcd3108",
+  "test_command": "python -m pytest -q -p no:cacheprovider tests/test_portable_planning.py tests/test_portable_sharing.py -o junit_family=xunit1 --junitxml=tests.xml",
+  "passed_on_both": [
+    "tests/test_portable_planning.py::test_keep_reference",
+    "tests/test_portable_planning.py::test_nested_difference[False]",
+    "tests/test_portable_planning.py::test_nested_difference[True]",
+    "tests/test_portable_planning.py::test_scaled_contrast[acbd]",
+    "tests/test_portable_planning.py::test_scaled_contrast[wxyz]",
+    "tests/test_portable_sharing.py::test_collision",
+    "tests/test_portable_sharing.py::test_cycle",
+    "tests/test_portable_sharing.py::test_duplicate_class_and_surplus_node",
+    "tests/test_portable_sharing.py::test_expand_every_root",
+    "tests/test_portable_sharing.py::test_forged_output_map",
+    "tests/test_portable_sharing.py::test_one_mean_two_roles",
+    "tests/test_portable_sharing.py::test_ordered_children",
+    "tests/test_portable_sharing.py::test_source_pin_and_coefficient_classes",
+    "tests/test_portable_sharing.py::test_unequal_source",
+    "tests/test_portable_sharing.py::test_wrong_edge"
+  ],
+  "mac_experiment": "1800 checks passed (360 legal, 1440 single-weight changes)",
+  "vm_directory": "/home/machina/evidence/viper/checks/W1-PB-06-discover-01",
+  "pending_runtime_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_force_all_legal_plans",
+      "tests/test_portable_planning.py::test_wrong_multiplier",
+      "tests/test_portable_planning.py::test_wrong_field_order",
+      "tests/test_portable_planning.py::test_premature_rounding",
+      "tests/test_portable_planning.py::test_template_only_dispatch",
+      "tests/test_portable_planning.py::test_hidden_domain_failure_in_dead_code",
+      "tests/test_portable_planning.py::test_forged_rewrite_derivation",
+      "tests/test_portable_planning.py::test_cost_changes_legality"
+    ],
+    "VR-V2": [
+      "tests/test_portable_rational_replay.py::test_nested_formula_shares",
+      "tests/test_portable_rational_replay.py::test_hidden_failure",
+      "tests/test_portable_rational_replay.py::test_stale_v2_binding"
+    ]
+  }
+}

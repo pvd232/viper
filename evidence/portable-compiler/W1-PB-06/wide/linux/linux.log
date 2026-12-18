@@ -1,0 +1,5 @@
+Linux-7.0.0-1021-gcp-x86_64-with-glibc2.39 3.14.6 2.5.5 85931
+0 {'native128': 2915, 'two': 5449, 'three': 4630, 'four': 6029, 'three_i': 8306, 'four_i': 10422, 'shift': 9628, 'numpy_dot': 1170, 'split3': 20028, 'split4': 18347, 'old': 567911, 'fast': 18054, 'numpy4': 4528, 'numpy1': 5235, 'native_fused': 6900}
+8 {'native128': 2754, 'two': 5361, 'three': 5136, 'four': 6208, 'three_i': 8077, 'four_i': 10045, 'shift': 9291, 'numpy_dot': 1140, 'split3': 20009, 'split4': 18522, 'old': 563679, 'fast': 18338, 'numpy4': 4562, 'numpy1': 4202, 'native_fused': 6796}
+16 {'native128': 2705, 'two': 5450, 'three': 4801, 'four': 5945, 'three_i': 7780, 'four_i': 9968, 'shift': 9315, 'numpy_dot': 1144, 'split3': 19463, 'split4': 18473, 'old': 567510, 'fast': 19264, 'numpy4': 4608, 'numpy1': 4697, 'native_fused': 6757}
+24 {'native128': 2978, 'two': 5719, 'three': 4847, 'four': 5971, 'three_i': 8033, 'four_i': 10603, 'shift': 9468, 'numpy_dot': 1165, 'split3': 20409, 'split4': 18510, 'old': 575101, 'fast': 18641, 'numpy4': 4667, 'numpy1': 5299, 'native_fused': 7026}

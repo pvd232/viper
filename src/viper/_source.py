@@ -28,19 +28,19 @@ from .artifact_values import FileObservation, open_file
 from .cloud import CloudReference, ViperCloud
 from .evidence import VerificationError, VerificationPolicy, VerifiedProducerRun
 from .references import (
-    FileIdentity,
     GitFileRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
-    StorageModel,
+    StorageRef,
+    StoredFile,
+    _FileIdentity,
+    is_local_file,
     same_git_repository,
 )
-from .repository import read_local_git_source, read_source
+from .repository import read_local_git_source, read_source, resolve_root
 from .storage import (
     ArtifactStore,
     LocalStoreError,
@@ -60,6 +60,22 @@ def run_git(repository_root: Path, *arguments: str) -> bytes:
         raise VerificationError("local Git evidence could not be read") from exc
 
 
+def run_source_policy(
+    checkout: Path | None, trusted_source_repositories: frozenset[str] | None
+) -> tuple[VerificationPolicy, Path | None]:
+    """Use only the caller's checkout history unless trust is explicit."""
+    if trusted_source_repositories is not None:
+        return VerificationPolicy(trusted_source_repositories), None
+    try:
+        local = resolve_root(checkout)
+        repository = str(read_source(local).repository)
+    except (OSError, ValueError) as exc:
+        raise VerificationError(
+            "run verification requires a local Git workspace or explicit source trust"
+        ) from exc
+    return VerificationPolicy(frozenset({repository})), local
+
+
 class RunFetcher:
     """Read files and remember checks already completed during this execution."""
 
@@ -70,6 +86,7 @@ class RunFetcher:
         source_repository: str,
         *,
         cache_root: Path | None = None,
+        local_source: Path | None = None,
     ) -> None:
         """Set up file access for one execution.
 
@@ -85,6 +102,7 @@ class RunFetcher:
             raise ValueError("scoped file store belongs to another workspace")
         self.store = store
         self.source_repository = source_repository
+        self._local_source = local_source
         self.cache_root = (
             cache_root or self.repository_root / ".viper/cache"
         ).resolve()
@@ -105,7 +123,7 @@ class RunFetcher:
         self._verified_paths: dict[ResolvedFileRef, Path] = {}
         self._checked_files: VerifiedFiles = {}
         self._verified_producers: dict[
-            tuple[RunResultRef, VerificationPolicy],
+            tuple[RunFile, VerificationPolicy],
             VerifiedProducerRun,
         ] = {}
         self._prepare_cloud: Callable[[ViperCloud], None] | None = None
@@ -175,28 +193,26 @@ class RunFetcher:
         location = reference.stored_at
         if (
             self.store.allow_foreign_local
-            and isinstance(location, LocalFileRef)
+            and is_local_file(location)
             and (
-                location.workspace != self.store.repository_root
-                or location.store != self.store.store
+                location.snapshot.workspace != self.store.repository_root
+                or location.snapshot.store != self.store.store
             )
-            and location.workspace.is_dir()
+            and location.snapshot.workspace.is_dir()
         ):
-            self._reader_hold(reference, location.workspace, location.store)
+            self._reader_hold(
+                reference, location.snapshot.workspace, location.snapshot.store
+            )
 
     def _record_path(self, reference: ResolvedFileRef, path: Path) -> None:
         """Record the checked physical file and its original source workspace."""
-        if self.store.allow_foreign_local and isinstance(
-            reference.stored_at, LocalFileRef
-        ):
-            self._local_git_roots.add(reference.stored_at.workspace)
+        if self.store.allow_foreign_local and is_local_file(reference.stored_at):
+            self._local_git_roots.add(reference.stored_at.snapshot.workspace)
         if current_session() is None:
             return
         if path.is_relative_to(self.store.repository_root):
             self.store.record_path(reference, path)
-        elif self.store.allow_foreign_local and isinstance(
-            reference.stored_at, LocalFileRef
-        ):
+        elif self.store.allow_foreign_local and is_local_file(reference.stored_at):
             local_artifact_store(reference.stored_at).record_path(reference, path)
 
     def _local_git_file(
@@ -229,6 +245,15 @@ class RunFetcher:
         self, location: GitFileRef, *, authenticate: bool = False
     ) -> tuple[Path, bytes]:
         """Read Git itself before accepting an unproved file coordinate."""
+        if self._local_source is not None:
+            try:
+                return self._local_source, read_local_git_source(
+                    self._local_source, location
+                )
+            except (OSError, ValueError) as exc:
+                raise VerificationError(
+                    "source requires the pinned local Git history"
+                ) from exc
         try:
             return self._local_git_file(location, authenticate=authenticate)
         except VerificationError:
@@ -271,6 +296,11 @@ class RunFetcher:
         """Resolve only bytes proved to belong to this pinned Git address."""
         try:
             proof = self.store.registry.git_file_proof(location)
+            if self._local_source is not None:
+                # A cached proof or a matching URL cannot authorize new source.
+                authenticate = (
+                    location not in self._authenticated_files or proof is None
+                )
             fetched = (
                 self._actual_git_file(location, authenticate=True)
                 if authenticate
@@ -288,7 +318,7 @@ class RunFetcher:
                         fetched = self._actual_git_file(location)
             if fetched is not None:
                 root, raw = fetched
-                reference = ResolvedGitFileRef(
+                reference = ResolvedFileRef[GitFileRef](
                     stored_at=location,
                     sha256=hashlib.sha256(raw).hexdigest(),
                     bytes=len(raw),
@@ -299,6 +329,8 @@ class RunFetcher:
                 self.store.registry.register_git_file(proof, raw)
                 self._hold(reference)
                 path = self.store.cache_verified_bytes(reference, raw)
+                if authenticate:
+                    self._authenticated_files.add(location)
             else:
                 assert proof is not None
                 reference = proof.reference
@@ -331,21 +363,22 @@ class RunFetcher:
                 raise VerificationError(
                     "executable source requires the pinned commit in Git"
                 ) from error
-            self._authenticated_files.add(location)
             return raw
         return self(location)
 
     def _route(
-        self, location: StorageModel | StageResultSnapshotRef
+        self, location: StorageRef | StageResultSnapshotRef
     ) -> tuple[ArtifactStore, Callable[[], ViperCloud] | None]:
         """Choose the same local store and deferred cloud service for ordinary reads."""
-        if isinstance(location, (LocalFileRef, LocalStageResultSnapshotRef)):
-            return self.store, None
         if isinstance(location, GitFileRef):
             raise TypeError("Git reads require their membership proof")
+        if isinstance(location, StoredFile):
+            location = location.snapshot
+        if isinstance(location, LocalStageResultSnapshotRef):
+            return self.store, None
         return self.store, lambda: self._cloud_service(location)
 
-    def __call__(self, location: StorageModel) -> bytes:
+    def __call__(self, location: StorageRef) -> bytes:
         """Read a file from the location recorded in its reference."""
         if isinstance(location, GitFileRef):
             return self._git_file(location)[0]
@@ -393,7 +426,7 @@ class RunFetcher:
         assert isinstance(path, Path)
         return path
 
-    def observe_path(self, reference: FileIdentity, path: Path) -> FileObservation:
+    def observe_path(self, reference: _FileIdentity, path: Path) -> FileObservation:
         """Reuse verification within this fetcher's active reader lifetime."""
         with verification_scope(self._checked_files):
             return VerifiedObjectCache.observe_path(reference, path)
@@ -429,7 +462,7 @@ class RunFetcher:
 
     def read_verified_producer(
         self,
-        reference: RunResultRef,
+        reference: RunFile,
         policy: VerificationPolicy,
     ) -> VerifiedProducerRun | None:
         """Return a producer run already verified during this execution."""
@@ -438,7 +471,7 @@ class RunFetcher:
 
     def remember_verified_producer(
         self,
-        reference: RunResultRef,
+        reference: RunFile,
         policy: VerificationPolicy,
         producer: VerifiedProducerRun,
     ) -> None:
@@ -464,10 +497,10 @@ class RunFetcher:
 def resolve_git_file(
     fetcher: RunFetcher,
     location: GitFileRef,
-) -> ResolvedGitFileRef:
+) -> ResolvedFileRef[GitFileRef]:
     """Read a file at a fixed Git commit and record its byte count and SHA-256."""
     raw = fetcher(location)
-    return ResolvedGitFileRef(
+    return ResolvedFileRef[GitFileRef](
         sha256=hashlib.sha256(raw).hexdigest(),
         bytes=len(raw),
         stored_at=location,

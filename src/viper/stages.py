@@ -4,29 +4,38 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Generic, Literal, TypeVar, cast
 
 import numpy as np
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from . import keys
+from ._deferred import _metric_records
 from ._modules import load_module
+from ._ontology import Result
 from ._schema import (
     SHA256,
     ArtifactName,
     ProtocolModel,
-    PythonPath,
     RelPath,
     validate_disjoint_paths,
+    validate_python_file_path,
 )
 from .artifact_values import (
-    ArtifactObject,
-    FileObject,
+    Readable,
+    ReadInputs,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
+    StageArtifactRef,
 )
 from .config import (
     BuildConfig,
@@ -52,11 +61,18 @@ from .inputs import (
     DownloadSourceClosureReceipt,
     InputRef,
     ResolvedInputRef,
+    StoredInputRef,
 )
-from .metrics import MetricHandle, MetricObjectiveSpec
+from .metrics import (
+    DecoratedMetric,
+    MetricError,
+    MetricHandle,
+    MetricObjectiveSpec,
+    metric_definition,
+)
 from .outputs import OutputDraft, OutputSpec
 from .randomness import JaxKey
-from .references import CallableRef, ResolvedFileRef, mismatch
+from .references import CallableRef, ResolvedFileRef, SnapshotFileRef, mismatch
 from .reuse import StageCompletion, StageReuseMode
 from .roles import DataRole
 from .runtime import (
@@ -70,48 +86,112 @@ ConfigT = TypeVar("ConfigT", bound=Config)
 StageFileAccessMode = Literal["unrestricted", "declared"]
 
 
+class _StageMetrics(Mapping[DecoratedMetric, MetricHandle]):
+    """Key live handles by declaration identity while keeping stored IDs stable."""
+
+    def __init__(self, bindings: Mapping[Any, MetricHandle]) -> None:
+        self._handles: dict[int, MetricHandle] = {}
+        registered: set[str] = set()
+        for key, handle in bindings.items():
+            fn = handle._implementation
+            identifier = metric_definition(fn).metric_id
+            if identifier in registered:
+                raise MetricError("duplicate stage metric identity")
+            if key is not fn:
+                raise MetricError("stage metric key differs from its declaration")
+            if handle._sink.metric_id != identifier:
+                raise MetricError("stage metric sink differs from its declaration")
+            registered.add(identifier)
+            self._handles[id(fn)] = handle
+
+    def __getitem__(self, key: DecoratedMetric) -> MetricHandle:
+        handle = self._handles.get(id(key))
+        if handle is None or key is not handle._implementation:
+            raise KeyError("expected the registered metric function or class")
+        return handle
+
+    def __iter__(self) -> Iterator[DecoratedMetric]:
+        return (handle._implementation for handle in self._handles.values())
+
+    def __len__(self) -> int:
+        return len(self._handles)
+
+
 @dataclass(frozen=True, slots=True)
 class StageContext(Generic[ConfigT]):
     """Give a running stage access to its declared inputs and outputs.
 
-    config contains validated stage settings. metrics records measurements;
-    numpy_generators and jax_keys supply the named randomness selected by the plan.
+    Read declared files with context.input_file(name) and directories with
+    context.input_dir(name). Write results to context.outputs[name].
+
+    Use context.evaluate(loss, predictions, targets) to compute and
+    save a metric, or context.metrics[loss].log(value) to save an observation
+    you already computed. The key is the decorated function.
+
+    The context also supplies validated config, named numpy_generators and
+    the jax_keys requested by the run plan.
     """
 
     config: ConfigT
-    inputs: Mapping[InputName, ArtifactObject]
+    inputs: Mapping[InputName, Readable | Mapping[RelPath, Readable]]
     outputs: Mapping[OutputName, Path]
-    metrics: Mapping[MetricId, MetricHandle]
+    metrics: Mapping[DecoratedMetric, MetricHandle]
     numpy_generators: Mapping[HumanId, np.random.Generator]
     jax_keys: Mapping[HumanId, JaxKey] = field(default_factory=dict)
 
-    def input_file(self, name: InputName) -> FileObject:
+    def __post_init__(self) -> None:
+        """Expose callable metric keys and read-only stage inputs."""
+        object.__setattr__(self, "metrics", _StageMetrics(self.metrics))
+        object.__setattr__(self, "inputs", ReadInputs(self.inputs))
+
+    def evaluate(
+        self, computation: DecoratedMetric, /, *args: Any, **kwargs: Any
+    ) -> Result:
+        """Evaluate a declared computation and record its result in this stage."""
+        return self.metrics[computation].evaluate(*args, **kwargs)
+
+    def result(
+        self,
+        name: InputName,
+        computation: DecoratedMetric,
+        *,
+        position: int | None = None,
+    ) -> Result:
+        """Load a certified result from the stage producing this declared input.
+
+        Supply the zero-based position when the computation ran more than once.
+        Pass a field of this result to evaluate() to preserve its source.
+        """
+        return _metric_records.upstream_result(name, computation, position)
+
+    def input_file(self, name: InputName) -> Readable:
         """Return the declared single-file input, rejecting directory inputs."""
         value = self.inputs[name]
-        if not isinstance(value, FileObject):
+        if isinstance(value, Mapping):
             raise TypeError(f"input {name!r} is a directory, not a file")
         return value
 
-    def input_dir(self, name: InputName) -> Mapping[RelPath, FileObject]:
+    def input_dir(self, name: InputName) -> Mapping[RelPath, Readable]:
         """Return the declared directory's immutable relative-member mapping."""
         value = self.inputs[name]
-        if isinstance(value, FileObject):
+        if not isinstance(value, Mapping):
             raise TypeError(f"input {name!r} is a file, not a directory")
         return value
-
-
-class StageDependencyRef(ProtocolModel):
-    """Identify a stage callable and its workspace dependencies."""
-
-    path: PythonPath
-    sha256: SHA256
-    bytes: int = Field(gt=0)
 
 
 class StageImplementationRef(CallableRef):
     """Identify one workspace-owned top-level stage callable by exact file bytes."""
 
-    dependencies: tuple[StageDependencyRef, ...] = ()
+    dependencies: tuple[SnapshotFileRef, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_dependencies(self) -> StageImplementationRef:
+        """Require nonempty Python sources for the callable's frozen dependencies."""
+        for item in self.dependencies:
+            validate_python_file_path(item.path)
+            if item.bytes <= 0:
+                raise ValueError("stage dependencies require nonempty Python files")
+        return self
 
 
 class StageContextBinding(ProtocolModel):
@@ -187,17 +267,17 @@ def validate_required_outputs(
     kind: str, outputs: Mapping[OutputName, OutputDraft | OutputSpec]
 ) -> None:
     """Require canonical outputs and preserve checkpoint validation."""
-    checkpoint = outputs.get(keys.Train.RESUME_STATE)
+    checkpoint = outputs.get(keys.RESUME_STATE)
     if checkpoint is not None and checkpoint.loader is None:
         raise ValueError("resume_state requires an explicit loader")
     if kind == "train":
-        missing = {keys.Train.MODEL, keys.Train.RESUME_STATE} - outputs.keys()
+        missing = {keys.MODEL, keys.RESUME_STATE} - outputs.keys()
         if missing:
             raise ValueError(
                 "training stages must declare terminal checkpoint artifacts: "
                 + ", ".join(sorted(missing))
             )
-    elif kind == "eval" and keys.Eval.PREDICTIONS not in outputs:
+    elif kind == "eval" and keys.PREDICTIONS not in outputs:
         raise ValueError("eval requires a predictions artifact")
 
 
@@ -314,18 +394,29 @@ class ComputationApplication(StageApplication):
                 **{
                     f"input {name!r}": ref.path
                     for name, ref in self.inputs.items()
-                    if ref.kind == "stored"
+                    if isinstance(ref, StoredInputRef)
                 },
             }
         )
         return self
 
 
-class BuildApplication(ComputationApplication):
-    """Request a workspace function that prepares data or other input artifacts."""
+class _BuildOrDiagnosticApplication(ComputationApplication):
+    """Bind a non-optimizing computation to its own stage config."""
 
-    kind: Literal["build"] = "build"  # pyright: ignore[reportIncompatibleVariableOverride]
-    config: BuildConfig
+    kind: Literal["build", "diagnostic"]
+    config: BuildConfig | DiagnosticConfig
+
+    @field_validator("config", mode="before")
+    @classmethod
+    def bind_config(
+        cls, value: object, info: ValidationInfo
+    ) -> BuildConfig | DiagnosticConfig:
+        """Select the decoder before interpreting two structurally equal mappings."""
+        model = (
+            DiagnosticConfig if info.data.get("kind") == "diagnostic" else BuildConfig
+        )
+        return model.model_validate(value)
 
 
 def _validate_objective(
@@ -350,13 +441,6 @@ class EmbedApplication(ComputationApplication):
         return self
 
 
-class DiagnosticApplication(ComputationApplication):
-    """Request a diagnostic stage with terminal outputs."""
-
-    kind: Literal["diagnostic"] = "diagnostic"  # pyright: ignore[reportIncompatibleVariableOverride]
-    config: DiagnosticConfig
-
-
 class TrainApplication(ComputationApplication):
     """Request training with a measured minimization or maximization objective."""
 
@@ -369,15 +453,17 @@ class TrainApplication(ComputationApplication):
     def validate_training_contract(self) -> TrainApplication:
         """Require a declared objective and matching model and resume-state outputs."""
         _validate_objective(self.objective, self.metric_ids, "training")
-        model_input = self.inputs.get(keys.Train.MODEL)
-        state_input = self.inputs.get(keys.Train.RESUME_STATE)
+        model_input = self.inputs.get(keys.MODEL)
+        state_input = self.inputs.get(keys.RESUME_STATE)
         if (model_input is None) != (state_input is None):
             raise ValueError("checkpoint inputs must be declared together")
         if model_input is None or state_input is None:
             return self
-        if model_input.kind != state_input.kind:
+        if type(model_input) is not type(state_input):
             raise ValueError("checkpoint inputs must use the same input kind")
-        if model_input.kind == "stored" and state_input.kind == "stored":
+        if isinstance(model_input, StoredInputRef) and isinstance(
+            state_input, StoredInputRef
+        ):
             if any(
                 value.data_role not in {DataRole.TRAIN, DataRole.TUNE}
                 for value in (model_input, state_input)
@@ -385,12 +471,14 @@ class TrainApplication(ComputationApplication):
                 raise ValueError(
                     "stored checkpoint inputs require training or tuning data"
                 )
-        if model_input.kind == "future" and state_input.kind == "future":
-            if model_input.producer_stage_id != state_input.producer_stage_id:
+        if isinstance(model_input, StageArtifactRef) and isinstance(
+            state_input, StageArtifactRef
+        ):
+            if model_input.stage_id != state_input.stage_id:
                 raise ValueError("checkpoint inputs must select one producer stage")
-            if model_input.name != keys.Train.MODEL:
+            if model_input.artifact_name != keys.MODEL:
                 raise ValueError("model input must select model")
-            if state_input.name != keys.Train.RESUME_STATE:
+            if state_input.artifact_name != keys.RESUME_STATE:
                 raise ValueError("resume_state input must select resume_state")
         return self
 
@@ -411,33 +499,33 @@ class EvalApplication(ComputationApplication):
         _validate_objective(self.objective, self.metric_ids, "eval")
         if len(set(self.split_inputs)) != len(self.split_inputs):
             raise ValueError("eval split input names must be unique")
-        model_input = self.inputs.get(keys.Train.MODEL)
+        model_input = self.inputs.get(keys.MODEL)
         if model_input is None:
             raise ValueError("eval requires a model input")
-        dataset = self.inputs.get(keys.Eval.TEST)
+        dataset = self.inputs.get(keys.TEST)
         if dataset is None:
             raise ValueError("eval requires a test input")
-        if dataset.kind != "stored":
+        if not isinstance(dataset, StoredInputRef):
             raise ValueError("test must be a stored input")
         if dataset.data_role not in {DataRole.TEST, DataRole.BENCHMARK}:
             raise ValueError("test has an invalid data role")
-        reserved = {keys.Train.MODEL, keys.Eval.TEST}
+        reserved = {keys.MODEL, keys.TEST}
         if reserved & set(self.split_inputs):
             raise ValueError("eval splits must differ from reserved inputs")
         if any(name not in self.inputs for name in self.split_inputs):
             raise ValueError("eval split input is absent")
         for split_name in self.split_inputs:
             split_input = self.inputs[split_name]
-            if split_input.kind != "stored":
+            if not isinstance(split_input, StoredInputRef):
                 raise ValueError(f"eval split input {split_name!r} must be stored")
             if split_input.data_role != dataset.data_role:
                 raise ValueError(
                     f"eval split input {split_name!r} data_role must match test"
                 )
-        if model_input.kind == "future":
-            if model_input.name != keys.Train.MODEL:
+        if isinstance(model_input, StageArtifactRef):
+            if model_input.artifact_name != keys.MODEL:
                 raise ValueError("same-run eval must consume model")
-        elif model_input.kind == "stored":
+        elif isinstance(model_input, StoredInputRef):
             if model_input.data_role not in {DataRole.TRAIN, DataRole.TUNE}:
                 raise ValueError(
                     "stored eval model data_role must be training or tuning"
@@ -450,9 +538,8 @@ class EvalApplication(ComputationApplication):
 
 
 ComputationApplicationUnion = (
-    BuildApplication
+    _BuildOrDiagnosticApplication
     | EmbedApplication
-    | DiagnosticApplication
     | TrainApplication
     | EvalApplication
 )
@@ -576,9 +663,23 @@ def _stage_decorator(
 
     def decorate(function: DecoratedStage) -> DecoratedStage:
         """Validate the callable interface and attach its immutable definition."""
-        parameters = tuple(inspect.signature(function).parameters.values())
-        if len(parameters) != 1:
-            raise TypeError("a stage callable must accept one StageContext argument")
+        if (
+            not inspect.isfunction(function)
+            or inspect.iscoroutinefunction(function)
+            or inspect.isgeneratorfunction(function)
+            or inspect.isasyncgenfunction(function)
+        ):
+            raise TypeError("a stage must be a synchronous function without yield")
+        parameters = tuple(
+            inspect.signature(function, follow_wrapped=False).parameters.values()
+        )
+        if len(parameters) != 1 or parameters[0].kind not in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        ):
+            raise TypeError(
+                "a stage callable must accept one StageContext argument positionally"
+            )
         setattr(function, "__viper_stage__", definition)
         return function
 
@@ -623,7 +724,7 @@ def verify_stage_implementation_bytes(
         )
 
 
-def verify_stage_dependency_bytes(root: Path, reference: StageDependencyRef) -> None:
+def verify_stage_dependency_bytes(root: Path, reference: SnapshotFileRef) -> None:
     """Compare one workspace dependency with its frozen byte identity."""
     raw = (root / reference.path).read_bytes()
     if mismatch(raw, reference.bytes, reference.sha256):

@@ -5,33 +5,35 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Literal, cast
 
+from .._measurement import citations
+from .._portable_run import decode_result, result_path
 from ..benchmark import (
     ArtifactComparisonReceipt,
     BenchmarkMetricResult,
     BenchmarkSpec,
-    MetricCriterionResult,
 )
 from ..evidence import (
+    MetricExecutionReceipt,
+    MetricVerificationReceipt,
     StorageFetcher,
     VerificationError,
     VerificationPolicy,
     VerifiedArtifact,
-    VerifiedInput,
     VerifiedRunPlan,
 )
 from ..ids import InputName, StageId
 from ..metrics import (
     FloatComparator,
-    Measurement,
     MetricDependency,
-    MetricExecutionReceipt,
     MetricSpec,
-    MetricVerificationReceipt,
+    RecordedMetric,
     ResolvedMetricDependency,
     compare_metric_values,
     is_recomputed_metric,
+    recorded_id,
+    recorded_value,
 )
-from ..references import GcsFileRef, HuggingFaceFileRef, LocalFileRef, ResolvedFileRef
+from ..references import ResolvedFileRef, StoredFile
 from ..reuse import ReusedStageCompletion, StageReuseReceipt
 from ..runs import RunAttempt, RunPlan
 from ..runtime import validate_execution_environment
@@ -52,6 +54,37 @@ def resolve_metric_dependencies(
     )
 
 
+def _portable_evidence(
+    reference: ResolvedFileRef,
+    attempt: RunAttempt,
+    records: storage.RecordResolver,
+    run: RunPlan | None = None,
+    stages: Mapping[StageId, StageResult] | None = None,
+) -> bool:
+    """Require multi-field evidence to match its declared stage output exactly."""
+    if not reference.stored_at.path.endswith(".portable.json"):
+        return False
+
+    result = records.resolve(reference, decode_result, "invalid portable result")
+    owner = result.authorization.origin
+    if (
+        owner.attempt != attempt.attempt_id
+        or not any(s.stage_id == owner.stage for s in attempt.resolved_stages)
+        or result.path != reference.stored_at.path
+        or (run is not None and result.path != result_path(owner, run))
+    ):
+        raise VerificationError("portable result belongs to a different attempt")
+
+    if stages is not None:
+        stage = stages.get(owner.stage)
+        if stage is None or not any(
+            item.kind == "file" and item.file == reference.snapshot_member()
+            for item in stage.artifacts.values()
+        ):
+            raise VerificationError("portable result differs from the stage output")
+    return True
+
+
 def eval_metric_receipts(
     attempt: RunAttempt,
     stage_id: str,
@@ -70,16 +103,21 @@ def eval_metric_receipts(
             references.append(evidence.verification)
     receipts: dict[str, tuple[ResolvedFileRef, MetricVerificationReceipt]] = {}
     for reference in references:
+        if reference in attempt.metric_verification_files and _portable_evidence(
+            reference, attempt, records
+        ):
+            # Scalar comparators still require their own measurement receipts.
+            continue
         receipt = records.resolve(
             reference,
             MetricVerificationReceipt.model_validate,
             "benchmark.metrics: metric verification receipt is invalid",
         )
-        if receipt.stage_id != stage_id:
+        if receipt.production.stage_id != stage_id:
             continue
-        if receipt.metric_id in receipts:
+        if receipt.production.metric_id in receipts:
             raise VerificationError("benchmark.metrics: duplicate evaluation receipt")
-        receipts[receipt.metric_id] = (reference, receipt)
+        receipts[receipt.production.metric_id] = (reference, receipt)
     return receipts
 
 
@@ -97,7 +135,6 @@ def _verify_metric_worker_runtime(
         compute,
         receipt.startup,
         metric=True,
-        policy_version=run.execution_policy.version,
     )
     effective_environment = stage.env or run.env
     if receipt.python_env != effective_environment.python_env:
@@ -114,8 +151,8 @@ def verify_recomputed_metrics(
     attempt: RunAttempt,
     plan: VerifiedRunPlan,
     resolved_stages: Mapping[StageId, StageResult],
-    measurements: tuple[Measurement, ...],
-    producer_inputs: Mapping[StageId, Mapping[InputName, VerifiedInput]],
+    measurements: tuple[RecordedMetric, ...],
+    producer_inputs: Mapping[StageId, Mapping[InputName, VerifiedArtifact]],
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
@@ -141,13 +178,12 @@ def verify_recomputed_metrics(
     receipts: dict[tuple[StageId, str], MetricVerificationReceipt] = {}
     root_path = run_root(plan.run)
     for reference in attempt.metric_verification_files:
-        if not isinstance(
-            reference.stored_at,
-            (HuggingFaceFileRef, LocalFileRef, GcsFileRef),
-        ):
+        if not isinstance(reference.stored_at, StoredFile):
             raise VerificationError(
                 "metric verification files must use immutable artifact storage"
             )
+        if _portable_evidence(reference, attempt, records, plan.run, resolved_stages):
+            continue
         receipt = records.resolve(
             reference,
             MetricVerificationReceipt.model_validate,
@@ -155,13 +191,13 @@ def verify_recomputed_metrics(
         )
         expected_path = (
             f"{root_path}/attempts/{attempt.attempt_id}/metric_verification/"
-            f"{receipt.stage_id}.{receipt.metric_id}.yaml"
+            f"{receipt.production.stage_id}.{receipt.production.metric_id}.yaml"
         )
         if reference.stored_at.path != expected_path:
             raise VerificationError(
                 "metric verification receipt is outside its canonical path"
             )
-        key = (receipt.stage_id, receipt.metric_id)
+        key = (receipt.production.stage_id, receipt.production.metric_id)
         if key in receipts:
             raise VerificationError(
                 "metric verification receipt identity is duplicated"
@@ -193,8 +229,8 @@ def verify_recomputed_metrics(
             recorded = tuple(
                 measurement
                 for measurement in measurements
-                if measurement.stage_id == stage_id
-                and measurement.metric_id == metric_id
+                if measurement.producer.stage_id == stage_id
+                and recorded_id(measurement) == metric_id
             )
             receipt = receipts.get((stage_id, metric_id))
             if phase_stopped and (recorded or receipt is not None):
@@ -208,9 +244,15 @@ def verify_recomputed_metrics(
                     "requires exactly one measurement"
                 )
             assert receipt is not None
-            if receipt.measurement != recorded[0]:
+            if receipt.citation != citations(recorded, metric)[0]:
+                raise VerificationError("metric receipt selects a different occurrence")
+            if (
+                receipt.production.run_id != plan.run.run_id
+                or receipt.production.attempt_id != attempt.attempt_id
+                or receipt.production.value.hex() != recorded_value(recorded[0]).hex()
+            ):
                 raise VerificationError(
-                    f"metric {metric_id!r} receipt embeds a different measurement"
+                    f"metric {metric_id!r} receipt identifies a different measurement"
                 )
             if receipt.production.implementation != metric.implementation:
                 raise VerificationError(
@@ -271,7 +313,7 @@ def verify_recomputed_metrics(
                 resolved_stage.completed_at
                 <= receipt.production.started_at
                 < receipt.production.completed_at
-                <= recorded[0].measured_at
+                <= recorded[0].producer.measured_at
                 <= receipt.recomputation.started_at
                 < receipt.recomputation.completed_at
                 <= receipt.completed_at
@@ -281,7 +323,7 @@ def verify_recomputed_metrics(
                     f"metric {metric_id!r} execution timing is inconsistent"
                 )
             matched = compare_metric_values(
-                recorded[0].value,
+                recorded_value(recorded[0]),
                 receipt.recomputation.value,
                 cast(FloatComparator, metric.comparator),
             )
@@ -326,33 +368,17 @@ def benchmark_metric_results(
             candidate_receipt.comparator,
         )
         criterion = criteria.get(metric_id)
-        criterion_result: MetricCriterionResult | None = None
-        if criterion is not None:
-            candidate_passed = (
-                candidate_value >= criterion.threshold
-                if criterion.comparison == "ge"
-                else candidate_value <= criterion.threshold
-            )
-            confirmation_passed = (
-                confirmation_value >= criterion.threshold
-                if criterion.comparison == "ge"
-                else confirmation_value <= criterion.threshold
-            )
-            criterion_result = MetricCriterionResult(
-                criterion=criterion,
-                candidate_passed=candidate_passed,
-                confirmation_passed=confirmation_passed,
-                passed=candidate_passed and confirmation_passed,
-            )
         results.append(
             BenchmarkMetricResult(
                 metric_id=metric_id,
+                candidate_citation=candidate_receipt.citation,
+                confirmation_citation=confirmation_receipt.citation,
                 candidate_verification=candidate_ref,
                 confirmation_verification=confirmation_ref,
                 candidate_value=candidate_value,
                 confirmation_value=confirmation_value,
                 matched=matched,
-                criterion=criterion_result,
+                criterion=criterion,
             )
         )
     return tuple(results)
@@ -367,10 +393,7 @@ def benchmark_status(
     failed = (
         not all(receipt.passed for receipt in artifacts)
         or not all(receipt.matched for receipt in metrics)
-        or any(
-            receipt.criterion is not None and not receipt.criterion.passed
-            for receipt in metrics
-        )
+        or any(not receipt.meets_criterion for receipt in metrics)
     )
     if failed:
         return "failed"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -16,13 +16,23 @@ class WorkerError(RuntimeError):
     """Report a rejected, timed-out, or failed worker invocation."""
 
 
-class ExecutionPolicy(BaseModel):
-    """Select the worker backend and process timeout."""
+_Payload = TypeVar("_Payload")
+
+
+class WorkerOutcome(BaseModel, Generic[_Payload]):
+    """Return exactly one channel-specific success value or an error."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    backend: Literal["trusted_local"] = "trusted_local"
-    timeout_seconds: float | None = Field(default=None, gt=0)
+    value: _Payload | None = None
+    error: str | None = None
+
+    @model_validator(mode="after")
+    def validate_outcome(self) -> WorkerOutcome[_Payload]:
+        """Reject missing outcomes and contradictory replies before use."""
+        if (self.value is None) == (self.error is None):
+            raise ValueError("worker result requires one outcome")
+        return self
 
 
 class WorkerRequest(BaseModel):
@@ -35,7 +45,7 @@ class WorkerRequest(BaseModel):
     context_path: Path
     command: tuple[str, ...] = Field(min_length=1)
     environment: dict[str, str] = Field(default_factory=dict)
-    policy: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
+    timeout_seconds: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def validate_paths(self) -> WorkerRequest:
@@ -56,7 +66,6 @@ class WorkerResult(BaseModel):
         ser_json_bytes="base64",
     )
 
-    backend: Literal["trusted_local"] = "trusted_local"
     command: tuple[str, ...]
     started_at: datetime
     completed_at: datetime
@@ -86,7 +95,7 @@ def execute_worker(request: WorkerRequest) -> WorkerResult:
             cwd=request.working_directory,
             env=environment,
             capture_output=True,
-            timeout=request.policy.timeout_seconds,
+            timeout=request.timeout_seconds,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
@@ -106,7 +115,7 @@ def execute_worker(request: WorkerRequest) -> WorkerResult:
 
 
 __all__ = [
-    "ExecutionPolicy",
+    "WorkerOutcome",
     "WorkerError",
     "WorkerRequest",
     "WorkerResult",

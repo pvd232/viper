@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import sys
 from pathlib import Path
 from threading import Lock
 from typing import Any, cast
@@ -14,7 +15,9 @@ from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed
 from google.cloud import storage
 from google_crc32c import value as crc32c
 
+from tests.test_background_publication import _snapshot
 from tests.test_storage import _git_origin
+from viper import _offload, _subprocess
 from viper._cloud import (
     GcsRepository,
     RevisionManifest,
@@ -28,6 +31,7 @@ from viper._discovery import copy_version_path, register_copy
 from viper._source import run_git
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
+from viper.execution._offload_worker import _finalize, _publish_job, _publish_snapshot
 from viper.execution._promotion_journal import PublicationJournal
 from viper.gcs import (
     GCS_OPERATION_TIMEOUT_SECONDS,
@@ -35,13 +39,21 @@ from viper.gcs import (
     GcsProvider,
 )
 from viper.references import (
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     SnapshotFileRef,
+    StoredFile,
     resolve_snapshot_file_ref,
     snapshot_location,
 )
 from viper.storage import ArtifactStore, ViperCloudDestination
+
+
+@pytest.fixture(autouse=True)
+def _private_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Isolate simulated generations from actual user evidence."""
+    home = tmp_path.parent / (tmp_path.name + "-home")
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
 
 
 class _Blob:
@@ -68,6 +80,7 @@ class _Blob:
         assert if_generation_match == 0
         assert checksum == "crc32c"
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
+        self.bucket.upload_attempts.append(self.name)
         if self.name in self.bucket.objects:
             raise PreconditionFailed("object exists")
         self.bucket.next_generation += 1
@@ -77,6 +90,15 @@ class _Blob:
             dict(self.metadata or {}),
             self.generation,
         )
+
+    def delete(self, *, if_generation_match: int, timeout: float) -> None:
+        """Remove only the live generation named by the uploader."""
+        assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
+        if self.name not in self.bucket.objects:
+            raise NotFound("missing")
+        if self.bucket.objects[self.name][2] != if_generation_match:
+            raise PreconditionFailed("replaced")
+        del self.bucket.objects[self.name]
 
     def upload_from_filename(
         self,
@@ -151,6 +173,7 @@ class _Blob:
 
     def reload(self, *, timeout: float) -> None:
         """Load the current object's metadata and generation."""
+        self.bucket.reload_calls.append(self.name)
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
         if self.name not in self.bucket.objects:
             raise NotFound("object missing")
@@ -167,6 +190,8 @@ class _Bucket:
         """Start with no cloud objects."""
         self.objects: dict[str, tuple[bytes, dict[str, str], int]] = {}
         self.next_generation = 0
+        self.upload_attempts: list[str] = []
+        self.reload_calls: list[str] = []
         self.download_calls: list[str] = []
         self.file_download_calls: list[str] = []
         self.stream_download_calls: list[str] = []
@@ -181,6 +206,7 @@ class _Client:
 
     def __init__(self) -> None:
         """Create the shared bucket."""
+        self.api_endpoint = "https://gcs.test"
         self.selected_bucket: str | None = None
         self.value = _Bucket()
 
@@ -278,7 +304,7 @@ def test_publishes_and_restores_durable_snapshot(tmp_path: Path) -> None:
     assert fake.selected_bucket == "mantra-fixture"
     assert identity.sha256 == hashlib.sha256(raw).hexdigest()
     prefix = f"viper/machina/mantra/{snapshot.revision}"
-    assert fake.value.objects[f"{prefix}/files/{path}"][0] == raw
+    assert fake.value.objects[f"viper/machina/mantra/blobs/{identity.sha256}"][0] == raw
     assert f"{prefix}/manifest.json" in fake.value.objects
     location = snapshot_location(snapshot, path)
     assert client.fetch(location) == raw
@@ -296,10 +322,10 @@ def test_streams_file_backed_publication(tmp_path: Path) -> None:
     with patch.object(
         Path, "read_bytes", side_effect=AssertionError("loaded whole file")
     ):
-        snapshot, _ = client.publish(destination, {"data/large.bin": source})
+        snapshot, (identity,) = client.publish(destination, {"data/large.bin": source})
 
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
-    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
+    key = f"viper/machina/mantra/blobs/{identity.sha256}"
     assert fake.value.objects[key][0] == b"bounded blocks"
 
 
@@ -314,7 +340,7 @@ def test_idempotent_upload_verifies_existing_payload_by_streaming(
     snapshot, files = client.publish(destination, {path: raw})
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
     prefix = f"viper/machina/mantra/{snapshot.revision}"
-    key = f"{prefix}/files/{path}"
+    key = f"viper/machina/mantra/blobs/{files[0].sha256}"
     events.clear()
 
     assert (
@@ -387,7 +413,7 @@ def test_fresh_provider_checks_copy_versions_without_payloads(tmp_path: Path) ->
     assert reader.matches_copy_version(copy, digest)
 
     prefix = f"viper/machina/mantra/{snapshot.revision}"
-    key = f"{prefix}/files/b.bin"
+    key = f"viper/machina/mantra/blobs/{members[1].sha256}"
     raw, metadata, generation = bucket.objects[key]
     bucket.objects[key] = (raw, metadata, generation + 1)
     assert not reader.matches_copy_version(copy, digest)
@@ -448,7 +474,7 @@ def test_clone_requires_committed_matching_versions(
     elif case == "malformed":
         (clone / pin).write_bytes(original)
 
-    key = f"viper/machina/mantra/{source.commit}/files/weights.bin"
+    key = f"viper/machina/mantra/blobs/{members[0].sha256}"
     bucket = fake.value
     raw, metadata, generation = bucket.objects[key]
     if case == "stale":
@@ -487,7 +513,7 @@ def test_rejects_existing_upload_with_spoofed_identity_metadata(
     )
     revision = manifest_revision((identity,))
     prefix = f"viper/machina/mantra/{revision}"
-    key = f"{prefix}/files/{identity.path}"
+    key = f"viper/machina/mantra/blobs/{identity.sha256}"
     fake.value.next_generation += 1
     fake.value.objects[key] = (
         b"changed blocks",
@@ -545,7 +571,7 @@ def test_stream_restore_emits_source_and_destination_progress(
     )
 
     assert restored.read_bytes() == b"bounded"
-    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
+    key = f"viper/machina/mantra/blobs/{identity.sha256}"
     assert fake.value.file_download_calls == [key]
     stream_events = [
         event
@@ -582,7 +608,7 @@ def test_large_restore_uses_sliced_ranges_and_verifies_bytes(
     snapshot, (identity,) = client.publish(destination, {"data/large.bin": b"bounded"})
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
     reference = snapshot_location(snapshot, identity.path)
-    key = f"viper/machina/mantra/{snapshot.revision}/files/data/large.bin"
+    key = f"viper/machina/mantra/blobs/{identity.sha256}"
     ranges = _range_blob(client, fake, key, monkeypatch)
     if as_bytes:
         raw = client.fetch(reference)
@@ -639,7 +665,7 @@ def test_rejects_changed_or_missing_cloud_object(tmp_path: Path) -> None:
     assert isinstance(snapshot, GcsStageResultSnapshotRef)
     revision = snapshot.revision
     location = snapshot_location(snapshot, path)
-    key = f"viper/machina/mantra/{revision}/files/{path}"
+    key = f"viper/machina/mantra/blobs/{identity.sha256}"
     _, metadata, generation = fake.value.objects[key]
     fake.value.objects[key] = (b"changed", metadata, generation + 1)
 
@@ -652,12 +678,14 @@ def test_rejects_changed_or_missing_cloud_object(tmp_path: Path) -> None:
         )
     with pytest.raises(ViperCloudError, match="no requested file"):
         client.fetch(
-            GcsFileRef(
-                bucket="mantra-fixture",
-                prefix="viper",
-                owner="machina",
-                workspace="mantra",
-                revision=revision,
+            StoredFile(
+                snapshot=GcsStageResultSnapshotRef(
+                    bucket="mantra-fixture",
+                    prefix="viper",
+                    owner="machina",
+                    workspace="mantra",
+                    revision=revision,
+                ),
                 path="missing.bin",
             )
         )
@@ -693,9 +721,7 @@ def test_missing_gcs_payload_uses_verified_discovery_copy(
     target = PublicationTarget(repository=repository, destination=original_target)
     monkeypatch.setattr(ViperCloud, "for_target", classmethod(lambda *args: cloud))
     download = _Blob.download_to_filename
-    missing = provider._file_key(
-        source.owner, source.workspace, source.revision, members[0].path
-    )
+    missing = provider._file_key(source.owner, source.workspace, members[0].sha256)
 
     def disappear(self, *args, **kwargs):
         """Raise the actual SDK exception at the payload transfer boundary."""
@@ -758,7 +784,7 @@ def test_revision_manifest_is_separate_from_named_payload(tmp_path: Path) -> Non
     root = f"viper/machina/mantra/{snapshot.revision}"
     assert set(fake.value.objects) == {
         f"{root}/manifest.json",
-        f"{root}/files/manifest.json",
+        f"viper/machina/mantra/blobs/{files[0].sha256}",
     }
     assert provider.list_files(snapshot) == files
     assert provider.fetch(snapshot_location(snapshot, "manifest.json")) == b"payload"
@@ -780,3 +806,237 @@ def test_recheck_existing_discovery_bytes_without_metadata(
             client.write_discovery(target, "result.json", b"same")
     assert fake.value.stream_download_calls == [key]
     assert fake.value.objects[key] == (stored, {}, 17)
+
+
+def test_shared_payloads_across_aliases_and_revisions(tmp_path: Path) -> None:
+    """Preserve logical paths and revisions while sending only missing bytes."""
+    client, fake = _client(tmp_path)
+    dest = ViperCloudDestination(owner="machina", workspace="mantra")
+    first, members = client.publish(dest, {"a": b"same", "b": b"same"})
+    bucket = fake.value
+    key = f"viper/machina/mantra/blobs/{members[0].sha256}"
+    assert bucket.upload_attempts.count(key) == bucket.reload_calls.count(key) == 1
+    assert bucket.stream_download_calls == [key]
+    bucket.upload_attempts.clear()
+    bucket.reload_calls.clear()
+    bucket.stream_download_calls.clear()
+    other = GcsProvider(tmp_path, "mantra-fixture", client=cast(Any, fake))
+    second, changed = other.publish(dest, {"a": b"same", "c": b"same", "d": b"new"})
+    assert first != second
+    assert [m.path for m in other.read_manifest(first).files] == ["a", "b"]
+    assert [m.path for m in other.read_manifest(second).files] == ["a", "c", "d"]
+    new = f"viper/machina/mantra/blobs/{changed[-1].sha256}"
+    assert bucket.reload_calls.count(key) == 1
+    assert bucket.stream_download_calls == [new]
+    assert [k for k in bucket.upload_attempts if "/blobs/" in k] == [new]
+    assert other.fetch(snapshot_location(first, "b")) == b"same"
+    assert other.fetch(snapshot_location(second, "c")) == b"same"
+    del bucket.objects[key]
+    other.publish(dest, {"a": b"same"})
+    assert bucket.upload_attempts.count(key) == 1
+    assert bucket.stream_download_calls.count(key) == 1
+
+
+def test_cross_process_generation_reuse(tmp_path: Path) -> None:
+    """A new Python interpreter reuses only the same verified object version."""
+    client, fake = _client(tmp_path)
+    dest = ViperCloudDestination(owner="machina", workspace="mantra")
+    _, (member,) = client.publish(dest, {"a": b"shared"})
+    key = f"viper/machina/mantra/blobs/{member.sha256}"
+    generation = fake.value.objects[key][2]
+    script = """
+import sys
+from pathlib import Path
+from tests.test_gcs_storage import _client
+from viper.gcs import GcsProvider
+
+root, key, digest, version = sys.argv[1:]
+client, fake = _client(Path(root))
+bucket = fake.value
+bucket.objects[key] = (b"shared", {}, int(version))
+assert client._matches(key, sha256=digest, size=6)
+assert not bucket.stream_download_calls
+foreign = GcsProvider(Path(root), "other-bucket", client=fake)
+assert foreign._matches(key, sha256=digest, size=6)
+assert bucket.stream_download_calls == [key]
+bucket.objects[key] = (b"forged", {"sha256": digest}, int(version) + 1)
+assert not client._matches(key, sha256=digest, size=6)
+assert bucket.stream_download_calls == [key, key]
+"""
+    _subprocess.run(
+        [sys.executable, "-c", script, tmp_path, key, member.sha256, str(generation)],
+        cwd=Path(__file__).resolve().parents[1],
+        check=True,
+        timeout=30,
+    )
+
+
+def test_corrupt_generation_record_requires_readback(tmp_path: Path) -> None:
+    """Truncated local evidence cannot authorize payload reuse."""
+    client, fake = _client(tmp_path)
+    dest = ViperCloudDestination(owner="machina", workspace="mantra")
+    _, (member,) = client.publish(dest, {"a": b"shared"})
+    key = f"viper/machina/mantra/blobs/{member.sha256}"
+    (record,) = (Path.home() / ".viper-gcs-v1").iterdir()
+    record.write_bytes(b"truncated")
+    fresh = GcsProvider(tmp_path, "mantra-fixture", client=cast(Any, fake))
+    fresh.publish(dest, {"b": b"shared"})
+    assert fake.value.stream_download_calls == [key, key]
+
+
+def test_alias_substitution_cannot_seal(tmp_path: Path) -> None:
+    """Check each source independently of the representative for its digest."""
+    client, fake = _client(tmp_path)
+    dest = ViperCloudDestination(owner="machina", workspace="mantra")
+    _, (member,) = client.publish(dest, {"a": b"shared"})
+    members = (member, member.model_copy(update={"path": "b"}))
+    before = dict(fake.value.objects)
+    with pytest.raises(ViperCloudError, match="source identity changed"):
+        client.publish_revision(
+            destination=dest,
+            revision=manifest_revision(members),
+            files=members,
+            sources={"a": b"shared", "b": b"forged"},
+        )
+    assert fake.value.objects == before
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_upload_mutation_cannot_seal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace: bool
+) -> None:
+    """Refuse a new payload changed between the source check and transfer."""
+    client, fake = _client(tmp_path)
+    dest = ViperCloudDestination(owner="machina", workspace="mantra")
+    upload = _Blob.upload_from_string
+
+    def corrupt(self, raw, **kwargs):
+        return upload(self, b"forged" if "/blobs/" in self.name else raw, **kwargs)
+
+    if replace:
+        delete = _Blob.delete
+
+        def race(self, **kwargs):
+            _, metadata, generation = self.bucket.objects[self.name]
+            self.bucket.objects[self.name] = (b"shared", metadata, generation + 1)
+            return delete(self, **kwargs)
+
+        monkeypatch.setattr(_Blob, "delete", race)
+    monkeypatch.setattr(_Blob, "upload_from_string", corrupt)
+    with pytest.raises(ViperCloudError, match="publication failed"):
+        client.publish(dest, {"a": b"shared"}, attempts=1)
+    assert not any(key.endswith("/manifest.json") for key in fake.value.objects)
+    assert not list((Path.home() / ".viper-gcs-v1").glob("*"))
+    assert [entry[0] for entry in fake.value.objects.values()] == (
+        [b"shared"] if replace else []
+    )
+    monkeypatch.setattr(_Blob, "upload_from_string", upload)
+    snapshot, _ = client.publish(dest, {"renamed": b"shared"}, attempts=1)
+    assert client.fetch(snapshot_location(snapshot, "renamed")) == b"shared"
+
+
+@pytest.mark.parametrize("winner", [b"shared", b"forged"])
+def test_concurrent_creator_must_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winner: bytes
+) -> None:
+    """A competing create after the metadata probe cannot bypass verification."""
+    client, fake = _client(tmp_path)
+    dest = ViperCloudDestination(owner="machina", workspace="mantra")
+    create = _Blob.upload_from_string
+
+    def race(self, raw, **kwargs):
+        if "/blobs/" in self.name:
+            create(self, winner, **kwargs)
+        return create(self, raw, **kwargs)
+
+    monkeypatch.setattr(_Blob, "upload_from_string", race)
+    if winner == b"shared":
+        snapshot, _ = client.publish(dest, {"a": b"shared"}, attempts=1)
+        assert client.fetch(snapshot_location(snapshot, "a")) == winner
+    else:
+        with pytest.raises(ViperCloudError, match="publication failed"):
+            client.publish(dest, {"a": b"shared"}, attempts=1)
+        assert not any(k.endswith("/manifest.json") for k in fake.value.objects)
+    assert len(fake.value.stream_download_calls) == 1
+
+
+def test_resume_requires_live_payload(tmp_path: Path) -> None:
+    """A saved seal alone cannot authorize success or replace missing bytes."""
+    provider, fake = _client(tmp_path)
+    cloud = ViperCloud(
+        tmp_path, GcsRepository(bucket="mantra-fixture"), provider=provider
+    )
+    dest = ViperCloudDestination(owner="machina", workspace="mantra")
+    store = ArtifactStore(tmp_path)
+    sources = {"weights.bin": b"weights"}
+    source = store.snapshot(sources)
+    inventory = SnapshotInventory(
+        source=source, source_files=store.snapshot_files(source)
+    )
+    path = tmp_path / "journal.json"
+    with PublicationJournal(path, "a" * 64, cloud, dest) as journal:
+        copy = journal.publish(inventory, {**sources})
+    key = next(k for k in fake.value.objects if "/blobs/" in k)
+    generation = fake.value.objects.pop(key)[2]
+    with PublicationJournal(path, "a" * 64, cloud, dest) as journal:
+        with pytest.raises(ViperCloudError, match="payload is missing"):
+            journal.publish(inventory, {})
+        assert journal.publish(inventory, {**sources}) == copy
+    raw, metadata, new = fake.value.objects[key]
+    assert raw == b"weights" and new != generation
+    fake.value.objects[key] = (b"changed", metadata, new + 1)
+    with PublicationJournal(path, "a" * 64, cloud, dest) as journal:
+        with pytest.raises(ViperCloudError, match="identity changed"):
+            journal.publish(inventory, {**sources})
+    assert fake.value.objects[key][0] == b"changed"
+
+
+@pytest.mark.parametrize("new_operation", [False, True])
+def test_worker_rechecks_saved_gcs_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new_operation: bool
+) -> None:
+    """Repair a missing member on reuse of either a job proof or registry entry."""
+    provider, fake = _client(tmp_path)
+    target = PublicationTarget(
+        repository=GcsRepository(bucket="mantra-fixture"),
+        destination=ViperCloudDestination(owner="machina", workspace="mantra"),
+    )
+    cloud = ViperCloud(tmp_path, target.repository, provider=provider)
+    monkeypatch.setattr(_offload, "start_publication_worker", lambda *a, **kw: None)
+    monkeypatch.setattr(ViperCloud, "for_target", classmethod(lambda *args: cloud))
+    record = _snapshot(tmp_path, "weights.bin", b"weights")
+
+    def admit() -> Path:
+        with _offload.session_scope(tmp_path, targets=(target,)) as session:
+            session.admit(record.inventory, locations=record.locations)
+            return session.operation_path
+
+    path = admit()
+    copy = _publish_snapshot(
+        path, _offload.load_operation(path), record.inventory, target
+    )
+    key = next(k for k in fake.value.objects if "/blobs/" in k)
+    del fake.value.objects[key]
+    if new_operation:
+        path = admit()
+    assert (
+        _publish_snapshot(path, _offload.load_operation(path), record.inventory, target)
+        == copy
+    )
+    assert fake.value.objects[key][0] == b"weights"
+
+    # A crash after the job completed can leave only finalization pending.
+    operation = _offload.load_operation(path)
+    _publish_job(path, operation, next(iter(operation.jobs)))
+    assert _offload.completed_copies(path, operation) == (copy,)
+    del fake.value.objects[key]
+    result = _finalize(path, operation, [])
+    assert result is not None and not result.published
+    assert result.error and "payload is missing" in result.error
+
+    # A retry must repair the missing object even though the job is complete.
+    retry = result.model_copy(update={"ready_at": 0.0})
+    _offload.save_operation(path, retry)
+    repaired = _finalize(path, retry, [])
+    assert repaired is not None and repaired.published
+    assert fake.value.objects[key][0] == b"weights"

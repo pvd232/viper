@@ -8,19 +8,19 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from ._schema import ProtocolModel, RelPath, Symbol
-from .artifact_values import FileObject
+from .artifact_values import Readable
 from .ids import OutputName, StageId
 from .references import CallableRef, SnapshotFileRef
 from .roles import DataRole
 
 REPO_REL_PATH = TypeAdapter(RelPath)
-_Loader = Callable[[FileObject], Any] | Callable[[Mapping[RelPath, FileObject]], Any]
+_Loader = Callable[[Readable], Any] | Callable[[Mapping[RelPath, Readable]], Any]
 
 
 class EntitySpec(ProtocolModel):
     """Freeze the NPZ columns and the loader module's two concrete types."""
 
-    profile: Literal["control-fit/v1"] = "control-fit/v1"
+    profile: Literal["control-fit/v1"]
     bank_type: Symbol
     value_type: Symbol
     key_field: Symbol

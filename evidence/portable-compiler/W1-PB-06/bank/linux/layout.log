@@ -1,0 +1,5 @@
+{'n': 19, 'previous': [88, 51], 'best_singletons': 82, 'best_prefixes': 18, 'best_equal_mixture': 118, 'optimal_equal_split': [86, 32], 'worst_singleton': 5}
+{'n': 128, 'previous': [896, 448], 'best_singletons': 896, 'best_prefixes': 127, 'best_equal_mixture': 1303, 'optimal_equal_split': [948, 355], 'worst_singleton': 7}
+Ordered trees exhaustively checked 626 frontier ((82, 37), (83, 35), (84, 34), (85, 33), (86, 32), (88, 31), (89, 30), (92, 29), (94, 28), (98, 27), (103, 26), (109, 25), (116, 24), (125, 23), (135, 22), (146, 21), (159, 20), (173, 19), (189, 18))
+19 actual tree costs [82, 37]
+128 actual tree costs [896, 448]

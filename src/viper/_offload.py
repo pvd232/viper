@@ -34,12 +34,13 @@ from ._storage_registry import StorageRegistry
 from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationPolicy
 from .references import (
-    FileIdentity,
+    BenchmarkFile,
     GitSource,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     StageResultSnapshotRef,
+    TerminalFile,
+    _FileIdentity,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -75,16 +76,6 @@ class PublicationStatus(ProtocolModel):
     error: str | None = None
 
 
-class _Location(ProtocolModel):
-    """Select one observed local copy for later policy checks."""
-
-    reference: ResolvedFileRef
-    location: LocalSource
-
-
-Location = _Location
-
-
 class Operation(ProtocolModel):
     """Persist one workflow's collection boundary and publication outcome."""
 
@@ -94,11 +85,9 @@ class Operation(ProtocolModel):
     targets: tuple[PublicationTarget, ...]
     status: Literal["running", "succeeded", "failed"] = "running"
     refs: tuple[ResolvedFileRef, ...] = ()
-    locations: tuple[Location, ...] = ()
+    locations: tuple[tuple[ResolvedFileRef, LocalSource], ...] = ()
     jobs: tuple[SHA256, ...] = ()
-    terminals: dict[RelPath, RunResultRef | ResolvedBenchmarkResultRef] = Field(
-        default_factory=dict
-    )
+    terminals: dict[RelPath, TerminalFile] = Field(default_factory=dict)
     published: bool = False
     cleaned: bool = False
     attempts: int = 0
@@ -308,11 +297,11 @@ class PublicationSession:
         self.before_close: Callable[[], None] | None = None
         self._readers: dict[tuple[Path, str], WorkflowReaders] = {}
         self._refs: dict[str, ResolvedFileRef] = {}
-        self._terminals: dict[RelPath, RunResultRef | ResolvedBenchmarkResultRef] = {}
-        self._locations: dict[str, Location] = {}
+        self._terminals: dict[RelPath, TerminalFile] = {}
+        self._locations: dict[tuple[str, str], tuple[ResolvedFileRef, LocalSource]] = {}
         self.verified_files: VerifiedFiles = {}
         self.enrolled_runs: dict[
-            tuple[RunResultRef, ResolvedBenchmarkResultRef | None, VerificationPolicy],
+            tuple[RunFile, BenchmarkFile | None, VerificationPolicy],
             tuple[StageResultSnapshotRef, ...],
         ] = {}
         try:
@@ -333,7 +322,7 @@ class PublicationSession:
 
     def hold(
         self,
-        reference: FileIdentity,
+        reference: _FileIdentity,
         repository_root: Path | None = None,
         store: RelPath = ".viper/store",
     ) -> None:
@@ -362,8 +351,10 @@ class PublicationSession:
             bytes=reference.bytes,
             stored_at=reference.stored_at,
         )
-        selection = Location(reference=base, location=location)
-        self._locations[document_digest(selection)] = selection
+        self._locations[document_digest(base), document_digest(location)] = (
+            base,
+            location,
+        )
 
     def has_verified_copies(self, inventory: SnapshotInventory) -> bool:
         """Return whether every publication target has a verified snapshot copy."""
@@ -449,9 +440,7 @@ class PublicationSession:
             ):
                 self._remember(reference, location)
 
-    def record_terminal(
-        self, reference: RunResultRef | ResolvedBenchmarkResultRef
-    ) -> None:
+    def record_terminal(self, reference: TerminalFile) -> None:
         """Record the final reference for a result path."""
         with self._mutex:
             self.hold(reference)
@@ -491,8 +480,8 @@ class PublicationSession:
                     }
                     refs.update(self._refs)
                     locations = {
-                        document_digest(selection): selection
-                        for selection in operation.locations
+                        (document_digest(ref), document_digest(source)): (ref, source)
+                        for ref, source in operation.locations
                     }
                     locations.update(self._locations)
                     operation = operation.model_copy(
@@ -520,8 +509,7 @@ class PublicationSession:
         """Avoid starting a drainer when local-only work has nothing to offload."""
         registry = StorageRegistry(self.root, self.store)
         seen = set()
-        for selected in self._locations.values():
-            reference = selected.reference
+        for reference, _ in self._locations.values():
             identity = (reference.sha256, reference.bytes)
             if identity in seen:
                 continue

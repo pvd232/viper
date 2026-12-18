@@ -10,12 +10,12 @@ from ..runtime import (
     JaxReproducibilitySpec,
     JaxRuntimeControlsReceipt,
     NumPyReproducibilitySpec,
-    NumPyRuntimeControlsReceipt,
     ObservedRuntimeControls,
     ProcessStartupReceipt,
     ReproducibilitySpec,
     RuntimeControlsReceipt,
     RuntimeSpec,
+    backend_kind,
     process_environment,
 )
 
@@ -25,7 +25,7 @@ def verify_runtime_controls(
 ) -> None:
     """Compare independent worker readings with the selected framework's controls."""
     if isinstance(reproducibility, NumPyReproducibilitySpec):
-        if backend != "cpu" or not isinstance(observed, NumPyRuntimeControlsReceipt):
+        if backend != "cpu" or observed != "numpy":
             raise ValueError("startup.framework: expected CPU NumPy runtime evidence")
         return
     if isinstance(reproducibility, JaxReproducibilitySpec):
@@ -53,6 +53,7 @@ def verify_runtime_controls(
         "backend": backend,
         **reproducibility.determinism.model_dump(),
         **reproducibility.precision.model_dump(),
+        "autocast_enabled": reproducibility.precision.autocast_dtype is not None,
         **reproducibility.parallelism.model_dump(),
     }
     if backend == "cpu" and observed.cuda is not None:
@@ -73,7 +74,6 @@ def verify_process_startup(
     startup: ProcessStartupReceipt,
     *,
     metric: bool = False,
-    policy_version: int = 2,
 ) -> None:
     """Verify all startup controls and generator multiplicities for one process."""
     subject = "metric worker" if metric else f"stage {stage_id!r}"
@@ -83,14 +83,14 @@ def verify_process_startup(
         verify_runtime_controls(
             observed=startup.observed_controls,
             reproducibility=reproducibility,
-            backend=compute.kind,
+            backend=backend_kind(compute),
         )
 
     except ValueError as exc:
         raise VerificationError(str(exc)) from exc
 
     cuda_ordinal = None
-    if compute.kind == "cuda":
+    if compute != "cpu":
         recorded_cuda = startup.env.get("CUDA_VISIBLE_DEVICES")
         if recorded_cuda is None or not recorded_cuda.isdigit():
             raise VerificationError(
@@ -98,8 +98,7 @@ def verify_process_startup(
             )
         cuda_ordinal = int(recorded_cuda)
         if (
-            policy_version >= 2
-            and isinstance(startup.observed_controls, RuntimeControlsReceipt)
+            isinstance(startup.observed_controls, RuntimeControlsReceipt)
             and startup.observed_controls.cuda is None
         ):
             raise VerificationError(f"{subject} startup omitted CUDA controls")
@@ -108,7 +107,6 @@ def verify_process_startup(
         reproducibility,
         compute,
         cuda_ordinal=cuda_ordinal,
-        policy_version=policy_version,
     )
     if startup.env != expected_environment:
         raise VerificationError(f"{subject} startup env differs from the plan")
@@ -125,8 +123,7 @@ def verify_process_startup(
             "numpy_legacy": int(reproducibility.numpy_randomness.capture_legacy_global),
             "jax_key": len(reproducibility.jax_keys),
             "torch_cuda": int(
-                compute.kind == "cuda"
-                and isinstance(reproducibility, ReproducibilitySpec)
+                compute != "cpu" and isinstance(reproducibility, ReproducibilitySpec)
             ),
         }
     )

@@ -21,7 +21,7 @@ from tests._documentation import python_blocks
 from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
 from viper._offload import Operation, save_operation
-from viper.api import ArtifactStatusSuccess
+from viper.api import operation_success_model
 from viper.artifact_values import StageArtifactRef
 from viper.artifacts import artifact_path, artifact_storage
 from viper.catalog import catalog
@@ -40,16 +40,11 @@ from viper.mcp import (
     call_tool,
     tool_registry,
 )
-from viper.references import LocalFileRef, ResolvedFileRef, RunResultRef
+from viper.references import ResolvedFileRef, RunFile, StoredFile, is_local_file
 from viper.repository import RootError
 from viper.reuse import StageReuseCandidate
 from viper.serialization import document_digest, parse_yaml_bytes
-from viper.storage import (
-    ArtifactStore,
-    LocalStorageDestination,
-    local_artifact_store,
-    workflow,
-)
+from viper.storage import ArtifactStore, local_artifact_store, workflow
 
 
 @pytest.mark.documentation(("docs/reference/agents.md", "python", (0,)))
@@ -113,10 +108,12 @@ def test_stdio_discovery_and_calls_use_the_server_workspace(
             schema = await client.call_tool("get_schema", {"name": "RunPlan"})
             assert schema.structured_content["json_schema"]["title"] == "RunPlan"
             status = await client.call_tool("status", {"path": "attempt.jsonl"})
-            assert status.structured_content["state"] == "allocated"
-            assert status.structured_content["path"] == str(root / "attempt.jsonl")
+            assert status.structured_content["result"]["state"] == "allocated"
+            assert status.structured_content["result"]["path"] == str(
+                root / "attempt.jsonl"
+            )
             search = await client.call_tool("search_runs", {"query": {"limit": 2}})
-            assert search.structured_content["page"]["items"] == []
+            assert search.structured_content["result"]["items"] == []
             for name, arguments in (
                 ("get_schema", {"name": "MissingSchema"}),
                 ("get_schema", {}),
@@ -207,7 +204,7 @@ def test_mcp_invalid_field_returns_location(tmp_path: Path) -> None:
     assert result.is_error
     errors = result.structured_content["details"]["errors"]
     assert {tuple(error["loc"]) for error in errors} == {
-        ("run_spec",),
+        ("path",),
         ("timeout_seconds",),
     }
     assert all("input" not in error for error in errors)
@@ -239,8 +236,8 @@ def test_mcp_latest_attempt_and_publication_recovery(
     (run_dir / "attempt-099").mkdir()
     (run_dir / "attempt-0").mkdir()
     observed = call_tool(root, "read", "status", {"run_id": run_id})
-    assert observed.structured_content["path"] == str(journal)
-    assert observed.structured_content["state"] == "allocated"
+    assert observed.structured_content["result"]["path"] == str(journal)
+    assert observed.structured_content["result"]["state"] == "allocated"
     (run_dir / "attempt-11").mkdir()
     pending = call_tool(root, "read", "status", {"run_id": run_id})
     assert pending.is_error
@@ -342,7 +339,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
         dimensions=encoded.encoder.dimensions,
     )
     document = ArtifactStore(root).write(
-        {"knowledge/semantic-fixture.md": raw}, destination=LocalStorageDestination()
+        {"knowledge/semantic-fixture.md": raw}, destination="local"
     )["knowledge/semantic-fixture.md"]
     catalog(root=root).refresh()
     created_at = datetime(2026, 1, 1, tzinfo=UTC)
@@ -384,7 +381,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 assert not published.is_error, published.structured_content
                 assert published.structured_content is not None
                 reference = ResolvedFileRef.model_validate(
-                    published.structured_content["publication"]["record"]
+                    published.structured_content["result"]["record"]
                 )
                 vector = KnowledgeVector(
                     view=view,
@@ -417,7 +414,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 )
                 assert not result.is_error, result.structured_content
                 assert result.structured_content is not None
-                matches = result.structured_content["page"]["items"]
+                matches = result.structured_content["result"]["items"]
                 assert len(matches) == 3
                 returned = JournalAssertion.model_validate(
                     matches[0]["source"]["record"]["value"]
@@ -430,9 +427,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 assert [item["distance"] for item in matches] == sorted(
                     item["distance"] for item in matches
                 )
-                location = LocalFileRef.model_validate(
-                    matches[0]["vector"]["stored_at"]
-                )
+                location = StoredFile.model_validate(matches[0]["vector"]["stored_at"])
                 retained = KnowledgeRecordEnvelope.model_validate(
                     parse_yaml_bytes(local_artifact_store(location).read(location))
                 ).value
@@ -449,7 +444,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 )
                 assert not filtered.is_error, filtered.structured_content
                 assert filtered.structured_content is not None
-                assert filtered.structured_content["page"]["items"] == []
+                assert filtered.structured_content["result"]["items"] == []
                 query["assertion_statuses"] = ["proposed"]
                 query["view_version"] = "different-encoder-runtime"
                 incompatible = await client.call_tool(
@@ -457,7 +452,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
                 )
                 assert not incompatible.is_error, incompatible.structured_content
                 assert incompatible.structured_content is not None
-                assert incompatible.structured_content["page"]["items"] == []
+                assert incompatible.structured_content["result"]["items"] == []
 
     anyio.run(exercise)
 
@@ -479,7 +474,7 @@ def test_stdio_executes_a_saved_training_plan(
     shutil.copy(source_root / "pyproject.toml", root / "pyproject.toml")
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     journal_raw = (
-        "## Observations\r\nMetric: mean_squared_error\r\nStage: train\r\n"
+        "## Observations\r\nMetric: training_mse\r\nStage: train\r\n"
         "Epoch: 20\r\nThe saved α-model reached a finite loss.\r\n"
     ).encode()
     if journal:
@@ -565,12 +560,12 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
             if journal
             else 120,
         ) as client:
-            result = await client.call_tool("run", {"run_spec": prepared["path"]})
+            result = await client.call_tool("run", {"path": prepared["path"]})
             assert not result.is_error, result.structured_content
             assert result.structured_content["run_id"] == prepared["run_id"]
             resolved = Path(result.structured_content["resolved_run"])
             model = artifact_path(
-                RunResultRef.model_validate(result.structured_content["reference"]),
+                RunFile.model_validate(result.structured_content["reference"]),
                 StageArtifactRef(stage_id="train", artifact_name="model"),
                 root=root,
             )
@@ -585,7 +580,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 )
                 assert not assertions.is_error, assertions.structured_content
                 assert assertions.structured_content is not None
-                items = assertions.structured_content["page"]["items"]
+                items = assertions.structured_content["result"]["items"]
                 assert len(items) == 1
                 assertion = JournalAssertion.model_validate(items[0]["record"]["value"])
                 assert assertion.text.encode("utf-8") == passages[0].text.encode(
@@ -594,7 +589,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert assertion.status == "proposed"
                 assert assertion.source is not None
                 document = assertion.source.document
-                assert isinstance(document.stored_at, LocalFileRef)
+                assert is_local_file(document.stored_at)
                 retained = local_artifact_store(document.stored_at).read(
                     document.stored_at
                 )
@@ -616,10 +611,10 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 )
                 assert not found.is_error, found.structured_content
                 assert found.structured_content is not None
-                matches = found.structured_content["page"]["items"]
+                matches = found.structured_content["result"]["items"]
                 assert len(matches) == 1
                 reference = matches[0]["vector"]
-                location = LocalFileRef.model_validate(reference["stored_at"])
+                location = StoredFile.model_validate(reference["stored_at"])
                 vector_raw = local_artifact_store(location).read(location)
                 vector = KnowledgeRecordEnvelope.model_validate(
                     parse_yaml_bytes(vector_raw)
@@ -678,7 +673,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     "search_knowledge", {"query": {"kind": "assertions"}}
                 )
                 assert still_original.structured_content is not None
-                assert len(still_original.structured_content["page"]["items"]) == 1
+                assert len(still_original.structured_content["result"]["items"]) == 1
 
                 edited_raw = journal_raw.replace(b"finite loss", b"finite final loss")
                 journal_path.write_bytes(edited_raw)
@@ -712,7 +707,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert all_notes.structured_content is not None
                 assert {
                     item["record"]["value"]["text"]
-                    for item in all_notes.structured_content["page"]["items"]
+                    for item in all_notes.structured_content["result"]["items"]
                 } == {passages[0].text, parse_journal(edited_raw)[0].text}
                 assert model.read_bytes() == model_before_publication
                 assert catalog(root=root).runs() == before_rows
@@ -753,7 +748,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     },
                 )
                 assert not published.is_error, published.structured_content
-                manifest = published.structured_content["publication"]["manifest"]
+                manifest = published.structured_content["result"]["manifest"]
                 for arguments in ({}, {"heads": [manifest]}):
                     refreshed = await client.call_tool("knowledge_refresh", arguments)
                     assert not refreshed.is_error, refreshed.structured_content
@@ -770,15 +765,15 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                         },
                     )
                     assert not found.is_error
-                    assert len(found.structured_content["page"]["items"]) == 1
-                before_failure = index.knowledge.assertions()
+                    assert len(found.structured_content["result"]["items"]) == 1
+                before_failure = index.assertions()
                 invalid_manifest = dict(manifest)
                 invalid_manifest["sha256"] = "0" * 64
                 failed = await client.call_tool(
                     "knowledge_refresh", {"heads": [invalid_manifest]}
                 )
                 assert failed.is_error
-                assert index.knowledge.assertions() == before_failure
+                assert index.assertions() == before_failure
                 assert index.runs() == before_runs
                 for candidate in candidates:
                     assert index.reuse_candidate(candidate.key) == candidate
@@ -792,7 +787,9 @@ def test_stdio_artifact_status_observes_configuration_only_workspace(
 ) -> None:
     """Validate an actual storage response against the advertised MCP output schema."""
     item = catalog_artifact(tmp_path, preference="keep", missing=True)
-    expected = ArtifactStatusSuccess(result=artifact_storage(item, root=tmp_path))
+    expected = operation_success_model("artifact_status").model_validate(
+        dict(operation="artifact_status", result=artifact_storage(item, root=tmp_path))
+    )
 
     async def exercise() -> None:
         server = StdioServerParameters(

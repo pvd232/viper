@@ -13,16 +13,16 @@ import yaml
 import viper._subprocess as subprocess
 
 from .. import keys
+from .._modules import verify_artifact_loader_bytes
 from .._schema import ArtifactName, RelPath
 from .._storage_locks import file_lock
 from .._storage_registry import StorageRegistryError
 from .._verified_cache import VerifiedObjectCache, verify_resolved_file_bytes
 from ..artifact_loaders import (
+    ArtifactGuarantee,
     ArtifactLoaderError,
     ArtifactLoaderWorkerContext,
-    ArtifactValidationResult,
     execute_artifact_loader,
-    verify_artifact_loader_bytes,
 )
 from ..artifact_values import (
     ResolvedArtifact,
@@ -40,18 +40,18 @@ from ..evidence import (
 )
 from ..outputs import OutputSpec
 from ..references import (
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultRef,
     StageResultSnapshotRef,
-    StorageModel,
+    StorageRef,
+    StoredFile,
+    is_cloud_file,
+    is_local_file,
     mismatch,
     resolve_snapshot_file_ref,
     same_git_repository,
@@ -59,7 +59,7 @@ from ..references import (
 from ..repository import read_local_git_source
 from ..reuse import ReuseFileIdentity
 from ..roles import DataRole
-from ..runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
+from ..runs import AttemptFile, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
 from ..storage import LocalStoreError, local_artifact_store
 from .paths import run_root
@@ -77,14 +77,14 @@ class RecordResolver:
     def __init__(self, fetcher: StorageFetcher | None) -> None:
         """Keep decoded records local to the current verification session."""
         self.fetcher = fetcher
-        self._raw: dict[StorageModel, bytes] = {}
+        self._raw: dict[StorageRef, bytes] = {}
         self._records: dict[
-            tuple[ResolvedFileRef | StageResultRef | StorageModel, object], object
+            tuple[ResolvedFileRef | StageResultRef | StorageRef, object], object
         ] = {}
 
     def resolve(
         self,
-        reference: ResolvedFileRef | StageResultRef | StorageModel,
+        reference: ResolvedFileRef | StageResultRef | StorageRef,
         decode: Callable[[object], _Record],
         error: str,
     ) -> _Record:
@@ -119,7 +119,7 @@ class RecordResolver:
 
 _ARTIFACT_VALIDATION_CACHE: dict[
     tuple[str, str, str, tuple[tuple[str, str, int], ...]],
-    ArtifactValidationResult,
+    ArtifactGuarantee,
 ] = {}
 
 
@@ -254,7 +254,7 @@ def fetch_git_file_bytes(
         return read_from_checkout(Path(directory))
 
 
-def fetch_local_file_bytes(location: LocalFileRef) -> bytes:
+def fetch_local_file_bytes(location: StoredFile[LocalStageResultSnapshotRef]) -> bytes:
     """Read one file from a repository-local immutable store revision."""
     try:
         return local_artifact_store(location).read(location)
@@ -264,20 +264,17 @@ def fetch_local_file_bytes(location: LocalFileRef) -> bytes:
         ) from error
 
 
-def fetch_storage_bytes(location: StorageModel) -> bytes:
+def fetch_storage_bytes(location: StorageRef) -> bytes:
     """Dispatch an immutable storage reference to its retrieval backend."""
     if isinstance(location, GitFileRef):
         return fetch_git_file_bytes(location)
-    if isinstance(
-        location,
-        (GcsFileRef, HuggingFaceFileRef),
-    ):
+    if is_cloud_file(location):
         try:
             cloud = ViperCloud.for_reference(Path.cwd(), location)
             return cloud.fetch(location)
         except (OSError, ValueError, RuntimeError) as exc:
             raise VerificationError("cloud file could not be retrieved") from exc
-    if isinstance(location, LocalFileRef):
+    if is_local_file(location):
         return fetch_local_file_bytes(location)
     raise TypeError(f"unsupported storage reference: {type(location).__name__}")
 
@@ -342,7 +339,7 @@ def read_resolved_file(
 
 
 def read_attempt_reference(
-    reference: ResolvedAttemptRef,
+    reference: AttemptFile,
     run: RunPlan,
     *,
     fetcher: StorageFetcher | None = None,
@@ -548,7 +545,7 @@ def load_verified_artifact(
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
-) -> ArtifactValidationResult:
+) -> ArtifactGuarantee:
     """Verify ordinary files directly or invoke the pinned workspace loader."""
     if not policy.permits_source(run.source.repository):
         raise VerificationError(
@@ -560,7 +557,7 @@ def load_verified_artifact(
     observe = getattr(owner, "observe_path", VerifiedObjectCache.observe_path)
     loader_reference = declaration.loader
     if loader_reference is None:
-        if artifact_name == keys.Train.RESUME_STATE or not isinstance(
+        if artifact_name == keys.RESUME_STATE or not isinstance(
             artifact.artifact, ResolvedSingleFileArtifact
         ):
             raise VerificationError("this output requires an explicit loader")
@@ -572,7 +569,7 @@ def load_verified_artifact(
             file.content, expected.bytes, expected.sha256
         ):
             raise VerificationError("file content differs from the saved artifact")
-        return ArtifactValidationResult(guarantee="artifact.loadability")
+        return "artifact.loadability"
 
     loader_location = GitFileRef(
         repository=run.source.repository,

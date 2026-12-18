@@ -1,0 +1,66 @@
+schema_version = 1
+contract_id = "portable-compiler"
+package_sha256 = "92d1ef118bcf000171cfe0bb065000a833eb64a659d84dccee5f3dade52a1395"
+pair_block_id = "W1-PB-02"
+baseline_commit = "15ccadaa472b568dcc96d1acfe9e94af7997088c"
+change_summary = ["CSE-01, CSE-02, CSE-03 candidate tree 3d3c38eb94824b47e583f62296be88089854f99a.", "Preserve every original authenticated use before interning. Check full structural keys even under collisions.", "Verify the shared graph against independent traversal, role restoration and exact typed evaluation."]
+deviation_summary = "Scheduling, resident execution and independent worker replays remain separate."
+
+[[actions]]
+operation = "patch"
+patch_path = "patches/change.patch"
+target_paths = ["docs/explanation/portable-sharing.md", "docs/reference/component-index.md", "lean/Portable/Certification/Sharing.lean", "lean/VerifyAxioms.lean", "src/viper/_portable_sharing.py", "tests/_sharing_cases.py", "tests/conftest.py", "tests/test_portable_sharing.py", "tests/test_portable_sharing_reference.py", "tests/test_portable_uses.py"]
+
+[[handoff_targets]]
+label = "Full changes from the accepted PB-01 baseline"
+source = "plan"
+path = "patches/change.patch"
+
+[gate]
+source_roots = ["src", "lean", "pyproject.toml", "uv.lock", "README.md", "setup.py", "tools", "Makefile", "docs", "examples"]
+test_roots = ["tests"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "lean"
+argv = ["lean", "--version"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["env", "LEAN_NUM_THREADS=2", "make", "check-lean"]
+
+[[gate.steps]]
+role = "typecheck"
+working_directory = "."
+argv = ["pyrefly", "check", "--python-interpreter-path", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "src/viper/_portable_sharing.py", "tests/_sharing_cases.py", "tests/conftest.py", "tests/test_portable_sharing.py", "tests/test_portable_sharing_reference.py", "tests/test_portable_uses.py"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_portable_uses.py::test_trace_both_paths", "tests/test_portable_uses.py::test_invalid_second_role", "tests/test_portable_uses.py::test_dropped_repeated_use", "tests/test_portable_sharing.py::test_one_mean_two_roles", "tests/test_portable_sharing.py::test_collision", "tests/test_portable_sharing.py::test_unequal_source", "tests/test_portable_sharing.py::test_ordered_children", "tests/test_portable_sharing.py::test_expand_every_root", "tests/test_portable_sharing.py::test_cycle", "tests/test_portable_sharing.py::test_wrong_edge", "tests/test_portable_sharing.py::test_forged_output_map"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_portable_uses.py", "tests/test_portable_sharing.py", "tests/test_portable_sharing_reference.py", "tests/test_portable_batch.py", "tests/test_portable_projection.py"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_process_startup.py::test_repository_launch_sites_use_spawn_safe_subprocess"]
+
+[[gate.steps]]
+role = "documentation"
+working_directory = "."
+argv = ["ruff", "check", "--select", "D", "--ignore", "D203,D213,D105,D107", "src/viper/_portable_sharing.py", "tests/_sharing_cases.py", "tests/conftest.py", "tests/test_portable_sharing.py", "tests/test_portable_sharing_reference.py", "tests/test_portable_uses.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "check", "src/viper/_portable_sharing.py", "tests/_sharing_cases.py", "tests/conftest.py", "tests/test_portable_sharing.py", "tests/test_portable_sharing_reference.py", "tests/test_portable_uses.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "format", "--check", "src/viper/_portable_sharing.py", "tests/_sharing_cases.py", "tests/conftest.py", "tests/test_portable_sharing.py", "tests/test_portable_sharing_reference.py", "tests/test_portable_uses.py"]

@@ -9,8 +9,6 @@ import torch
 
 from tests.fixtures import reproducibility
 from viper.runtime import (
-    CPUBackendContext,
-    CPUComputeSpec,
     CUDABackendContext,
     CUDAComputeSpec,
     observe_local_execution,
@@ -40,9 +38,9 @@ def test_cpu_request_records_cpu_backend_on_l4_host() -> None:
     """Keep a CPU-requested stage on CPU when the host also provides CUDA."""
     assert torch.cuda.is_available()
 
-    execution_context = observe_local_execution(CPUComputeSpec())
+    execution_context = observe_local_execution("cpu")
 
-    assert isinstance(execution_context.backend, CPUBackendContext)
+    assert execution_context.backend == "cpu"
 
 
 def test_cuda_request_records_l4_backend_and_executes_cuda() -> None:

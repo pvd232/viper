@@ -31,14 +31,15 @@ from viper.evidence import VerificationError
 from viper.huggingface import HuggingFaceProvider
 from viper.references import (
     GcsStageResultSnapshotRef,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    StoredFile,
+    is_local_file,
     resolve_snapshot_file_ref,
+    snapshot_for,
 )
 from viper.storage import (
     ArtifactStore,
@@ -354,8 +355,8 @@ def test_fetcher_uses_active_registry_for_foreign_local_reference(
     assert fetcher.read(reference) == b"weights"
     assert fetcher(reference.stored_at) == b"weights"
     assert fetcher.list_snapshot_files(source) == ("weights.bin",)
-    assert isinstance(reference.stored_at, LocalFileRef)
-    assert reference.stored_at.workspace == departed
+    assert is_local_file(reference.stored_at)
+    assert reference.stored_at.snapshot.workspace == departed
     assert not departed.exists()
 
 
@@ -377,7 +378,7 @@ def test_scoped_fetcher_reads_registered_foreign_identity_without_foreign_io(
         with pytest.raises(LocalStoreError, match="different store"):
             fetcher.read(reference)
     source = LocalStageResultSnapshotRef.model_validate(
-        reference.stored_at.model_dump(exclude={"path"})
+        snapshot_for(reference.stored_at)
     )
     member = snapshot_file("weights.bin", b"weights")
     store.registry.register_snapshot(
@@ -407,7 +408,7 @@ def test_scoped_local_resolution_reaches_framework_child(tmp_path: Path) -> None
     reference = ArtifactStore(producer_root).resolved_files(
         {"weights.bin": b"weights"}
     )[0]
-    assert isinstance(reference.stored_at, LocalFileRef)
+    assert is_local_file(reference.stored_at)
     assert local_artifact_store(reference.stored_at).read(reference) == b"weights"
     with scoped_local_resolution(active_root):
         assert not ArtifactStore(active_root).allow_foreign_local
@@ -469,7 +470,9 @@ def _huggingface_cloud(
         root, snapshot.repository, "model", api=HfApi(token=False)
     )
 
-    def download_metadata(location: HuggingFaceFileRef) -> Path:
+    def download_metadata(
+        location: StoredFile[HuggingFaceStageResultSnapshotRef],
+    ) -> Path:
         """Allow ordinary manifest retrieval while rejecting a second payload cache."""
         assert location.path == "manifest.json"
         return metadata

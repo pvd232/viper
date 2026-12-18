@@ -18,21 +18,21 @@ from .._terminal import (
     read_local_run_terminal,
     read_verified_bytes,
     resolve_run_reference,
+    run_key,
 )
 from .._verification.attempt import verify_stage_application
-from ..artifact_values import FileObservation, artifact_members
+from ..artifact_values import FileObservation, StageArtifactRef, artifact_members
 from ..evidence import StorageFetcher, VerificationError
 from ..references import (
     ResolvedFileRef,
+    RunKey,
     resolve_snapshot_file_ref,
 )
-from ..repository import PathError, resolve_execution_path, resolve_path
+from ..repository import PathError, resolve_path
 from ..restoration import (
-    ArtifactRestoreSelector,
     RestoredArtifact,
     RestoredFile,
     RestoreResult,
-    RestoreRunReference,
 )
 from ..runs import RunAttempt, RunPlan, RunResult
 from ..serialization import (
@@ -41,7 +41,6 @@ from ..serialization import (
     parse_yaml_bytes,
     synchronized_writer,
 )
-from ..storage import storage_root
 from .errors import RestoreError
 
 
@@ -50,18 +49,9 @@ class _PlannedFile(BaseModel):
 
     model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
 
-    selector: ArtifactRestoreSelector
+    selector: StageArtifactRef
     reference: ResolvedFileRef
     destination: Path
-
-
-class _IndexedFile(BaseModel):
-    """Pair a stored file reference with the output path where it belongs."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True, frozen=True)
-
-    reference: ResolvedFileRef
-    declared_path: RelPath
 
 
 def _successful_attempt(
@@ -85,9 +75,9 @@ def _stage_artifacts(
     attempt: RunAttempt,
     run: RunResult,
     fetcher: StorageFetcher,
-) -> dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]]:
+) -> dict[StageArtifactRef, tuple[tuple[ResolvedFileRef, RelPath], ...]]:
     """List the saved output files of each completed stage by artifact name."""
-    indexed: dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]] = {}
+    indexed: dict[StageArtifactRef, tuple[tuple[ResolvedFileRef, RelPath], ...]] = {}
     plan = RunPlan.model_validate(
         parse_yaml_bytes(read_verified_bytes(fetcher, run.spec))
     )
@@ -104,7 +94,7 @@ def _stage_artifacts(
         )
         verify_stage_application(resolved, spec, application)
         for name, artifact in resolved.artifacts.items():
-            selector = ArtifactRestoreSelector(
+            selector = StageArtifactRef(
                 stage_id=stage.stage_id,
                 artifact_name=name,
             )
@@ -118,10 +108,7 @@ def _stage_artifacts(
                 for name, file in artifact_members(artifact).items()
             )
             indexed[selector] = tuple(
-                _IndexedFile(
-                    reference=resolve_snapshot_file_ref(stage.snapshot, file),
-                    declared_path=declared_path,
-                )
+                (resolve_snapshot_file_ref(stage.snapshot, file), declared_path)
                 for declared_path, file in files
             )
     return indexed
@@ -156,8 +143,8 @@ def _destination(
 def _plan_files(
     *,
     root: Path,
-    indexed: dict[ArtifactRestoreSelector, tuple[_IndexedFile, ...]],
-    selectors: tuple[ArtifactRestoreSelector, ...],
+    indexed: dict[StageArtifactRef, tuple[tuple[ResolvedFileRef, RelPath], ...]],
+    selectors: tuple[StageArtifactRef, ...],
     output: Path | None,
 ) -> tuple[_PlannedFile, ...]:
     """Resolve selections and reject conflicting destinations before retrieval."""
@@ -173,15 +160,15 @@ def _plan_files(
     for selector in selected:
         indexed_files = indexed[selector]
         bundle = len(indexed_files) > 1
-        for indexed_file in indexed_files:
+        for reference, declared_path in indexed_files:
             planned.append(
                 _PlannedFile(
                     selector=selector,
-                    reference=indexed_file.reference,
+                    reference=reference,
                     destination=_destination(
                         root=root,
-                        reference=indexed_file.reference,
-                        declared_path=indexed_file.declared_path,
+                        reference=reference,
+                        declared_path=declared_path,
                         selector_count=len(selected),
                         bundle=bundle,
                         output=output,
@@ -210,7 +197,7 @@ def _check_destination(fetcher: RunFetcher, item: _PlannedFile) -> FileObservati
 def _restore_files(
     fetcher: RunFetcher,
     planned: tuple[_PlannedFile, ...],
-) -> dict[ArtifactRestoreSelector, list[RestoredFile]]:
+) -> dict[StageArtifactRef, list[RestoredFile]]:
     """Preflight all files, then stream independent copies into visible destinations."""
     for item in planned:
         try:
@@ -225,7 +212,7 @@ def _restore_files(
             _check_destination(fetcher, item)
 
     registry = fetcher.store.registry
-    restored: dict[ArtifactRestoreSelector, list[RestoredFile]] = {}
+    restored: dict[StageArtifactRef, list[RestoredFile]] = {}
     for item in planned:
         status: Literal["restored", "already_present"] = "already_present"
         created: tuple[int, int] | None = None
@@ -271,19 +258,14 @@ def _restore_files(
 
 
 def restore(
-    run_reference: RestoreRunReference,
+    run_reference: RunKey,
     *,
     root: Path | None = None,
-    artifacts: tuple[ArtifactRestoreSelector, ...] = (),
+    artifacts: tuple[StageArtifactRef, ...] = (),
     output: Path | None = None,
 ) -> RestoreResult:
     """Restore selected verified artifacts from one successful immutable run."""
-    if root is None and isinstance(run_reference, Path):
-        root, run_reference = resolve_execution_path(
-            run_reference, require_git=False, operation="write"
-        )
-    else:
-        root = storage_root(root)
+    root, run_reference = run_key(run_reference, root)
     with local_terminal_fetcher(root) as fetcher:
         if isinstance(run_reference, Path):
             reference, run = read_local_run_terminal(

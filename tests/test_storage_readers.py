@@ -18,15 +18,15 @@ from viper._storage_locks import PayloadLocks, WorkflowReaders
 from viper._verified_cache import VerifiedObjectCache
 from viper.artifact_values import open_file
 from viper.evidence import VerificationError
-from viper.references import FileIdentity
+from viper.references import _FileIdentity
 from viper.reuse import input_identity
 from viper.roles import DataRole
 from viper.storage import ArtifactStore, workflow
 
 
-def _identity() -> FileIdentity:
+def _identity() -> _FileIdentity:
     """Return one valid content identity used only to name a lock."""
-    return FileIdentity(sha256="1" * 64, bytes=8)
+    return _FileIdentity(sha256="1" * 64, bytes=8)
 
 
 def _reader_process(root: str, ready: Event, finish: Event) -> None:
@@ -158,7 +158,7 @@ def test_checked_observation_rejects_changed_file_at_worker_open(
     """Neither overwrites nor replacements can consume a stale checked identity."""
     path = tmp_path / "payload"
     path.write_bytes(b"original")
-    identity = FileIdentity(sha256=hashlib.sha256(b"original").hexdigest(), bytes=8)
+    identity = _FileIdentity(sha256=hashlib.sha256(b"original").hexdigest(), bytes=8)
     observation = VerifiedObjectCache.observe_path(identity, path)
     if replace:
         path.unlink()
@@ -175,7 +175,7 @@ def test_post_hash_mutation_never_becomes_verified(
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     path = tmp_path / "payload"
     path.write_bytes(b"original")
-    identity = FileIdentity(sha256=hashlib.sha256(b"original").hexdigest(), bytes=8)
+    identity = _FileIdentity(sha256=hashlib.sha256(b"original").hexdigest(), bytes=8)
     digest = hashlib.file_digest
 
     def mutate(stream, *args, **kwargs):

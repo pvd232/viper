@@ -1,0 +1,92 @@
+from pathlib import Path
+import hashlib,json,re,subprocess,sys,xml.etree.ElementTree as tree
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+def passed(host):
+    names=[]
+    for suite,n in [('prepared',35),('regression',29)]:
+        root=tree.parse(f'{host}/{suite}.xml')
+        cases=root.findall('.//testcase')
+        assert len(cases)==n and not any(c.findall('failure') or c.findall('error') or c.findall('skipped') for c in cases)
+        names.extend(c.attrib['classname'].replace('.','/')+'.py::'+c.attrib['name'] for c in cases)
+        log=Path(f'{host}/{suite}.log').read_text()
+        assert f'{n} passed' in log
+        print(host,suite,log.splitlines()[-1])
+    assert len(names)==len(set(names))
+    assert '0 errors' in Path(host+'/types.log').read_text()
+    assert all('All checks passed!' in Path(host+'/'+f+'.log').read_text() for f in ['docs','ruff'])
+    assert '2 files already formatted' in Path(host+'/format.log').read_text()
+    assert 'Axiom audit passed' in Path(host+'/axioms.log').read_text()
+    assert 'replaying Portable.Certification.Adaptive' in Path(host+'/kernel.log').read_text()
+    assert 'Build completed successfully' in Path(host+'/build.log').read_text()
+
+    return sorted(names)
+
+names=passed('mac')
+assert names==passed('linux')
+for line in Path('linux/SHA256SUMS').read_text().splitlines():
+    digest,file=line.split()
+    where=Path('linux')/file
+    assert sha(where if where.exists() else file)==digest
+prev=json.loads(Path('../moments/preview.json').read_text())
+from contract_protocol import load_current_execution_state,select_current_pair_block
+from pathlib import PurePosixPath
+state=load_current_execution_state(Path('../../../../checklists/portable-compiler.toml').resolve(),PurePosixPath('evidence/compiled/portable-compiler/current.json'))
+assert select_current_pair_block(state).spec.id=='W1-PB-06'
+assert state.contract('portable-compiler').package.sha256==prev['contract']
+raw=sha('../../../../contracts/portable-compiler.toml')
+assert raw=='d6aaeec69cc7b735fe25c4365d1a1428ab4e7f7dd539388853e2fdbf421ede11'
+assert raw+'  contracts/portable-compiler.toml' in Path('base.sha256').read_text().splitlines()
+assert len(Path('base.sha256').read_text().splitlines())==348
+assert sha('base.sha256')=='1ffadcda88be46e658908fadf0e83abd16af6120e53b47ca482c337246c76691'
+assert sha('pb06-adaptive.patch')=='3880963e2582ae6b97d3da3a346e12f50ca725dc324c7173080f0b2a987948fd'
+assert sha('linux/SHA256SUMS') in Path('install.sh').read_text()
+import tomllib
+pkg=tomllib.loads(Path('../../../../contracts/portable-compiler.toml').read_text())
+verifiers={v['id']:v for v in pkg['verifiers'] if v['id'] in ('VR-PLAN','VR-V2')}
+assert len(verifiers)==2
+declared={vid:[x['path']+'::'+x['symbol'] for x in [v['success_case'],*v['rejection_cases']]] for vid,v in verifiers.items()}
+
+from statistics import median
+def report(host):
+    data=json.loads(Path(f'{host}/{host}.json').read_text())
+    assert data['previous']+'  src/viper/_portable_gram.py' in Path('base.sha256').read_text().splitlines()
+    assert [r['n'] for r in data['results']]==[19,64,96,112,113,128,160,192,256]
+    for r in data['results']:
+        n=r['n']
+        assert r['count']==n*(n-1)//2
+        assert r['checked']==(r['count'] if n in (19,128) else 64)
+        assert r['choice']==r['layouts'][r['costs'].index(min(r['costs']))][0]
+        assert r['choice']==('split' if n<=112 else 'tiles' if n<=128 else 'columns')
+        for _,blocks in r['layouts']:
+            assert not blocks or sum(b[0] for b in blocks)==2000
+            assert all(b[4]<=2**53 for b in blocks)
+        times=r['median_us']
+        for method,v in r.pop('samples_ns').items():
+            assert len(v)==15 and min(v)>0 and round(median(v)/1000,3)==times[method]
+        r['baseline_over_adaptive']={name:round(t/times['adaptive'],4) for name,t in times.items() if not name.startswith('panel')}
+        print(host,n,r['choice'],times['adaptive'],r['baseline_over_adaptive']['old'])
+    return data
+stats={h:report(h) for h in ['mac','linux']}
+for a,b in zip(stats['mac']['results'],stats['linux']['results'],strict=True):
+    for key in ['answer','scale','values_sha256','layouts','costs','choice','count','checked']:
+        assert a[key]==b[key],key
+Path('timings.json').write_text(json.dumps(stats,indent=2)+'\n')
+info=dict(block='W1-PB-06',requirement='GPU-03',stage='Adaptive exact CPU Gram preview. Worker dispatch and acceptance remain open.',
+    contract=prev['contract'],declaration_file_sha256=raw,mac_base='27e6126b46fce29afebf078c1a3f7b5fde61b463',
+    vm_base='d0f8d65c218ee934f456ae89473902d6856c06e3 plus applied steps through moments',
+    input_sha256=sha('base.sha256'),input_count=348,patch_sha256=sha('pb06-adaptive.patch'),
+    commands=["files=(src/viper/_portable_gram.py tests/test_portable_gram.py)\nexport PYTHONPATH=\"$PWD/src:$PWD\" RUFF_CACHE_DIR=\"$PWD/ruff\" PYTHONDONTWRITEBYTECODE=1\nruff format --check \"${files[@]}\" | tee format.log\nruff check --select D100,D101,D102,D103,D104,D105,D106,D107 \"${files[@]}\" | tee docs.log\nruff check \"${files[@]}\" | tee ruff.log\npyrefly check --python-interpreter-path \"$(command -v python)\" \"${files[@]}\" 2>&1 | tee types.log","(cd lean\nlake build Portable.Certification.Adaptive > ../build.log 2>&1 || { grep -A6 '^error:' ../build.log | cut -c1-180 | head -34; exit 1; }\ntail -2 ../build.log\nlake env leanchecker -v Portable.Certification.Adaptive > ../kernel.log 2>&1 || { tail -12 ../kernel.log; exit 1; }\ntail -3 ../kernel.log\nlake env lean VerifyAxioms.lean > ../axioms.log 2>&1 || { tail -12 ../axioms.log; exit 1; }\necho \"Axiom audit passed\" | tee -a ../axioms.log\n)","python -m pytest -q -p no:cacheprovider tests/test_portable_gram.py tests/test_portable_prepared.py -o junit_family=xunit1 --junitxml=prepared.xml >prepared.log 2>&1 || { tail -24 prepared.log|cut -c1-180; exit 1; }; tail -3 prepared.log","python -m pytest -q -p no:cacheprovider tests/test_portable_planning.py tests/test_portable_sharing.py -o junit_family=xunit1 --junitxml=regression.xml >regression.log 2>&1","export PYTHONPATH=\"$PWD/src:$PWD\" OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 BLIS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1;  export RUFF_CACHE_DIR=\"$PWD/ruff\"; python bench.py HOST.json"],
+    passed_on_both=names,
+    tests='35 tests against the final patch per host. 29 planning and sharing tests from the first preview of this step. Unchanged Lean files verified by replay and axiom audit on both hosts. Extra 1080 differential comparisons on Mac.',
+    covered_named_cases={v:[t for t in ts if t in names] for v,ts in declared.items()},
+    pending_runtime_cases={v:[t for t in ts if t not in names] for v,ts in declared.items()},
+    benchmark='Seed 241717. 2000 binary32 inputs per row. Two warmups, 15 shuffled single-call rounds. Single-thread numerical libraries. See README.md.',
+    timings='timings.json',vm_directory='~/evidence/viper/checks/W1-PB-06-adaptive-02',
+    lean='Prepared.digit_step, digit_product, digit_norm, grouped_dot. Uses existing gram_bound, gram_partial, first_minimum and selection_preserves. Hardware and Python correspondence tested empirically.',
+    pending=['Worker dispatch and replay','Full production correspondence','GPU and acceptance'])
+Path('preview.json').write_text(json.dumps(info,indent=2)+'\n')
+files=sorted(f for f in Path().rglob('*') if f.is_file() and str(f)!='SHA256SUMS')
+Path('SHA256SUMS').write_text(''.join(f'{sha(f)}  {f}\n' for f in files))

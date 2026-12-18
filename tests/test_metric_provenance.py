@@ -25,14 +25,19 @@ from tests.test_verification_acceptance import (
     yaml_bytes,
 )
 from viper import config
-from viper.evidence import VerificationError
+from viper._measurement import citations
+from viper.evidence import MetricVerificationReceipt, VerificationError
 from viper.journal import JournalEntry
 from viper.metrics import (
     MeasurementSink,
-    MetricContext,
     MetricHandle,
-    MetricVerificationReceipt,
+    _MetricInputs,
     invoke_metric,
+)
+from viper.references import (
+    LocalStageResultSnapshotRef,
+    StoredFile,
+    is_huggingface_file,
 )
 from viper.reuse import input_identity
 from viper.roles import DataRole
@@ -127,9 +132,14 @@ def test_metric_receipt_rejects_same_byte_occurrence(path: str | None) -> None:
     )
     dependency = receipt.production.dependencies[0]
     original = dependency.files[0]
-    assert isinstance(original.stored_at, references.HuggingFaceFileRef)
+    assert is_huggingface_file(original.stored_at)
     copied_location = original.stored_at.model_copy(
-        update={"commit": "0" * 40, "path": path or original.stored_at.path}
+        update={
+            "snapshot": original.stored_at.snapshot.model_copy(
+                update={"commit": "0" * 40}
+            ),
+            "path": path or original.stored_at.path,
+        }
     )
     copied_bytes = store.fetch(original.stored_at)
     store.put(copied_location, copied_bytes)
@@ -173,11 +183,11 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
     receipt = MetricVerificationReceipt.model_validate(yaml.safe_load(receipt_raw))
     original = receipt.production.dependencies[0].files[0]
     location = original.stored_at
-    assert isinstance(location, references.HuggingFaceFileRef)
+    assert is_huggingface_file(location)
     snapshot = references.HuggingFaceStageResultSnapshotRef(
-        repository=location.repository,
-        repo_type=location.repo_type,
-        commit=location.commit,
+        repository=location.snapshot.repository,
+        repo_type=location.snapshot.repo_type,
+        commit=location.snapshot.commit,
     )
     members = {
         path: documents.fetch(location.model_copy(update={"path": path}))
@@ -192,16 +202,16 @@ def test_metric_receipt_uses_verified_backing_without_rebinding(
     class BackedDocuments(DocumentStore):
         """Use the ordinary store for the now-unavailable original snapshot."""
 
-        def fetch(self, location: references.StorageModel) -> bytes:
+        def __call__(self, location: references.StorageRef) -> bytes:
             """Read the original coordinate through verified backing storage."""
             if (
-                isinstance(location, references.HuggingFaceFileRef)
-                and location.repository == snapshot.repository
-                and location.repo_type == snapshot.repo_type
-                and location.commit == snapshot.commit
+                is_huggingface_file(location)
+                and location.snapshot.repository == snapshot.repository
+                and location.snapshot.repo_type == snapshot.repo_type
+                and location.snapshot.commit == snapshot.commit
             ):
                 return local.read(location)
-            return super().fetch(location)
+            return super().__call__(location)
 
         def list_snapshot_files(
             self,
@@ -267,6 +277,7 @@ def test_metric_receipt_rejects_worker_ownership_tampering() -> None:
         verify_run_result(invalid_run, policy=POLICY, fetcher=store.fetch)
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> None:
     """Pass one custom config instance through both metric invocation paths."""
 
@@ -275,12 +286,12 @@ def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> 
 
     received: list[Scale] = []
 
-    def scaled(context: MetricContext[Scale], value: float) -> float:
-        received.append(context.config)
-        return value * context.config.factor
+    def scaled(value: float, *, config: Scale) -> float:
+        received.append(config)
+        return value * config.factor
 
     selected_config = Scale(factor=2.0)
-    context = MetricContext(config=selected_config)
+    context = _MetricInputs(config=selected_config)
     sink = MeasurementSink(
         tmp_path / "scaled.jsonl",
         run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",
@@ -289,7 +300,7 @@ def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> 
         metric_id="scaled",
     )
 
-    assert MetricHandle(scaled, sink, context).record(3.0).value == 6.0
+    assert MetricHandle(scaled, sink, context).evaluate(3.0).value == 6.0
     assert invoke_metric(scaled, context, 4.0) == 8.0
     assert received == [selected_config, selected_config]
 
@@ -331,9 +342,10 @@ def test_metric_dependencies_reuse_snapshot_references() -> None:
         {},
     )
 
-    assert resolved[0].files[0].stored_at == references.LocalFileRef(
-        workspace=Path("/workspace"),
-        commit="b" * 64,
+    assert resolved[0].files[0].stored_at == StoredFile(
+        snapshot=LocalStageResultSnapshotRef(
+            workspace=Path("/workspace"), commit="b" * 64
+        ),
         path=file.path,
     )
 
@@ -446,7 +458,10 @@ def test_interrupted_metric_phase_verifies_available_evidence(mode: str) -> None
             "metric_verification_files": attempt.metric_verification_files
             if mode == "corrupt"
             else (),
-            "measurement_files": () if mode == "before" else attempt.measurement_files,
+            # Training finished before the interrupted evaluation.
+            "measurement_files": attempt.measurement_files[1:]
+            if mode == "before"
+            else attempt.measurement_files,
         }
     )
     failed_run = replace_run_attempts(store, run, (failed,)).model_copy(
@@ -461,3 +476,37 @@ def test_interrupted_metric_phase_verifies_available_evidence(mode: str) -> None
         executed_reuse_metric_evidence(
             verified, failed, "evaluate", ("pearson_correlation",)
         )
+
+
+def test_metric_receipt_rejects_equal_value_with_another_producer() -> None:
+    """Reject a genuine selection from a second call, even when its bits agree."""
+    run, store, _ = build_complete_fixture()
+    verified = verify_run_result(run, policy=POLICY, fetcher=store.fetch)
+    attempt = fetch_attempt(store, run.attempts[0])
+    ref = attempt.metric_verification_files[0]
+    receipt = MetricVerificationReceipt.model_validate(
+        yaml.safe_load(store.fetch(ref.stored_at))
+    )
+    spec = next(
+        m
+        for m in verified.plan.experiment.metrics
+        if m.metric_id == receipt.production.metric_id
+    )
+    row = verified.measurements[0]
+    other = row.model_copy(
+        update={
+            "producer": row.producer.model_copy(
+                update={"attempt_id": row.producer.attempt_id + 1}
+            )
+        }
+    )
+    first = citations((row,), spec)[0]
+    changed = citations((other,), spec)[0]
+    assert not first.selector and first.digest != changed.digest
+    raw = yaml_bytes(receipt.model_copy(update={"citation": changed}))
+    store.put(ref.stored_at, raw)
+    forged = ref.model_copy(update={"sha256": sha256(raw), "bytes": len(raw)})
+    updated = attempt.model_copy(update={"metric_verification_files": (forged,)})
+    tampered = replace_run_attempts(store, run, (updated,))
+    with pytest.raises(VerificationError, match="different occurrence"):
+        verify_run_result(tampered, policy=POLICY, fetcher=store.fetch)

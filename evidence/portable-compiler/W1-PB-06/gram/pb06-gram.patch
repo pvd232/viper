@@ -1,0 +1,430 @@
+diff --git a/lean/Portable/Certification/Gram.lean b/lean/Portable/Certification/Gram.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c5683721591beeafe9b4a5901689af50ee466ef
+--- /dev/null
++++ b/lean/Portable/Certification/Gram.lean
+@@ -0,0 +1,83 @@
++import Portable.Certification.Prepared
++
++/-! Integer guarantees for a stacked Gram matrix and order-independent partial sums. -/
++namespace Portable.Certification.Prepared
++
++private def mass (ps : List (Int × Int)) : Nat :=
++  (ps.map fun p => (p.1 * p.2).natAbs).sum
++
++private theorem twice (a b : Nat) : 2*(a*b) ≤ a*a + b*b := by
++  rcases Nat.le_total a b with h | h
++  · obtain ⟨t,rfl⟩ := Nat.exists_eq_add_of_le h
++    grind
++  · obtain ⟨t,rfl⟩ := Nat.exists_eq_add_of_le h
++    grind
++
++/-- The two squared row norms bound the sum of absolute products. -/
++theorem gram_bound (ps : List (Int × Int))
++    (left : (ps.map (fun p => p.1.natAbs * p.1.natAbs)).sum ≤ 2^53)
++    (right : (ps.map (fun p => p.2.natAbs * p.2.natAbs)).sum ≤ 2^53) :
++    (ps.map (fun p => (p.1*p.2).natAbs)).sum ≤ 2^53 := by
++  have aux (qs : List (Int × Int)) :
++      2 * mass qs ≤ (qs.map (fun p => p.1.natAbs * p.1.natAbs)).sum +
++        (qs.map (fun p => p.2.natAbs * p.2.natAbs)).sum := by
++    induction qs with
++    | nil => simp [mass]
++    | cons p rest ih =>
++      have := twice p.1.natAbs p.2.natAbs
++      simp only [mass, List.map_cons, List.sum_cons, Int.natAbs_mul] at ih ⊢
++      omega
++  have := aux ps
++  unfold mass at this
++  omega
++
++/-- A subtree may contain any permutation of any subset of occurrences. -/
++theorem gram_partial (ps qs : List (Int × Int))
++    (bound : (ps.map (fun p => (p.1*p.2).natAbs)).sum ≤ 2^53)
++    (part : ∃ zs, qs.Perm zs ∧ zs.Sublist ps) : (dotZ qs).natAbs ≤ 2^53 := by
++  have control (xs : List (Int × Int)) : (dotZ xs).natAbs ≤ mass xs := by
++    induction xs with
++    | nil => simp [dotZ, mass]
++    | cons p tail ih =>
++      change (p.1*p.2 + dotZ tail).natAbs ≤ (p.1*p.2).natAbs + mass tail
++      exact Nat.le_trans (Int.natAbs_add_le _ _) (Nat.add_le_add_left ih _)
++  have reorder (xs ys : List (Int × Int)) (h : xs.Perm ys) : mass xs = mass ys := by
++    induction h with
++    | nil => rfl
++    | cons x h ih => simp only [mass, List.map_cons, List.sum_cons] at ih ⊢; omega
++    | swap => simp only [mass, List.map_cons, List.sum_cons]; omega
++    | trans _ _ a b => exact a.trans b
++  have mono (xs ys : List (Int × Int)) (h : xs.Sublist ys) : mass xs ≤ mass ys := by
++    induction h with
++    | slnil => exact Nat.le_refl _
++    | cons a h ih => simp only [mass, List.map_cons, List.sum_cons] at ih ⊢; omega
++    | cons_cons a h ih => simp only [mass, List.map_cons, List.sum_cons] at ih ⊢; omega
++  obtain ⟨zs,per,sub⟩ := part
++  apply Nat.le_trans (control qs)
++  rw [reorder _ _ per]
++  exact Nat.le_trans (mono _ _ sub) bound
++
++/-- The centered quotient and residual reconstruct even negative inputs. -/
++theorem gram_split (x half : Int) (positive : 0 < half) :
++    let h := (x+half)/(2*half)
++    let l := x - 2*half*h
++    2*half*h + l = x ∧ -half ≤ l ∧ l < half := by
++  have lo := Int.emod_nonneg (x+half) (by omega : 2*half ≠ 0)
++  have hi := Int.emod_lt_of_pos (x+half) (by omega : 0 < 2*half)
++  have eq := Int.emod_add_mul_ediv (x+half) (2*half)
++  dsimp only
++  omega
++
++/-- The four quadrants reconstruct each requested integer dot. -/
++theorem gram_recombine (ps : List (Int × Int)) (base : Int) (h : Int → Int) :
++    let l := fun x => x-base*h x
++    let block := fun (f g : Int → Int) => dotZ (ps.map fun p => (f p.1,g p.2))
++    dotZ ps = base*base*block h h + base*(block h l + block l h) + block l l := by
++  dsimp only
++  induction ps with
++  | nil => simp [dotZ]
++  | cons p rest ih =>
++    simp only [dotZ, List.map_cons, List.sum_cons] at ih ⊢
++    grind
++
++end Portable.Certification.Prepared
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index d893aa449907f014c4489d9d1dddc0cdbee07004..35c100dbdc4e5dedc5ce2d1369d47ec99b5aab16 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Gram
+ import Portable.Certification.Wide
+ import Portable.Certification.Prepared
+ import Portable.Certification.Cost
+@@ -33,6 +34,10 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Prepared.gram_bound,
++    ``Portable.Certification.Prepared.gram_partial,
++    ``Portable.Certification.Prepared.gram_split,
++    ``Portable.Certification.Prepared.gram_recombine,
+     ``Portable.Certification.Planning.factor_left_correct,
+     ``Portable.Certification.Planning.factor_right_correct,
+     ``Portable.Certification.Planning.first_error,
+diff --git a/src/viper/_portable_gram.py b/src/viper/_portable_gram.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8dcc0e122a67ad9073f81231b8b556397f783d60
+--- /dev/null
++++ b/src/viper/_portable_gram.py
+@@ -0,0 +1,137 @@
++"""Prepare exact CPU Gram evaluations for authenticated direct dot requests."""
++
++from collections.abc import Callable
++from dataclasses import dataclass
++from fractions import Fraction
++from math import isqrt
++
++import numpy as np
++from numpy.typing import NDArray
++
++from . import _portable_sharing as cs
++from ._portable_prepared import source_rows
++from ._portable_wide import LIMIT
++
++_EXACT = 1 << 53
++_Integers = NDArray[np.int64]
++_Rows = tuple[tuple[int, ...], ...]
++_Pairs = tuple[tuple[int, int], ...]
++
++
++@dataclass(frozen=True, slots=True)
++class Gram:
++    """Bind the caller's ordered addresses to one shared exact scale."""
++
++    addresses: tuple[cs.Address, ...]
++    denominator: int
++    shift: int | None
++    norm_bound: int | None
++    numerators: Callable[[], tuple[int, ...]]
++
++    def evaluate(self) -> tuple[tuple[cs.Address, Fraction], ...]:
++        """Restore the rational scale once for each requested output."""
++        return tuple(
++            (address, Fraction(value, self.denominator))
++            for address, value in zip(self.addresses, self.numerators(), strict=True)
++        )
++
++
++def _norm(x: _Integers, peak: int) -> int:
++    """Bound all squared row norms before any conversion to binary64."""
++    bound = x.shape[1] * peak * peak
++    if bound <= _EXACT or peak > isqrt(_EXACT):
++        return bound
++    if bound <= LIMIT:
++        return int((x * x).sum(axis=1).max())
++    # The norm test itself must remain exact on unusually long rows.
++    return max(sum(v * v for v in row.tolist()) for row in x)
++
++
++def _pack(rows: _Rows) -> tuple[_Integers, int, int] | None:
++    """Try one exact plane, then two centered planes with a common radix."""
++    peak = max((abs(v) for row in rows for v in row), default=0)
++    if peak >= 1 << 62:
++        return None
++    z = np.asarray(rows, dtype=np.int64)
++    bound = _norm(z, peak)
++    if bound <= _EXACT:
++        return z, 0, bound
++
++    # Start near a balanced split. Try remaining feasible shifts if needed.
++    bits = peak.bit_length()
++    first = (bits + 1) // 2
++    for k in (first, *(i for i in range(max(1, bits - 27), 63) if i != first)):
++        half = 1 << (k - 1)
++        high = (z + half) >> k
++        low = z - (high << k)
++        lower = _norm(low, int(np.abs(low).max()))
++        bound = max(lower, _norm(high, int(np.abs(high).max())))
++        if bound <= _EXACT:
++            return np.concatenate((high, low)), k, bound
++        # Distance to a coarser radix cannot decrease. Smaller shifts
++        # remain candidates after the initial balanced trial.
++        if k != first and lower > _EXACT:
++            break
++    return None
++
++
++def _compile(
++    rows: _Rows, pairs: _Pairs
++) -> tuple[int | None, int | None, Callable[[], tuple[int, ...]]]:
++    """Use dense storage only for a dense set of requested unordered pairs."""
++    size = len(rows)
++    demand = len({(min(i, j), max(i, j)) for i, j in pairs})
++    packed = _pack(rows) if 4 * demand >= size * size else None
++    if packed is None:
++
++        def scalar() -> tuple[int, ...]:
++            return tuple(
++                sum(a * b for a, b in zip(rows[i], rows[j], strict=True))
++                for i, j in pairs
++            )
++
++        return None, None, scalar
++
++    z, k, bound = packed
++    # Immutable bytes contain operands only. Every call allocates fresh results.
++    x = np.frombuffer(z.astype(np.float64).tobytes(), dtype=np.float64).reshape(z.shape)
++    take = np.array([i * size + j for i, j in pairs], dtype=np.intp)
++
++    def multiply() -> tuple[int, ...]:
++        # In one Gram product, the four quadrants are HH, HL, LH and LL.
++        g = (x @ x.T).astype(np.int64)
++        if not k:
++            return tuple(g.take(take).tolist())
++        hi = g[:size, :size].take(take).tolist()
++        lo = g[size:, size:].take(take).tolist()
++        # Convert to integer before adding cross terms. Their sum can exceed 2^53.
++        cross = (g[:size, size:] + g[size:, :size]).take(take).tolist()
++        return tuple(
++            (a << (2 * k)) + (b << k) + c for a, b, c in zip(hi, cross, lo, strict=True)
++        )
++
++    return k, bound, multiply
++
++
++def prepare(request: cs.Request) -> Gram | None:
++    """Authenticate first. Leave other expressions to the ordinary evaluator."""
++    graph = cs.discover(request)
++    if any(
++        node.op.schema != 1
++        or node.op.policy != "exact/binary64-nearest-even"
++        or node.op.tag not in ("input", "mean", "dot")
++        for node in graph.nodes
++    ):
++        return None
++    if len({node.op.axis for node in graph.nodes}) != 1:
++        return None
++    if any(graph.nodes[i].op.tag != "dot" for _, i in graph.roots):
++        return None
++    sources, denominator = source_rows(graph)
++    index = {node: i for i, node in enumerate(sources)}
++    pairs = []
++    for _, root in graph.roots:
++        a, b = graph.nodes[root].children
++        pairs.append((index[a], index[b]))
++    k, bound, run = _compile(tuple(sources.values()), tuple(pairs))
++    return Gram(tuple(addr for addr, _ in graph.roots), denominator**2, k, bound, run)
+diff --git a/src/viper/_portable_prepared.py b/src/viper/_portable_prepared.py
+index 780ec4b786447df14582c0ec31909d50c7e8b096..329ec2efaba93669254246f10d2b9582ac6864ae 100644
+--- a/src/viper/_portable_prepared.py
++++ b/src/viper/_portable_prepared.py
+@@ -28,7 +28,7 @@ class Prepared:
+     dots: tuple[Dot, ...]
+ 
+ 
+-def _sources(program: Program) -> tuple[dict[int, _Row], int]:
++def source_rows(program: Program | cs.Graph) -> tuple[dict[int, _Row], int]:
+     """Express each input or mean in a common unit, preserving repeated members."""
+     sources = {
+         i: step.op.source.members
+@@ -99,7 +99,7 @@ def prepare(request: cs.Request) -> Prepared:
+             or op.tag not in ("input", "mean", "dot", "vsub", "scale", "add", "sub")
+         ):
+             raise VerificationError("VR-PLAN unsupported prepared operation")
+-    rows, denominator = _sources(program)
++    rows, denominator = source_rows(program)
+     plans = _plans(program, rows)
+     dots = plans or {}
+     narrow = plans is not None and not dots
+diff --git a/tests/_sharing_cases.py b/tests/_sharing_cases.py
+index bd3434e157b1dc9308a4132dd935f7e076f36d83..d37883cee843d3a45ce89fa22709e09a3736cc33 100644
+--- a/tests/_sharing_cases.py
++++ b/tests/_sharing_cases.py
+@@ -45,9 +45,9 @@ def _checker_identity() -> FileIdentity:
+     return FileIdentity.from_bytes(CHECKER.read_bytes())
+ 
+ 
+-def call(ordinal, fields, bindings, *, axis=AX, rows=ROWS):
++def call(ordinal, fields, bindings, *, axis=AX, rows=ROWS, labels=LABELS):
+     """Build an independently pinned source and check the projected reply."""
+-    labels = np.array(LABELS, dtype="<i4")
++    labels = np.array(labels, dtype="<i4")
+     values = np.array(rows, dtype="<f4")
+     stream = BytesIO()
+     np.savez(stream, axis=np.array(axis), labels=labels, values=values)
+diff --git a/tests/conftest.py b/tests/conftest.py
+index a1467ed926cec7a02398fa25271a7a2522acd03c..ee7cc8ba4169157ad41a0a999a50a9e6aa3fc398 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -40,6 +40,7 @@ TIER_BY_MODULE = {
+     "test_portable_batch": "integration",
+     "test_portable_sharing": "integration",
+     "test_portable_planning": "integration",
++    "test_portable_gram": "integration",
+     "test_portable_prepared": "integration",
+     "test_portable_scheduling": "integration",
+     "test_portable_sharing_replay": "integration",
+@@ -147,6 +148,7 @@ DOMAIN_BY_MODULE = {
+     "test_portable_batch": "domain_artifacts",
+     "test_portable_sharing": "domain_artifacts",
+     "test_portable_planning": "domain_artifacts",
++    "test_portable_gram": "domain_artifacts",
+     "test_portable_prepared": "domain_artifacts",
+     "test_portable_scheduling": "domain_artifacts",
+     "test_portable_sharing_replay": "domain_artifacts",
+diff --git a/tests/test_portable_gram.py b/tests/test_portable_gram.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9650416c56671002f9603ed9c0fa444d16131d71
+--- /dev/null
++++ b/tests/test_portable_gram.py
+@@ -0,0 +1,114 @@
++"""Check exact Gram lowering, strict admission, ordering and integer overflow."""
++
++from dataclasses import replace
++from fractions import Fraction
++
++import numpy as np
++import pytest
++
++from tests import _sharing_cases
++from tests._sharing_cases import SCOPE, call, pair, repeated
++from viper import _portable_gram as gram
++from viper import _portable_sharing as cs
++from viper import portable as p
++from viper.evidence import VerificationError
++
++_setup = _sharing_cases.sharing_environment
++
++
++def _bank(data, pairs):
++    """Request plain dots by role with the supplied output order."""
++    axis = tuple(f"x{i}" for i in range(data.shape[1]))
++    roles = tuple(dict.fromkeys(i for t in pairs for i in t))
++    vectors = {i: p.input(f"r{i}", axis) for i in roles}
++    fields = [
++        (f"s{n}", p.dot(vectors[i], vectors[j])) for n, (i, j) in enumerate(pairs)
++    ]
++    bindings = [(f"r{i}", (i + 1,)) for i in roles]
++    item = call(
++        7, fields, bindings, axis=axis, rows=data, labels=tuple(range(1, len(data) + 1))
++    )
++    return cs.Request(SCOPE, (item,), ("bank",))
++
++
++def test_gram_request():
++    """Cross-check means, source reuse, reversed pairs and duplicate roots."""
++    data = np.array([[1, -2, 3], [-1, 2, 5], [4, 8, -3]], dtype="<f4")
++    requests = [pair(), _bank(data, [(2, 0), (1, 1), (0, 2), (2, 0), (1, 2)])]
++    for request, shift in zip(requests, (None, 0), strict=True):
++        ready = gram.prepare(request)
++        assert ready is not None and ready.shift == shift
++        assert ready.evaluate() == cs.evaluate(request, cs.discover(request))
++    assert gram.prepare(repeated()) is None
++
++
++def test_gram_authentication():
++    """Reject corrupted projection before numerical work, even for a nonmatch."""
++    for request in (pair(), repeated()):
++        bad = (replace(request.calls[0], projection=b"{}"), *request.calls[1:])
++        with pytest.raises(VerificationError):
++            gram.prepare(replace(request, calls=bad))
++
++
++def test_gram_all_entries():
++    """Include diagonal, lower triangle and duplicate roots at full bank width."""
++    data = np.random.default_rng(241717).standard_normal((19, 2000)).astype("<f4")
++    pairs = [(i, j) for i in range(18, -1, -1) for j in range(19)]
++    request = _bank(data, pairs)
++    ready = gram.prepare(request)
++    assert ready is not None and ready.shift and ready.norm_bound is not None
++    assert ready.norm_bound <= 2**53
++    # Independent reference via binary32 integer ratios and Python accumulation.
++    scale = max(float(v).as_integer_ratio()[1] for v in data.flat)
++    rows = [[int(float(v) * scale) for v in row] for row in data]
++    expected = tuple(
++        Fraction(sum(a * b for a, b in zip(rows[i], rows[j])), scale**2)
++        for i, j in pairs
++    )
++    data.fill(0)
++    first = ready.evaluate()
++    assert tuple(x for _, x in first) == expected
++    assert [a.name for a, _ in first] == [f"s{i}" for i in range(361)]
++    assert ready.evaluate() == first
++
++
++def test_gram_boundaries():
++    """Accept equality at 2^53 and reject overflows before narrowing."""
++    b = 1 << 26
++    for row, route in [
++        ((b, b), "direct"),
++        ((b, b, 1), "split"),
++        ((-(1 << 40), 1, 2**40 - 1), "split"),
++        (((1 << 61) - 1, (1 << 31) - 1, 1), "fallback"),
++        ((1 << 127, 1), "fallback"),
++    ]:
++        k, bound, run = gram._compile((row,), ((0, 0),))
++        assert run() == (sum(v * v for v in row),)
++        assert ("fallback" if k is None else "split" if k else "direct") == route
++        assert bound is None or bound <= 2**53
++
++
++def test_gram_sparse():
++    """Keep small demand linear and test a norm whose naive int64 sum wraps."""
++    rows = tuple((i, 1) for i in range(12))
++    k, _, run = gram._compile(rows, ((11, 1), (5, 5)))
++    assert k is None and run() == (12, 26)
++    a = np.full((1, 4096), 1 << 26, dtype=np.int64)
++    assert gram._norm(a, 1 << 26) == 1 << 64
++
++
++def test_gram_randomized():
++    """Exercise negative rounding ties, alternative radices and mixed magnitudes."""
++    rng = np.random.default_rng(932)
++    pairs = tuple((i, j) for i in range(5) for j in range(5))
++    for bits in (5, 23, 26, 32, 38, 43, 46, 49, 55, 61):
++        rows = tuple(
++            tuple(r)
++            for r in rng.integers(
++                -(1 << bits), 1 << bits, (5, 127), dtype=np.int64
++            ).tolist()
++        )
++        _, _, run = gram._compile(rows, pairs)
++        assert run() == tuple(
++            sum(x * y for x, y in zip(rows[i], rows[j])) for i, j in pairs
++        )

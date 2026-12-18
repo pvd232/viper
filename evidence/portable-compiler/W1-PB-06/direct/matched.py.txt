@@ -1,0 +1,54 @@
+"""Compare repeated reductions with column sums prepared on both sides."""
+
+import hashlib, json, sys
+from fractions import Fraction
+from pathlib import Path
+from statistics import median
+import numpy as np
+import random
+from time import perf_counter_ns as clock
+
+
+def measure(methods, repeat):
+    order = list(methods)
+    rng = random.Random(7112026)
+    times = {k: [] for k in order}
+    for i in range(-3, 15):
+        rng.shuffle(order)
+        for key in order:
+            f = methods[key]
+            t = clock()
+            for _ in range(repeat):
+                f()
+            elapsed = clock() - t
+            if i >= 0:
+                times[key].append(elapsed)
+    return times
+
+
+from viper import _portable_energy as energy
+
+
+def numpy_prepared(x, n):
+    # Keep both operands resident. Re-evaluate both squared norms on each call.
+    y = x.sum(axis=0)
+    flat = x.ravel()
+    divisor = n * (n - 1)
+    return lambda: (y @ y - flat @ flat) / divisor
+
+
+results = []
+for r in json.loads(Path(sys.argv[1]).read_text())["data"]:
+    n, w = r["n"], r["w"]
+    a = np.random.default_rng(241717).standard_normal((n, w)).astype("<f4")
+    assert hashlib.sha256(a.tobytes()).hexdigest() == r["sha"]
+    base = energy.prepare32(a.view("u4"), 1000)
+    assert base.mode == "packed" and base.run() == Fraction(r["exact"])
+    methods = dict(
+        packed=base.run, f32=numpy_prepared(a, n), f64=numpy_prepared(a.astype("f8"), n)
+    )
+    times = measure(methods, 8)
+    values = {k: str(f()) if k == "packed" else float(f()) for k, f in methods.items()}
+    print(n, {k: round(median(v) / 8000, 3) for k, v in times.items()})
+    results.append(dict(n=n, values=values, ns=times))
+Path("matched.json").write_text(json.dumps(results, separators=(",", ":")) + "\n")

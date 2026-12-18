@@ -1,0 +1,73 @@
+{
+  "run_id": "20261216T042116Z-12340b59",
+  "base_commit": "fa2b9981d7c2a72699c29cb4397730fc4b27e925",
+  "snapshot_sha256": "6718541bd773fe1632ba433c0ee2c6413e756dbe6c9ab2537d3be47de0b2af2d",
+  "command": "python3 tools/verify_portable_output.py",
+  "case": "Portable.Output.Example",
+  "linux": {
+    "environment": {
+      "os": "Linux",
+      "architecture": "x86_64",
+      "lean": "Lean (version 4.37.0, x86_64-unknown-linux-gnu, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)"
+    },
+    "source_sha256": "436a089181e6cefd1117f34608f479843eaaba114eaa33a3ea44231639276026",
+    "input_sha256": "67566e7912ce5368da00e9e2948ace4d211aa8d2e1845c939589d52828206ee4",
+    "checker_sha256": "34f75468c4816cd064d11909278c1cb3298e32256e5cb4dc6b9ce332f25dd2a6",
+    "result_sha256": "5df7bf6f71df227b630243cd7ea4d46e7b65fa0497722c9c6ab9c8bebac8d968",
+    "results": [
+      {
+        "name": "separation",
+        "binary64": "0x3fd5555555555555"
+      },
+      {
+        "name": "ac",
+        "binary64": "0x3fe5555555555555"
+      },
+      {
+        "name": "bd",
+        "binary64": "0x0000000000000000"
+      },
+      {
+        "name": "ad",
+        "binary64": "0x0000000000000000"
+      },
+      {
+        "name": "bc",
+        "binary64": "0x0000000000000000"
+      }
+    ]
+  },
+  "macos": {
+    "environment": {
+      "os": "Darwin",
+      "architecture": "arm64",
+      "lean": "Lean (version 4.37.0, arm64-apple-darwin24.6.0, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)"
+    },
+    "source_sha256": "436a089181e6cefd1117f34608f479843eaaba114eaa33a3ea44231639276026",
+    "input_sha256": "67566e7912ce5368da00e9e2948ace4d211aa8d2e1845c939589d52828206ee4",
+    "checker_sha256": "34f75468c4816cd064d11909278c1cb3298e32256e5cb4dc6b9ce332f25dd2a6",
+    "result_sha256": "5df7bf6f71df227b630243cd7ea4d46e7b65fa0497722c9c6ab9c8bebac8d968",
+    "results": [
+      {
+        "name": "separation",
+        "binary64": "0x3fd5555555555555"
+      },
+      {
+        "name": "ac",
+        "binary64": "0x3fe5555555555555"
+      },
+      {
+        "name": "bd",
+        "binary64": "0x0000000000000000"
+      },
+      {
+        "name": "ad",
+        "binary64": "0x0000000000000000"
+      },
+      {
+        "name": "bc",
+        "binary64": "0x0000000000000000"
+      }
+    ]
+  }
+}

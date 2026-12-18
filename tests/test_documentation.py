@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import itertools
 import json
 import re
 import shlex
+import sys
 import tomllib
 from pathlib import Path
 
@@ -22,8 +24,16 @@ from tests._documentation import (
     python_blocks,
 )
 from tests.fixtures import catalog_artifact
-from viper.api import OPERATIONS, REQUEST_REGISTRY, OperationName
+from viper import _subprocess as subprocess
+from viper.api import (
+    OPERATIONS,
+    REQUEST_REGISTRY,
+    SCHEMA_REGISTRY,
+    OperationName,
+    operation_success_model,
+)
 from viper.cli import CLI_OPERATION_REGISTRY, build_parser, main
+from viper.diagnostics import Invocation
 
 API_REFERENCE = ROOT / "docs/reference/api.md"
 
@@ -129,8 +139,28 @@ def test_documented_mcp_knowledge_queries_match_live_requests(
     document = ROOT / "docs/how-to/catalog-knowledge-mcp.md"
     programs = re.findall(r"```json\n(.*?)\n```", document.read_text(), re.DOTALL)
     arguments = json.loads(programs[block])
-    request = REQUEST_REGISTRY[operation].model_validate({"root": ROOT, **arguments})
-    assert request.model_dump(mode="json")["query"]["limit"] == 20
+    request = REQUEST_REGISTRY[operation].validate_python({"root": ROOT, **arguments})
+    assert request["query"].limit == 20
+
+
+def test_component_index_covers_tracked_sources() -> None:
+    """Require one primary responsibility per tracked Python or Lean file."""
+    index = ROOT / "docs/reference/component-index.md"
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.py", "*.lean"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    expected = set(tracked.stdout.rstrip("\0").split("\0"))
+    entries = re.findall(
+        r"^\| \[[^]]+\]\(\.\./\.\./([^)]+\.(?:py|lean))\) \| \S.+ \|$",
+        index.read_text(),
+        re.MULTILINE,
+    )
+    assert set(entries) == expected
+    assert len(entries) == len(expected), "A file has more than one primary role"
 
 
 def test_public_markdown_links_resolve() -> None:
@@ -164,11 +194,14 @@ def test_public_markdown_links_resolve() -> None:
 def test_api_operation_table_matches_python_and_cli_surfaces() -> None:
     """Keep every typed API operation beside its exact CLI command."""
     rows = re.findall(
-        r"^\| `([a-z_]+)` \| `[^`]+` \| `[^`]+` \| `([a-z_ -]+)` \|$",
+        r"^\| `([a-z_]+)` \| `([^`]+)` \| `([^`]+)` \| `([a-z_ -]+)` \|$",
         API_REFERENCE.read_text(),
         flags=re.MULTILINE,
     )
-    documented = dict(rows)
+    for operation, request, success, _ in rows:
+        assert SCHEMA_REGISTRY[request] is REQUEST_REGISTRY[operation]
+        assert SCHEMA_REGISTRY[success] is operation_success_model(operation)
+    documented = {op: cli for op, _, _, cli in rows}
 
     expected = {
         operation: command for command, operation in CLI_OPERATION_REGISTRY.items()
@@ -176,6 +209,8 @@ def test_api_operation_table_matches_python_and_cli_surfaces() -> None:
     for operation in expected:
         if operation == "env_doctor":
             expected[operation] = "env doctor"
+        elif operation in {"build_paper", "verify_paper"}:
+            expected[operation] = f"paper {operation.removesuffix('_paper')}"
         elif operation == "knowledge_refresh":
             expected[operation] = "knowledge refresh"
         elif operation == "publish_run_journal":
@@ -226,6 +261,27 @@ def test_complete_documented_programs_match_executed_sources(
     documented = ast.parse("\n\n".join(selected))
     source = ast.parse((ROOT / program).read_text())
     assert ast.dump(documented) == ast.dump(source), document
+
+
+@pytest.mark.documentation(("docs/explanation/architecture.md", "python", (0,)))
+def test_documented_vector_lookup() -> None:
+    """Keep the example's two vector IDs in the requested argument order."""
+    document = ROOT / "docs/explanation/architecture.md"
+    program = python_blocks(document.read_text())[0]
+    namespace: dict[str, object] = {}
+    exec(compile(program, str(document), "exec"), namespace)
+    call = namespace["call"]
+    assert isinstance(call, Invocation)
+    assert call.field == "pair_15"
+    assert call.request == (("left", 13), ("right", 15))
+
+
+def test_documented_dot_constructor() -> None:
+    """Match the quoted declaration fragment to the Lean source."""
+    document = ROOT / "docs/reference/lean-python.md"
+    excerpt = code_blocks(document.read_text(), "text")[0]
+    source = ROOT / "lean/Portable/Expression.lean"
+    assert " ".join(excerpt.split()) in " ".join(source.read_text().split())
 
 
 @pytest.mark.documentation(("docs/how-to/test-selection.md", "python", (0,)))
@@ -339,3 +395,88 @@ def test_every_executable_document_fence_has_an_execution_test() -> None:
         "fences_missing_execution_tests": missing,
         "test_markers_for_missing_fences": stale,
     }
+
+
+def test_gpu_checklist_preserves_contract_headings() -> None:
+    """Keep the approved headings and their links together in contract order."""
+    contract = (ROOT / "contracts/portable-gpu.md").read_text()
+    checklist = (ROOT / "checklists/portable-gpu.md").read_text()
+    headings = re.findall(r"^## (GPU-\d+ .+)$", contract, re.MULTILINE)
+    links = re.findall(r"\[(GPU-\d+ [^\]]+)\]\(([^)]+)\)", checklist)
+    assert headings
+    assert links == [
+        (title, "../contracts/portable-gpu.md#" + title.lower().replace(" ", "-"))
+        for title in headings
+    ]
+
+
+@pytest.mark.documentation(
+    ("docs/engineering/packed-diagnostics.md", "sh", (0, 1)),
+    ("docs/engineering/packed-diagnostics.md", "python", (0,)),
+    ("docs/engineering/radix.md", "bash", (0,)),
+    ("docs/engineering/radix.md", "python", (0, 1)),
+    ("docs/engineering/radix.md", "math", (0,)),
+)
+def test_portable_build_examples() -> None:
+    """Run the documented native builds, arithmetic examples and proof checks."""
+    packed = (ROOT / "docs/engineering/packed-diagnostics.md").read_text()
+    radix = (ROOT / "docs/engineering/radix.md").read_text()
+    build, checks = code_blocks(packed, "sh")
+    for script in (build, *code_blocks(radix, "bash"), checks):
+        subprocess.run(["bash", "-ec", script], cwd=ROOT, check=True)
+    examples = python_blocks(radix)
+    # Prepare a real authorized call and two opposite signed projections in a
+    # fresh interpreter so the newly built native library is visible.
+    setup = """
+from tests.test_packed_diagnostics import bank
+from tests.test_portable_gram import _bank
+import numpy as np
+request = _bank(np.array([[1, 2], [2, 3]], dtype="<f4"), [(0, 1), (1, 0)])
+inclusion_mask = np.array([[True, False]], dtype=bool)
+admitted_batch = bank([-4, 3], 1)
+indices = np.array([[0], [1]], dtype=np.int64)
+coefficients, divisor, field = [[1]], 1, 0
+"""
+    verify = """
+assert signs.tolist() == [-1, 1]
+assert counts.tolist() == [[2, 1, 0], [1, 1, 0]]
+assert ordered is not None
+assert tuple(value for _, value in results) == (8, 8)
+"""
+    source = "\n".join([setup, *python_blocks(packed), *examples, verify])
+    subprocess.run([sys.executable, "-c", source], cwd=ROOT, check=True)
+    (formula,) = code_blocks(radix, "math")
+    assert formula.strip() == "(x_i+x_j)(y_i+y_j)-x_i y_i-x_j y_j."
+    for a, b, c, d in itertools.product((-2, 0, 1), repeat=4):
+        assert (a + b) * (c + d) - a * c - b * d == a * d + b * c
+
+
+@pytest.mark.documentation(
+    ("docs/explanation/portable-compiler-decisions.md", "python", (0,)),
+)
+def test_documented_restart_separation() -> None:
+    """Check the published expression against the bilinear difference identity."""
+    guide = ROOT / "docs/explanation/portable-compiler-decisions.md"
+    (example,) = python_blocks(guide.read_text())
+    namespace = {}
+    exec(compile(example, str(guide), "exec"), namespace)
+    torch = namespace["torch"]
+    a, b, c, d = torch.tensor([[1.0, 2], [2, 1], [3, 1], [1, -1]])
+    gap = namespace["restart_separation"]
+    assert gap(a, b, c, d) == torch.dot(a - b, c - d) / 2
+    assert gap(a, b, c, a) == -gap(b, a, c, a) != 0
+
+
+@pytest.mark.documentation(
+    ("docs/engineering/numpy-capture.md", "python", (0,)),
+    ("docs/engineering/numpy-capture.md", "bash", (0,)),
+)
+def test_array_capture_example(tmp_path: Path) -> None:
+    """Give source inspection a real file and execute the documented assertion."""
+    guide = (ROOT / "docs/engineering/numpy-capture.md").read_text()
+    example = tmp_path / "distance.py"
+    example.write_text(python_blocks(guide)[0])
+    build, evaluate = code_blocks(guide, "bash")[0].strip().splitlines()
+    subprocess.run(["bash", "-ec", build], cwd=ROOT, check=True)
+    assert shlex.split(evaluate) == ["python", example.name]
+    subprocess.run([sys.executable, str(example)], cwd=ROOT, check=True)

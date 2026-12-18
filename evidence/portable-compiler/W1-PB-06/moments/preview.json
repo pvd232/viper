@@ -1,0 +1,792 @@
+{
+  "block": "W1-PB-06",
+  "requirement": "GPU-03",
+  "stage": "Private CPU summaries on a prepared exact Gram request. Worker wiring and formal acceptance remain open.",
+  "contract": "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd",
+  "declaration_file_sha256": "d6aaeec69cc7b735fe25c4365d1a1428ab4e7f7dd539388853e2fdbf421ede11",
+  "mac_base": "373b4f202453c58b06dfc70aa53c74dce2222b9a",
+  "vm_base": "d0f8d65c218ee934f456ae89473902d6856c06e3 plus applied steps through gram",
+  "input_sha256": "29b6ce615fee0fde7bb7b624aacd1138d6789e6ff32dd22f5611cc9393bc515c",
+  "input_count": 347,
+  "patch_sha256": "d35ad11be6ecaffb3a13e4066207ab484f07df9c9aea1679524192bbad4bde64",
+  "commands": [
+    "files=(src/viper/_portable_gram.py tests/test_portable_gram.py)\nexport PYTHONPATH=\"$PWD/src:$PWD\" RUFF_CACHE_DIR=\"$PWD/ruff\" PYTHONDONTWRITEBYTECODE=1\nruff format --check \"${files[@]}\" | tee format.log\nruff check --select D100,D101,D102,D103,D104,D105,D106,D107 \"${files[@]}\" | tee docs.log\nruff check \"${files[@]}\" | tee ruff.log\npyrefly check --python-interpreter-path \"$(command -v python)\" \"${files[@]}\" 2>&1 | tee types.log",
+    "(cd lean\nlake build Portable.Certification.Moments > ../build.log 2>&1 || { grep -A6 '^error:' ../build.log | cut -c1-180 | head -34; exit 1; }\ntail -2 ../build.log\nlake env leanchecker -v Portable.Certification.Moments > ../kernel.log 2>&1 || { tail -12 ../kernel.log; exit 1; }\ntail -3 ../kernel.log\nlake env lean VerifyAxioms.lean > ../axioms.log 2>&1 || { tail -12 ../axioms.log; exit 1; }\necho \"Axiom audit passed\" | tee -a ../axioms.log\n)",
+    "python -m pytest -q -p no:cacheprovider tests/test_portable_gram.py tests/test_portable_prepared.py -o junit_family=xunit1 --junitxml=prepared.xml >prepared.log 2>&1 || { tail -24 prepared.log|cut -c1-180; exit 1; }; tail -3 prepared.log",
+    "python -m pytest -q -p no:cacheprovider tests/test_portable_planning.py tests/test_portable_sharing.py -o junit_family=xunit1 --junitxml=regression.xml >regression.log 2>&1"
+  ],
+  "passed_on_both": [
+    "tests/test_portable_gram.py::test_complete_pair_identity",
+    "tests/test_portable_gram.py::test_complete_pair_statistics",
+    "tests/test_portable_gram.py::test_fused_no_materialization",
+    "tests/test_portable_gram.py::test_fused_order_and_cancellation",
+    "tests/test_portable_gram.py::test_gram_all_entries",
+    "tests/test_portable_gram.py::test_gram_authentication",
+    "tests/test_portable_gram.py::test_gram_boundaries",
+    "tests/test_portable_gram.py::test_gram_randomized",
+    "tests/test_portable_gram.py::test_gram_request",
+    "tests/test_portable_gram.py::test_gram_sparse",
+    "tests/test_portable_gram.py::test_plane_sum_overflow",
+    "tests/test_portable_gram.py::test_shared_denominator",
+    "tests/test_portable_gram.py::test_shared_extremes",
+    "tests/test_portable_planning.py::test_automatic_dispatch[1-costs0-1]",
+    "tests/test_portable_planning.py::test_automatic_dispatch[5-costs1-4]",
+    "tests/test_portable_planning.py::test_automatic_dispatch[7-costs2-4]",
+    "tests/test_portable_planning.py::test_cost_changes_legality",
+    "tests/test_portable_planning.py::test_executed_products[1]",
+    "tests/test_portable_planning.py::test_executed_products[5]",
+    "tests/test_portable_planning.py::test_executed_products[7]",
+    "tests/test_portable_planning.py::test_fallback_and_nested_search",
+    "tests/test_portable_planning.py::test_guard_order",
+    "tests/test_portable_planning.py::test_invalid_factors",
+    "tests/test_portable_planning.py::test_keep_reference",
+    "tests/test_portable_planning.py::test_nested_difference[False]",
+    "tests/test_portable_planning.py::test_nested_difference[True]",
+    "tests/test_portable_planning.py::test_premature_rounding",
+    "tests/test_portable_planning.py::test_reprice_eviction",
+    "tests/test_portable_planning.py::test_scaled_contrast[acbd]",
+    "tests/test_portable_planning.py::test_scaled_contrast[wxyz]",
+    "tests/test_portable_planning.py::test_shared_replacements",
+    "tests/test_portable_planning.py::test_shared_rewrite_failure",
+    "tests/test_portable_prepared.py::test_admission",
+    "tests/test_portable_prepared.py::test_guarded_subtraction",
+    "tests/test_portable_prepared.py::test_integer_range[x0-y0-True]",
+    "tests/test_portable_prepared.py::test_integer_range[x1-y1-False]",
+    "tests/test_portable_prepared.py::test_integer_range[x2-y2-False]",
+    "tests/test_portable_prepared.py::test_integer_range[x3-y3-True]",
+    "tests/test_portable_prepared.py::test_integer_range[x4-y4-False]",
+    "tests/test_portable_prepared.py::test_mixed_means",
+    "tests/test_portable_prepared.py::test_prepared_scalar",
+    "tests/test_portable_prepared.py::test_residue_blocks[17315]",
+    "tests/test_portable_prepared.py::test_residue_blocks[1]",
+    "tests/test_portable_prepared.py::test_residue_blocks[2000]",
+    "tests/test_portable_prepared.py::test_residue_blocks[8657]",
+    "tests/test_portable_prepared.py::test_residue_blocks[8658]",
+    "tests/test_portable_prepared.py::test_shift_search",
+    "tests/test_portable_sharing.py::test_collision",
+    "tests/test_portable_sharing.py::test_cycle",
+    "tests/test_portable_sharing.py::test_duplicate_class_and_surplus_node",
+    "tests/test_portable_sharing.py::test_expand_every_root",
+    "tests/test_portable_sharing.py::test_forged_output_map",
+    "tests/test_portable_sharing.py::test_one_mean_two_roles",
+    "tests/test_portable_sharing.py::test_ordered_children",
+    "tests/test_portable_sharing.py::test_source_pin_and_coefficient_classes",
+    "tests/test_portable_sharing.py::test_unequal_source",
+    "tests/test_portable_sharing.py::test_wrong_edge"
+  ],
+  "tests": "28 prepared and Gram tests on the final patch per host. 29 separate planning and sharing regressions per host retained from the first preview on the same baseline. Lean sources unchanged after replay of the complete-pair proof.",
+  "covered_named_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_premature_rounding",
+      "tests/test_portable_planning.py::test_cost_changes_legality"
+    ],
+    "VR-V2": []
+  },
+  "pending_runtime_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_force_all_legal_plans",
+      "tests/test_portable_planning.py::test_wrong_multiplier",
+      "tests/test_portable_planning.py::test_wrong_field_order",
+      "tests/test_portable_planning.py::test_template_only_dispatch",
+      "tests/test_portable_planning.py::test_hidden_domain_failure_in_dead_code",
+      "tests/test_portable_planning.py::test_forged_rewrite_derivation"
+    ],
+    "VR-V2": [
+      "tests/test_portable_rational_replay.py::test_nested_formula_shares",
+      "tests/test_portable_rational_replay.py::test_hidden_failure",
+      "tests/test_portable_rational_replay.py::test_stale_v2_binding"
+    ]
+  },
+  "benchmark": "Synthetic binary32, seed 241717. Three warmup groups and 32 shuffled groups of 8 calls each. Numerical threads set to one. Independent exact oracle from binary32 integer ratios and centered fractions. Admission and preparation observed once per version.",
+  "timings": {
+    "mac": {
+      "seed": 241717,
+      "shape": [
+        19,
+        2000
+      ],
+      "pairs": 171,
+      "shift": 22,
+      "denominator": 1208925819614629174706176,
+      "host": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+      "python": "3.14.10",
+      "numpy": "2.5.5",
+      "old_ns": [
+        987055208,
+        30039125
+      ],
+      "new_ns": [
+        990933792,
+        29704416
+      ],
+      "exact": [
+        "41356231221652597289645/147573952589676412928",
+        "41356231221652597289645/25235145892834666610688",
+        "345042821649885696184101712810615764546457829249/159203147058162585762120590334597348338958336"
+      ],
+      "rounded": {
+        "mean": {
+          "shared": [
+            "0x1.a38aaabc249c2p+0"
+          ],
+          "numpyGram": [
+            "0x1.a38aaabc249c4p+0"
+          ],
+          "applied": [
+            "0x1.a38aaabc249c2p+0"
+          ],
+          "numpyIdentity": [
+            "0x1.a38aaabc245fdp+0"
+          ],
+          "plane": [
+            "0x1.a38aaabc249c2p+0"
+          ],
+          "numpy171": [
+            "0x1.a38aaabc249b2p+0"
+          ],
+          "numpyTranspose": [
+            "0x1.a38aaabc249c4p+0"
+          ],
+          "fused": [
+            "0x1.a38aaabc249c2p+0"
+          ]
+        },
+        "statistics": {
+          "numpy171": [
+            "0x1.183da00bac73ap+8",
+            "0x1.a38aaabc249b2p+0",
+            "0x1.0ee9f855237ffp+11"
+          ],
+          "numpyTranspose": [
+            "0x1.183da00bac746p+8",
+            "0x1.a38aaabc249c4p+0",
+            "0x1.0ee9f855237ffp+11"
+          ],
+          "applied": [
+            "0x1.183da00bac744p+8",
+            "0x1.a38aaabc249c2p+0",
+            "0x1.0ee9f855237fep+11"
+          ],
+          "fused": [
+            "0x1.183da00bac744p+8",
+            "0x1.a38aaabc249c2p+0",
+            "0x1.0ee9f855237fep+11"
+          ],
+          "numpyGram": [
+            "0x1.183da00bac746p+8",
+            "0x1.a38aaabc249c4p+0",
+            "0x1.0ee9f855237fdp+11"
+          ],
+          "shared": [
+            "0x1.183da00bac744p+8",
+            "0x1.a38aaabc249c2p+0",
+            "0x1.0ee9f855237fep+11"
+          ]
+        }
+      },
+      "mean": {
+        "median_us": {
+          "applied": 440.8125,
+          "shared": 111.096375,
+          "fused": 39.29425,
+          "plane": 57.7056875,
+          "numpy171": 202.362,
+          "numpyGram": 93.578125,
+          "numpyTranspose": 23.3880625,
+          "numpyIdentity": 48.70575
+        },
+        "p95_us": {
+          "applied": 490.0625,
+          "shared": 130.697875,
+          "fused": 50.390625,
+          "plane": 67.484375,
+          "numpy171": 228.599,
+          "numpyGram": 104.416625,
+          "numpyTranspose": 28.578125,
+          "numpyIdentity": 55.44275
+        },
+        "relative_to_fused": {
+          "applied": 11.2182443996259,
+          "shared": 2.8272934335176267,
+          "fused": 1.0,
+          "plane": 1.4685529689458383,
+          "numpy171": 5.1499137914580375,
+          "numpyGram": 2.3814712076194353,
+          "numpyTranspose": 0.5952031785821081,
+          "numpyIdentity": 1.2395134148126
+        }
+      },
+      "statistics": {
+        "median_us": {
+          "applied": 1033.2864375,
+          "shared": 130.4869375,
+          "fused": 126.45575,
+          "numpy171": 196.9609375,
+          "numpyGram": 93.916625,
+          "numpyTranspose": 21.3255625
+        },
+        "p95_us": {
+          "applied": 1104.421875,
+          "shared": 141.234375,
+          "fused": 143.208375,
+          "numpy171": 226.2865,
+          "numpyGram": 102.6145,
+          "numpyTranspose": 62.0365
+        },
+        "relative_to_fused": {
+          "applied": 8.171130514033564,
+          "shared": 1.0318782459476934,
+          "fused": 1.0,
+          "numpy171": 1.5575482925845603,
+          "numpyGram": 0.7426837055649901,
+          "numpyTranspose": 0.16864051259037252
+        }
+      },
+      "sweep": [
+        {
+          "rows": 8,
+          "pairs": 28,
+          "shift": 21,
+          "route": "_pair_total.<locals>.total",
+          "answer": "-7717858019052315571039/1033017668127734890496",
+          "prepared_hex": "-0x1.de27c44ab3a92p+2",
+          "rounded_hex": "-0x1.de27c44ab393bp+2",
+          "median_us": {
+            "exact": 23.9428,
+            "numpyPrepared": 5.2864,
+            "numpyPairs": 32.1523
+          },
+          "speedup_vs_loop": 1.3428796966102543
+        },
+        {
+          "rows": 12,
+          "pairs": 66,
+          "shift": 21,
+          "route": "_pair_total.<locals>.total",
+          "answer": "-28046863544761986266251/4869940435459321626624",
+          "prepared_hex": "-0x1.709667b33a07cp+2",
+          "rounded_hex": "-0x1.709667b339fbfp+2",
+          "median_us": {
+            "exact": 28.8438,
+            "numpyPrepared": 6.9414,
+            "numpyPairs": 70.5625
+          },
+          "speedup_vs_loop": 2.446366290155943
+        },
+        {
+          "rows": 16,
+          "pairs": 120,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "-811455314286883701739/8854437155380584775680",
+          "prepared_hex": "-0x1.775f9cf812eefp-4",
+          "rounded_hex": "-0x1.775f9cf80f16bp-4",
+          "median_us": {
+            "exact": 36.1302,
+            "numpyPrepared": 9.0625,
+            "numpyPairs": 134.72
+          },
+          "speedup_vs_loop": 3.728736624762664
+        },
+        {
+          "rows": 19,
+          "pairs": 171,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "41356231221652597289645/25235145892834666610688",
+          "prepared_hex": "0x1.a38aaabc2429fp+0",
+          "rounded_hex": "0x1.a38aaabc249c2p+0",
+          "median_us": {
+            "exact": 42.737,
+            "numpyPrepared": 10.75,
+            "numpyPairs": 196.8984
+          },
+          "speedup_vs_loop": 4.607211549711023
+        },
+        {
+          "rows": 24,
+          "pairs": 276,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "44512481833253665231285/13576803638250229989376",
+          "prepared_hex": "0x1.a3a8229fab74ep+1",
+          "rounded_hex": "0x1.a3a8229fabc30p+1",
+          "median_us": {
+            "exact": 51.5247,
+            "numpyPrepared": 13.0326,
+            "numpyPairs": 327.9557
+          },
+          "speedup_vs_loop": 6.365019107340751
+        },
+        {
+          "rows": 32,
+          "pairs": 496,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "891440052109013860554909/292786721937918003249152",
+          "prepared_hex": "0x1.85b7debbc8929p+1",
+          "rounded_hex": "0x1.85b7debbc8f11p+1",
+          "median_us": {
+            "exact": 60.8633,
+            "numpyPrepared": 16.3138,
+            "numpyPairs": 563.1992
+          },
+          "speedup_vs_loop": 9.253510736355077
+        },
+        {
+          "rows": 40,
+          "pairs": 780,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "303641846796284759634351/153476910693263469445120",
+          "prepared_hex": "0x1.fa79c1ecd9f58p+0",
+          "rounded_hex": "0x1.fa79c1ecdaba5p+0",
+          "median_us": {
+            "exact": 74.9792,
+            "numpyPrepared": 19.9793,
+            "numpyPairs": 856.3438
+          },
+          "speedup_vs_loop": 11.421084780845886
+        },
+        {
+          "rows": 48,
+          "pairs": 1128,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "655907478133102999259659/221951224694873325043712",
+          "prepared_hex": "0x1.7a4395403f20bp+1",
+          "rounded_hex": "0x1.7a4395403f749p+1",
+          "median_us": {
+            "exact": 88.3125,
+            "numpyPrepared": 24.927,
+            "numpyPairs": 1273.0
+          },
+          "speedup_vs_loop": 14.414720452937013
+        },
+        {
+          "rows": 56,
+          "pairs": 1540,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "1571329812390492830831913/909055547952406703636480",
+          "prepared_hex": "0x1.ba80f1a7691dfp+0",
+          "rounded_hex": "0x1.ba80f1a769ba6p+0",
+          "median_us": {
+            "exact": 96.6458,
+            "numpyPrepared": 27.0938,
+            "numpyPairs": 1711.4375
+          },
+          "speedup_vs_loop": 17.708348422797474
+        },
+        {
+          "rows": 64,
+          "pairs": 2016,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "187497884280882341428075/170005193383307227693056",
+          "prepared_hex": "0x1.1a575448c01c7p+0",
+          "rounded_hex": "0x1.1a575448c0aefp+0",
+          "median_us": {
+            "exact": 106.354,
+            "numpyPrepared": 31.896,
+            "numpyPairs": 2238.4375
+          },
+          "speedup_vs_loop": 21.047045715252835
+        },
+        {
+          "rows": 80,
+          "pairs": 3160,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "113344098878696980436519/932667380366754929704960",
+          "prepared_hex": "0x1.f1c61ac63ba01p-4",
+          "rounded_hex": "0x1.f1c61ac645413p-4",
+          "median_us": {
+            "exact": 136.2395,
+            "numpyPrepared": 38.5102,
+            "numpyPairs": 3526.5417
+          },
+          "speedup_vs_loop": 25.8848696596802
+        },
+        {
+          "rows": 96,
+          "pairs": 4560,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "102741177811921593541285/358899852698093036240896",
+          "prepared_hex": "0x1.25232bfd23dfbp-2",
+          "rounded_hex": "0x1.25232bfd2670dp-2",
+          "median_us": {
+            "exact": 161.552,
+            "numpyPrepared": 46.7395,
+            "numpyPairs": 5389.8438
+          },
+          "speedup_vs_loop": 33.362903585223336
+        },
+        {
+          "rows": 128,
+          "pairs": 8128,
+          "shift": null,
+          "route": "_pair_total.<locals>.integer_total",
+          "answer": "173742468033528336265244463/153533579091057905187684352",
+          "prepared_hex": "0x1.21b230822a499p+0",
+          "rounded_hex": "0x1.21b230822ae28p+0",
+          "median_us": {
+            "exact": 18997.1145,
+            "numpyPrepared": 59.146,
+            "numpyPairs": 8976.4477
+          },
+          "speedup_vs_loop": 0.47251637610543434
+        }
+      ]
+    },
+    "linux": {
+      "seed": 241717,
+      "shape": [
+        19,
+        2000
+      ],
+      "pairs": 171,
+      "shift": 22,
+      "denominator": 1208925819614629174706176,
+      "host": "Linux-7.0.0-1021-gcp-x86_64-with-glibc2.39",
+      "python": "3.14.6",
+      "numpy": "2.5.5",
+      "old_ns": [
+        1198090646,
+        37467377
+      ],
+      "new_ns": [
+        1177881486,
+        37069787
+      ],
+      "exact": [
+        "41356231221652597289645/147573952589676412928",
+        "41356231221652597289645/25235145892834666610688",
+        "345042821649885696184101712810615764546457829249/159203147058162585762120590334597348338958336"
+      ],
+      "rounded": {
+        "mean": {
+          "shared": [
+            "0x1.a38aaabc249c2p+0"
+          ],
+          "numpyGram": [
+            "0x1.a38aaabc249c4p+0"
+          ],
+          "applied": [
+            "0x1.a38aaabc249c2p+0"
+          ],
+          "numpyIdentity": [
+            "0x1.a38aaabc2459dp+0"
+          ],
+          "plane": [
+            "0x1.a38aaabc249c2p+0"
+          ],
+          "numpy171": [
+            "0x1.a38aaabc249c4p+0"
+          ],
+          "numpyTranspose": [
+            "0x1.a38aaabc249c4p+0"
+          ],
+          "fused": [
+            "0x1.a38aaabc249c2p+0"
+          ]
+        },
+        "statistics": {
+          "numpy171": [
+            "0x1.183da00bac746p+8",
+            "0x1.a38aaabc249c4p+0",
+            "0x1.0ee9f855237ffp+11"
+          ],
+          "numpyTranspose": [
+            "0x1.183da00bac746p+8",
+            "0x1.a38aaabc249c4p+0",
+            "0x1.0ee9f855237fep+11"
+          ],
+          "applied": [
+            "0x1.183da00bac744p+8",
+            "0x1.a38aaabc249c2p+0",
+            "0x1.0ee9f855237fep+11"
+          ],
+          "fused": [
+            "0x1.183da00bac744p+8",
+            "0x1.a38aaabc249c2p+0",
+            "0x1.0ee9f855237fep+11"
+          ],
+          "numpyGram": [
+            "0x1.183da00bac746p+8",
+            "0x1.a38aaabc249c4p+0",
+            "0x1.0ee9f855237fep+11"
+          ],
+          "shared": [
+            "0x1.183da00bac744p+8",
+            "0x1.a38aaabc249c2p+0",
+            "0x1.0ee9f855237fep+11"
+          ]
+        }
+      },
+      "mean": {
+        "median_us": {
+          "applied": 586.158125,
+          "shared": 210.437,
+          "fused": 56.4838125,
+          "plane": 152.0475,
+          "numpy171": 252.8499375,
+          "numpyGram": 73.6075625,
+          "numpyTranspose": 100.525625,
+          "numpyIdentity": 39.605625
+        },
+        "p95_us": {
+          "applied": 834.958625,
+          "shared": 259.72125,
+          "fused": 84.24375,
+          "plane": 212.181125,
+          "numpy171": 404.448625,
+          "numpyGram": 88.0,
+          "numpyTranspose": 125.89,
+          "numpyIdentity": 47.56375
+        },
+        "relative_to_fused": {
+          "applied": 10.377453274776734,
+          "shared": 3.7256160780577625,
+          "fused": 1.0,
+          "plane": 2.691877429484775,
+          "numpy171": 4.476502670566014,
+          "numpyGram": 1.303162078515858,
+          "numpyTranspose": 1.7797245007142535,
+          "numpyIdentity": 0.7011854059957444
+        }
+      },
+      "statistics": {
+        "median_us": {
+          "applied": 1233.3555625,
+          "shared": 231.7974375,
+          "fused": 223.17125,
+          "numpy171": 247.453125,
+          "numpyGram": 74.3974375,
+          "numpyTranspose": 92.635
+        },
+        "p95_us": {
+          "applied": 2184.32475,
+          "shared": 316.7775,
+          "fused": 342.63125,
+          "numpy171": 411.475,
+          "numpyGram": 100.6175,
+          "numpyTranspose": 114.6325
+        },
+        "relative_to_fused": {
+          "applied": 5.526498428897091,
+          "shared": 1.0386527722544907,
+          "fused": 1.0,
+          "numpy171": 1.1088037773682766,
+          "numpyGram": 0.33336479273203873,
+          "numpyTranspose": 0.4150848283549069
+        }
+      },
+      "sweep": [
+        {
+          "rows": 8,
+          "pairs": 28,
+          "shift": 21,
+          "route": "_pair_total.<locals>.total",
+          "answer": "-7717858019052315571039/1033017668127734890496",
+          "prepared_hex": "-0x1.de27c44ab376ep+2",
+          "rounded_hex": "-0x1.de27c44ab393bp+2",
+          "median_us": {
+            "exact": 27.8259,
+            "numpyPrepared": 4.3697,
+            "numpyPairs": 43.3891
+          },
+          "speedup_vs_loop": 1.5593062578389199
+        },
+        {
+          "rows": 12,
+          "pairs": 66,
+          "shift": 21,
+          "route": "_pair_total.<locals>.total",
+          "answer": "-28046863544761986266251/4869940435459321626624",
+          "prepared_hex": "-0x1.709667b33a000p+2",
+          "rounded_hex": "-0x1.709667b339fbfp+2",
+          "median_us": {
+            "exact": 35.5781,
+            "numpyPrepared": 5.5031,
+            "numpyPairs": 96.6716
+          },
+          "speedup_vs_loop": 2.7171658969984342
+        },
+        {
+          "rows": 16,
+          "pairs": 120,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "-811455314286883701739/8854437155380584775680",
+          "prepared_hex": "-0x1.775f9cf812222p-4",
+          "rounded_hex": "-0x1.775f9cf80f16bp-4",
+          "median_us": {
+            "exact": 43.2515,
+            "numpyPrepared": 6.58,
+            "numpyPairs": 172.4109
+          },
+          "speedup_vs_loop": 3.986240939620591
+        },
+        {
+          "rows": 19,
+          "pairs": 171,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "41356231221652597289645/25235145892834666610688",
+          "prepared_hex": "0x1.a38aaabc2459dp+0",
+          "rounded_hex": "0x1.a38aaabc249c2p+0",
+          "median_us": {
+            "exact": 63.0838,
+            "numpyPrepared": 10.2791,
+            "numpyPairs": 252.7131
+          },
+          "speedup_vs_loop": 4.005990444456422
+        },
+        {
+          "rows": 24,
+          "pairs": 276,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "44512481833253665231285/13576803638250229989376",
+          "prepared_hex": "0x1.a3a8229faba52p+1",
+          "rounded_hex": "0x1.a3a8229fabc30p+1",
+          "median_us": {
+            "exact": 64.0928,
+            "numpyPrepared": 12.1366,
+            "numpyPairs": 394.9412
+          },
+          "speedup_vs_loop": 6.162021319087323
+        },
+        {
+          "rows": 32,
+          "pairs": 496,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "891440052109013860554909/292786721937918003249152",
+          "prepared_hex": "0x1.85b7debbc8d7cp+1",
+          "rounded_hex": "0x1.85b7debbc8f11p+1",
+          "median_us": {
+            "exact": 80.6363,
+            "numpyPrepared": 15.8909,
+            "numpyPairs": 711.9097
+          },
+          "speedup_vs_loop": 8.828650372102887
+        },
+        {
+          "rows": 40,
+          "pairs": 780,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "303641846796284759634351/153476910693263469445120",
+          "prepared_hex": "0x1.fa79c1ecda666p+0",
+          "rounded_hex": "0x1.fa79c1ecdaba5p+0",
+          "median_us": {
+            "exact": 159.215,
+            "numpyPrepared": 24.0625,
+            "numpyPairs": 1471.1375
+          },
+          "speedup_vs_loop": 9.239942844581227
+        },
+        {
+          "rows": 48,
+          "pairs": 1128,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "655907478133102999259659/221951224694873325043712",
+          "prepared_hex": "0x1.7a4395403f424p+1",
+          "rounded_hex": "0x1.7a4395403f749p+1",
+          "median_us": {
+            "exact": 132.39,
+            "numpyPrepared": 25.9148,
+            "numpyPairs": 1639.22
+          },
+          "speedup_vs_loop": 12.381750887529272
+        },
+        {
+          "rows": 56,
+          "pairs": 1540,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "1571329812390492830831913/909055547952406703636480",
+          "prepared_hex": "0x1.ba80f1a7694ddp+0",
+          "rounded_hex": "0x1.ba80f1a769ba6p+0",
+          "median_us": {
+            "exact": 179.6153,
+            "numpyPrepared": 31.07,
+            "numpyPairs": 2232.7775
+          },
+          "speedup_vs_loop": 12.4308870124093
+        },
+        {
+          "rows": 64,
+          "pairs": 2016,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "187497884280882341428075/170005193383307227693056",
+          "prepared_hex": "0x1.1a575448c0441p+0",
+          "rounded_hex": "0x1.1a575448c0aefp+0",
+          "median_us": {
+            "exact": 201.585,
+            "numpyPrepared": 34.185,
+            "numpyPairs": 3134.8972
+          },
+          "speedup_vs_loop": 15.551242403948706
+        },
+        {
+          "rows": 80,
+          "pairs": 3160,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "113344098878696980436519/932667380366754929704960",
+          "prepared_hex": "0x1.f1c61ac63ef26p-4",
+          "rounded_hex": "0x1.f1c61ac645413p-4",
+          "median_us": {
+            "exact": 266.2975,
+            "numpyPrepared": 47.8875,
+            "numpyPairs": 4824.912
+          },
+          "speedup_vs_loop": 18.118502802316957
+        },
+        {
+          "rows": 96,
+          "pairs": 4560,
+          "shift": 22,
+          "route": "_pair_total.<locals>.total",
+          "answer": "102741177811921593541285/358899852698093036240896",
+          "prepared_hex": "0x1.25232bfd25111p-2",
+          "rounded_hex": "0x1.25232bfd2670dp-2",
+          "median_us": {
+            "exact": 219.1573,
+            "numpyPrepared": 45.315,
+            "numpyPairs": 6747.0845
+          },
+          "speedup_vs_loop": 30.78649216795425
+        },
+        {
+          "rows": 128,
+          "pairs": 8128,
+          "shift": null,
+          "route": "_pair_total.<locals>.integer_total",
+          "answer": "173742468033528336265244463/153533579091057905187684352",
+          "prepared_hex": "0x1.21b230822a9bbp+0",
+          "rounded_hex": "0x1.21b230822ae28p+0",
+          "median_us": {
+            "exact": 23770.4158,
+            "numpyPrepared": 84.25,
+            "numpyPairs": 12775.2015
+          },
+          "speedup_vs_loop": 0.537441229782779
+        }
+      ]
+    }
+  },
+  "vm_directory": "~/evidence/viper/checks/W1-PB-06-moments-03",
+  "lean": "Prepared.sum_planes, plane_safe, fold_moments, shared_total, shared_mean, shared_variance, pair_identity, panel_total. Numerical kernels and runtime correspondence tested empirically.",
+  "pending": [
+    "Worker dispatch and replay",
+    "Full production correspondence",
+    "GPU and acceptance"
+  ]
+}

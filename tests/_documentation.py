@@ -11,14 +11,18 @@ from urllib.parse import unquote
 
 from pydantic import BaseModel
 
+import viper
 import viper.api as api
 import viper.artifact_values as artifact_values
 import viper.artifacts as artifacts
 import viper.authoring as authoring
 import viper.benchmark as benchmark
+import viper.bundles as bundles
 import viper.catalog as catalog
 import viper.cloud as cloud
+import viper.compiler as compiler
 import viper.config as config
+import viper.diagnostics as diagnostics
 import viper.execution as execution
 import viper.execution.errors as execution_errors
 import viper.http as http
@@ -27,6 +31,7 @@ import viper.journals as journals
 import viper.knowledge as knowledge
 import viper.metrics as metrics
 import viper.outputs as outputs
+import viper.publication as publication
 import viper.randomness as randomness
 import viper.references as references
 import viper.repository as repository
@@ -34,11 +39,13 @@ import viper.restoration as restoration
 import viper.resume as resume
 import viper.retention as retention
 import viper.roles as roles
+import viper.runs as runs
 import viper.runtime as runtime
 import viper.serialization as serialization
 import viper.stages as stages
 import viper.storage as storage
 import viper.test_impact as test_impact
+import viper.visualization as visualization
 
 ROOT = Path(__file__).parents[1]
 
@@ -50,9 +57,12 @@ DOCUMENTED_MODULES = {
         artifact_values,
         authoring,
         benchmark,
+        bundles,
         catalog,
         cloud,
+        compiler,
         config,
+        diagnostics,
         execution,
         execution_errors,
         http,
@@ -61,6 +71,7 @@ DOCUMENTED_MODULES = {
         knowledge,
         metrics,
         outputs,
+        publication,
         randomness,
         references,
         repository,
@@ -68,11 +79,13 @@ DOCUMENTED_MODULES = {
         resume,
         retention,
         roles,
+        runs,
         runtime,
         serialization,
         stages,
         storage,
         test_impact,
+        visualization,
     )
 }
 
@@ -105,6 +118,11 @@ def invocation_errors(program: str) -> tuple[str, ...]:
         if isinstance(node, ast.ImportFrom) and node.module:
             if node.module == "viper":
                 for alias in node.names:
+                    if alias.name in {"artifact", "Artifact"}:
+                        bindings[alias.asname or alias.name] = getattr(
+                            viper, alias.name
+                        )
+                        continue
                     module = DOCUMENTED_MODULES.get(f"viper.{alias.name}")
                     if module is None:
                         errors.append(

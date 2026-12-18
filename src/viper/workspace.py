@@ -18,15 +18,16 @@ from ._verification.paths import (
     run_root,
 )
 from ._verification.plan import verify_workspace_sources
+from .artifact_values import StageArtifactRef
 from .evidence import StorageFetcher, VerificationPolicy
 from .experiments import ExperimentSpec
 from .ids import InputName, RunId, StageId
-from .inputs import ExternalInputRef, FutureInputRef
+from .inputs import ExternalInputRef
 from .outputs import OutputSpec
 from .references import (
     GitFileRef,
     GitSource,
-    RunPlanRef,
+    PlanFile,
     SnapshotFileRef,
     mismatch,
     same_git_repository,
@@ -118,15 +119,41 @@ class AttemptWorkspace:
     """Identify every writable directory owned by one local run attempt."""
 
     root: Path
-    control: Path
-    source: Path
-    inputs: Path
-    stages: Path
-    measurements: Path
-    logs: Path
-    terminal: Path
-    lock: Path
-    _lock_descriptor: int | None = None
+
+    @property
+    def control(self) -> Path:
+        """Locate the attempt's control directory."""
+        return self.root / "control"
+
+    @property
+    def source(self) -> Path:
+        """Locate the attempt's source directory."""
+        return self.root / "source"
+
+    @property
+    def inputs(self) -> Path:
+        """Locate the attempt's inputs directory."""
+        return self.root / "inputs"
+
+    @property
+    def stages(self) -> Path:
+        """Locate the attempt's stages directory."""
+        return self.root / "stages"
+
+    @property
+    def measurements(self) -> Path:
+        """Locate the attempt's measurements directory."""
+        return self.root / "measurements"
+
+    @property
+    def logs(self) -> Path:
+        """Locate the attempt's logs directory."""
+        return self.root / "logs"
+
+    @property
+    def terminal(self) -> Path:
+        """Locate the attempt's terminal file."""
+        return self.root / "resolved.yaml"
 
     @classmethod
     def create(
@@ -140,17 +167,7 @@ class AttemptWorkspace:
             raise WorkspaceError("attempt_id must be positive")
         root = workspace_root.resolve() / str(run_id) / f"attempt-{attempt_id}"
         root.mkdir(parents=True, exist_ok=False)
-        workspace = cls(
-            root=root,
-            control=root / "control",
-            source=root / "source",
-            inputs=root / "inputs",
-            stages=root / "stages",
-            measurements=root / "measurements",
-            logs=root / "logs",
-            terminal=root / "resolved.yaml",
-            lock=root.parent / ".active.lock",
-        )
+        workspace = cls(root)
         for directory in (
             workspace.control,
             workspace.source,
@@ -170,18 +187,6 @@ class AttemptWorkspace:
         if not candidate.is_relative_to(self.root):
             raise WorkspaceError("workspace path escapes the attempt root")
         return candidate
-
-    def acquire(self) -> None:
-        """Acquire operating-system-managed ownership of the run workspace."""
-        lock = RunWorkspaceLock(self.lock, self._lock_descriptor)
-        lock.acquire()
-        object.__setattr__(self, "_lock_descriptor", lock._descriptor)
-
-    def release(self) -> None:
-        """Release the advisory run-workspace lock held by the process."""
-        lock = RunWorkspaceLock(self.lock, self._lock_descriptor)
-        lock.release()
-        object.__setattr__(self, "_lock_descriptor", lock._descriptor)
 
 
 def attempt_directories(root: Path, *, prefix: str = "attempt-") -> dict[int, Path]:
@@ -223,9 +228,9 @@ def checked_plan_reference(
     raw: bytes,
     source: GitSource,
     *,
-    plan: RunPlanRef | None,
+    plan: PlanFile | None,
     fetcher: StorageFetcher,
-) -> RunPlanRef:
+) -> PlanFile:
     """Pin the canonical workspace plan and check its exact immutable bytes."""
     if not same_git_repository(source.repository, run.source.repository):
         raise WorkspaceError("Git origin differs from RunPlan.source.repository")
@@ -238,7 +243,7 @@ def checked_plan_reference(
         )
         plan = StorageRegistry(root).frozen_plan(expected)
         if plan is None:
-            plan = RunPlanRef(
+            plan = PlanFile.at(
                 sha256=member.sha256,
                 bytes=member.bytes,
                 stored_at=GitFileRef(
@@ -265,7 +270,7 @@ def checked_stage_document(reference: RunStageRef, raw: bytes) -> StageApplicati
 
 
 def checked_plan_stages(
-    root: Path, run: RunPlan, plan: RunPlanRef, *, fetcher: StorageFetcher
+    root: Path, run: RunPlan, plan: PlanFile, *, fetcher: StorageFetcher
 ) -> dict[StageId, StageApplicationUnion]:
     """Check each local stage against the selected immutable plan snapshot."""
     stages: dict[StageId, StageApplicationUnion] = {}
@@ -372,9 +377,9 @@ def stage_context_binding(
     """Derive independently loaded plan declarations into the logical invocation."""
     paths: dict[InputName, RelPath] = {}
     for name, reference in stage.inputs.items():
-        if isinstance(reference, FutureInputRef):
+        if isinstance(reference, StageArtifactRef):
             paths[name] = (
-                predecessors[reference.producer_stage_id].outputs[reference.name].path
+                predecessors[reference.stage_id].outputs[reference.artifact_name].path
             )
         elif isinstance(reference, ExternalInputRef):
             paths[name] = captured_input_path(
@@ -382,7 +387,7 @@ def stage_context_binding(
                 attempt_id=attempt_id,
                 stage_id=stage_id,
                 input_name=name,
-                source_path=reference.source.path,
+                source_path=reference.source,
             )
         else:
             paths[name] = stored_input_path(

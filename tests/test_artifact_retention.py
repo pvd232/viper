@@ -12,24 +12,18 @@ from viper._cloud import SnapshotInventory, SnapshotSources, manifest_revision
 from viper._storage_registry import StorageRegistry, StorageRegistryError
 from viper.artifact_values import (
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
 )
 from viper.references import (
-    FileIdentity,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
+    _FileIdentity,
+    is_local_file,
 )
 from viper.retention import set_artifact_retention
-from viper.storage import (
-    ArtifactStore,
-    LocalStorageDestination,
-    StorageSettings,
-    ViperCloudDestination,
-)
+from viper.storage import ArtifactStore, StorageSettings, ViperCloudDestination
 
 
 def _bundle(
@@ -63,7 +57,7 @@ def _bundle(
     artifact = ResolvedBundleArtifact(
         relative_path="artifacts/model",
         members=tuple(
-            ResolvedBundleMember(
+            ResolvedSingleFileArtifact(
                 relative_path=file.path.removeprefix("artifacts/model/"),
                 file=file,
             )
@@ -76,7 +70,7 @@ def _bundle(
 
 def _permission(
     registry: StorageRegistry,
-    identity: FileIdentity,
+    identity: _FileIdentity,
     *,
     default_offload: bool,
 ) -> bool:
@@ -304,8 +298,8 @@ def test_keep_uses_current_registry_with_missing_original_workspace(
         """Observe keep admission before ordinary current-host materialization."""
         assert storage.repository_root == tmp_path
         assert storage.registry.retention(source, selection) == "keep"
-        assert isinstance(reference.stored_at, LocalFileRef)
-        assert reference.stored_at.workspace == old_workspace
+        assert is_local_file(reference.stored_at)
+        assert reference.stored_at.snapshot.workspace == old_workspace
         calls.append(reference)
         return tmp_path / "current-cache" / reference.stored_at.path
 
@@ -378,7 +372,7 @@ def test_retention_extends_an_existing_inventory_registry(tmp_path: Path) -> Non
 
 def test_retention_policy_is_independent_of_publication_destination() -> None:
     """Offload may be enabled while new publications still select local storage."""
-    settings = StorageSettings(destination=LocalStorageDestination(), offload=True)
+    settings = StorageSettings(destination="local", offload=True)
     assert settings.offload
     assert settings.repository is None
 

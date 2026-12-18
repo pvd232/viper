@@ -41,12 +41,11 @@ and version-3 split producer bindings.
 
 ## Numerical startup evidence
 
-New PyTorch plans use execution policy version 2. Each stage and independent
+The plan records its numerical mode and resolved settings. Each PyTorch stage and independent
 metric worker sets `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,
 `VECLIB_MAXIMUM_THREADS`, and `BLIS_NUM_THREADS` before Python starts. Verification
 compares the values read at invocation with the plan's `torch_intraop_threads`.
-Version 1 PyTorch plans retain their original OpenMP and MKL checks.
-The policy version distinguishes the two sets of results during stage reuse.
+Reuse keys use schema version 6 and reject prior startup contracts.
 
 For PyTorch CUDA workers, `startup.observed_controls.cuda` records the preferred
 linear algebra and BLAS libraries and the values of `NVIDIA_TF32_OVERRIDE` and
@@ -56,12 +55,27 @@ operation. The snapshot covers the instant before the scientific call. A reused 
 its producer’s observations.
 See the [runtime policy and receipts](../../src/viper/runtime.py).
 
+## Artifact identity and retrieval
+
+An `ArtifactPointer` points to a pinned run and a stage output. Authenticate
+the run at its canonical path, check the successful attempt and verify the
+producer binding before using `occurrence()`. Its `ArtifactRef` uses the
+original run document digest and the selector `(stage_id, artifact_name)`.
+An exact copy can move. A different encoding needs an independently verified pin.
+Two outputs can have identical bytes and still have different selectors.
+
+A `StoredFile` pairs a local, GCS or Hugging Face snapshot with a member
+path. The registry scopes each retention preference to the physical snapshot
+and selection. Verified copies may supply the bytes while the receipt retains
+its original reference. Git sources keep their repository and commit constraints.
+See the [storage proofs](../../lean/Ontology/Storage.lean).
+
 ## Input references
 
 | Type | Selects |
 | --- | --- |
-| `ExternalInputRef` | A repository file captured for the current run. |
-| `FutureInputRef` | An output from an earlier stage in the same run. |
+| `ExternalInputRef` | A relative repository path captured for the current run. |
+| `StageArtifactRef` | An output from an earlier stage in the same run. |
 | `StoredInputRef` | An artifact from a verified earlier run. |
 
 Once resolved, both planned producer inputs become a
@@ -82,7 +96,7 @@ content, not independent source authenticity. Subsequent attempts of the same
 plan must enforce the previously sealed identity.
 
 A computation stage may set `input_roots="download"`. Before VIPER reuses or starts that
-stage, `verify_download_source_closure()` follows same-run `FutureInputRef` producers,
+stage, `verify_download_source_closure()` follows same-run `StageArtifactRef` producers,
 prior-run `StoredInputRef` producers, and exact stage-reuse sources. It rejects
 `ExternalInputRef` leaves and accepts the stage only when every terminal leaf is a
 `DownloadResult` receipt whose request, body reference, and artifact reference
@@ -195,14 +209,27 @@ identities as ordinary run execution.
 The GCS client stores one sealed content revision at:
 
 ```text
-gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>/files/<workspace-relative-path>
+gs://<bucket>/<prefix>/<owner>/<workspace>/blobs/<sha256>
 gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>/manifest.json
 ```
 
-The `files/` directory preserves each workspace-relative payload path.
-The manifest lists the revision members with their byte counts and SHA-256
-digests. Hugging Face stores `manifest.json` and `files/` in an immutable
-repository commit.
+The manifest binds each logical path to a byte count and SHA-256 digest.
+Within one workspace, equal bytes share a blob across paths and revisions.
+Publication probes unique digests in bounded parallel batches, conditionally
+creates missing blobs and checks their bytes before sealing the manifest.
+A racing writer must supply the same bytes. Restores check the selected member
+against the manifest and hash downloaded bytes. Historical GCS payloads stored
+under revision-specific paths require republication into the new layout.
+Hugging Face still stores `manifest.json` and `files/` in an immutable commit.
+
+VIPER caches verified GCS payload generations in the current user's private
+`~/.viper-gcs-v1` directory outside the project. A hit requires the same
+endpoint, bucket, object key, generation, digest and byte count. The local
+user controls this cache. Removing it forces a fresh process to verify the
+bytes again. Missing or damaged records fall back to a generation-pinned read.
+A background publisher holding a payload lock can reuse a managed file's
+registered identity when its device, inode, size, modification time and
+change time still match. External files require a fresh check in each new scope.
 
 The cloud providers also support immutable discovery records under a logical
 workspace's `discovery/` directory. GCS uses conditional object creation.
@@ -255,7 +282,10 @@ verifies and materializes its supplied copies into the current store. Individual
 verified file proofs certify the selected files; a bundle requires full membership
 verification.
 
-Explicit promotion remains available for saved runs and keeps its synchronous cloud-reference guarantees.
+For a saved run, `runs.register_for_publication(run)` registers required
+snapshots with the active or configured workspace workflow.
+`cloud.publish(run, destination)` waits for a verified copy and returns
+its cloud reference.
 
 ## Attempt and terminal states
 

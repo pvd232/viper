@@ -61,7 +61,7 @@ Held constant: Dataset, update rule, device, thread count, and seed
 
 ## Observations
 ID: obs-final-loss
-Metric: mean_squared_error
+Metric: training_mse
 Stage: train
 Epoch: 20
 The final loss is recorded in the linked saved measurement file.
@@ -148,21 +148,18 @@ from viper.catalog import RunQuery, catalog
 from viper.repository import read_source, resolve_root
 
 root = resolve_root()
-rows = catalog(root=root).runs(RunQuery(statuses=("succeeded",), limit=1)).items
+rows = catalog().runs(RunQuery(statuses=("succeeded",), limit=1)).items
 if not rows:
     raise RuntimeError("Run an experiment first or index its saved result.")
 run = rows[0]
 result = api.publish_run_journal(
-    api.PublishRunJournalRequest(
-        root=root,
-        resolved_run=root / run.run.stored_at.path,
-        trusted_source_repositories=frozenset({str(read_source(root).repository)}),
-    )
+    resolved_run=root / run.run.stored_at.path,
+    trusted_source_repositories=frozenset({str(read_source(root).repository)}),
 )
-print("retained source:", result.result.source)
-print("passages:", len(result.result.assertions))
-print("vectors:", len(result.result.vectors))
-print("skipped:", result.result.skipped)
+print("retained source:", result.source)
+print("passages:", len(result.assertions))
+print("vectors:", len(result.vectors))
+print("skipped:", result.skipped)
 ```
 
 Review source before granting trust. Publication verifies the saved evidence
@@ -213,7 +210,7 @@ from viper.knowledge import SimilarityQuery
 
 question = "Does fitting the training data prove performance on unseen examples?"
 encoded = encode_journal((question,))
-matches = catalog().knowledge.similar(
+matches = catalog().similar(
     SimilarityQuery(
         view_id="journal-qwen3-0.6b",
         view_version=encoded.encodings[0].encoder_sha256,

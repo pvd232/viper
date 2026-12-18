@@ -88,7 +88,7 @@ async def main() -> None:
         )
         assert not result.is_error, result.structured_content
         assert result.structured_content is not None
-        page = result.structured_content["page"]
+        page = result.structured_content["result"]
         print("indexed successful runs:", len(page["items"]))
         for row in page["items"]:
             print(row["run_id"], row["run"])
@@ -153,7 +153,7 @@ Call `search_runs` with:
 
 Results are ordered by completion time and run ID, oldest first. Follow every
 page to find the latest matching indexed run. Restart pagination when the
-catalog changes. Read the returned `page.items`. Use each item's `run` reference to identify its saved
+catalog changes. Read the returned `result.items`. Use each item's `run` reference to identify its saved
 run. Local references contain the record's path under `stored_at.path`. Imported
 local references retain their original workspace and store coordinates. For
 verification and execution, MCP can discover the original inventory in the
@@ -171,7 +171,7 @@ To discover model artifacts from the CPU quickstart, call `search_artifacts`:
 {"query": {"experiment_id": "cpu_quickstart", "artifact_names": ["model"], "data_roles": ["train"], "limit": 20}}
 ```
 
-The response contains `page.items` with `run`, `run_id`, `stage_id`,
+The response contains `result.items` with `run`, `run_id`, `stage_id`,
 `artifact_name`, `data_role`, and file identities. The current role values
 are `train`, `tune`, `test`, and `benchmark`. The Python catalog
 returns the corresponding `CatalogArtifact` object. The
@@ -214,8 +214,8 @@ Before executing a plan, obtain approval for its source and intended work.
 Construct the plan with [Python authoring](../tutorials/getting-started.md), then
 commit the saved plan files, then use `run` with that path in `run_spec`.
 Path-based execution reads those plan files from the workspace's Git commit.
-Check `preflight.ready` when inspecting a saved
-plan before execution. A completed `run_many` request can contain failed or
+Inspect the preflight `checks` before execution. Any check whose `status` is
+`failure` blocks the plan. A completed `run_many` request can contain failed or
 skipped entries; inspect every entry's status. A retry preserves the saved plan; changes to source, inputs, or settings require
 a new plan. Pass additional approved repository URLs in
 `trusted_source_repositories` when preflight, run, retry, batch execution or

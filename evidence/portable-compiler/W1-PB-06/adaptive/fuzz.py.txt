@@ -1,0 +1,27 @@
+"""Exercise partial requests, wide accumulations and pricing on random integer banks."""
+
+from collections import Counter
+from random import Random
+from viper import _portable_gram as g
+
+rng = Random(717241)
+wins = Counter()
+for case in range(360):
+    n = rng.randrange(2, 10)
+    w = rng.choice([1, 2, 7, 15, 64, 127, 130, 257])
+    bits = rng.choice([13, 23, 39, 45, 48, 49, 51, 55, 61, 62, 64, 125])
+    rows = tuple(
+        tuple(rng.randrange(-(1 << bits), 1 << bits) for _ in range(w))
+        for _ in range(n)
+    )
+    full = tuple((i, j) for i in range(n) for j in range(i + 1, n))
+    pairs = full if case % 2 else full + ((0, 0), (1, 0), (1, 0))
+    expected = tuple(
+        sum(a * b for a, b in zip(rows[i], rows[j], strict=True)) for i, j in pairs
+    )
+    for prices in (g.Prices(), g.Prices(launch=10**16), g.Prices(regroup=0)):
+        _, _, run = g._compile(rows, pairs, prices)
+        d = run.decision
+        wins[d.layouts[d.winner][0]] += 1
+        assert run() == expected and run.total() == sum(expected)
+print(sum(wins.values()), "checks", dict(wins))

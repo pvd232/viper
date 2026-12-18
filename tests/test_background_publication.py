@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 import sys
 import textwrap
@@ -64,8 +65,7 @@ from viper.references import (
     GitFileRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
-    RunResultRef,
+    RunFile,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -88,7 +88,9 @@ def no_detached_workers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_offload, "start_publication_worker", lambda *a, **k: None)
 
 
-def _snapshot(root: Path, name: str, raw: bytes) -> SnapshotSources:
+def _snapshot(
+    root: Path, name: str, raw: bytes, *, external: bool = False
+) -> SnapshotSources:
     """Register an original output without making a second payload copy."""
     original = root / name
     original.parent.mkdir(parents=True, exist_ok=True)
@@ -110,7 +112,7 @@ def _snapshot(root: Path, name: str, raw: bytes) -> SnapshotSources:
                         status.st_mtime_ns,
                         status.st_ctime_ns,
                     ),
-                    custody="output",
+                    custody="external" if external else "output",
                 ),
             )
         },
@@ -360,7 +362,7 @@ def test_runtime_subclass_refs_are_saved_as_base_file_refs(tmp_path: Path) -> No
     base = resolve_snapshot_file_ref(
         record.inventory.source, record.inventory.source_files[0]
     )
-    run = RunResultRef(**base.model_dump())
+    run = RunFile(**base.model_dump())
     with session_scope(tmp_path) as session:
         session.hold(run)
         session.note_result(False)
@@ -635,7 +637,8 @@ def test_worker_restores_remote_snapshot_members_and_keeps_their_cleanup_selecti
     assert copies[0].source_files == files
     assert (
         sum(
-            ref.workspace == target.destination.workspace and ref.path == "weights.bin"
+            ref.snapshot.workspace == target.destination.workspace
+            and ref.path == "weights.bin"
             for ref in provider.fetch_to_path_calls
         )
         == 1
@@ -783,7 +786,7 @@ def test_delayed_dependency_preserves_finalization_attempts(
             commit=_git_origin(origin, {"loader.py": raw}),
             path="loader.py",
         )
-        dependency = ResolvedGitFileRef(
+        dependency = ResolvedFileRef[GitFileRef](
             stored_at=location,
             sha256=source_file(origin, location.path, raw).sha256,
             bytes=len(raw),
@@ -810,7 +813,7 @@ def test_delayed_dependency_preserves_finalization_attempts(
         "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
     )
     result = _snapshot(tmp_path, relative, b"terminal")
-    terminal = RunResultRef.model_validate(
+    terminal = RunFile.model_validate(
         resolve_snapshot_file_ref(
             result.inventory.source, result.inventory.source_files[0]
         ).model_dump()
@@ -865,7 +868,7 @@ def test_discovery_retries_preserve_verified_payloads(
         "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
     )
     record = _snapshot(tmp_path, run_path, b"terminal")
-    ref = RunResultRef.model_validate(
+    ref = RunFile.model_validate(
         resolve_snapshot_file_ref(
             record.inventory.source, record.inventory.source_files[0]
         ).model_dump()
@@ -1091,3 +1094,43 @@ def test_explicit_wait_restarts_a_drainer_that_dies_after_the_first_probe(
         assert len(copies) == 1 and copies[0].published is not None
         assert starts == [tmp_path]
         assert clock[0] >= 5
+
+
+@pytest.mark.parametrize("case", ["managed", "external", "changed"])
+def test_worker_reuses_only_unchanged_managed_bytes(
+    tmp_path: Path,
+    target: PublicationTarget,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    """A same-size edit with restored mtime must invalidate registered evidence."""
+    provider = _cloud(tmp_path, target, monkeypatch)
+    record = _snapshot(
+        tmp_path, "weights.bin", b"original", external=case == "external"
+    )
+    with session_scope(tmp_path, targets=(target,)) as session:
+        session.admit(record.inventory, locations=record.locations)
+    path = tmp_path / "weights.bin"
+    if case == "changed":
+        status = path.stat()
+        path.write_bytes(b"modified")
+        os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
+        assert path.stat().st_ctime_ns != status.st_ctime_ns
+
+    reads = []
+    digest = hashlib.file_digest
+
+    def count(stream, *args, **kwargs):
+        current = os.fstat(stream.fileno())
+        if os.path.samestat(current, path.stat()):
+            reads.append(current.st_size)
+        return digest(stream, *args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "file_digest", count)
+    drain_once(tmp_path)
+    assert reads == ([] if case == "managed" else [8])
+    if case == "changed":
+        assert not provider.upload_calls
+        assert read_publication_status(session.operation_path).status != "complete"
+    else:
+        assert read_publication_status(session.operation_path).status == "complete"

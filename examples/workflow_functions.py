@@ -4,15 +4,15 @@ import json
 
 from pydantic import Field
 
-from viper.artifact_values import ArtifactObject, FileObject
-from viper.config import BuildConfig, EvalConfig, MetricConfig
-from viper.metrics import MetricContext, metric
+from viper.artifact_values import InputValue, Readable
+from viper.config import BuildConfig, EvalConfig
+from viper.metrics import observation
 from viper.stages import StageContext, build, eval
 
 
-def load_text(value: ArtifactObject) -> str:
+def load_text(value: InputValue) -> str:
     """Read a single-file artifact."""
-    if isinstance(value, FileObject):
+    if isinstance(value, Readable):
         return value.read_text(encoding="utf-8")
     raise TypeError("expected a single-file artifact")
 
@@ -54,10 +54,10 @@ def predict(context: StageContext[EvalConfig]) -> None:
     context.outputs["predictions"].write_text(json.dumps(pairs), encoding="utf-8")
 
 
-@metric(metric_id="root_mean_squared_error", mode="stateless")
-def root_mean_squared_error(context: MetricContext[MetricConfig]) -> float:
+@observation
+def root_mean_squared_error(predictions: Readable) -> float:
     """Read predict's saved [prediction, target] pairs and return their RMSE."""
-    pairs = json.loads(load_text(context.artifacts["predictions"]))
+    pairs = json.loads(load_text(predictions))
     if not pairs:
         raise ValueError("root_mean_squared_error requires at least one prediction")
     squared_errors = [(prediction - target) ** 2 for prediction, target in pairs]

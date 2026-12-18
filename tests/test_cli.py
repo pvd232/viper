@@ -9,6 +9,7 @@ from contextlib import redirect_stdout
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -18,15 +19,13 @@ from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
 from viper.api import (
     REQUEST_REGISTRY,
-    FreezeStagePlanRequest,
-    SearchArtifactsRequest,
-    SearchArtifactsSuccess,
-    SearchRunsSuccess,
+    ArtifactQuery,
+    Response,
     ViperFailure,
     dispatch,
     result_json_bytes,
 )
-from viper.catalog import ArtifactPage, Catalog, RunPage
+from viper.catalog import Catalog, CatalogArtifact, CatalogPage, CatalogRun
 from viper.cli import (
     CLI_OPERATION_REGISTRY,
     CliParseError,
@@ -35,6 +34,8 @@ from viper.cli import (
     main,
 )
 from viper.journal import DurableJournal
+from viper.mcp import tool_registry
+from viper.publication import Paper
 from viper.serialization import document_digest
 
 
@@ -72,8 +73,8 @@ def test_env_doctor_reports_active_interpreter(
     assert status == 0
     assert result["status"] == "ok"
     assert result["operation"] == "env_doctor"
-    assert result["diagnosis"]["healthy"] is True
-    assert result["diagnosis"]["interpreter"] == str(tmp_path / "bin/python")
+    assert result["result"]["healthy"] is True
+    assert result["result"]["interpreter"] == str(tmp_path / "bin/python")
 
 
 def test_env_doctor_fails_with_duplicate_distribution_evidence(
@@ -220,7 +221,9 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(process.stderr, b"")
         result = json.loads(process.stdout)
         self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["ready"], False)
+        self.assertIn(
+            "failure", [check["status"] for check in result["result"]["checks"]]
+        )
 
     def test_execute_benchmark_command_routes_to_application(self) -> None:
         """Return one typed document failure for missing benchmark inputs."""
@@ -259,8 +262,8 @@ class CommandLineTests(unittest.TestCase):
 
         self.assertEqual(process.returncode, 0)
         result = json.loads(process.stdout)
-        self.assertEqual(result["state"], "allocated")
-        self.assertEqual(result["next_states"], ["preflighting", "terminal"])
+        self.assertEqual(result["result"]["state"], "allocated")
+        self.assertNotIn("next_states", result["result"])
 
     def test_init_command_generates_project(self) -> None:
         """Infer the package from the directory and accept an explicit override."""
@@ -352,17 +355,16 @@ def test_source_approval_options_preserve_required_and_optional_fields(
         )
     )
     model = REQUEST_REGISTRY[operation]
-    assert getattr(
-        model.model_validate(payload), "trusted_source_repositories"
-    ) == frozenset(approvals)
+    assert model.validate_python(payload)["trusted_source_repositories"] == frozenset(
+        approvals
+    )
     if required:
         assert main(["--json", *argv]) != 0
     else:
         operation, payload = _operation_and_payload(parser.parse_args(argv))
         assert "trusted_source_repositories" not in payload
         assert (
-            getattr(model.model_validate(payload), "trusted_source_repositories")
-            == frozenset()
+            model.validate_python(payload)["trusted_source_repositories"] == frozenset()
         )
 
 
@@ -387,13 +389,13 @@ def test_stage_authoring_cli_preserves_named_input_selections() -> None:
             ]
         )
     )
-    request = FreezeStagePlanRequest.model_validate(payload)
+    request = REQUEST_REGISTRY[operation].validate_python(payload)
     assert operation == "freeze_stage_plan"
-    assert request.stage_spec == Path("stage.yaml")
-    assert request.output == "predictions"
+    assert request["stage_spec"] == Path("stage.yaml")
+    assert request["output"] == "predictions"
     assert [
         (item.name, item.run_path, item.stage_id, item.artifact_name)
-        for item in request.inputs
+        for item in request["inputs"]
     ] == [
         ("model", Path("resolved.yaml"), None, None),
         ("prior", Path("resolved.yaml"), "train", "model"),
@@ -426,9 +428,9 @@ def test_artifact_filter_flags_share_the_typed_query() -> None:
         ]
     )
     operation, payload = _operation_and_payload(parsed)
-    request = REQUEST_REGISTRY[operation].model_validate(payload)
-    assert isinstance(request, SearchArtifactsRequest)
-    assert request.query.model_dump(exclude_defaults=True) == {
+    request = REQUEST_REGISTRY[operation].validate_python(payload)
+    assert isinstance(request["query"], ArtifactQuery)
+    assert request["query"].model_dump(exclude_defaults=True) == {
         "artifact_names": ("atlas", "cell_qc"),
         "stage_ids": ("prepare",),
         "run_ids": ("01ARZ3NDEKTSV4RRFFQ69G5FAV",),
@@ -597,13 +599,14 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
             "completed_at": datetime(2026, 1, 2, tzinfo=UTC),
         }
     )
-    result = SearchArtifactsSuccess(
-        page=ArtifactPage(
+    result = Response[Literal["search_artifacts"], CatalogPage[CatalogArtifact]](
+        operation="search_artifacts",
+        result=CatalogPage[CatalogArtifact](
             items=(
                 item,
                 item.model_copy(update={"run": second.run}),
             )
-        )
+        ),
     )
     cursors = []
 
@@ -611,11 +614,12 @@ def test_completion_dates_follow_immutable_records_across_run_pages(
         assert operation == "search_runs"
         cursor = payload["query"].get("cursor")
         cursors.append(cursor)
-        return SearchRunsSuccess(
-            page=RunPage(
+        return Response[Literal["search_runs"], CatalogPage[CatalogRun]](
+            operation="search_runs",
+            result=CatalogPage[CatalogRun](
                 items=(first,) if cursor is None else (second,),
                 next_cursor="next" if cursor is None else None,
-            )
+            ),
         )
 
     monkeypatch.setattr(cli, "dispatch", paged)
@@ -716,3 +720,61 @@ def test_every_cli_argument_has_explanatory_help() -> None:
                     action.option_strings or action.dest,
                 )
     assert commands > len(CLI_OPERATION_REGISTRY)
+
+
+def test_local_paper_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Run trusted workspace bindings and keep their diagnostics out of JSON."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    folder = tmp_path / "paper"
+    folder.mkdir()
+    bindings = folder / "bindings.py"
+    bindings.write_text(
+        "from viper.publication import Paper\n"
+        "print('local diagnostic')\n"
+        "paper = Paper('main.tex')\n"
+    )
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(
+        Paper,
+        "build",
+        lambda self, *, logo: folder / ("logo.pdf" if logo else "built.pdf"),
+    )
+    monkeypatch.setattr(Paper, "verify", lambda self: folder / "verified.pdf")
+    assert main(["paper", "build"]) == 0
+    assert capsys.readouterr().out.strip() == str(folder / "built.pdf")
+    assert main(["paper", "build", "--logo"]) == 0
+    assert capsys.readouterr().out.strip() == str(folder / "logo.pdf")
+    assert main(["--json", "paper", "verify", str(bindings)]) == 0
+    output = capsys.readouterr()
+    assert "local diagnostic" in output.err
+    result = json.loads(output.out)
+    assert result["operation"] == "verify_paper"
+    assert result["result"] == str(folder / "verified.pdf")
+    assert {"build_paper", "verify_paper"}.isdisjoint(
+        tool.name for tool in tool_registry("execute")
+    )
+
+
+def test_paper_bindings_reject_nonlocal_or_invalid_files(tmp_path: Path) -> None:
+    """Refuse escaped scripts, symlinks, remote URIs and missing Paper instances."""
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    outside = tmp_path / "outside.py"
+    marker = tmp_path / "executed"
+    outside.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
+    (root / "link.py").symlink_to(outside)
+    (root / "invalid.py").write_text("paper = 1\n")
+    for script in (
+        outside,
+        "../outside.py",
+        "link.py",
+        "https://example.org/a.py",
+        "invalid.py",
+    ):
+        failure = dispatch("build_paper", {"bindings": script, "root": root})
+        assert isinstance(failure, ViperFailure)
+        assert failure.code == "invalid_document"
+    assert not marker.exists()

@@ -1,0 +1,48 @@
+{
+  "block": "W1-PB-05",
+  "review_branch": "review/W1-PB-05-isolated-4825367c",
+  "review_commit": "e151ff5045dfd4569d0ffb354eae310d078e73bd",
+  "tree": "4825367cc0aa9423bcf2bef355697feb40f4addd",
+  "base": "a4252f8566c70682c2839feb6822430af5114933",
+  "gate": {
+    "path": "receipts/portable-compiler/W1-PB-05/20261217T042713Z.json",
+    "sha256": "94c0c0db7c3c949c67aaa04fd97ec344d50f2ba52f90da390651fc2399b62c9e",
+    "result": "failed"
+  },
+  "plan_sha256": "e4d4066e151f329bc082f08153b1239dfe2953cb3aba4769ca4e2fd131e78849",
+  "candidate_diff_sha256": "d67731d370424b33d701a3c1b0a3cfd767bb142ca120acca0982faba50adc996",
+  "registered": {
+    "RAT-01/VR-SCALAR": [
+      "tests/test_portable_rational.py::test_read_v1_and_v2",
+      "tests/test_portable_rational.py::test_wrong_version",
+      "tests/test_portable_rational.py::test_invalid_fraction",
+      "tests/test_portable_rational.py::test_zero_divisor"
+    ],
+    "RAT-02/VR-DERIVE": [
+      "tests/test_portable_reductions.py::test_agreement_with_expansions",
+      "tests/test_portable_reductions.py::test_bad_member",
+      "tests/test_portable_reductions.py::test_bad_domain",
+      "tests/test_portable_reductions.py::test_unsafe_simplification",
+      "tests/test_portable_reductions.py::test_ambiguous_literal_coordinate",
+      "tests/test_portable_reductions.py::test_empty_map_invented_failure",
+      "tests/test_portable_reductions.py::test_empty_map_unbound_capture",
+      "tests/test_portable_reductions.py::test_ignored_applied_failure"
+    ]
+  },
+  "linux": {
+    "regression": 254,
+    "required": 12,
+    "kernel_modules": 72
+  },
+  "mac": {
+    "required": 12,
+    "broad_passed": 143,
+    "broad_timeouts": 1,
+    "retry_node": "tests/test_portable_coordinates.py::test_named_coordinates",
+    "retry_passed": 1,
+    "retry_seconds": 4.39,
+    "quality_checks_passed": 3,
+    "full_retry": "stopped at owner request"
+  },
+  "state": "drafting"
+}

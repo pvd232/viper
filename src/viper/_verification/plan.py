@@ -10,27 +10,29 @@ from typing import cast
 
 from .. import keys
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
+from .._metric_signature import MetricSignature, check_source, registered_implementation
+from .._modules import verify_artifact_loader_bytes
 from .._schema import RelPath, validate_disjoint_paths
-from ..artifact_loaders import ArtifactLoaderError, verify_artifact_loader_bytes
+from ..artifact_loaders import ArtifactLoaderError
+from ..artifact_values import StageArtifactRef
 from ..benchmark import BenchmarkSpec
-from ..config import Config, ConfigTypeRef
+from ..config import Config, ConfigTypeRef, MetricConfig, type_ref
 from ..evidence import StorageFetcher, VerificationError, VerifiedRunPlan
 from ..experiments import ExperimentSpec, VariantSpec, stage_config_sha256
 from ..http import WorkspaceHttpImplementationSpec
 from ..ids import InputName, StageId
 from ..inputs import (
     ExternalInputRef,
-    FutureInputRef,
     StoredInputRef,
-    pointer_location_matches,
 )
-from ..metrics import is_recomputed_metric
+from ..metrics import MetricError, MetricSpec, freeze_signature, is_recomputed_metric
 from ..outputs import OutputSpec
 from ..references import (
     CallableRef,
     GitFileRef,
-    ResolvedArtifactPointerRef,
-    RunPlanRef,
+    PlanFile,
+    PointerFile,
+    SnapshotFileRef,
     mismatch,
     same_git_repository,
     storage_file,
@@ -48,12 +50,10 @@ from ..serialization import load_stage_document
 from ..stages import (
     ComputationApplication,
     ComputationApplicationUnion,
-    DiagnosticApplication,
     DownloadApplication,
     EvalApplication,
     StageApplication,
     StageDefinitionError,
-    StageDependencyRef,
     StageImplementationRef,
     TrainApplication,
     verify_stage_implementation_bytes,
@@ -200,14 +200,14 @@ def _verify_stage_data_roles(
             )
 
     if isinstance(stage, EvalApplication):
-        model_role = input_roles[keys.Eval.MODEL]
+        model_role = input_roles[keys.MODEL]
         if _DATA_ROLE_RANK[model_role] > _DATA_ROLE_RANK[DataRole.TUNE]:
             raise VerificationError(
                 f"evaluation stage {stage_id!r} model must have training "
                 "or tune data_role"
             )
 
-        dataset_input = stage.inputs[keys.Eval.TEST]
+        dataset_input = stage.inputs[keys.TEST]
         assert isinstance(dataset_input, StoredInputRef)
         evaluation_role = dataset_input.data_role
         incompatible = {
@@ -242,14 +242,14 @@ def _verify_stage_data_roles(
 
 
 def future_output(
-    input_ref: FutureInputRef,
+    input_ref: StageArtifactRef,
     earlier_stages: Mapping[StageId, StageApplication],
 ) -> OutputSpec | None:
     """Select only a declared output of an earlier stage."""
-    producer = earlier_stages.get(input_ref.producer_stage_id)
-    if producer is None or input_ref.name not in producer.outputs.keys():
+    producer = earlier_stages.get(input_ref.stage_id)
+    if producer is None or input_ref.artifact_name not in producer.outputs.keys():
         return None
-    return producer.outputs[input_ref.name]
+    return producer.outputs[input_ref.artifact_name]
 
 
 def _stage_input_roles(
@@ -264,13 +264,13 @@ def _stage_input_roles(
             input_roles[input_name] = input_ref.data_role
             continue
 
-        producer = prior_stages.get(input_ref.producer_stage_id)
+        producer = prior_stages.get(input_ref.stage_id)
         if producer is None:
             raise VerificationError(
                 f"future input {input_name!r} of stage {stage_id!r} must select "
                 "an earlier stage"
             )
-        if isinstance(producer, DiagnosticApplication):
+        if producer.kind == "diagnostic":
             raise VerificationError("diagnostic outputs cannot feed another stage")
         declaration = future_output(input_ref, prior_stages)
         if declaration is None:
@@ -283,7 +283,7 @@ def _stage_input_roles(
 
 
 def verify_run_spec(
-    reference: RunPlanRef,
+    reference: PlanFile,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
@@ -310,10 +310,30 @@ def verify_run_spec(
     return file_run
 
 
+def verify_metric_signature(
+    metric: MetricSpec,
+    raw: bytes,
+    type_source: bytes | None = None,
+) -> None:
+    """Reject role edits against authenticated workspace sources without import."""
+    signature = metric.signature
+    try:
+        check_source(raw, metric.implementation, signature)
+        if isinstance(signature, MetricSignature):
+            ref = signature.value_type
+            if type_source is None or mismatch(type_source, ref.bytes, ref.sha256):
+                raise ValueError("role type bytes differ")
+            _verify_symbol(
+                type_source, ref, "metric signature type", class_definition=True
+            )
+    except (ValueError, SyntaxError) as exc:
+        raise VerificationError(f"metric signature: {exc}") from exc
+
+
 def verify_experiment_and_variant(
     run: RunPlan,
     *,
-    plan: RunPlanRef,
+    plan: PlanFile,
     records: storage.RecordResolver,
 ) -> tuple[ExperimentSpec, VariantSpec]:
     """Load and verify the experiment and variant selected by a run."""
@@ -334,6 +354,23 @@ def verify_experiment_and_variant(
 
     for metric in experiment.metrics:
         implementation = metric.implementation
+        try:
+            builtin = registered_implementation(implementation)
+            if builtin is not None:
+                if (
+                    metric.metric_id != builtin.name
+                    or metric.config_type != type_ref(MetricConfig)
+                    or metric.config != MetricConfig()
+                    or metric.mode != "stateless"
+                    or metric.dependencies
+                    or metric.comparator is not None
+                    or metric.signature
+                    != freeze_signature(Path(), implementation, builtin)
+                ):
+                    raise VerificationError("different registered computation")
+                continue
+        except (MetricError, ValueError, OSError) as exc:
+            raise VerificationError("invalid registered computation") from exc
         metric_raw = retrieve(_source_file(run, implementation.path))
         if difference := mismatch(
             metric_raw, implementation.bytes, implementation.sha256
@@ -345,6 +382,15 @@ def verify_experiment_and_variant(
             f"metric {metric.metric_id!r} implementation",
             class_definition=metric.mode == "stateful",
         )
+        role_source = None
+        if isinstance(metric.signature, MetricSignature):
+            type_path = metric.signature.value_type.path
+            role_source = (
+                metric_raw
+                if type_path == implementation.path
+                else retrieve(_source_file(run, type_path))
+            )
+        verify_metric_signature(metric, metric_raw, role_source)
         if getattr(fetcher, "read_plan_source", None) is not None:
             _verify_config_type_reference(
                 run,
@@ -377,13 +423,11 @@ def verify_experiment_and_variant(
                 f"variant level {level_id!r} is not permitted for factor {factor_id!r}"
             )
 
-    replicates = {
-        replicate.replicate_id: replicate for replicate in experiment.replicates
-    }
+    replicates = dict(experiment.replicates)
     if run.replicate_id not in replicates:
         raise VerificationError("run replicate is not declared by the experiment")
 
-    if run.seed != replicates[run.replicate_id].seed:
+    if run.seed != replicates[run.replicate_id]:
         raise VerificationError("run seed does not match the experiment replicate")
 
     return experiment, variant
@@ -392,7 +436,7 @@ def verify_experiment_and_variant(
 def verify_benchmark_spec(
     run: RunPlan,
     *,
-    plan: RunPlanRef,
+    plan: PlanFile,
     records: storage.RecordResolver,
 ) -> BenchmarkSpec | None:
     """Load the benchmark selected by a run, when one is selected."""
@@ -453,7 +497,7 @@ def verify_run_plan_relationships(
 
     for stage_id, stage in stages.items():
         if isinstance(run.reproducibility, NumPyReproducibilitySpec):
-            if (stage.env or run.env).compute.kind != "cpu":
+            if (stage.env or run.env).compute != "cpu":
                 raise VerificationError("NumPy runtime supports CPU execution only")
         if stage.env is not None:
             require_source_snapshot(
@@ -501,7 +545,7 @@ def verify_run_plan_relationships(
         stage for stage in stages.values() if isinstance(stage, EvalApplication)
     ]
     for eval in eval_stages:
-        dataset_input = eval.inputs[keys.Eval.TEST]
+        dataset_input = eval.inputs[keys.TEST]
         assert isinstance(dataset_input, StoredInputRef)
         if benchmark is not None and dataset_input.data_role != DataRole.BENCHMARK:
             raise VerificationError(
@@ -544,9 +588,7 @@ def verify_run_plan_relationships(
 
     _verify_benchmark_numerics(
         run.reproducibility,
-        cuda=any(
-            (stage.env or run.env).compute.kind == "cuda" for stage in stages.values()
-        ),
+        cuda=any((stage.env or run.env).compute != "cpu" for stage in stages.values()),
     )
     for stage_id, stage in stages.items():
         if isinstance(stage, DownloadApplication):
@@ -570,12 +612,12 @@ def verify_run_plan_relationships(
         raise VerificationError("benchmark runs require exactly one eval stage")
 
     eval = eval_stages[0]
-    model_input = eval.inputs[keys.Eval.MODEL]
-    if not isinstance(model_input, FutureInputRef):
+    model_input = eval.inputs[keys.MODEL]
+    if not isinstance(model_input, StageArtifactRef):
         raise VerificationError("benchmark eval model must select the run estimator")
     if (
-        model_input.producer_stage_id != run.estimator.stage_id
-        or model_input.name != run.estimator.artifact_name
+        model_input.stage_id != run.estimator.stage_id
+        or model_input.artifact_name != run.estimator.artifact_name
     ):
         raise VerificationError("benchmark eval model must select the run estimator")
 
@@ -593,7 +635,7 @@ def verify_run_plan_relationships(
 
 def verify_benchmark_inputs(eval: EvalApplication, benchmark: BenchmarkSpec) -> None:
     """Require the evaluation's exact dataset, split and metric selections."""
-    dataset_input = eval.inputs[keys.Eval.TEST]
+    dataset_input = eval.inputs[keys.TEST]
     if not isinstance(dataset_input, StoredInputRef):
         raise VerificationError("benchmark eval dataset must be stored")
     if not _benchmark_pointer_matches(dataset_input, benchmark.test):
@@ -619,13 +661,9 @@ def verify_benchmark_inputs(eval: EvalApplication, benchmark: BenchmarkSpec) -> 
         raise VerificationError("eval metrics do not match the benchmark specification")
 
 
-def _benchmark_pointer_matches(
-    declared: StoredInputRef, expected: ResolvedArtifactPointerRef
-) -> bool:
-    """Check exact resolved pointer identity or the pinned legacy address."""
-    if isinstance(declared.pointer, ResolvedArtifactPointerRef):
-        return declared.pointer == expected
-    return pointer_location_matches(declared.pointer, expected.stored_at)
+def _benchmark_pointer_matches(declared: StoredInputRef, expected: PointerFile) -> bool:
+    """A benchmark binds the exact pointer bytes and storage location."""
+    return declared.pointer == expected
 
 
 def verify_config_type_references(
@@ -680,7 +718,7 @@ def verify_workspace_sources(
     experiment: ExperimentSpec,
 ) -> None:
     """Admit all pinned workspace source bytes before any payload is resolved."""
-    references: set[CallableRef | ConfigTypeRef | StageDependencyRef] = set()
+    references: set[CallableRef | ConfigTypeRef | SnapshotFileRef] = set()
     for spec in stages.values():
         references.update(
             output.loader
@@ -699,7 +737,14 @@ def verify_workspace_sources(
             if spec.http.config_type.owner == "workspace":
                 references.add(spec.http.config_type)
     for metric in experiment.metrics:
+        try:
+            if registered_implementation(metric.implementation) is not None:
+                continue
+        except ValueError as exc:
+            raise VerificationError("invalid registered computation") from exc
         references.add(metric.implementation)
+        if isinstance(metric.signature, MetricSignature):
+            references.add(metric.signature.value_type)
         if metric.config_type.owner == "workspace":
             references.add(metric.config_type)
 
@@ -723,7 +768,7 @@ def verify_workspace_sources(
 
 def verify_stage_plan(
     run: RunPlan,
-    run_spec_reference: RunPlanRef,
+    run_spec_reference: PlanFile,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,
@@ -790,9 +835,9 @@ def verify_stage_plan(
                 },
             }
             for input_name, input_ref in spec.inputs.items():
-                if not isinstance(input_ref, FutureInputRef):
+                if not isinstance(input_ref, StageArtifactRef):
                     continue
-                if input_ref.producer_stage_id not in loaded_stages:
+                if input_ref.stage_id not in loaded_stages:
                     raise VerificationError(
                         f"future input {input_name!r} of stage {stage.stage_id!r} "
                         "must name an earlier stage"
@@ -801,7 +846,7 @@ def verify_stage_plan(
                 if producer_artifact is None:
                     raise VerificationError(
                         f"future input {input_name!r} of stage {stage.stage_id!r} "
-                        f"selects undeclared artifact {input_ref.name!r}"
+                        f"selects undeclared artifact {input_ref.artifact_name!r}"
                     )
                 materialized_paths[f"future input {input_name!r}"] = (
                     producer_artifact.path
@@ -817,7 +862,7 @@ def verify_stage_plan(
 
 
 def verify_run_plan(
-    reference: RunPlanRef,
+    reference: PlanFile,
     *,
     fetcher: StorageFetcher | None = None,
     records: storage.RecordResolver | None = None,

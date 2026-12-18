@@ -55,12 +55,12 @@ training = stage(
     stage_id="train",
     inputs=(dataset,),
     outputs=training_outputs,
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
 )
 ```
 
-Inside `fit()`, `context.inputs["dataset"]` is a read-only `FileObject` for the
+Inside `fit()`, `context.inputs["dataset"]` is a read-only `Readable` for the
 captured CSV. Read the bytes with `read_bytes()`, decode text with `read_text()`,
 or use `open()` for a scoped binary stream. The authoring name and context
 lookup must match.
@@ -134,7 +134,7 @@ has a subprocess wall-clock timeout.
 Either expectation can be omitted. VIPER seals the observed digest and byte count
 without changing the frozen request. An unpinned acquisition establishes content
 identity, not independently verified source authenticity. For subsequent experiments,
-select the sealed artifact with `run_artifact()`; retrying the same plan rejects
+select the sealed artifact with `artifact(run_id)`. Retrying the same plan rejects
 a changed response after a prior acquisition was sealed. To independently verify
 source authenticity, obtain the expected digest from a trusted release or manifest.
 
@@ -149,7 +149,7 @@ training = stage(
     stage_id="train",
     inputs=(fetch_data.outputs["dataset"],),
     outputs=training_outputs,
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
     input_roots="download",
 )
@@ -201,19 +201,22 @@ It stores the completed result in `data_run`. After that preparation run,
 the following calls select those outputs for the evaluation run:
 
 ```python
-from viper.authoring import run_artifact
-
-test_data = run_artifact(data_run.path, "build", "test_data")
-test_split = run_artifact(data_run.path, "build", "test_split")
+test_data = data_run.outputs["test_data"]
+test_split = data_run.outputs["test_split"]
 ```
 
-Here `data_run` is the result of an earlier `execution.run()`. VIPER selects
-the exact saved artifact and derives its data role and logical input path.
-Omit both names to select the run's terminal artifact. An optional `path`
-declares a different logical input location beneath `inputs/`. Freezing saves
-the immutable pointer internally. Publication includes any required benchmark
-confirmation and its evidence. The consumer receives a file value or an
-exact-member bundle mapping through `context.inputs`.
+Each selection returns an `Artifact`. Pass it to the next stage with
+`inputs={"test": test_data}` or open the file with `test_data.open()`. The
+declared estimator is also available as `data_run.output`.
+
+From another process, use `from viper import artifact` and select
+`artifact(run_id, "test_data")`. If several stages wrote that name, specify
+`artifact(run_id, "test_data", stage="build")`. VIPER preserves the producer's
+role and derives a default input path. To choose a logical location under
+`inputs/`, use `input("test", source=test_data, path="inputs/test.csv")`.
+Freezing saves the immutable pointer internally. Publication includes any
+required benchmark confirmation and its evidence. The consumer receives a file
+value or an exact-member bundle mapping through `context.inputs`.
 
 The resolver reuses verified resident bytes or retrieves the required payload.
 Declared-file observation may create an attempt-owned input path under

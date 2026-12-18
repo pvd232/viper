@@ -1,0 +1,421 @@
+{
+  "block": "W1-PB-06",
+  "requirement": "GPU-03",
+  "stage": "Guided CPU preview. Batched and C controls are experiments.",
+  "contract": "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd",
+  "declaration_file_sha256": "d6aaeec69cc7b735fe25c4365d1a1428ab4e7f7dd539388853e2fdbf421ede11",
+  "mac_base": "5c6d2fb3a6562243488f0af37c8a296e82b04d6c",
+  "vm_base": "d0f8d65c218ee934f456ae89473902d6856c06e3 plus applied steps through prepared",
+  "input_sha256": "d343770ab7febb4713b46c3fbf656876e78d527613feda113964a5bb11651f7c",
+  "input_count": 342,
+  "patch_sha256": "243e1dbb0840affa41118250835a0d199261a02ae99ce8cfde5c0c5e2770817e",
+  "commands": [
+    "files=(src/viper/_portable_wide.py src/viper/_portable_prepared.py tests/test_portable_prepared.py)\nexport PYTHONPATH=\"$PWD/src:$PWD\" RUFF_CACHE_DIR=\"$PWD/ruff\" PYTHONDONTWRITEBYTECODE=1\nruff format --check \"${files[@]}\" | tee format.log\nruff check --select D100,D101,D102,D103,D104,D105,D106,D107 \"${files[@]}\" | tee docs.log\nruff check \"${files[@]}\" | tee ruff.log\npyrefly check --python-interpreter-path \"$(command -v python)\" \"${files[@]}\" 2>&1 | tee types.log",
+    "(cd lean\nlake build Portable.Certification.Wide > ../build.log 2>&1 || { grep -A6 '^error:' ../build.log | head -42; exit 1; }\ntail -2 ../build.log\nlake env leanchecker -v Portable.Certification.Wide > ../kernel.log 2>&1 || { tail -12 ../kernel.log; exit 1; }\ntail -3 ../kernel.log\nlake env lean VerifyAxioms.lean > ../axioms.log 2>&1 || { tail -12 ../axioms.log; exit 1; }\necho \"Axiom audit passed\" | tee -a ../axioms.log\n)",
+    "python -m pytest -q -p no:cacheprovider tests/test_portable_prepared.py -o junit_family=xunit1 --junitxml=prepared.xml >prepared.log 2>&1 &\np=$!\npython -m pytest -q -p no:cacheprovider tests/test_portable_planning.py tests/test_portable_sharing.py -o junit_family=xunit1 --junitxml=regression.xml >regression.log 2>&1 &\nq=$!\nfail=0\nwait \"$p\" || fail=1\nwait \"$q\" || fail=1\ntail -18 prepared.log\ntail -8 regression.log\ntest \"$fail\" -eq 0"
+  ],
+  "passed_on_both": [
+    "tests/test_portable_planning.py::test_automatic_dispatch[1-costs0-1]",
+    "tests/test_portable_planning.py::test_automatic_dispatch[5-costs1-4]",
+    "tests/test_portable_planning.py::test_automatic_dispatch[7-costs2-4]",
+    "tests/test_portable_planning.py::test_cost_changes_legality",
+    "tests/test_portable_planning.py::test_executed_products[1]",
+    "tests/test_portable_planning.py::test_executed_products[5]",
+    "tests/test_portable_planning.py::test_executed_products[7]",
+    "tests/test_portable_planning.py::test_fallback_and_nested_search",
+    "tests/test_portable_planning.py::test_guard_order",
+    "tests/test_portable_planning.py::test_invalid_factors",
+    "tests/test_portable_planning.py::test_keep_reference",
+    "tests/test_portable_planning.py::test_nested_difference[False]",
+    "tests/test_portable_planning.py::test_nested_difference[True]",
+    "tests/test_portable_planning.py::test_premature_rounding",
+    "tests/test_portable_planning.py::test_reprice_eviction",
+    "tests/test_portable_planning.py::test_scaled_contrast[acbd]",
+    "tests/test_portable_planning.py::test_scaled_contrast[wxyz]",
+    "tests/test_portable_planning.py::test_shared_replacements",
+    "tests/test_portable_planning.py::test_shared_rewrite_failure",
+    "tests/test_portable_prepared.py::test_admission",
+    "tests/test_portable_prepared.py::test_guarded_subtraction",
+    "tests/test_portable_prepared.py::test_integer_range[x0-y0-True]",
+    "tests/test_portable_prepared.py::test_integer_range[x1-y1-False]",
+    "tests/test_portable_prepared.py::test_integer_range[x2-y2-False]",
+    "tests/test_portable_prepared.py::test_integer_range[x3-y3-True]",
+    "tests/test_portable_prepared.py::test_integer_range[x4-y4-False]",
+    "tests/test_portable_prepared.py::test_mixed_means",
+    "tests/test_portable_prepared.py::test_prepared_scalar",
+    "tests/test_portable_prepared.py::test_residue_blocks[17315]",
+    "tests/test_portable_prepared.py::test_residue_blocks[1]",
+    "tests/test_portable_prepared.py::test_residue_blocks[2000]",
+    "tests/test_portable_prepared.py::test_residue_blocks[8657]",
+    "tests/test_portable_prepared.py::test_residue_blocks[8658]",
+    "tests/test_portable_prepared.py::test_shift_search",
+    "tests/test_portable_sharing.py::test_collision",
+    "tests/test_portable_sharing.py::test_cycle",
+    "tests/test_portable_sharing.py::test_duplicate_class_and_surplus_node",
+    "tests/test_portable_sharing.py::test_expand_every_root",
+    "tests/test_portable_sharing.py::test_forged_output_map",
+    "tests/test_portable_sharing.py::test_one_mean_two_roles",
+    "tests/test_portable_sharing.py::test_ordered_children",
+    "tests/test_portable_sharing.py::test_source_pin_and_coefficient_classes",
+    "tests/test_portable_sharing.py::test_unequal_source",
+    "tests/test_portable_sharing.py::test_wrong_edge"
+  ],
+  "covered_named_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_premature_rounding",
+      "tests/test_portable_planning.py::test_cost_changes_legality"
+    ],
+    "VR-V2": []
+  },
+  "pending_runtime_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_force_all_legal_plans",
+      "tests/test_portable_planning.py::test_wrong_multiplier",
+      "tests/test_portable_planning.py::test_wrong_field_order",
+      "tests/test_portable_planning.py::test_template_only_dispatch",
+      "tests/test_portable_planning.py::test_hidden_domain_failure_in_dead_code",
+      "tests/test_portable_planning.py::test_forged_rewrite_derivation"
+    ],
+    "VR-V2": [
+      "tests/test_portable_rational_replay.py::test_nested_formula_shares",
+      "tests/test_portable_rational_replay.py::test_hidden_failure",
+      "tests/test_portable_rational_replay.py::test_stale_v2_binding"
+    ]
+  },
+  "benchmark": "32 paired fresh process sessions per host. Per session median of 5 shuffled groups of 32 calls after two warmups. One numerical thread requested. Admission, setup, and evaluation timed separately. Batch uses 32 shuffled rounds in a single process. Synthetic data.",
+  "frontier": "Kernel-only comparison of six prebound exact routes. Minimize median time, p95, median representation setup and retained operand bytes. Excludes executable size, transient buffers and interpreter overhead. Native is a benchmark control.",
+  "benchmark_environments": [
+    "macOS-26.6.2-arm64-arm-64bit-Mach-O 3.14.10 2.5.5 7820",
+    "Linux-7.0.0-1021-gcp-x86_64-with-glibc2.39 3.14.6 2.5.5 85931"
+  ],
+  "timings": {
+    "mac": {
+      "exact": "-2229549819013428674869/36893488147419103232",
+      "rounded": "-0x1.e374e08eed0f8p+5",
+      "numpy": {
+        "numpy1": [
+          "-0x1.e374e08eed0fap+5"
+        ],
+        "numpy4": [
+          "-0x1.e374e08eed0f5p+5"
+        ]
+      },
+      "old_over_fast": 38.62414888648069,
+      "full": {
+        "old": {
+          "median_us": 391.497390625,
+          "p95_us": 426.72525
+        },
+        "fast": {
+          "median_us": 10.136078125,
+          "p95_us": 10.99740625
+        },
+        "numpy4": {
+          "median_us": 3.048171875,
+          "p95_us": 3.66928125
+        },
+        "numpy1": {
+          "median_us": 2.3483125,
+          "p95_us": 2.9830625
+        },
+        "native_fused": {
+          "median_us": 4.03775,
+          "p95_us": 4.28125
+        }
+      },
+      "kernel": {
+        "native128": {
+          "median_us": 1.275390625,
+          "p95_us": 1.46875
+        },
+        "two": {
+          "median_us": 2.734375,
+          "p95_us": 2.852875
+        },
+        "three": {
+          "median_us": 2.89646875,
+          "p95_us": 3.009125
+        },
+        "four": {
+          "median_us": 3.745453125,
+          "p95_us": 3.88540625
+        },
+        "three_i": {
+          "median_us": 4.015625,
+          "p95_us": 4.17578125
+        },
+        "four_i": {
+          "median_us": 5.199203125,
+          "p95_us": 5.3828125
+        },
+        "shift": {
+          "median_us": 4.833328125,
+          "p95_us": 5.19921875
+        },
+        "numpy_dot": {
+          "median_us": 0.73634375,
+          "p95_us": 0.89584375
+        },
+        "split3": {
+          "median_us": 12.8138125,
+          "p95_us": 13.63671875
+        },
+        "split4": {
+          "median_us": 12.01171875,
+          "p95_us": 13.3268125
+        }
+      },
+      "setup": {
+        "native128": {
+          "median_us": 5.65884375,
+          "p95_us": 7.73309375
+        },
+        "two": {
+          "median_us": 2.634765625,
+          "p95_us": 2.9075625
+        },
+        "three": {
+          "median_us": 10.611984375,
+          "p95_us": 11.78125
+        },
+        "four": {
+          "median_us": 7.597,
+          "p95_us": 9.3671875
+        },
+        "three_i": {
+          "median_us": 8.75325,
+          "p95_us": 10.11065625
+        },
+        "four_i": {
+          "median_us": 6.212234375,
+          "p95_us": 7.23178125
+        }
+      },
+      "admission": {
+        "fast": {
+          "median_us": 183590.9585,
+          "p95_us": 411904.791
+        },
+        "old": {
+          "median_us": 182060.9995,
+          "p95_us": 228403.042
+        }
+      },
+      "prepare": {
+        "fast": {
+          "median_us": 5471.8125,
+          "p95_us": 6347.125
+        },
+        "old": {
+          "median_us": 5144.2915,
+          "p95_us": 5787.75
+        }
+      },
+      "payload_bytes": {
+        "native128": 32000,
+        "two": 64000,
+        "three": 96000,
+        "four": 64000,
+        "three_i": 96000,
+        "four_i": 64000
+      },
+      "frontier": [
+        "native128",
+        "two"
+      ],
+      "batch": {
+        "numpy171": 144.5546875,
+        "numpyGram": 74.931,
+        "threeKernel": 213.7070625,
+        "three": 254.17709375,
+        "nativeKernel": 118.9674375,
+        "native": 144.8515625,
+        "prepare": 83.1393125,
+        "select": 1035.583,
+        "cold": 1409.4375,
+        "repeated": 16482.771
+      },
+      "norm_by_shift": {
+        "18": 37335763151226020,
+        "19": 9396266689264991,
+        "20": 2531262375489215,
+        "21": 1383165301286550,
+        "22": 3170839973612391,
+        "23": 12325401744895401,
+        "24": 48383993023531470
+      },
+      "numpy_mismatches": {
+        "numpy171": 145,
+        "numpyGram": 157
+      }
+    },
+    "linux": {
+      "exact": "-2229549819013428674869/36893488147419103232",
+      "rounded": "-0x1.e374e08eed0f8p+5",
+      "numpy": {
+        "numpy1": [
+          "-0x1.e374e08eed0f8p+5"
+        ],
+        "numpy4": [
+          "-0x1.e374e08eed0f8p+5"
+        ]
+      },
+      "old_over_fast": 29.342453651458975,
+      "full": {
+        "old": {
+          "median_us": 568.785125,
+          "p95_us": 810.8974375
+        },
+        "fast": {
+          "median_us": 19.384375,
+          "p95_us": 23.6046875
+        },
+        "numpy4": {
+          "median_us": 5.064078125,
+          "p95_us": 6.02125
+        },
+        "numpy1": {
+          "median_us": 4.330921875,
+          "p95_us": 5.80096875
+        },
+        "native_fused": {
+          "median_us": 7.00765625,
+          "p95_us": 8.883125
+        }
+      },
+      "kernel": {
+        "native128": {
+          "median_us": 2.8984375,
+          "p95_us": 3.1953125
+        },
+        "two": {
+          "median_us": 5.49421875,
+          "p95_us": 5.7190625
+        },
+        "three": {
+          "median_us": 4.7575,
+          "p95_us": 5.245
+        },
+        "four": {
+          "median_us": 6.032015625,
+          "p95_us": 6.5315625
+        },
+        "three_i": {
+          "median_us": 7.9109375,
+          "p95_us": 8.3459375
+        },
+        "four_i": {
+          "median_us": 10.433109375,
+          "p95_us": 10.9140625
+        },
+        "shift": {
+          "median_us": 9.2303125,
+          "p95_us": 9.8771875
+        },
+        "numpy_dot": {
+          "median_us": 1.19609375,
+          "p95_us": 1.31221875
+        },
+        "split3": {
+          "median_us": 19.68140625,
+          "p95_us": 21.3178125
+        },
+        "split4": {
+          "median_us": 18.564515625,
+          "p95_us": 19.4853125
+        }
+      },
+      "setup": {
+        "native128": {
+          "median_us": 10.07390625,
+          "p95_us": 11.77
+        },
+        "two": {
+          "median_us": 4.71953125,
+          "p95_us": 9.135
+        },
+        "three": {
+          "median_us": 16.67828125,
+          "p95_us": 18.0734375
+        },
+        "four": {
+          "median_us": 12.89203125,
+          "p95_us": 19.24125
+        },
+        "three_i": {
+          "median_us": 13.08625,
+          "p95_us": 23.291875
+        },
+        "four_i": {
+          "median_us": 10.049671875,
+          "p95_us": 12.849375
+        }
+      },
+      "admission": {
+        "fast": {
+          "median_us": 207972.247,
+          "p95_us": 240700.73
+        },
+        "old": {
+          "median_us": 205236.483,
+          "p95_us": 236584.231
+        }
+      },
+      "prepare": {
+        "fast": {
+          "median_us": 7980.2795,
+          "p95_us": 9188.609
+        },
+        "old": {
+          "median_us": 7567.9945,
+          "p95_us": 12649.059
+        }
+      },
+      "payload_bytes": {
+        "native128": 32000,
+        "two": 64000,
+        "three": 96000,
+        "four": 64000,
+        "three_i": 96000,
+        "four_i": 64000
+      },
+      "frontier": [
+        "native128",
+        "two"
+      ],
+      "batch": {
+        "numpy171": 235.81625,
+        "numpyGram": 71.29625,
+        "threeKernel": 198.9271875,
+        "three": 260.5584375,
+        "nativeKernel": 279.45028125,
+        "native": 316.1515,
+        "prepare": 333.65465625,
+        "select": 3745.0095,
+        "cold": 4698.2345,
+        "repeated": 30791.9775
+      },
+      "norm_by_shift": {
+        "18": 37335763151226020,
+        "19": 9396266689264991,
+        "20": 2531262375489215,
+        "21": 1383165301286550,
+        "22": 3170839973612391,
+        "23": 12325401744895401,
+        "24": 48383993023531470
+      },
+      "numpy_mismatches": {
+        "numpy171": 135,
+        "numpyGram": 147
+      }
+    }
+  },
+  "scope": "Seed 241717. Compare a 2000-lane binary32 contrast with Fraction and 171 distinct pairs of a synthetic 19-row bank with arbitrary precision integer arithmetic. No production throughput claim.",
+  "vm_directory": "~/evidence/viper/checks/W1-PB-06-wide-01",
+  "lean": "Prepared.dot_residue, product_error, recover_dot, wide_exact, block_iff. The high dot must meet the existing dot_exact guard. Native kernels and NumPy correspondence remain empirical.",
+  "pending": [
+    "Production batched lowering",
+    "Worker dispatch and replay",
+    "Full production correspondence and formal acceptance"
+  ]
+}

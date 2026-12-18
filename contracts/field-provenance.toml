@@ -1,0 +1,944 @@
+title = "Scientific field provenance"
+execution_mode = "relaxed"
+revision = 1
+traceability = "evidence/field-provenance/review/initial/review.json"
+markdown = "contracts/field-provenance.md"
+scope = '''
+A supported scientific claim must be reproducible from the original sealed
+result and the exact fields consumed by each computation. Every edge preserves
+the producer occurrence, selected field, consumer occurrence and receiving
+argument. Two equal numbers alone establish no such edge.
+
+The [decision excerpts](../evidence/field-provenance/review/initial/decisions.md)
+supply the scope. The [execution checklist](../checklists/field-provenance.md)
+owns status, commands and evidence. The
+[three-gate plan](../docs/engineering/field-provenance.md) records initial
+confidence judgments separately from verification results.
+
+## Boundary and premises
+
+The scope is one successful, non-reused stage attempt, its frozen definitions,
+its complete measurement streams and the corresponding publication. Direct
+exploration, ordinary Python arithmetic and copies converted to plain data
+carry no scientific lineage. A literal remains legal for an unconstrained
+argument. If the receiver requires a source, any detached literal fails.
+The design reuses existing references. It adds no compatibility shim,
+retrospective attribution, persistent identifier or cross-request trust cache.
+
+Separate work covers cross-stage scientific selectors, tracing arbitrary
+Python transformations, new array specifications and authenticating the QC
+threshold decisions, selected row identities or normalization matrix. The
+BAMI ratio tests apply to supplied masks. Keep the independent count check.
+
+Lean references below use [Methods.CheckResult](../lean/Methods/CheckResult.lean)
+and [Methods.CheckDependency](../lean/Methods/CheckDependency.lean). Their model
+assumes an authenticated index of successful stage occurrences, frozen policies,
+decoded fields and a replay oracle. Production must separately establish those
+premises, check the pinned program, compare each observation and verify replay.
+The transitive dependency model covers exact rational arguments. The
+`Methods.CheckDependency.accepts_iff` lemma addresses an assignments edge in
+a supplied ordered log separately. A topological order establishes dependency
+precedence only. Chronological execution order, a universal host correspondence
+theorem and the full interval enclosure proof for silhouette remain open.
+Every row remains open until proof scope, axiom audit, production correspondence,
+positive and rejection checks and retained results cover the entire claim at the
+same revision. A passing link audit alone establishes structural coverage.'''
+
+[[requirements]]
+id = "FP-01"
+title = "Generalize field selection"
+dependencies = []
+owner = "`src/viper/_metric_access.py` and `src/viper/_result.py`."
+acceptance = "`result.field(name)` selects a unique declared field of an issued certified stage occurrence. Whole-result shorthand requires one exact scalar. Ordinary scalar properties retain their native values. Preserve automatic assignments and centers and keep distinct identities for equal outputs."
+verifier = "FP-T01, FP-T02, FP-T04, FP-T05 and the store tests."
+success = "each selected reference equals the original whole reference extended by its field name."
+rejection = "refuse unissued or changed results, missing names, ambiguous whole results, clustering summaries and bounded scalar shorthand."
+lean = "`Methods.CheckResult.unique_selection` and `Methods.CheckResult.unique_result` address uniqueness under the model premises."
+production = "check returned selectors, occurrence identities, detached copies and unchanged public values in `tests/test_store_records.py` and the registered chain."
+checks = ["FP-T01", "FP-T02", "FP-T04", "FP-T05"]
+claims = ["implementation", "whole-scalar", "named-method", "named-syntax", "numeric-access", "patch-1", "reuse", "selected-field", "plain-copy", "gate-1", "reload", "FP-T01", "FP-T04", "FP-T05"]
+
+[[requirements]]
+id = "FP-02"
+title = "Establish one authoritative field resolver"
+dependencies = ["FP-01"]
+owner = "`src/viper/_rational_spec.py` (`resolve_inputs`), `_registered.py` (`_inputs`) and `_metric_records.py` (`_specification_record`)."
+acceptance = "resolve the whole parent, authenticate its original execution and recover scientific data from the proof payload. Keep the low-level binary64 wire lookup intact. Preserve exact fractions and natural numbers. Admit a natural into a rational argument exactly. A bounded score keeps its bounds and rounded bits. Boolean rates consume aligned one-dimensional Boolean columns only."
+verifier = "FP-T02, FP-T03, FP-T06, FP-T07, FP-T08 and FP-T09."
+success = "the reciprocal of the recorded exact third is exactly three, even when the displayed value has a different binary64 expansion."
+rejection = "fail on a rounded approximation, a Boolean masquerading as an integer, a changed payload, an unsupported selector or unavailable evidence."
+lean = "`Methods.CheckResult.asRat_iff` distinguishes exact rational and natural inputs from inadmissible kinds."
+production = "compare the authenticated value with the encoded argument and exercise exact, altered, missing and bounded cases through the real plan binders."
+checks = ["FP-T02", "FP-T03", "FP-T06", "FP-T07", "FP-T08", "FP-T09"]
+claims = ["whole-scalar", "patch-2", "exact", "wire", "bounded", "boolean-inputs", "receiving-type", "selected-value", "bami-boundary", "gate-1", "gate-2", "generalize", "FP-T02", "FP-T03", "FP-T06", "FP-T07", "FP-T08", "FP-T09", "attack-3", "attack-6"]
+
+[[requirements]]
+id = "FP-03"
+title = "Unify computation input binding"
+dependencies = ["FP-02"]
+owner = "`metrics.py`, `_registered.py`, `_rational_spec.py` and the shared input path in `src/viper`."
+acceptance = "bind each argument once to the numerical input and its frozen application argument. Pin every required producer plan and field to the receiving argument in the computation identity. Enforce the policy during evaluation, stage verification and publication. The preview exposes `requires` and `same_result` on `RationalSpec` receivers. Registered computations keep their own typed argument checks. A rational declaration may group named arguments with `same_result` to require one originating occurrence, as in the BAMI ratio. Ungrouped inputs may cite different occurrences. The example requires `same_result=(\"retention\", \"exclusion\")` so equal-valued distinct producer occurrences cannot be mixed. Free parameters may remain literals. Reject undefined division."
+verifier = "FP-T02, FP-T03, FP-T04, FP-T06, FP-T09, FP-T10 and the required-source and zero-exclusion attacks."
+success = "both named fields from one selection feed distinct ratio arguments. The exact ratio of 2/3 to 1/3 is 2. The stage may still accept literal iteration limits."
+rejection = "reject even an equal fraction when a reference is required. Reject wrong producer, swapped fields, altered policy, mixed occurrences within one group, forged selector, mismatched points or division by zero."
+lean = "`Methods.CheckDependency.required_source`, `Methods.CheckDependency.same_result` and BAMI's `Bami.Metrics.PopulationRate.no_exclusion` address provenance and definedness."
+production = "inspect the sealed argument references, compare the plan identity after changing the receiver policy and replay both selected inputs against the independent BAMI calculation."
+checks = ["FP-T02", "FP-T03", "FP-T04", "FP-T06", "FP-T09", "FP-T10"]
+claims = ["edge-identity", "patch-3", "single-binding", "receiving-type", "plain-copy", "receiver", "literal-exception", "gate-1", "ratio", "edge-count", "gate-2", "generalize", "receiver-direction", "paired-fields", "FP-T02", "FP-T03", "FP-T04", "FP-T10", "attack-2", "attack-6", "attack-8"]
+
+[[requirements]]
+id = "FP-04"
+title = "Generalize stage dependency verification"
+dependencies = ["FP-03"]
+owner = "`_metric_records.py`, `_measurement.py`, `_verification/attempt.py` and `inspection.py`."
+acceptance = "require every declared stream to produce its required measurements, exactly one for each evaluation stream. Match each dependency to an earlier issued result in the same run, attempt and stage. Validate producer eligibility, field, argument, type, value and ordered point identity. Reconstruct edges from authenticated applications and compare with the sealed observation. Derive a topological order independently of stream order, epoch and step."
+verifier = "FP-T01, FP-T04, FP-T05 and FP-T09 through FP-T13."
+success = "a valid graph with a shared ancestor retains every edge regardless of measurement stream ordering."
+rejection = "reject absent, failed or foreign producers, missing streams, ambiguous argument bindings, repeated citations standing in for distinct results, self-dependencies and longer cycles."
+lean = "`Methods.CheckDependency.checked_iff` and `Methods.CheckDependency.strict_descent` constrain every accepted edge and its dependency order."
+production = "test reordered streams and cycles in the attempt verifier. Inspect exact source, target, field and argument in public lineage."
+checks = ["FP-T01", "FP-T04", "FP-T05", "FP-T09", "FP-T10", "FP-T11", "FP-T12", "FP-T13"]
+claims = ["edge-identity", "patch-4", "parent", "declaration", "scope", "selected-field", "selected-value", "acyclic", "mandatory", "graph-rejection", "order", "stage-boundary", "receiver", "gate-1", "edge-count", "gate-2", "regression", "paired-fields", "FP-T01", "FP-T05", "FP-T09", "FP-T10", "FP-T11", "FP-T12", "FP-T13", "attack-1", "attack-4", "attack-5", "attack-7"]
+
+[[requirements]]
+id = "FP-05"
+title = "Replace computation-specific publication replay"
+dependencies = ["FP-04"]
+owner = "`publication.py`, `_metric_records.py` and `execution/_export.py`."
+acceptance = "use each parent's pinned registered or trusted project definition. Project-defined parents need an explicit trusted declaration in the consumer plan. A supplied scalar Result alone grants no publication authority. Check the original receipt, successful sealed membership, input identity, selected output and replayed evidence at every reachable node. Keep evidence available throughout recovery. Execute only trusted source. A name in a bundle grants no execution authority."
+verifier = "FP-T05, FP-T12, FP-T13, FP-T15 and FP-T16."
+success = "remove the writer workspace, recover saved occurrences in an isolated reader and verify the original document without running a new stage. Transfer the project history, hidden `.viper` store, run bundle and reports together. A standalone bundle integrity check is separate from this document replay."
+rejection = "fail on detached or substituted results, a changed manifest or document, missing ancestor, missing proof source or an unsuccessful stage attempt."
+lean = "`Methods.CheckDependency.closure` establishes reachability of checked nodes assuming the trusted index and replay oracle."
+production = "verify both local and relocated reports. Check missing proof material on the reader. Recorded inputs and outputs must agree across the transfer."
+checks = ["FP-T05", "FP-T12", "FP-T13", "FP-T15", "FP-T16"]
+claims = ["patch-5", "graph-rejection", "pin", "proof-loss", "execution-trust", "bundle-lifetime", "receiver", "gate-1", "reload", "publish", "relocate", "gate-2", "FP-T12", "FP-T15", "FP-T16", "attack-1", "attack-4", "attack-5"]
+
+[[requirements]]
+id = "FP-06"
+title = "Make verification efficient"
+dependencies = ["FP-05"]
+owner = "publication session and stage membership index in `src/viper`."
+acceptance = "within one verification, share the authenticated run and stage index, verify each distinct result once, compile each distinct pinned definition once and validate every edge. Target linear graph bookkeeping in nodes plus edges, excluding scientific work and storage. Measure wall time and call counts separately. Start a fresh verification session for each request."
+verifier = "FP-T14, FP-T16 and the verification cost measurement."
+success = "the shared producer in a diamond runs one replay per request while each consuming edge receives an independent check."
+rejection = "reject an incorrect second edge even after a cached first edge succeeds. Treat reuse across independent requests, missed rechecks or duplicate replay as failures."
+lean = "`Methods.CheckDependency.closure` addresses coverage of the shared ancestor. A proof of the runtime call bound and its host correspondence remains separate."
+production = "count actual replay and compilation calls for one request and an independent repeat. Record the fixture, revision, host, elapsed time and number of nodes and edges. Record performance without imposing a new latency threshold."
+checks = ["FP-T14", "FP-T16"]
+claims = ["patch-6", "session", "shared-session", "producer-once", "fresh-request", "bundle-lifetime", "gate-2", "timing", "FP-T14", "attack-9"]
+
+[[requirements]]
+id = "FP-07"
+title = "Synchronize Lean"
+dependencies = ["FP-01", "FP-02", "FP-03", "FP-04", "FP-05", "FP-06"]
+owner = "`lean/Methods/CheckResult.lean`, `lean/Methods/CheckDependency.lean`, `lean/Ontology/Library.lean`, the VIPER generators and BAMI's project specifications."
+acceptance = "prove unique typed selection, producer and argument identity, exactness of admitted conversion, rejection of missing and cyclic dependencies, and transitive verification under stated premises. Reconcile the actual Python bindings, schemas and rejection paths with those claims. Retain both preview revisions and the initial confidence estimates separately from measured outcomes."
+verifier = "FP-T17 and the shared positive and rejection checks in FP-T01 through FP-T16."
+success = "the focused parallel Lean executor and both generation checks pass, and corresponding host and Lean fixtures agree."
+rejection = "fail on an unsupported axiom, placeholder, stale generated declaration, unauthorized change of trust assumptions or host acceptance of a rejected witness."
+lean = "`Methods.CheckResult.unique_selection`, `Methods.CheckResult.asRat_iff`, `Methods.CheckDependency.required_source`, `Methods.CheckDependency.same_result`, `Methods.CheckDependency.checked_iff`, `Methods.CheckDependency.strict_descent` and `Methods.CheckDependency.closure` supply the model obligations."
+production = "compare exact source and argument identities in the two runtimes, inspect the generation diff and exercise matching tamper cases. Run the targeted import checks. Retain the axiom report, checker digest, revisions and scope gaps for independent review."
+checks = ["FP-T01", "FP-T02", "FP-T03", "FP-T04", "FP-T05", "FP-T06", "FP-T07", "FP-T08", "FP-T09", "FP-T10", "FP-T11", "FP-T12", "FP-T13", "FP-T14", "FP-T15", "FP-T16", "FP-T17"]
+claims = ["implementation", "imports", "independent-review", "patch-7", "proof-unique", "proof-source", "proof-argument", "proof-types", "proof-exact", "proof-presence", "proof-cycles", "proof-closure", "order", "assumptions", "design-estimates", "gate-3", "synchronize", "focused-tests", "review-artifacts", "sequence", "record-confidence", "plan-direction", "estimate-1", "estimate-2", "estimate-3", "estimate-4", "estimate-5", "estimate-6", "estimate-7", "FP-T17"]
+
+[[verifiers]]
+id = "FP-T01"
+case = "Existing K-means → silhouette workflow"
+expected = "Pass"
+requirements = ["FP-01", "FP-04", "FP-07"]
+tests = ["tests.test_metric_stage_public::test_registered_computation_chain"]
+
+[[verifiers]]
+id = "FP-T02"
+case = "Exact scalar → rational computation"
+expected = "Pass"
+requirements = ["FP-01", "FP-02", "FP-03", "FP-07"]
+tests = ["tests.programs.test_field_provenance::test_exact_scalar_chain"]
+
+[[verifiers]]
+id = "FP-T03"
+case = "Boolean retention → rational computation"
+expected = "Pass"
+requirements = ["FP-02", "FP-03", "FP-07"]
+tests = ["tests.programs.test_metric_document_transfer::test_document_workspace_transfer", "tests.programs.test_spec_stage::test_spec_stage"]
+
+[[verifiers]]
+id = "FP-T04"
+case = "Two named fields from one result"
+expected = "Pass"
+requirements = ["FP-01", "FP-03", "FP-04", "FP-07"]
+tests = ["tests.programs.test_field_provenance::test_mixed_occurrences", "tests.programs.test_spec_stage::test_stage_lineage"]
+
+[[verifiers]]
+id = "FP-T05"
+case = "Two equal-valued results with distinct identities"
+expected = "Preserve both"
+requirements = ["FP-01", "FP-04", "FP-05", "FP-07"]
+tests = ["tests.programs.test_field_provenance::test_replay_rejects_substitution", "tests.test_store_records::test_exact_field_selection_preserves_occurrences"]
+
+[[verifiers]]
+id = "FP-T06"
+case = "Exact \\(1/3\\) forwarded downstream"
+expected = "Preserve \\(1/3\\)"
+requirements = ["FP-02", "FP-03", "FP-07"]
+tests = ["tests.programs.test_field_provenance::test_exact_scalar_chain"]
+
+[[verifiers]]
+id = "FP-T07"
+case = "Rounded approximation presented as exact"
+expected = "Reject"
+requirements = ["FP-02", "FP-07"]
+tests = ["tests.programs.test_field_provenance::test_bounded_rational_input", "tests.programs.test_field_provenance::test_required_sources", "tests.test_store_records::test_bounded_result_has_no_exact_scalar"]
+
+[[verifiers]]
+id = "FP-T08"
+case = "Boolean substituted for integer"
+expected = "Reject"
+requirements = ["FP-02", "FP-07"]
+tests = ["tests.programs.test_field_provenance::test_bounded_rational_input", "tests.programs.test_field_provenance::test_exact_scalar_chain"]
+
+[[verifiers]]
+id = "FP-T09"
+case = "Altered selected value"
+expected = "Reject"
+requirements = ["FP-02", "FP-03", "FP-04", "FP-07"]
+tests = ["tests.programs.test_publication_evidence::test_replay_rejects_false_exact_values[boolean]", "tests.programs.test_publication_evidence::test_replay_rejects_false_exact_values[rational]", "tests.test_metric_stage_public::test_registered_computation_chain", "tests.test_store_records::test_changed_scalar_evidence_loses_issuance"]
+
+[[verifiers]]
+id = "FP-T10"
+case = "Wrong field or receiving argument"
+expected = "Reject"
+requirements = ["FP-03", "FP-04", "FP-07"]
+tests = ["tests.programs.test_field_provenance::test_required_sources", "tests.test_verification::test_publication_requires_trust_on_each_project_edge[False-False]", "tests.test_verification::test_publication_requires_trust_on_each_project_edge[False-True]", "tests.test_verification::test_publication_requires_trust_on_each_project_edge[True-False]", "tests.test_verification::test_publication_requires_trust_on_each_project_edge[True-True]"]
+
+[[verifiers]]
+id = "FP-T11"
+case = "Missing declared computation"
+expected = "Reject"
+requirements = ["FP-04", "FP-07"]
+tests = ["tests.test_metric_stage_public::test_registered_computation_must_run"]
+
+[[verifiers]]
+id = "FP-T12"
+case = "Detached or unsuccessful stage result"
+expected = "Reject"
+requirements = ["FP-04", "FP-05", "FP-07"]
+tests = ["tests.programs.test_failed_attempt::test_real_failed_stage_publication", "tests.programs.test_field_provenance::test_failed_stage_publication", "tests.test_verification::test_stage_dependencies_reject_detached_and_ambiguous_edges"]
+
+[[verifiers]]
+id = "FP-T13"
+case = "Dependency cycle"
+expected = "Reject"
+requirements = ["FP-04", "FP-05", "FP-07"]
+tests = ["tests.test_verification::test_stage_dependencies_match_all_two_stream_orders", "tests.test_verification::test_stage_dependencies_reject_cycles", "tests.test_verification::test_stage_dependencies_require_a_feasible_stream_interleaving", "tests.test_verification::test_stage_dependencies_respect_order_within_one_stream"]
+
+[[verifiers]]
+id = "FP-T14"
+case = "Shared ancestor in a diamond graph"
+expected = "Replay once"
+requirements = ["FP-06", "FP-07"]
+tests = ["tests.programs.test_field_provenance::test_diamond_replay", "tests.programs.test_field_provenance::test_verify_shared_parent_once"]
+
+[[verifiers]]
+id = "FP-T15"
+case = "Missing project proof during recovery"
+expected = "Reject"
+requirements = ["FP-05", "FP-07"]
+tests = ["tests.programs.test_field_provenance::test_missing_parent_proof", "tests.programs.test_metric_document_transfer::test_document_workspace_transfer"]
+
+[[verifiers]]
+id = "FP-T16"
+case = "Fresh-workspace document replay"
+expected = "Pass"
+requirements = ["FP-05", "FP-06", "FP-07"]
+tests = ["tests.programs.test_metric_document_transfer::test_document_workspace_transfer"]
+
+[[verifiers]]
+id = "FP-T17"
+case = "Lean and Python adversarial fixtures"
+expected = "Agree"
+requirements = ["FP-07"]
+tests = ["tests.test_verification::test_field_dependency_correspondence"]
+
+[[initial_estimates]]
+area = "Field selection API"
+percent = 98
+concern = "Straightforward"
+
+[[initial_estimates]]
+area = "Existing identity reuse"
+percent = 95
+concern = "Already supported by the ontology"
+
+[[initial_estimates]]
+area = "Exact scalar propagation"
+percent = 95
+concern = "Existing rational arithmetic"
+
+[[initial_estimates]]
+area = "Compiler integration"
+percent = 90
+concern = "Multiple input-binding paths"
+
+[[initial_estimates]]
+area = "Transitive verification"
+percent = 85
+concern = "Shared ancestors and dependency closure"
+
+[[initial_estimates]]
+area = "Offline reconstruction"
+percent = 80
+concern = "Availability of project-defined specifications"
+
+[[initial_estimates]]
+area = "Lean correspondence"
+percent = 80
+concern = "Matching production semantics precisely"
+
+[[claims]]
+id = "implementation"
+quote = "ok agreed. implement the unified Computation and Result API exactly as proposed, including field provenance. no back compat. max subagents in parallel, targeted tests only, keep Lean synchronized. lets MOVE"
+line = 11
+requirements = ["FP-01", "FP-07"]
+
+[[claims]]
+id = "imports"
+quote = "no nested imports"
+line = 13
+requirements = ["FP-07"]
+
+[[claims]]
+id = "independent-review"
+quote = "ok. write out exactly how you will do it, have subagents critique it, and present it to me for approval"
+line = 15
+requirements = ["FP-07"]
+
+[[claims]]
+id = "edge-identity"
+quote = "Every certified computation should preserve the identity of each scientific result it consumes, the particular field selected, and the argument receiving that field."
+line = 19
+requirements = ["FP-03", "FP-04"]
+
+[[claims]]
+id = "whole-scalar"
+quote = "Allow a `Result` to be passed directly into another compatible computation."
+line = 21
+requirements = ["FP-01", "FP-02"]
+
+[[claims]]
+id = "named-method"
+quote = "Introduce one method on `Result`."
+line = 23
+requirements = ["FP-01"]
+
+[[claims]]
+id = "named-syntax"
+quote = "result.field(\"name\")"
+line = 26
+requirements = ["FP-01"]
+
+[[claims]]
+id = "numeric-access"
+quote = "These continue returning ordinary numerical or Boolean values."
+line = 29
+requirements = ["FP-01"]
+
+[[claims]]
+id = "patch-1"
+quote = "Patch 1 — Generalize field selection"
+line = 31
+requirements = ["FP-01"]
+
+[[claims]]
+id = "patch-2"
+quote = "Patch 2 — Establish one authoritative field resolver"
+line = 35
+requirements = ["FP-02"]
+
+[[claims]]
+id = "patch-3"
+quote = "Patch 3 — Unify computation input binding"
+line = 43
+requirements = ["FP-03"]
+
+[[claims]]
+id = "patch-4"
+quote = "Patch 4 — Generalize stage dependency verification"
+line = 49
+requirements = ["FP-04"]
+
+[[claims]]
+id = "patch-5"
+quote = "Patch 5 — Replace computation-specific publication replay"
+line = 67
+requirements = ["FP-05"]
+
+[[claims]]
+id = "patch-6"
+quote = "Patch 6 — Make verification efficient"
+line = 77
+requirements = ["FP-06"]
+
+[[claims]]
+id = "patch-7"
+quote = "Patch 7 — Synchronize Lean"
+line = 87
+requirements = ["FP-07"]
+
+[[claims]]
+id = "reuse"
+quote = "The selection object is an ephemeral Python convenience. It introduces zero additional persistent identities."
+line = 33
+requirements = ["FP-01"]
+
+[[claims]]
+id = "exact"
+quote = "The scientific resolver must retrieve the original exact fraction whenever available."
+line = 37
+requirements = ["FP-02"]
+
+[[claims]]
+id = "wire"
+quote = "The existing low-level binary64 storage interface remains intact."
+line = 39
+requirements = ["FP-02"]
+
+[[claims]]
+id = "bounded"
+quote = "A rounded silhouette score must retain its numerical qualification throughout the graph."
+line = 41
+requirements = ["FP-02"]
+
+[[claims]]
+id = "single-binding"
+quote = "The compiler receives the mathematical values. The provenance system receives the corresponding authenticated references."
+line = 45
+requirements = ["FP-03"]
+
+[[claims]]
+id = "boolean-inputs"
+quote = "Boolean-rate consumers still require aligned Boolean arrays. VIPER should reject incompatible scalar or integer-vector substitutions."
+line = 47
+requirements = ["FP-02"]
+
+[[claims]]
+id = "parent"
+quote = "The producing result exists."
+line = 51
+requirements = ["FP-04"]
+
+[[claims]]
+id = "declaration"
+quote = "The producing computation was declared by the stage."
+line = 53
+requirements = ["FP-04"]
+
+[[claims]]
+id = "scope"
+quote = "The result belongs to the same run, attempt and stage."
+line = 55
+requirements = ["FP-04"]
+
+[[claims]]
+id = "selected-field"
+quote = "The selected field exists."
+line = 57
+requirements = ["FP-01", "FP-04"]
+
+[[claims]]
+id = "receiving-type"
+quote = "The receiving argument accepts its type."
+line = 59
+requirements = ["FP-02", "FP-03"]
+
+[[claims]]
+id = "selected-value"
+quote = "The supplied value agrees with the authenticated selection."
+line = 61
+requirements = ["FP-02", "FP-04"]
+
+[[claims]]
+id = "acyclic"
+quote = "The dependency graph is acyclic."
+line = 63
+requirements = ["FP-04"]
+
+[[claims]]
+id = "mandatory"
+quote = "Preserve the existing requirement that every declared computation produces its required measurements."
+line = 65
+requirements = ["FP-04"]
+
+[[claims]]
+id = "graph-rejection"
+quote = "Reject missing dependencies and cycles."
+line = 69
+requirements = ["FP-04", "FP-05"]
+
+[[claims]]
+id = "pin"
+quote = "Resolve each computation against its pinned specification."
+line = 71
+requirements = ["FP-05"]
+
+[[claims]]
+id = "proof-loss"
+quote = "Project-defined specifications must resolve through trusted, pinned source. Missing definitions or proof material cause verification to fail."
+line = 73
+requirements = ["FP-05"]
+
+[[claims]]
+id = "execution-trust"
+quote = "No arbitrary bundled Python should execute solely because a record names it."
+line = 75
+requirements = ["FP-05"]
+
+[[claims]]
+id = "session"
+quote = "Patch 6 — Make verification efficient"
+line = 77
+requirements = ["FP-06"]
+
+[[claims]]
+id = "shared-session"
+quote = "One shared verification session per publication request."
+line = 79
+requirements = ["FP-06"]
+
+[[claims]]
+id = "producer-once"
+quote = "The K-means result should be authenticated and replayed once."
+line = 81
+requirements = ["FP-06"]
+
+[[claims]]
+id = "fresh-request"
+quote = "The verification cache exists only for the lifetime of the authenticated read session. Each independent verification request establishes fresh trust."
+line = 83
+requirements = ["FP-06"]
+
+[[claims]]
+id = "bundle-lifetime"
+quote = "The implementation must also keep relocated bundle evidence available throughout replay."
+line = 85
+requirements = ["FP-05", "FP-06"]
+
+[[claims]]
+id = "proof-unique"
+quote = "Unique field resolution."
+line = 89
+requirements = ["FP-07"]
+
+[[claims]]
+id = "proof-source"
+quote = "Preservation of producer identity."
+line = 91
+requirements = ["FP-07"]
+
+[[claims]]
+id = "proof-argument"
+quote = "Preservation of argument identity."
+line = 93
+requirements = ["FP-07"]
+
+[[claims]]
+id = "proof-types"
+quote = "Type-compatible selection."
+line = 95
+requirements = ["FP-07"]
+
+[[claims]]
+id = "proof-exact"
+quote = "Exact-value preservation."
+line = 97
+requirements = ["FP-07"]
+
+[[claims]]
+id = "proof-presence"
+quote = "Rejection of missing dependencies."
+line = 99
+requirements = ["FP-07"]
+
+[[claims]]
+id = "proof-cycles"
+quote = "Rejection of cyclic dependencies."
+line = 101
+requirements = ["FP-07"]
+
+[[claims]]
+id = "proof-closure"
+quote = "Transitive verification over an authenticated dependency graph."
+line = 103
+requirements = ["FP-07"]
+
+[[claims]]
+id = "order"
+quote = "We should derive a topological order from authenticated argument references."
+line = 105
+requirements = ["FP-04", "FP-07"]
+
+[[claims]]
+id = "assumptions"
+quote = "The theorem will explicitly identify its assumptions about authenticated storage and replay. Python correspondence tests will exercise those assumptions."
+line = 107
+requirements = ["FP-07"]
+
+[[claims]]
+id = "plain-copy"
+quote = "Arithmetic or NumPy operations performed outside a registered computation will continue producing ordinary values."
+line = 133
+requirements = ["FP-01", "FP-03"]
+
+[[claims]]
+id = "stage-boundary"
+quote = "Cross-stage scientific field selection."
+line = 135
+requirements = ["FP-04"]
+
+[[claims]]
+id = "bami-boundary"
+quote = "QC masks, selected row identities and normalization matrices require additional supported result types and Lean definitions."
+line = 137
+requirements = ["FP-02"]
+
+[[claims]]
+id = "design-estimates"
+quote = "I'm approximately 90% confident in the architecture and 75% confident in the exact implementation specification."
+line = 141
+requirements = ["FP-07"]
+
+[[claims]]
+id = "receiver"
+quote = "If the specification requires scientific ancestry, VIPER must enforce that requirement at the receiving argument. Otherwise, a researcher could bypass the provenance guarantee by supplying an equivalent literal."
+line = 153
+requirements = ["FP-03", "FP-04", "FP-05"]
+
+[[claims]]
+id = "literal-exception"
+quote = "Literal parameters such as constants and iteration limits remain legitimate inputs."
+line = 155
+requirements = ["FP-03"]
+
+[[claims]]
+id = "gate-1"
+quote = "Gate 1 — Prove the smallest complete chain"
+line = 157
+requirements = ["FP-01", "FP-02", "FP-03", "FP-04", "FP-05"]
+
+[[claims]]
+id = "ratio"
+quote = "Exact result of \\(2\\)."
+line = 173
+requirements = ["FP-03"]
+
+[[claims]]
+id = "edge-count"
+quote = "Both dependency edges preserved."
+line = 175
+requirements = ["FP-03", "FP-04"]
+
+[[claims]]
+id = "reload"
+quote = "Successful persistence and reload."
+line = 177
+requirements = ["FP-01", "FP-05"]
+
+[[claims]]
+id = "publish"
+quote = "Successful publication verification."
+line = 179
+requirements = ["FP-05"]
+
+[[claims]]
+id = "relocate"
+quote = "Successful reconstruction from an isolated workspace."
+line = 181
+requirements = ["FP-05"]
+
+[[claims]]
+id = "gate-2"
+quote = "Gate 2 — Try to break it"
+line = 183
+requirements = ["FP-02", "FP-03", "FP-04", "FP-05", "FP-06"]
+
+[[claims]]
+id = "gate-3"
+quote = "Gate 3 — Generalize and certify"
+line = 197
+requirements = ["FP-07"]
+
+[[claims]]
+id = "generalize"
+quote = "Generalize across supported computation types."
+line = 199
+requirements = ["FP-02", "FP-03"]
+
+[[claims]]
+id = "synchronize"
+quote = "Synchronize Lean and Python."
+line = 201
+requirements = ["FP-07"]
+
+[[claims]]
+id = "focused-tests"
+quote = "Run targeted regression tests."
+line = 203
+requirements = ["FP-07"]
+
+[[claims]]
+id = "regression"
+quote = "Confirm existing K-means and silhouette behavior."
+line = 205
+requirements = ["FP-04"]
+
+[[claims]]
+id = "timing"
+quote = "Measure verification overhead."
+line = 207
+requirements = ["FP-06"]
+
+[[claims]]
+id = "review-artifacts"
+quote = "Refresh both previews."
+line = 209
+requirements = ["FP-07"]
+
+[[claims]]
+id = "sequence"
+quote = "Implement the smallest end-to-end chain first, while independent subagents work on Lean proofs, adversarial fixtures, offline reconstruction and API review."
+line = 211
+requirements = ["FP-07"]
+
+[[claims]]
+id = "receiver-direction"
+quote = "yes, absolutely, so lets lock this down right now"
+line = 217
+requirements = ["FP-03"]
+
+[[claims]]
+id = "record-confidence"
+quote = "this should be documented"
+line = 221
+requirements = ["FP-07"]
+
+[[claims]]
+id = "plan-direction"
+quote = "yes. but you should write down this plan so we are sure we faithfully execute it."
+line = 225
+requirements = ["FP-07"]
+
+[[claims]]
+id = "paired-fields"
+quote = '''
+selection = context.evaluate(
+    cell_retention,
+    controls,
+    passed,
+)
+
+ratio = context.evaluate(
+    retention_ratio,
+    selection.field("retention"),
+    selection.field("exclusion"),
+)'''
+line = 160
+requirements = ["FP-03", "FP-04"]
+
+[[claims]]
+id = "estimate-1"
+quote = "| Field selection API | 98% | Straightforward |"
+line = 145
+requirements = ["FP-07"]
+
+[[claims]]
+id = "estimate-2"
+quote = "| Existing identity reuse | 95% | Already supported by the ontology |"
+line = 146
+requirements = ["FP-07"]
+
+[[claims]]
+id = "estimate-3"
+quote = "| Exact scalar propagation | 95% | Existing rational arithmetic |"
+line = 147
+requirements = ["FP-07"]
+
+[[claims]]
+id = "estimate-4"
+quote = "| Compiler integration | 90% | Multiple input-binding paths |"
+line = 148
+requirements = ["FP-07"]
+
+[[claims]]
+id = "estimate-5"
+quote = "| Transitive verification | 85% | Shared ancestors and dependency closure |"
+line = 149
+requirements = ["FP-07"]
+
+[[claims]]
+id = "estimate-6"
+quote = "| Offline reconstruction | 80% | Availability of project-defined specifications |"
+line = 150
+requirements = ["FP-07"]
+
+[[claims]]
+id = "estimate-7"
+quote = "| Lean correspondence | 80% | Matching production semantics precisely |"
+line = 151
+requirements = ["FP-07"]
+
+[[claims]]
+id = "FP-T01"
+quote = "| Existing K-means → silhouette workflow | Pass |"
+line = 113
+requirements = ["FP-01", "FP-04"]
+
+[[claims]]
+id = "FP-T02"
+quote = "| Exact scalar → rational computation | Pass |"
+line = 114
+requirements = ["FP-02", "FP-03"]
+
+[[claims]]
+id = "FP-T03"
+quote = "| Boolean retention → rational computation | Pass |"
+line = 115
+requirements = ["FP-02", "FP-03"]
+
+[[claims]]
+id = "FP-T04"
+quote = "| Two named fields from one result | Pass |"
+line = 116
+requirements = ["FP-01", "FP-03"]
+
+[[claims]]
+id = "FP-T05"
+quote = "| Two equal-valued results with distinct identities | Preserve both |"
+line = 117
+requirements = ["FP-01", "FP-04"]
+
+[[claims]]
+id = "FP-T06"
+quote = "| Exact \\(1/3\\) forwarded downstream | Preserve \\(1/3\\) |"
+line = 118
+requirements = ["FP-02"]
+
+[[claims]]
+id = "FP-T07"
+quote = "| Rounded approximation presented as exact | Reject |"
+line = 119
+requirements = ["FP-02"]
+
+[[claims]]
+id = "FP-T08"
+quote = "| Boolean substituted for integer | Reject |"
+line = 120
+requirements = ["FP-02"]
+
+[[claims]]
+id = "FP-T09"
+quote = "| Altered selected value | Reject |"
+line = 121
+requirements = ["FP-02", "FP-04"]
+
+[[claims]]
+id = "FP-T10"
+quote = "| Wrong field or receiving argument | Reject |"
+line = 122
+requirements = ["FP-03", "FP-04"]
+
+[[claims]]
+id = "FP-T11"
+quote = "| Missing declared computation | Reject |"
+line = 123
+requirements = ["FP-04"]
+
+[[claims]]
+id = "FP-T12"
+quote = "| Detached or unsuccessful stage result | Reject |"
+line = 124
+requirements = ["FP-04", "FP-05"]
+
+[[claims]]
+id = "FP-T13"
+quote = "| Dependency cycle | Reject |"
+line = 125
+requirements = ["FP-04"]
+
+[[claims]]
+id = "FP-T14"
+quote = "| Shared ancestor in a diamond graph | Replay once |"
+line = 126
+requirements = ["FP-06"]
+
+[[claims]]
+id = "FP-T15"
+quote = "| Missing project proof during recovery | Reject |"
+line = 127
+requirements = ["FP-05"]
+
+[[claims]]
+id = "FP-T16"
+quote = "| Fresh-workspace document replay | Pass |"
+line = 128
+requirements = ["FP-05"]
+
+[[claims]]
+id = "FP-T17"
+quote = "| Lean and Python adversarial fixtures | Agree |"
+line = 129
+requirements = ["FP-07"]
+
+[[claims]]
+id = "attack-1"
+quote = "| Substitute an equal-valued result | Reject against the original citation |"
+line = 187
+requirements = ["FP-04", "FP-05"]
+
+[[claims]]
+id = "attack-2"
+quote = "| Replace a required reference with a literal | Reject |"
+line = 188
+requirements = ["FP-03"]
+
+[[claims]]
+id = "attack-3"
+quote = "| Substitute rounded \\(1/3\\) for exact \\(1/3\\) | Reject |"
+line = 189
+requirements = ["FP-02"]
+
+[[claims]]
+id = "attack-4"
+quote = "| Remove an ancestor | Reject |"
+line = 190
+requirements = ["FP-04", "FP-05"]
+
+[[claims]]
+id = "attack-5"
+quote = "| Substitute a failed stage attempt | Reject |"
+line = 191
+requirements = ["FP-04", "FP-05"]
+
+[[claims]]
+id = "attack-6"
+quote = "| Forge a field selector | Reject |"
+line = 192
+requirements = ["FP-02", "FP-03"]
+
+[[claims]]
+id = "attack-7"
+quote = "| Introduce a dependency cycle | Reject |"
+line = 193
+requirements = ["FP-04"]
+
+[[claims]]
+id = "attack-8"
+quote = "| Divide by zero | Reject |"
+line = 194
+requirements = ["FP-03"]
+
+[[claims]]
+id = "attack-9"
+quote = "| Reuse a shared ancestor | Verify once |"
+line = 195
+requirements = ["FP-06"]

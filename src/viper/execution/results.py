@@ -2,38 +2,70 @@
 
 import hashlib
 import json
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
+from .._deferred import artifacts
 from .._schema import SHA256, RelPath
+from ..artifact_values import Artifact
 from ..benchmark import BenchmarkResult
-from ..ids import ReplicateId, RunId, StageId, VariantId
+from ..ids import OutputName, ReplicateId, RunId, StageId, VariantId
 from ..references import (
-    ResolvedBenchmarkResultRef,
-    RunResultRef,
+    BenchmarkFile,
+    RunFile,
     StageResultSnapshotRef,
 )
-from ..runs import ResolvedAttemptRef, RunAttempt, RunResult
+from ..runs import AttemptFile, RunAttempt, RunResult
 
 
 @dataclass(frozen=True)
-class EnrolledRun:
+class RunRegistration:
     """Identify a publication operation and the snapshots admitted for one run."""
 
     operation_path: Path
     sources: tuple[StageResultSnapshotRef, ...]
 
 
+@dataclass(frozen=True)
+class _RunOutputs(Mapping[OutputName, Artifact]):
+    """Read saved outputs from the exact publication that completed execution."""
+
+    reference: RunFile
+    root: Path
+    trusted_source_repositories: frozenset[str]
+    names: tuple[OutputName, ...]
+
+    def _select(self, name: OutputName | None = None) -> Artifact:
+        return artifacts.artifact(
+            self.reference,
+            name,
+            root=self.root,
+            trusted_source_repositories=self.trusted_source_repositories,
+        )
+
+    def __getitem__(self, name: OutputName) -> Artifact:
+        if name not in self.names:
+            raise KeyError(name)
+        return self._select(name)
+
+    def __iter__(self) -> Iterator[OutputName]:
+        return iter(self.names)
+
+    def __len__(self) -> int:
+        return len(self.names)
+
+
 class RunExecutionResult(BaseModel):
-    """Return one terminal run, its latest attempt, and local output path."""
+    """Return a terminal run, its latest attempt and the local record path."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     record: RunResult = Field(description="Verified terminal record saved by the run.")
-    reference: RunResultRef = Field(
+    reference: RunFile = Field(
         description="Immutable reference to the saved terminal record."
     )
     path: Path = Field(description="Local path of the terminal record.")
@@ -50,6 +82,21 @@ class RunExecutionResult(BaseModel):
     # Populated only from independently verified run evidence, never from path
     # conventions or a deserialized adapter result.
     _run_id: RunId | None = PrivateAttr(default=None)
+    _outputs: _RunOutputs | None = PrivateAttr(default=None)
+
+    @property
+    def outputs(self) -> Mapping[OutputName, Artifact]:
+        """Select by name. Use artifact(..., stage=...) for repeated names."""
+        if self._outputs is None or self._outputs.reference != self.reference:
+            raise ValueError("verified output selection is unavailable")
+        return self._outputs
+
+    @property
+    def output(self) -> Artifact:
+        """Select the declared estimator, even when other outputs were produced."""
+        if self._outputs is None or self._outputs.reference != self.reference:
+            raise ValueError("verified output selection is unavailable")
+        return self._outputs._select()
 
     @property
     def run_id(self) -> RunId:
@@ -76,7 +123,7 @@ class RunExecutionResult(BaseModel):
 
 
 class RunBundleEntry(BaseModel):
-    """Identify one payload retained in a portable run bundle."""
+    """Identify one payload retained in an exported run bundle."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -159,10 +206,14 @@ class RunExportResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     bundle_path: Path
-    manifest_path: Path
     manifest_sha256: SHA256
     file_count: int = Field(ge=1)
     total_bytes: int = Field(ge=0)
+
+    @property
+    def manifest_path(self) -> Path:
+        """Use the one canonical manifest location of every exported bundle."""
+        return self.bundle_path / "manifest.json"
 
 
 class ConfirmationRunResult(BaseModel):
@@ -171,7 +222,7 @@ class ConfirmationRunResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     attempt: RunAttempt = Field(description="Completed benchmark confirmation attempt.")
-    attempt_reference: ResolvedAttemptRef = Field(
+    attempt_reference: AttemptFile = Field(
         description="Immutable reference to the confirmation attempt."
     )
     attempt_path: Path = Field(description="Local path of the confirmation attempt.")
@@ -184,7 +235,7 @@ class BenchmarkExecutionResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     record: BenchmarkResult = Field(description="Verified benchmark comparison record.")
-    reference: ResolvedBenchmarkResultRef = Field(
+    reference: BenchmarkFile = Field(
         description="Immutable reference to the benchmark record."
     )
     path: Path = Field(description="Local path of the benchmark record.")

@@ -1,0 +1,811 @@
+diff --git a/lean/Portable/Certification/Compact.lean b/lean/Portable/Certification/Compact.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e239d7eb872782aadbbe3d3c0a6f102ac5bed05
+--- /dev/null
++++ b/lean/Portable/Certification/Compact.lean
+@@ -0,0 +1,83 @@
++import Portable.Certification.Resident
++
++/-! Compilation over the authorized roles of a single resident call. -/
++namespace Portable.Certification.Compact
++open Resident Prepared
++variable {n : Nat} (u : Rat) (rows : Nat → Option (ZRow n))
++
++/-- An instruction closes over its validated operands. A slot is an earlier action.
++This is the functional interpretation of the evaluator's append-only value array. -/
++inductive Code where
++  | product (left right : Vec)
++  | scale (k : Rat) (child : Code)
++  | combine (op : Rat → Rat → Rat) (left right : Code)
++
++def lower : Field → Code
++  | .dot a b => .product a b
++  | .scale k x => .scale k (lower x)
++  | .add x y => .combine (· + ·) (lower x) (lower y)
++  | .sub x y => .combine (· - ·) (lower x) (lower y)
++
++/-- Emit dependencies before the consumer. Both operands must succeed. -/
++def run : Code → Option Rat
++  | .product a b => scalar rows (packed u) (.dot a b)
++  | .scale k c => do return k * (← run c)
++  | .combine op a b => do return op (← run a) (← run b)
++
++theorem correct (f : Field) :
++    run u rows (lower f) = scalar (source u rows) exact f := by
++  rw [field_eq]
++  induction f with
++  | dot => rfl
++  | scale k x hx => simp only [lower,run,hx,scalar]
++  | add x y hx hy | sub x y hx hy => simp only [lower,run,hx,hy,scalar]
++
++theorem ordered (fs : List Field) :
++    (fs.map lower).mapM (run u rows) = fs.mapM (scalar (source u rows) exact) := by
++  induction fs with
++  | nil => rfl
++  | cons f fs ih => simp only [List.map_cons,List.mapM_cons,correct,ih]
++
++/-- An unordered dot may be shared even when one operand is missing. -/
++theorem reverse (a b : Vec) :
++    scalar rows (packed u) (.dot a b) = scalar rows (packed u) (.dot b a) := by
++  simp only [scalar]
++  cases vector rows a <;> cases vector rows b <;> simp [packed,dotZ,List.map_ofFn,
++    Function.comp_def,Int.mul_comm]
++
++/-- Restoring a common power of two after a column block is exact. -/
++theorem restore (ps : List (Int × Int)) (d : Nat) :
++    dotZ (ps.map fun p => (p.1 * 2^d, p.2 * 2^d)) = dotZ ps * 2^(2*d) := by
++  induction ps with
++  | nil => simp [dotZ]
++  | cons p ps ih =>
++    simp only [dotZ,List.map_cons,List.sum_cons] at ih ⊢
++    rw [Int.add_mul, ih]
++    simp only [Nat.two_mul,Int.pow_add]
++    ac_rfl
++
++/-- The same absolute bound covers each prefix and any permutation of a block. -/
++theorem bound (ps : List (Int × Int)) (cap : Nat)
++    (h : ∀ p ∈ ps, p.1.natAbs * p.2.natAbs ≤ cap) :
++    (dotZ ps).natAbs ≤ ps.length * cap := by
++  induction ps with
++  | nil => simp [dotZ]
++  | cons p ps ih =>
++    have head := h p (by simp)
++    have tail := ih (fun q hq => h q (by simp [hq]))
++    rw [List.length_cons,Nat.succ_mul,Nat.add_comm]
++    change (p.1 * p.2 + dotZ ps).natAbs ≤ _
++    apply Nat.le_trans (Int.natAbs_add_le _ _)
++    rw [Int.natAbs_mul]
++    exact Nat.add_le_add head tail
++
++theorem safe (ps : List (Int × Int)) (peak width bits : Nat)
++    (count : ps.length ≤ width)
++    (h : ∀ p ∈ ps, p.1.natAbs ≤ peak ∧ p.2.natAbs ≤ peak)
++    (limit : width * (peak*peak) < 2^bits) :
++    (dotZ ps).natAbs < 2^bits := by
++  apply Nat.lt_of_le_of_lt _ limit
++  exact Nat.le_trans (bound ps _ (fun p hp => Nat.mul_le_mul (h p hp).1 (h p hp).2))
++    (Nat.mul_le_mul_right _ count)
++
++end Portable.Certification.Compact
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index feb4586752104c9efca4654e512e1181c95a257b..1d0e02933dacca71b39068dcdf98874b1beb6207 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Compact
+ import Portable.Certification.Resident
+ import Portable.Certification.Bank
+ import Portable.Certification.Reuse
+@@ -41,6 +42,12 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Compact.correct,
++    ``Portable.Certification.Compact.ordered,
++    ``Portable.Certification.Compact.reverse,
++    ``Portable.Certification.Compact.restore,
++    ``Portable.Certification.Compact.bound,
++    ``Portable.Certification.Compact.safe,
+     ``Portable.Certification.Resident.decode,
+     ``Portable.Certification.Resident.magnitude,
+     ``Portable.Certification.Resident.product_eq,
+diff --git a/src/viper/_portable_energy.c b/src/viper/_portable_energy.c
+index 8c6c132da3630c1505e594240de994b53ef8fe0d..7e7f796c28b90fabd65a7554c4ce5941676ff78b 100644
+--- a/src/viper/_portable_energy.c
++++ b/src/viper/_portable_energy.c
+@@ -146,3 +146,31 @@ void pack32(const U32 *restrict x, U64 rows, U64 width, U32 base,
+         }
+     }
+ }
++
++/* Accumulate only the requested edges. Each block is certified to fit in
++   signed 64 bits. The restored blocks and wide tail together fit in 128.
++   Multiply negative subtotals by a positive scale (avoid signed left shift). */
++typedef long long I64;
++typedef __int128 I128;
++_Static_assert(sizeof(int) == 4, "unsupported signed width");
++
++void products(const int *rows, const U32 *pairs, U64 n, U64 width, U64 *out,
++              const U32 *blocks, U64 count, const I64 *wide, U64 tail) {
++    for (U64 p = 0; p < n; ++p) {
++        U32 i = pairs[2*p], j = pairs[2*p+1];
++        const int *a = rows + width*i, *b = rows + width*j;
++        I128 sum = 0;
++        U64 start = 0;
++        for (U64 g = 0; g < count; ++g) {
++            U64 end = blocks[2*g];
++            I64 subtotal = 0;
++            for (U64 t = start; t < end; ++t)
++                subtotal += (I64)a[t] * b[t];
++            sum += (I128)subtotal * ((I128)1 << blocks[2*g+1]);
++            start = end;
++        }
++        for (U64 t = 0; t < tail; ++t)
++            sum += (I128)wide[tail*i+t] * wide[tail*j+t];
++        emit((U128)sum, out + 2*p);
++    }
++}
+diff --git a/src/viper/_portable_energy.py b/src/viper/_portable_energy.py
+index 62272d711cb18334e68cebe5e4c46e063de207f0..09a700ab43dde74848ab9167d04175160a48c528 100644
+--- a/src/viper/_portable_energy.py
++++ b/src/viper/_portable_energy.py
+@@ -87,6 +87,8 @@ def _load() -> ct.CDLL | None:
+     lib.prefix32.restype = None
+     lib.pack32.argtypes = [ptr, size, size, word, ptr, ptr, ptr]
+     lib.pack32.restype = None
++    lib.products.argtypes = [ptr, ptr, size, size, ptr, ptr, size, ptr, size]
++    lib.products.restype = None
+     return lib
+ 
+ 
+@@ -301,5 +303,74 @@ def prepare32(values: NDArray[np.uint32], uses: int = 1) -> PairMean | None:
+     return PairMean(mode, costs, packed)
+ 
+ 
++_Edges = tuple[tuple[int, int], ...]
++_Schedule = Callable[[_Edges], Callable[[], tuple[int, ...]]]
++
++
++def prepare_products(rows: tuple[tuple[int, ...], ...]) -> _Schedule | None:
++    """Prepare an immutable signed panel or defer to arbitrary-width products."""
++    lib = _LIB
++    if lib is None or sys.byteorder != "little" or not rows or not rows[0]:
++        return None
++    size, width = len(rows), len(rows[0])
++    if max(size, width) >= 1 << 32 or any(len(row) != width for row in rows):
++        return None
++    # Use Python integers for the certificate, before any narrowing.
++    peak = max(abs(int(x)) for row in rows for x in row)
++    if peak >= 1 << 63 or width * peak**2 >= 1 << 127:
++        return None
++    source = np.asarray(rows, dtype=np.int64)
++    # The lowest bit present in any row divides the entire column.
++    masks = np.bitwise_or.reduce(source, axis=0).tolist()
++    shifts = np.asarray([(m & -m).bit_length() - 1 if m else 0 for m in masks])
++    reduced = source >> shifts
++    peaks = np.max(np.abs(reduced), axis=0)
++    narrow = peaks < (1 << 30)
++    columns: list[int] = []
++    blocks: list[tuple[int, int]] = []
++    for d in np.unique(shifts[narrow]):
++        group = np.flatnonzero(narrow & (shifts == d))
++        # Each subtotal has at most floor((2^63-1)/max^2) terms.
++        step = ((1 << 63) - 1) // max(1, int(peaks[group].max()) ** 2)
++        start = len(columns)
++        columns.extend(group.tolist())
++        for end in range(start, len(columns), step):
++            blocks.append((min(end + step, len(columns)), 2 * int(d)))
++    # All pointer owners survive every invocation, even for an empty panel.
++    panel = _ptr(reduced[:, columns].astype(np.int32))
++    layout = _ptr(np.asarray(blocks, dtype=np.uint32))
++    wide = _ptr(source[:, ~narrow])
++    count, packed = len(blocks), len(columns)
++
++    def schedule(edges: _Edges) -> Callable[[], tuple[int, ...]]:
++        """Validate the complete index array before the native boundary."""
++        if type(edges) is not tuple or any(
++            type(pair) is not tuple
++            or len(pair) != 2
++            or any(type(i) is not int or not 0 <= i < size for i in pair)
++            for pair in edges
++        ):
++            raise VerificationError("VR-USE invalid product indices")
++        n = len(edges)
++        indices = _ptr(np.asarray(edges, dtype=np.uint32))
++        result = ct.c_uint64 * (2 * n)
++
++        def compute() -> tuple[int, ...]:
++            """Reconstruct signed integers in edge order using private scratch."""
++            out = result()
++            lib.products(
++                panel, indices, n, packed, out, layout, count, wide, width - packed
++            )
++            data = bytes(out)
++            return tuple(
++                int.from_bytes(data[i : i + 16], "little", signed=True)
++                for i in range(0, len(data), 16)
++            )
++
++        return compute
++
++    return schedule
++
++
+ if __name__ == "__main__":
+     _build()
+diff --git a/src/viper/_portable_resident.py b/src/viper/_portable_resident.py
+index 324a936fafee8f11d3ba0c90865d3d99913c1b2f..cdafd190cd540c30b49e64055581754cd37de069 100644
+--- a/src/viper/_portable_resident.py
++++ b/src/viper/_portable_resident.py
+@@ -6,10 +6,13 @@ from contextlib import contextmanager
+ from contextvars import ContextVar
+ from dataclasses import replace
+ from fractions import Fraction
++from math import lcm
+ from threading import current_thread
++from typing import NamedTuple
+ 
+ import numpy as np
+ 
++from . import _portable_energy as energy
+ from . import _portable_expression as ex
+ from . import _portable_gram as gram
+ from . import _portable_sharing as cs
+@@ -18,12 +21,42 @@ from ._portable_plan import Formula
+ from ._portable_prepared import source_rows
+ from .evidence import VerificationError
+ 
+-_Fields = tuple[tuple[Formula, ...], ...]
++
++class Dot(NamedTuple):
++    """Name two roles already resolved in this call's authenticated vocabulary."""
++
++    name: str
++    left: str
++    right: str
++
++
++_Fields = tuple[tuple[Formula | Dot, ...], ...]
++_Values = tuple[Fraction, ...]
++_Layout = tuple[int, int, str, tuple[str, ...]]
++_Work = tuple[_Layout, Callable[[], _Values], Callable[[], tuple[int, ...]] | None]
+ _Answers = tuple[tuple[cs.Address, Fraction], ...]
+ _Run = Callable[[cs.Scope, _Fields], _Answers]
+ _active: ContextVar[object | None] = ContextVar("viper_active_bank", default=None)
+ 
+ 
++class Shared(NamedTuple):
++    """Keep every exact numerator in caller order, with one positive denominator."""
++
++    numerators: tuple[int, ...]
++    denominator: int
++
++
++class Program(NamedTuple):
++    """Run the same frozen instructions with fresh scratch on each invocation."""
++
++    values: Callable[[cs.Scope], _Values]
++    evaluate: Callable[[cs.Scope], _Answers]
++    shared: Callable[[cs.Scope], Shared]
++
++
++_Lower = Callable[[cs.Scope, _Fields], Program]
++
++
+ def _rows(graph: cs.Graph) -> tuple[dict[int, tuple[int, ...]], int]:
+     """Decode singleton rows together or use arbitrary-width arithmetic."""
+     members = {i: n.op.source.members for i, n in enumerate(graph.nodes) if n.op.source}
+@@ -64,7 +97,8 @@ def _compile(
+     batch: str,
+     numerators: dict[int, tuple[int, ...]],
+     unit: int,
+-) -> Callable[[cs.Scope, tuple[Formula, ...]], Callable[[], _Answers]]:
++    compact: bool,
++) -> Callable[[tuple[Formula | Dot, ...]], _Work]:
+     """Fix authorized roles and original row positions. Retain no numerical output."""
+     indices: dict[int, int] = {}
+     slots: dict[str, tuple[int, str, tuple[int, ...]]] = {}
+@@ -78,7 +112,8 @@ def _compile(
+                 use.op.positions,
+             )
+     rows = tuple(numerators[node] for node in indices)
+-    products = gram.prepare_dots(rows)
++    schedule = energy.prepare_products(rows) if compact else None
++    products = gram.prepare_dots(rows) if schedule is None else None
+     scale = unit * unit
+     # At most one immutable, fully checked axis per role. Retaining the tuple
+     # protects the identity comparison against object ID recycling.
+@@ -116,18 +151,24 @@ def _compile(
+             axes[name] = labels
+         return index
+ 
+-    def bind(scope: cs.Scope, fields: tuple[Formula, ...]) -> Callable[[], _Answers]:
++    def bind(fields: tuple[Formula | Dot, ...]) -> _Work:
+         """Check new output addresses and lower the field tree before dispatch."""
+         if type(fields) is not tuple or not fields:
+             raise VerificationError("VR-USE missing fields")
+-        names: set[str] = set()
+-        addresses = []
++        names: dict[str, None] = {}
+         # Local instruction indices refer to THIS evaluation alone.
+         pairs: dict[tuple[int, int], int] = {}
+         differences: list[tuple[int, int]] = []
+         steps: list[tuple[str, int, int, Fraction | None]] = []
+         roots = []
+ 
++        def read(a: int, b: int) -> int:
++            # A reversed dot has the same numerator. Keep every output position.
++            key = (b, a) if compact and b < a else (a, b)
++            k = pairs.setdefault(key, len(pairs))
++            steps.append(("read", k, 0, None))
++            return len(steps) - 1
++
+         def vector(v: ex.VectorExpr) -> int:
+             if not isinstance(v, ex.VectorSub):
+                 return leaf(v)
+@@ -139,9 +180,7 @@ def _compile(
+             if isinstance(s, ex.Dot):
+                 a, b = vector(s.left), vector(s.right)
+                 if a < len(rows) and b < len(rows):
+-                    # Repeated dot uses receive the same local slot.
+-                    k = pairs.setdefault((a, b), len(pairs))
+-                    steps.append(("read", k, 0, None))
++                    return read(a, b)
+                 else:
+                     steps.append(("dot", a, b, None))
+             elif isinstance(s, ex.Scale):
+@@ -154,17 +193,28 @@ def _compile(
+                 steps.append((s.op, i, j, None))
+             return len(steps) - 1
+ 
+-        for j, f in enumerate(fields):
++        for f in fields:
+             if (
+-                type(f) is not Formula
+-                or vars(f).keys() != Formula.model_fields.keys()
++                (type(f) is not Formula and (not compact or type(f) is not Dot))
++                or (
++                    type(f) is Formula and vars(f).keys() != Formula.model_fields.keys()
++                )
+                 or type(f.name) is not str
+                 or not f.name
+                 or f.name in names
+             ):
+                 raise VerificationError("VR-USE missing or duplicate field")
+-            names.add(f.name)
+-            addresses.append(cs.Address(scope, call, ordinal, batch, j, f.name))
++            names[f.name] = None
++            if isinstance(f, Dot):
++                if (
++                    type(f.left) is not str
++                    or type(f.right) is not str
++                    or f.left not in slots
++                    or f.right not in slots
++                ):
++                    raise VerificationError("VR-MAP unknown bank role")
++                roots.append(read(slots[f.left][0], slots[f.right][0]))
++                continue
+             x = f.expression
+             # The direct dot grammar has only two already typed leaf positions.
+             # Composite fields retain the full recursive schema and depth checks.
+@@ -183,9 +233,27 @@ def _compile(
+                 cs.validate_formula(f)
+             roots.append(scalar(x))
+ 
+-        def execute() -> _Answers:
++        # Freeze dispatch, indices and field names. No caller models survive.
++        edges = tuple(pairs)
++        layout = (call, ordinal, batch, tuple(names))
++        if schedule is not None:
++            compute = schedule(edges)
++        else:
++            assert products is not None
++
++            def compute() -> tuple[int, ...]:
++                return tuple(products(edges))
++
++        direct = len(steps) == len(roots) and all(op == "read" for op, *_ in steps)
++        order = (
++            tuple(s[1] for s in steps) if direct and len(edges) != len(roots) else ()
++        )
++
++        def execute() -> _Values:
+             """Allocate new scratch and reconstruct each requested rational exactly."""
+-            fresh = tuple(Fraction(num, scale) for num in products(tuple(pairs)))
++            fresh = tuple(Fraction(num, scale) for num in compute())
++            if direct:
++                return tuple(fresh[i] for i in order) if order else fresh
+             vectors = list(rows) if differences else []
+             for a, b in differences:
+                 vectors.append(
+@@ -209,31 +277,42 @@ def _compile(
+                 else:
+                     raise VerificationError("VR-USE invalid scalar instruction")
+                 values.append(value)
+-            return tuple((a, values[i]) for a, i in zip(addresses, roots, strict=True))
++            return tuple(values[i] for i in roots)
++
++        def integers() -> tuple[int, ...]:
++            """Use the same gather on integers before any rational allocation."""
++            fresh = compute()
++            return tuple(fresh[i] for i in order) if order else fresh
+ 
+-        return execute
++        return layout, execute, integers if direct else None
+ 
+     return bind
+ 
+ 
+ @contextmanager
+-def session(
++def compiler(
+     scope: cs.Scope,
+     calls: tuple[Demand, ...],
+     batches: tuple[str, ...],
+     packets: tuple[bytes, ...],
+-) -> Generator[_Run, None, None]:
+-    """Authorize one vocabulary. Each request supplies new fields for each call."""
++    *,
++    compact: bool = True,
++) -> Generator[_Lower, None, None]:
++    """Admit the source once. Bind any number of independent field lists."""
+     graph = cs.discover_bank(scope, calls, batches, packets)
+     saved = replace(scope)
+     rows, unit = _rows(graph)
+     binders = tuple(
+-        _compile(graph, i, c.ordinal, batches[i], rows, unit)
++        _compile(graph, i, c.ordinal, batches[i], rows, unit, compact)
+         for i, c in enumerate(calls)
+     )
+     owner, thread, key = os.getpid(), current_thread(), object()
+     token = _active.set(key)
+ 
++    # Authorized scope fields are immutable strings. Identity rejects replacement
++    # without calling user-defined equality or walking the model on every read.
++    expected = tuple(vars(saved).items())
++
+     def check(current: cs.Scope) -> None:
+         if (
+             not binders
+@@ -242,30 +321,91 @@ def session(
+             or type(current) is not cs.Scope
+             or os.getpid() != owner
+             or current_thread() is not thread
+-            or vars(current).keys() != vars(saved).keys()
+-            or not cs.same(current, saved)
++            or len(vars(current)) != len(expected)
++            or any(vars(current).get(k) is not v for k, v in expected)
+         ):
+             raise VerificationError("VR-USE foreign or expired bank")
+ 
+-    def run(current: cs.Scope, fields: _Fields) -> _Answers:
++    def lower(current: cs.Scope, fields: _Fields) -> Program:
+         """Validate every batch first. Return only after the closing scope check."""
+         check(current)
+         if type(fields) is not tuple or len(fields) != len(binders):
+             raise VerificationError("VR-USE missing or extra call")
+         try:
+-            private = replace(saved)
+-            work = [bind(private, fs) for bind, fs in zip(binders, fields, strict=True)]
++            work = tuple(bind(fs) for bind, fs in zip(binders, fields, strict=True))
+         except VerificationError:
+             raise
+         except (AttributeError, TypeError, ValueError, RecursionError) as exc:
+             raise VerificationError("VR-USE malformed field") from exc
+         check(current)
+-        answer = tuple(item for compute in work for item in compute())
+-        check(current)
+-        return answer
++
++        def values(now: cs.Scope) -> _Values:
++            """Deliver in the compiled order without constructing address records."""
++            check(now)
++            answer = (
++                work[0][1]()
++                if len(work) == 1
++                else tuple(v for _, fn, _ in work for v in fn())
++            )
++            check(now)
++            return answer
++
++        def evaluate(now: cs.Scope) -> _Answers:
++            """Allocate independent addresses so a recipient cannot mutate the plan."""
++            check(now)
++            private = replace(saved)
++            answer = tuple(
++                (cs.Address(private, call, ordinal, batch, j, name), value)
++                for (call, ordinal, batch, names), fn, _ in work
++                for j, (name, value) in enumerate(zip(names, fn(), strict=True))
++            )
++            check(now)
++            return answer
++
++        streams = tuple(fn for _, _, fn in work if fn is not None)
++        denominator = unit * unit
++
++        def shared(now: cs.Scope) -> Shared:
++            """Preserve the native scale for direct dots, including multiple calls."""
++            check(now)
++            if len(streams) == len(work):
++                nums = (
++                    streams[0]()
++                    if len(streams) == 1
++                    else tuple(x for fn in streams for x in fn())
++                )
++                answer = Shared(nums, denominator)
++            else:
++                # Scale and difference expressions can introduce other denominators.
++                exact = values(now)
++                common = lcm(*(x.denominator for x in exact))
++                answer = Shared(
++                    tuple(x.numerator * (common // x.denominator) for x in exact),
++                    common,
++                )
++            check(now)
++            return answer
++
++        return Program(values, evaluate, shared)
+ 
+     try:
+-        yield run
++        yield lower
+     finally:
+         binders = ()
+         _active.reset(token)
++
++
++@contextmanager
++def session(
++    scope: cs.Scope,
++    calls: tuple[Demand, ...],
++    batches: tuple[str, ...],
++    packets: tuple[bytes, ...],
++) -> Generator[_Run, None, None]:
++    """Keep the original one-shot typed-field interface and dot routing."""
++    with compiler(scope, calls, batches, packets, compact=False) as lower:
++
++        def run(current: cs.Scope, fields: _Fields) -> _Answers:
++            return lower(current, fields).evaluate(current)
++
++        yield run
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 1676ac32af6ebcdb3f7a26167197226871916bb6..7573513ddd35f887e02708be689c03047d0daa44 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -43,6 +43,7 @@ TIER_BY_MODULE = {
+     "test_portable_gram": "integration",
+     "test_portable_bank": "integration",
+     "test_portable_resident": "integration",
++    "test_portable_compact": "integration",
+     "test_portable_reuse": "integration",
+     "test_portable_prepared": "integration",
+     "test_portable_scheduling": "integration",
+@@ -154,6 +155,7 @@ DOMAIN_BY_MODULE = {
+     "test_portable_gram": "domain_artifacts",
+     "test_portable_bank": "domain_artifacts",
+     "test_portable_resident": "domain_artifacts",
++    "test_portable_compact": "domain_artifacts",
+     "test_portable_reuse": "domain_artifacts",
+     "test_portable_prepared": "domain_artifacts",
+     "test_portable_scheduling": "domain_artifacts",
+diff --git a/tests/test_portable_compact.py b/tests/test_portable_compact.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..285ac09941ff4e5d721def8256e719dcd520260d
+--- /dev/null
++++ b/tests/test_portable_compact.py
+@@ -0,0 +1,215 @@
++"""Check compilation against exact Python operands and the authorized evaluator."""
++
++from dataclasses import replace
++from fractions import Fraction
++from random import Random
++from typing import Any, cast
++
++import numpy as np
++import pytest
++
++from tests import _sharing_cases
++from tests._sharing_cases import AX, pair, repeated
++from tests.test_portable_bank import _open
++from tests.test_portable_gram import _bank
++from viper import _portable_energy as energy
++from viper import _portable_resident as resident
++from viper import _portable_sharing as cs
++from viper import portable as p
++from viper._portable_plan import Formula
++from viper.evidence import VerificationError
++
++_setup = _sharing_cases.sharing_environment
++Dot = resident.Dot
++
++
++def test_frozen_program(monkeypatch):
++    """Validate once, preserve duplicates, and recompute on every invocation."""
++    x = np.array([[1, -2, 4], [-4, 3, -1]], dtype="<f4")
++    args = _open(_bank(x, [(0, 1)]))
++    s = args[0]
++    seen = []
++
++    def watch(rows):
++        def bind(edges):
++            assert edges == ((0, 1), (1, 1))
++
++            def compute():
++                seen.append(edges)
++                return tuple(
++                    sum(a * b for a, b in zip(rows[i], rows[j], strict=True))
++                    for i, j in edges
++                )
++
++            return compute
++
++        return bind
++
++    monkeypatch.setattr(energy, "prepare_products", watch)
++    f = args[1][0].fields[0].model_copy(deep=True)
++    fields = ((f, Dot("reverse", "r1", "r0"), Dot("self", "r1", "r1")),)
++    with resident.compiler(*args) as lower:
++        plan = lower(s, fields)
++        old = f.name
++        object.__setattr__(f, "name", "changed")
++        assert isinstance(f.expression, cs.ex.Dot)
++        object.__setattr__(f.expression.left, "role", "foreign")
++        with pytest.raises(VerificationError):
++            lower(s, fields)
++        assert seen == []
++        got = plan.evaluate(s)
++        assert tuple(a.name for a, _ in got) == (old, "reverse", "self")
++        object.__setattr__(got[0][0], "name", "forged")
++        object.__setattr__(got[0][0].scope, "owner", "other")
++        assert plan.evaluate(s)[0][0].name == old
++        assert plan.values(s) == (-14, -14, 26)
++        with pytest.raises(VerificationError):
++            plan.evaluate(replace(s))
++        with resident.compiler(*args), pytest.raises(VerificationError):
++            plan.values(s)
++    with pytest.raises(VerificationError):
++        plan.values(s)
++    with pytest.raises(VerificationError):
++        lower(s, fields)
++    assert len(seen) == 3
++
++
++@pytest.mark.parametrize("native", [True, False])
++def test_composite_and_mean(monkeypatch, native):
++    """Compare mixed typed instructions and compact roles, including a zero scale."""
++    if not native:
++        monkeypatch.setattr(energy, "_LIB", None)
++    s, calls, bs, packets = _open(repeated())
++    a, b = p.mean("g", AX, (0, 1)), p.input("u", AX)
++    d = p.vsub(a, b)
++    expr = p.scale(
++        p.Rational(numerator=-7, denominator=3),
++        p.add(p.dot(d, d), p.sub(p.dot(a, b), p.dot(b, b))),
++    )
++    f = Formula(name="composite", expression=expr)
++    typed = (f, Formula(name="other", expression=p.dot(b, a)))
++    ref = cs.evaluate_bank(s, (replace(calls[0], fields=typed),), bs, packets)
++    with resident.compiler(s, calls, bs, packets) as lower:
++        program = lower(s, ((f, Dot("other", "u", "g")),))
++        assert program.evaluate(s) == ref
++        assert program.values(s) == tuple(v for _, v in ref)
++        bad = p.scale(
++            p.Rational(numerator=0, denominator=1), p.dot(p.input("x", AX), b)
++        )
++        with pytest.raises(VerificationError):
++            lower(s, ((Formula(name="hidden", expression=bad),),))
++
++
++@pytest.mark.parametrize(
++    "bad",
++    [
++        Dot("", "g", "u"),
++        Dot("q", "u", "foreign"),
++        Dot("q", "u", cast(Any, True)),
++        ("q", "g", "u"),
++        Dot("q", cast(Any, 1), "g"),
++    ],
++)
++def test_reject(bad):
++    """Reject forged roles, empty names, plain tuples and duplicate declarations."""
++    args = _open(repeated())
++    with resident.compiler(*args) as lower:
++        with pytest.raises(VerificationError):
++            lower(args[0], ((bad,),))
++        with pytest.raises(VerificationError):
++            lower(args[0], ((Dot("q", "u", "u"), Dot("q", "g", "g")),))
++
++
++def test_calls_and_integrity():
++    """Keep two ordinal spaces separate and reject a damaged second proof."""
++    s, calls, bs, packets = _open(pair())
++    with resident.compiler(s, calls, bs, packets) as lower:
++        fs = tuple(c.fields for c in calls)
++        expected = cs.evaluate_bank(s, calls, bs, packets)
++        assert lower(s, fs).evaluate(s) == expected
++        with pytest.raises(VerificationError):
++            lower(s, (fs[0], (Dot("q", "missing", "u"),)))
++    with (
++        pytest.raises(VerificationError),
++        resident.compiler(s, calls, bs, (packets[0], packets[1][:-1])),
++    ):
++        pytest.fail("bad proof admitted")
++
++
++@pytest.mark.parametrize("bits", [0, 12, 29, 30, 39, 55, 62, 63, 180])
++def test_native_boundaries(bits):
++    """Exercise mixed columns, large shifts, block splits and both overflow limits."""
++    rng = Random(872)
++    rows = tuple(
++        tuple(
++            (rng.randrange(-(1 << bits), 1 << bits) if bits else 0)
++            if j % 3
++            else (-1) ** i << min(bits, 62)
++            for j in range(137)
++        )
++        for i in range(4)
++    )
++    prepare = energy.prepare_products(rows)
++    if bits >= 62 or energy._LIB is None:
++        assert prepare is None
++        return
++    assert prepare is not None
++    pairs = tuple((i, j) for i in range(4) for j in range(4))
++    expected = tuple(
++        sum(x * y for x, y in zip(rows[i], rows[j], strict=True)) for i, j in pairs
++    )
++    compute = prepare(pairs)
++    assert compute() == compute() == expected
++    assert prepare(())() == ()
++    for bad in [((-1, 0),), ((0, 4),), ((False, 0),), ((0,),), ((0, 1 << 32),)]:
++        with pytest.raises(VerificationError):
++            prepare(cast(Any, bad))
++
++
++def test_extremes():
++    """Handle subnormals and large exponents without losing a low-order bit."""
++    x = np.asarray([[2**-149, 2**127, 0], [-(2**127), 2**-149, 1]], dtype="<f4")
++    args = _open(_bank(x, [(0, 1), (0, 0), (1, 1)]))
++    with resident.compiler(*args) as lower:
++        assert lower(args[0], (args[1][0].fields,)).evaluate(
++            args[0]
++        ) == cs.evaluate_bank(*args)
++
++
++def test_signed_limit():
++    """Seven large terms fit. An eighth would reach the signed limit exactly."""
++    z = 1 << 62
++    assert energy.prepare_products(((z,) * 8,)) is None
++    if energy._LIB is not None:
++        prep = energy.prepare_products(((z,) * 7, (-z,) * 7, (0,) * 7))
++        assert prep is not None
++        assert prep(((0, 1), (0, 0), (2, 0)))() == (-7 * z * z, 7 * z * z, 0)
++
++
++@pytest.mark.parametrize("native", [True, False])
++def test_shared(native, monkeypatch):
++    """Check integer output order, signs, means and general rational coefficients."""
++    if not native:
++        monkeypatch.setattr(energy, "_LIB", None)
++    x = np.array([[0.125, -0.25], [-3, 1.5], [0, 0]], dtype="<f4")
++    a, b = p.mean("g", AX, (0, 1)), p.input("u", AX)
++    expr = p.scale(p.Rational(numerator=2, denominator=7), p.dot(a, b))
++    mixed = ((Formula(name="scaled", expression=expr), Dot("u", "u", "u")),)
++    for r, extra in [
++        (_bank(x, [(1, 0), (2, 1), (0, 1), (0, 0)]), []),
++        (pair(), []),
++        (repeated(), [mixed]),
++    ]:
++        args = _open(r)
++        s = args[0]
++        fields = tuple(c.fields for c in args[1])
++        with resident.compiler(*args) as lower:
++            for ask in [fields, *extra]:
++                program = lower(s, ask)
++                nums, den = program.shared(s)
++                assert den > 0 and tuple(
++                    Fraction(n, den) for n in nums
++                ) == program.values(s)
++                assert program.shared(s) == (nums, den)
++        with pytest.raises(VerificationError):
++            program.shared(s)

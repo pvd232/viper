@@ -18,23 +18,22 @@ from pydantic import BaseModel, ConfigDict, Field
 import viper._subprocess as subprocess
 
 from .._cloud import source_file
-from .._schema import ArtifactName, RelPath
+from .._schema import SHA256, ArtifactName, RelPath
 from .._source import RunFetcher
 from .._verification.paths import run_root
 from ..artifact_values import (
     ObservedPath,
     ResolvedArtifact,
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
     artifact_members,
 )
 from ..cloud import PublicationTarget
 from ..outputs import OutputSpec
 from ..references import (
-    FileIdentity,
     ResolvedFileRef,
     SnapshotFileRef,
+    _FileIdentity,
 )
 from ..repository import PathError, resolve_path
 from ..reuse import ReuseInputIdentity
@@ -98,11 +97,14 @@ class StageWorkerContext(BaseModel):
     run_spec_path: Path
     binding: StageContextBinding
     implementation: StageImplementationRef
-    plan_identity: FileIdentity
-    experiment_identity: FileIdentity
+    plan_identity: _FileIdentity
+    experiment_identity: _FileIdentity
     result_path: Path
     physical_inputs: dict[str, RelPath] = Field(default_factory=dict)
     input_identities: tuple[ReuseInputIdentity, ...] = ()
+    result_streams: dict[str, dict[str, tuple[SHA256, ...]]] = Field(
+        default_factory=dict
+    )
     producer_inputs: dict[
         str, tuple[tuple[ResolvedFileRef, ObservedPath | None], ...]
     ] = Field(default_factory=dict)
@@ -135,7 +137,6 @@ class StageProcessResult:
     invocation: StageInvocationReceipt
     stdout: bytes
     stderr: bytes
-    output_paths: dict[ArtifactName, Path]
 
 
 def _stop_process_group(
@@ -193,7 +194,7 @@ def _resolve_artifact(
             f"declared artifact bundle is missing: {declaration.path}"
         )
 
-    members: list[ResolvedBundleMember] = []
+    members: list[ResolvedSingleFileArtifact] = []
     for path in sorted(
         root.rglob("*"),
         key=lambda candidate: candidate.relative_to(root).as_posix(),
@@ -204,7 +205,7 @@ def _resolve_artifact(
             continue
         relative_member = path.relative_to(root).as_posix()
         members.append(
-            ResolvedBundleMember(
+            ResolvedSingleFileArtifact(
                 relative_path=relative_member,
                 file=_snapshot_file(
                     repository_root,
@@ -284,13 +285,14 @@ def execute_stage_process(
     stage_reference: RunStageRef,
     stage_spec: ComputationApplication,
     *,
-    plan_identity: FileIdentity,
-    experiment_identity: FileIdentity,
+    plan_identity: _FileIdentity,
+    experiment_identity: _FileIdentity,
     fetcher: RunFetcher,
     attempt_id: int = 1,
     input_paths: dict[str, Path] | None = None,
     timeout_seconds: float | None = None,
     input_identities: tuple[ReuseInputIdentity, ...] = (),
+    result_streams: dict[str, dict[str, tuple[SHA256, ...]]] | None = None,
     producer_inputs: dict[str, tuple[ResolvedFileRef, ...]] | None = None,
     targets: tuple[PublicationTarget, ...] = (),
     reader_store: RelPath = ".viper/store",
@@ -347,7 +349,6 @@ def execute_stage_process(
         run.seed,
         run.reproducibility,
         (stage_spec.env or run.env).compute,
-        policy_version=run.execution_policy.version,
     )
     runtime_root = root / ".viper" / "runtime"
     runtime_root.mkdir(parents=True, exist_ok=True)
@@ -373,6 +374,7 @@ def execute_stage_process(
             result_path=result_path,
             input_identities=input_identities,
             producer_inputs=bound,
+            result_streams=result_streams or {},
             targets=targets,
             reader_store=reader_store,
             physical_inputs=physical_inputs,
@@ -465,7 +467,6 @@ def execute_stage_process(
             _artifact_publication_sources(artifact, physical_output_paths[name])
         )
     return StageProcessResult(
-        output_paths=physical_output_paths,
         command=command,
         artifacts=artifacts,
         publication_sources=publication_sources,

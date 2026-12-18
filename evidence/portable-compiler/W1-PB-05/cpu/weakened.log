@@ -1,0 +1,23 @@
+/home/machina/evidence/viper/checks/W1-PB-05-closure.ROp4GY/Weakened.lean:570:0: error: Portable.Certification.Rational.versioned_scalar_semantics type changed: (∀ (text : String) (depth : Nat)
+    (term : Expr Shape.scalar),
+    Decoder.decode text depth = Except.ok term →
+      Decoder.Describes text term ∧
+        ∀ (inputs : List Exact.Binding),
+          Exact.evaluate term inputs = do
+            guard (List.map Exact.Binding.role inputs).Nodup
+            let rows ← List.mapM Exact.decodeBinding inputs
+            Exact.denote rows term) ∧
+  (∀ (request result : String) (depth : Nat) (job : Decoder.Job) (answers : Output.MetricResult),
+      Decoder.readJob request depth = Except.ok job →
+        Decoder.readMetricResult result = Except.ok answers →
+          Decoder.DescribesRequest request job.request ∧
+            (Decoder.verify request result depth = Except.ok true ↔
+              Output.canonical job.request job.inputs = some answers)) ∧
+    (∀ (doc : Json) (depth : Nat) (term : Scalar),
+        readScalar doc depth = Except.ok term →
+          describesScalar doc term ∧
+            fits depth term ∧
+              ∀ (inputs : Inputs) (value : Rat), evaluate inputs term = some value ↔ denotes inputs term value) ∧
+      ∀ (term : Scalar) (depth : Nat) (inputs : Inputs) (value : Rat),
+        (readScalar (encodeScalar term) depth).toOption.bind (evaluate inputs) = some value ↔
+          fits depth term ∧ denotes inputs term value

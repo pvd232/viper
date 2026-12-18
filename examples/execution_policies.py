@@ -5,7 +5,6 @@ from argparse import ArgumentParser
 from cpu_quickstart import study
 
 from viper import execution
-from viper.artifacts import artifact
 from viper.authoring import plan
 from viper.resume import DataLoaderConfiguration
 from viper.runtime import (
@@ -20,9 +19,8 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("policy", choices=("reproducible", "relaxed", "custom"))
     arguments = parser.parse_args()
-    selection = arguments.policy
-    if selection == "custom":
-        selection = ReproducibilitySpec(
+    if arguments.policy == "custom":
+        runtime = ReproducibilitySpec(
             determinism=TorchDeterminismSpec(
                 deterministic_algorithms=False,
                 deterministic_warn_only=False,
@@ -33,7 +31,6 @@ if __name__ == "__main__":
             precision=TorchPrecisionSpec(
                 float32_matmul_precision="highest",
                 cudnn_allow_tf32=False,
-                autocast_enabled=False,
                 autocast_dtype=None,
             ),
             parallelism=ParallelismSpec(
@@ -47,13 +44,12 @@ if __name__ == "__main__":
                 capture_legacy_global=True,
             ),
         )
+        draft = plan(experiment=study, runtime=runtime)
+    else:
+        draft = plan(experiment=study, reproducibility=arguments.policy)
 
-    draft = plan(
-        experiment=study,
-        reproducibility=selection,
-    )
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
+    with resolved_run.output.open() as stream:
         print(f"model: {stream.read().decode('utf-8').strip()}")
     print(f"result: {resolved_run.path}")

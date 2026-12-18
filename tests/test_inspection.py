@@ -13,6 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 from tests.fixtures import python_environment, reproducibility
+from viper import ontology as o
 from viper._storage_locks import file_lock
 from viper.catalog import (
     ArtifactQuery,
@@ -36,25 +37,25 @@ from viper.inspection import (
 )
 from viper.journal import DurableJournal
 from viper.knowledge import (
-    DiagnosticComponent,
     DiagnosticSignature,
     DiagnosticVectorView,
     KnowledgeVector,
     SimilarityQuery,
-    diagnostic_component_sha256,
     knowledge,
 )
+from viper.metrics import MeasurementSink, RecordedMetric
 from viper.references import (
     GitFileRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
+    StoredFile,
 )
 from viper.reuse import (
+    ReusedMetricEvidence,
     ReusedStageFile,
     ReuseFileIdentity,
     ReuseInputIdentity,
@@ -64,7 +65,7 @@ from viper.reuse import (
     stage_reuse_key_sha256,
 )
 from viper.runs import (
-    ResolvedAttemptRef,
+    AttemptFile,
     RunPlan,
     RunResult,
 )
@@ -98,7 +99,7 @@ def _run(stage_raw: bytes, *, seed: int) -> RunPlan:
             },
             "env": {
                 "kind": "local",
-                "compute": {"kind": "cpu"},
+                "compute": "cpu",
                 "python_env": python_environment().model_dump(mode="json"),
                 "lockfile": {
                     "kind": "git",
@@ -107,7 +108,7 @@ def _run(stage_raw: bytes, *, seed: int) -> RunPlan:
                     "path": "environment.yml",
                 },
             },
-            "execution_policy": {"mode": "custom"},
+            "execution_policy": "custom",
             "reproducibility": reproducibility().model_dump(mode="json"),
             "stages": [
                 {
@@ -144,7 +145,7 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
     stage = load_stage_spec(root / RUN_ROOT / "stages/download/spec.yaml")
     resolved_run = RunResult.model_construct(
         schema_version=1,
-        spec=RunPlanRef(
+        spec=PlanFile.at(
             sha256="b" * 64,
             bytes=1,
             stored_at=GitFileRef.model_validate(
@@ -329,7 +330,7 @@ def test_compare_runs_reports_verified_evidence_changes(tmp_path: Path) -> None:
 def _catalog_source(verified: VerifiedRunResult) -> CatalogRunSource:
     """Bind the verified terminal document to its exact immutable reference."""
     raw = serialize_document(verified.result)
-    reference = RunResultRef(
+    reference = RunFile.at(
         sha256=hashlib.sha256(raw).hexdigest(),
         bytes=len(raw),
         stored_at=GitFileRef.model_validate(
@@ -453,6 +454,93 @@ def test_catalog_results_retain_immutable_sources(tmp_path: Path) -> None:
         index.runs(RunQuery(run_ids=(selected_id,), cursor=page.next_cursor))
 
 
+def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
+    """Filter one row before paging identical scores across two attempts."""
+    verified = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
+
+    def sample(attempt: int, value: float) -> RecordedMetric:
+        return MeasurementSink(
+            tmp_path / "samples",
+            run_id=RUN_ID,
+            attempt_id=attempt,
+            stage_id="download",
+            metric_id="loss",
+        ).append(value, measured_at=verified.result.completed_at)
+
+    row = sample(1, 2.0)
+    first, second = (
+        ResolvedFileRef(
+            sha256=str(i) * 64,
+            bytes=42,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=tmp_path, commit="a" * 64
+                ),
+                path=f"{RUN_ROOT}/attempts/{i}/measurements/download.loss.jsonl",
+            ),
+        )
+        for i in (1, 2)
+    )
+    # A row skipped by the filter still occupies position zero in its file.
+    earlier = sample(1, 0.0)
+    retry = sample(2, 3.0)
+    source = _catalog_source(
+        replace(
+            verified,
+            measurements=(earlier, row, row, retry),
+            measurement_references=(first, first, first, second),
+        )
+    )
+    index = Catalog(tmp_path)
+    index.refresh(runs=(source,))
+    page = index.measurements(MeasurementQuery(minimum=2.0, maximum=2.0, limit=1))
+    assert page.next_cursor
+    next_page = index.measurements(
+        MeasurementQuery(minimum=2.0, maximum=2.0, cursor=page.next_cursor)
+    )
+    (item,) = index.measurements(MeasurementQuery(minimum=3.0)).items
+    assert item.citation.selector == (0,)
+    assert item.measurement == second
+    left, right = (r.citation for r in page.items + next_page.items)
+    assert left and right and item.citation
+    assert left.digest == right.digest != item.citation.digest
+    assert (left.selector, right.selector) == ((1,), (2,))
+    graph = index.lineage(source.reference)
+    assert graph == lineage(source.verified)
+    results = {n.citation: n for n in graph.nodes if n.kind == "metric_result"}
+    assert len(results) == 4
+    assert results[left].node_id != results[right].node_id
+    assert results[item.citation].path == second.stored_at.path
+    assert all(n.metric_id == "loss" for n in results.values())
+    assert {n.node_id for n in results.values()} == {
+        e.target
+        for e in graph.edges
+        if e.source == "stage:download"
+        and e.relation == "produces"
+        and e.target.startswith("metric-result:")
+    }
+    original = index.resolve(left)
+    repeated = index.resolve(right)
+    assert isinstance(original, o.Result)
+    assert isinstance(repeated, o.Result)
+    assert original.fields == repeated.fields == (("loss", 0x4000000000000000),)
+    assert original.producer != repeated.producer
+    assert index.resolve(right.select("loss")) == 0x4000000000000000
+    repacked = first.model_copy(update={"bytes": 77, "sha256": "c" * 64})
+    index.refresh(
+        runs=(
+            _catalog_source(
+                replace(
+                    source.verified,
+                    measurement_references=(repacked, repacked, repacked, second),
+                )
+            ),
+        )
+    )
+    assert index.resolve(left) == original
+    assert index.resolve(right) == repeated
+
+
 def test_catalog_accepts_existing_unfiltered_cursors(tmp_path: Path) -> None:
     """Preserve 0.7.2 cursors when the new exact run filter is unused."""
     index = Catalog(tmp_path)
@@ -573,14 +661,17 @@ def test_catalog_writers_reject_a_conflicting_refresh(tmp_path: Path) -> None:
     assert index.path.read_bytes() == before
 
 
-def test_catalog_register_run_rejects_unknown_schema(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [1, 2, 99])
+def test_catalog_register_run_rejects_unknown_schema(
+    tmp_path: Path, version: int
+) -> None:
     """Preserve an unsupported catalog's version and bytes."""
     source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
     index = Catalog(tmp_path)
     index.refresh(runs=(source,))
     with closing(sqlite3.connect(index.path)) as connection:
         with connection:
-            connection.execute("PRAGMA user_version = 99")
+            connection.execute(f"PRAGMA user_version = {version}")
     before = index.path.read_bytes()
     with pytest.raises(ValueError, match="schema version is unsupported"):
         index.register_run(source)
@@ -648,7 +739,6 @@ def _reuse_receipt() -> StageReuseReceipt:
         bytes=1,
     )
     return StageReuseReceipt(
-        stage_id="download",
         key=StageReuseKey(
             stage_id="download",
             stage_sha256="d" * 64,
@@ -658,21 +748,23 @@ def _reuse_receipt() -> StageReuseReceipt:
             reproducibility_sha256="f" * 64,
             metric_sha256s=(),
         ),
-        source_run=RunResultRef(
+        source_run=RunFile.at(
             sha256="1" * 64,
             bytes=1,
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="2" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=Path("/workspace"), commit="2" * 64
+                ),
                 path=f"{RUN_ROOT}/resolved.yaml",
             ),
         ),
-        source_attempt=ResolvedAttemptRef(
+        source_attempt=AttemptFile.at(
             sha256="3" * 64,
             bytes=1,
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="4" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=Path("/workspace"), commit="4" * 64
+                ),
                 path=f"{RUN_ROOT}/attempts/1/resolved.yaml",
             ),
         ),
@@ -705,7 +797,7 @@ def test_reuse_identity_appears_in_inspection_surfaces(tmp_path: Path) -> None:
     run_path = _write_plan(tmp_path, seed=42)
     verified = _verified_result(tmp_path, run_path)
     receipt = _reuse_receipt()
-    reused = replace(verified, reuse={receipt.stage_id: receipt})
+    reused = replace(verified, reuse={receipt.key.stage_id: receipt})
 
     result = lineage(reused)
     key_sha256 = stage_reuse_key_sha256(receipt.key)
@@ -714,6 +806,7 @@ def test_reuse_identity_appears_in_inspection_surfaces(tmp_path: Path) -> None:
     assert stage.reuse_key_sha256 == key_sha256
     assert source.node_id == f"source-run:{receipt.source_run.sha256}"
     assert any(edge.relation == "reuses" for edge in result.edges)
+    assert all(node.kind != "metric_result" for node in result.nodes)
 
     comparison = compare_runs(verified, reused)
     assert comparison.identical is False
@@ -721,6 +814,43 @@ def test_reuse_identity_appears_in_inspection_surfaces(tmp_path: Path) -> None:
         change.path == "stage_reuse" or change.path.startswith("stage_reuse.download")
         for change in comparison.changes
     )
+
+
+def test_lineage_preserves_reused_measurement_identity(tmp_path: Path) -> None:
+    """A receipt alone cannot identify a row, and reuse never creates a fresh result."""
+    verified = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
+    row = MeasurementSink(
+        tmp_path / "samples",
+        run_id=RUN_ID,
+        attempt_id=1,
+        stage_id="download",
+        metric_id="loss",
+    ).append(2.0, measured_at=verified.result.completed_at)
+    reference = ResolvedFileRef(
+        sha256="7" * 64,
+        bytes=42,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="a" * 64),
+            path=f"{RUN_ROOT}/attempts/1/measurements/download.loss.jsonl",
+        ),
+    )
+    evidence = ReusedMetricEvidence(metric_id="loss", measurement=reference)
+    receipt = _reuse_receipt().model_copy(update={"metrics": (evidence,)})
+    reused = replace(verified, reuse={"download": receipt})
+    assert all(n.kind != "metric_result" for n in lineage(reused).nodes)
+    with_rows = replace(
+        reused, measurements=(row,), measurement_references=(reference,)
+    )
+    result = lineage(with_rows)
+    (node,) = (n for n in result.nodes if n.kind == "metric_result")
+    assert node.citation is not None and node.citation.selector == (0,)
+    assert [
+        (e.source, e.relation) for e in result.edges if e.target == node.node_id
+    ] == [("stage:download", "reuses")]
+    with pytest.raises(InspectionError, match="reuse receipt"):
+        lineage(replace(with_rows, reuse={"download": _reuse_receipt()}))
+    with pytest.raises(InspectionError, match="source file"):
+        lineage(replace(with_rows, measurement_references=()))
 
 
 def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:
@@ -740,12 +870,13 @@ def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:
     candidate = StageReuseCandidate(
         key=key,
         source_run=source.reference,
-        source_attempt=ResolvedAttemptRef(
+        source_attempt=AttemptFile.at(
             sha256="d" * 64,
             bytes=1,
-            stored_at=LocalFileRef(
-                workspace=Path("/workspace"),
-                commit="e" * 64,
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=Path("/workspace"), commit="e" * 64
+                ),
                 path="attempt.yaml",
             ),
         ),
@@ -816,51 +947,44 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     store = knowledge(root=tmp_path)
     created = datetime(2026, 1, 1, tzinfo=UTC)
-    run = RunResultRef(
+    run = RunFile.at(
         sha256="a" * 64,
         bytes=10,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="b" * 64
+            ),
             path="runs/final.yaml",
         ),
     )
-    first_components = (
-        DiagnosticComponent(
-            metric_id="loss",
-            measurement=ResolvedFileRef(
-                sha256="c" * 64,
-                bytes=10,
-                stored_at=LocalFileRef(
-                    workspace=Path("/workspace"),
-                    commit="d" * 64,
-                    path="measurements/first.json",
-                ),
-            ),
-            value=1.0,
-        ),
-    )
-    second_components = (
-        DiagnosticComponent(
-            metric_id="loss",
-            measurement=ResolvedFileRef(
-                sha256="e" * 64,
-                bytes=10,
-                stored_at=LocalFileRef(
-                    workspace=Path("/workspace"),
-                    commit="f" * 64,
-                    path="measurements/second.json",
-                ),
-            ),
-            value=2.0,
-        ),
-    )
+    owner = o.ArtifactRef(digest="c" * 64)
+    first_components = (owner.select(0).select("loss"),)
+    second_components = (o.ArtifactRef(digest="e" * 64).select("loss"),)
+
+    def signature(*parts: o.ArtifactRef) -> DiagnosticSignature:
+        return DiagnosticSignature(
+            run=run, stage_id="train", components=parts, created_at=created
+        )
+
+    for bad in (
+        owner,
+        owner.select(0),
+        owner.select("x").select("loss"),
+        owner.select("Loss"),
+    ):
+        with pytest.raises(ValueError):
+            signature(bad)
+    with pytest.raises(ValueError, match="unique and sorted"):
+        signature(*first_components, *first_components)
+    later = owner.select(1).select("loss")
+    assert signature(*first_components, later).metric_ids == ("loss", "loss")
+    with pytest.raises(ValueError, match="unique and sorted"):
+        signature(later, *first_components)
     first_signature = store.publish(
         DiagnosticSignature(
             run=run,
             stage_id="train",
             components=first_components,
-            component_sha256=diagnostic_component_sha256(first_components),
             created_at=created,
         )
     )
@@ -871,7 +995,6 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
                     run=run,
                     stage_id="blocked",
                     components=first_components,
-                    component_sha256=diagnostic_component_sha256(first_components),
                     created_at=created,
                 )
             )
@@ -880,7 +1003,6 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
             run=run,
             stage_id="eval",
             components=second_components,
-            component_sha256=diagnostic_component_sha256(second_components),
             created_at=created,
         )
     )
@@ -915,11 +1037,10 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     with pytest.raises(VerificationError, match="outside approved scope"):
         catalog.refresh_knowledge(knowledge_fetcher=scoped_fetch)
     assert catalog.path.read_bytes() == before
-    records = catalog.knowledge
-    reads = Mock(wraps=records._records)
-    monkeypatch.setattr(records, "_records", reads)
+    reads = Mock(wraps=catalog._knowledge_records)
+    monkeypatch.setattr(catalog, "_knowledge_records", reads)
     reads.reset_mock()
-    similar = records.similar(
+    similar = catalog.similar(
         SimilarityQuery(
             view_id=view.view_id,
             view_version=view.version,
@@ -930,7 +1051,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     assert similar.items[0].distance == 0.0
     reads.assert_called_once_with()
     assert (
-        records.similar(
+        catalog.similar(
             SimilarityQuery(
                 view_id="another-view",
                 view_version="1",

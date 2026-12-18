@@ -1,0 +1,1 @@
+Median us {'pin_only': 102.376, 'open': 3401.19, 'prepare': 172873.876, 'compute': 339.774, 'numpy_panel': 63.737, 'lookup': 1.809, 'numpy_lookup': 1.843}

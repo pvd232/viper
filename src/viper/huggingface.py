@@ -47,9 +47,10 @@ from ._schema import SHA256, RelPath, validate_repo_rel_path
 from .references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
     SnapshotFileRef,
+    StoredFile,
+    is_huggingface_file,
     snapshot_for,
     snapshot_location,
 )
@@ -304,8 +305,11 @@ class HuggingFaceProvider(ViperCloudProvider):
             or entries[0].path != key
         ):
             raise ViperCloudError("Hugging Face discovery address is not a file")
-        location = HuggingFaceFileRef(
-            repository=self.repository, repo_type=self.repo_type, commit=head, path=key
+        location = StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository=self.repository, repo_type=self.repo_type, commit=head
+            ),
+            path=key,
         )
         return self._download(location).read_bytes()
 
@@ -404,14 +408,18 @@ class HuggingFaceProvider(ViperCloudProvider):
             raise ViperCloudError("remote publication outcome is unresolved")
         return found[0] if found else None
 
-    def _download(self, location: HuggingFaceFileRef) -> Path:
+    def _download(
+        self, location: StoredFile[HuggingFaceStageResultSnapshotRef]
+    ) -> Path:
         """Resolve one exact Hub file into the verified Hub cache."""
         try:
             downloaded = hf_hub_download(
-                repo_id=location.repository,
+                repo_id=location.snapshot.repository,
                 filename=location.path,
-                repo_type=None if location.repo_type == "model" else location.repo_type,
-                revision=location.commit,
+                repo_type=None
+                if location.snapshot.repo_type == "model"
+                else location.snapshot.repo_type,
+                revision=location.snapshot.commit,
                 cache_dir=self.cache_dir,
             )
             return Path(downloaded)
@@ -426,10 +434,12 @@ class HuggingFaceProvider(ViperCloudProvider):
                 "Hugging Face could not retrieve the referenced file", error
             ) from error
 
-    def _member(self, location: HuggingFaceFileRef) -> SnapshotFileRef:
+    def _member(
+        self, location: StoredFile[HuggingFaceStageResultSnapshotRef]
+    ) -> SnapshotFileRef:
         if (
-            location.repository != self.repository
-            or location.repo_type != self.repo_type
+            location.snapshot.repository != self.repository
+            or location.snapshot.repo_type != self.repo_type
         ):
             raise ViperCloudError("Hugging Face file belongs to another repository")
         manifest = self.read_manifest(snapshot_for(location))
@@ -446,11 +456,11 @@ class HuggingFaceProvider(ViperCloudProvider):
 
     def file_version(self, reference: CloudFileRef) -> str | None:
         """Confirm the file exists at its pinned commit without reading its bytes."""
-        if not isinstance(reference, HuggingFaceFileRef):
-            raise TypeError("HuggingFaceProvider requires a HuggingFaceFileRef")
+        if not is_huggingface_file(reference):
+            raise TypeError("HuggingFaceProvider requires a Hub member")
         if (
-            reference.repository != self.repository
-            or reference.repo_type != self.repo_type
+            reference.snapshot.repository != self.repository
+            or reference.snapshot.repo_type != self.repo_type
         ):
             raise ViperCloudError("Hugging Face file belongs to another repository")
         path = f"files/{reference.path}"
@@ -458,7 +468,7 @@ class HuggingFaceProvider(ViperCloudProvider):
             entries = self.api.get_paths_info(
                 self.repository,
                 path,
-                revision=reference.commit,
+                revision=reference.snapshot.commit,
                 repo_type=self._api_repo_type,
             )
         except HfHubHTTPError as error:
@@ -471,14 +481,16 @@ class HuggingFaceProvider(ViperCloudProvider):
             or entries[0].path != path
         ):
             return None
-        return reference.commit
+        return reference.snapshot.commit
 
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> str:
         """Check the complete sealed identity without retaining file bytes."""
         return self._transfer(reference, identity)
 
     @contextmanager
-    def _chunks(self, location: HuggingFaceFileRef) -> Generator[Iterator[bytes]]:
+    def _chunks(
+        self, location: StoredFile[HuggingFaceStageResultSnapshotRef]
+    ) -> Generator[Iterator[bytes]]:
         """Read chunks from the Hub or its pinned cache."""
         path = f"files/{location.path}"
         if self.stream_files:
@@ -486,7 +498,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                 self.repository,
                 path,
                 repo_type=self._api_repo_type,
-                revision=location.commit,
+                revision=location.snapshot.commit,
             )
             with _stream_hub_file(
                 url, build_hf_headers(token=self.api.token)
@@ -505,8 +517,8 @@ class HuggingFaceProvider(ViperCloudProvider):
         write: Callable[[bytes], object] | None = None,
     ) -> str:
         """Validate and stream a sealed file to an optional sink."""
-        if not isinstance(location, HuggingFaceFileRef):
-            raise TypeError("HuggingFaceProvider requires a HuggingFaceFileRef")
+        if not is_huggingface_file(location):
+            raise TypeError("HuggingFaceProvider requires a Hub member")
         member = self._member(location)
         if identity is not None and identity != member:
             raise ViperCloudError("cloud file identity changed")
@@ -532,7 +544,7 @@ class HuggingFaceProvider(ViperCloudProvider):
             raise _hub_failure("Hugging Face restore failed", error) from error
         if size != member.bytes or digest.hexdigest() != member.sha256:
             raise ViperCloudError("Hugging Face file identity changed")
-        return location.commit
+        return location.snapshot.commit
 
     def fetch_to_path(
         self, location: CloudFileRef, identity: SnapshotFileRef, destination: Path
@@ -559,7 +571,7 @@ class HuggingFaceProvider(ViperCloudProvider):
         manifest = self._manifest_cache.get(snapshot.commit)
         if manifest is None:
             manifest_ref = snapshot_location(snapshot, _MANIFEST_PATH)
-            assert isinstance(manifest_ref, HuggingFaceFileRef)
+            assert is_huggingface_file(manifest_ref)
             manifest = RevisionManifest.model_validate_json(
                 self._download(manifest_ref).read_bytes()
             )

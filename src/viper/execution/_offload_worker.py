@@ -12,14 +12,15 @@ from pathlib import Path
 from .._cloud import (
     CloudRateLimitError,
     LocalSource,
+    MissingGcsPayload,
     PublicationSource,
     SnapshotCopy,
     SnapshotInventory,
 )
 from .._discovery import MissingDiscoveryBacking, register_copy, register_discovery
+from .._file_identity import VerifiedFiles, verification_scope
 from .._git_proof import proof_member_path
 from .._offload import (
-    Location,
     Operation,
     PublicationJob,
     completed_copies,
@@ -36,8 +37,10 @@ from .._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from .._storage_registry import StorageRegistry
 from ..cloud import PublicationTarget, ViperCloud
 from ..references import (
+    GcsStageResultSnapshotRef,
     GitFileRef,
     ResolvedFileRef,
+    _FileIdentity,
     resolve_snapshot_file_ref,
 )
 from ..repository import resolve_path
@@ -86,7 +89,10 @@ def _recover(path: Path) -> Operation:
 
 
 def _sources(
-    path: Path, operation: Operation, inventory: SnapshotInventory
+    path: Path,
+    operation: Operation,
+    inventory: SnapshotInventory,
+    checked: VerifiedFiles,
 ) -> dict[str, Path]:
     """Select unchanged registered originals or shared copies for this inventory."""
     registry = StorageRegistry(operation.root, operation.store)
@@ -94,7 +100,7 @@ def _sources(
     if record is None or record.inventory != inventory:
         raise ValueError("queued snapshot inventory is unavailable")
     result: dict[str, Path] = {}
-    restored: list[Location] = []
+    restored: list[tuple[ResolvedFileRef, LocalSource]] = []
     storage = ArtifactStore(
         operation.root,
         operation.store,
@@ -118,6 +124,17 @@ def _sources(
                 and status.st_size == member.bytes
                 and observation[:3] == location.observed_stat[:3]
             ):
+                # Only reseed the locked publication scope for a managed file
+                # whose full observation, including ctime, still matches.
+                # identify_path checks the descriptor and path again on use.
+                if (
+                    location.custody != "external"
+                    and observation == location.observed_stat
+                ):
+                    checked[candidate] = (
+                        observation,
+                        _FileIdentity(sha256=member.sha256, bytes=member.bytes),
+                    )
                 result[member.path] = candidate
                 break
         else:
@@ -128,15 +145,15 @@ def _sources(
                 reference, resolved.relative_to(operation.root).as_posix()
             )
             if location is not None:
-                restored.append(Location(reference=reference, location=location))
+                restored.append((reference, location))
     if restored and document_digest(inventory.source) in operation.jobs:
         with operation_lock(path):
             current = load_operation(path)
             references = {
                 document_digest(reference): reference for reference in current.refs
             }
-            for item in restored:
-                references[document_digest(item.reference)] = item.reference
+            for reference, _ in restored:
+                references[document_digest(reference)] = reference
             save_operation(
                 path,
                 current.model_copy(
@@ -170,33 +187,50 @@ def _publish_snapshot(
             or not copy_matches_target(copy, target)
         ):
             raise ValueError("saved publication proof differs from its request")
-        registry.register_backing(
-            copy, proof_path.relative_to(operation.root).as_posix()
+        saved = copy
+    else:
+        saved = next(
+            (
+                item
+                for item in registry.backings(inventory.source)
+                if item.source_files == inventory.source_files
+                and copy_matches_target(item, target)
+            ),
+            None,
         )
-        return copy
-    for copy in registry.backings(inventory.source):
-        if copy.source_files == inventory.source_files and copy_matches_target(
-            copy, target
-        ):
-            registry.persist_backing(
-                copy, proof_path.relative_to(operation.root).as_posix()
-            )
-            return copy
+    relative = proof_path.relative_to(operation.root).as_posix()
+    if saved is not None and not isinstance(saved.published, GcsStageResultSnapshotRef):
+        registry.persist_backing(saved, relative)
+        return saved
     cloud = ViperCloud.for_target(operation.root, target)
+    if saved is not None:
+        try:
+            cloud.verify_copy(saved)
+        except MissingGcsPayload:
+            pass  # Rebuild from the original sources under the reader locks.
+        else:
+            registry.persist_backing(saved, relative)
+            return saved
     cloud.provider.configure_offload()
     request_hash = hashlib.sha256(f"{operation.id}/{target_key}".encode()).hexdigest()
     with WorkflowReaders(PayloadLocks(operation.root, operation.store)) as readers:
         for member in inventory.source_files:
             readers.hold(member)
+        checked: VerifiedFiles = {}
         sources: dict[str, PublicationSource] = dict(
-            _sources(path, operation, inventory)
+            _sources(path, operation, inventory, checked)
         )
-        with PublicationJournal(
-            publication_member_path(path, f"journals/{target_key}.json", write=True),
-            request_hash,
-            cloud,
-            target.destination,
-        ) as journal:
+        with (
+            verification_scope(checked),
+            PublicationJournal(
+                publication_member_path(
+                    path, f"journals/{target_key}.json", write=True
+                ),
+                request_hash,
+                cloud,
+                target.destination,
+            ) as journal,
+        ):
             copy = journal.publish(inventory, sources)
     registry.persist_backing(copy, proof_path.relative_to(operation.root).as_posix())
     return copy
@@ -291,12 +325,32 @@ def _finalize(
         registry = StorageRegistry(operation.root, operation.store)
         for target in operation.targets:
             cloud = ViperCloud.for_target(operation.root, target)
+            selected = tuple(
+                copy for copy in copies if copy_matches_target(copy, target)
+            )
+            for copy in selected:
+                if isinstance(copy.published, GcsStageResultSnapshotRef):
+                    try:
+                        cloud.verify_copy(copy)
+                    except MissingGcsPayload:
+                        # A completed job stays complete across finalization retries.
+                        # Reuse its locked publication path to restore lost bytes.
+                        if not operation.attempts:
+                            raise
+                        inventory = SnapshotInventory(
+                            source=copy.source, source_files=copy.source_files
+                        )
+                        if (
+                            _publish_snapshot(path, operation, inventory, target)
+                            != copy
+                        ):
+                            raise ValueError("repaired copy differs from saved proof")
             register_discovery(
                 cloud,
                 target.destination,
                 registry,
                 operation.refs,
-                (copy for copy in copies if copy_matches_target(copy, target)),
+                selected,
                 operation.terminals.values(),
                 copies_registered=True,
             )
@@ -320,7 +374,7 @@ def _finalize(
 
 
 def _cleanup_published(
-    path: Path, operation: Operation, seen: set[tuple[str, int, int]]
+    path: Path, operation: Operation, seen: set[tuple[str, int, int]], *, resumed: bool
 ) -> float | None:
     """Retry reader holds; reconsider saved denials after policy or binding changes."""
     if operation.cleaned or operation.status != "succeeded":
@@ -334,6 +388,20 @@ def _cleanup_published(
     )
     if state in seen:
         return
+    if resumed and operation.locations and operation.targets:
+        # A deferred cleanup may run long after finalization verified GCS.
+        copies = completed_copies(path, operation)
+        for target in operation.targets:
+            selected = [
+                copy
+                for copy in copies
+                if isinstance(copy.published, GcsStageResultSnapshotRef)
+                and copy_matches_target(copy, target)
+            ]
+            if selected:
+                cloud = ViperCloud.for_target(operation.root, target)
+                for copy in selected:
+                    cloud.verify_copy(copy)
     complete = cleanup_operation(operation.root, operation)
     if complete is None:
         return time.time() + 1
@@ -358,7 +426,7 @@ def drain_once(
     if cleanup_seen is None:
         cleanup_seen = set()
     finalize_candidates: list[tuple[Path, Operation]] = []
-    cleanup_candidates: list[tuple[Path, Operation]] = []
+    cleanup_candidates: list[tuple[Path, Operation, bool]] = []
     pending: dict[str, list[SnapshotInventory]] = {}
     next_wake: float | None = None
     directory = resolve_path(root, ".viper/publications", operation="write")
@@ -373,7 +441,7 @@ def drain_once(
         try:
             operation = load_operation(path)
             if operation.published:
-                cleanup_candidates.append((path, operation))
+                cleanup_candidates.append((path, operation, True))
                 continue
             operation = _recover(path)
             registry = StorageRegistry(root, operation.store)
@@ -418,15 +486,17 @@ def drain_once(
                 continue
             operation = finalized
             if operation.published:
-                cleanup_candidates.append((path, operation))
+                cleanup_candidates.append((path, operation, False))
             elif operation.attempts < _ATTEMPTS:
                 due = max(time.time() + 0.1, operation.ready_at)
                 next_wake = due if next_wake is None else min(due, next_wake)
         except Exception:
             traceback.print_exc()
-    for path, operation in cleanup_candidates:
+    for path, operation, resumed in cleanup_candidates:
         try:
-            retry_at = _cleanup_published(path, operation, cleanup_seen)
+            retry_at = _cleanup_published(
+                path, operation, cleanup_seen, resumed=resumed
+            )
             if retry_at is not None:
                 next_wake = retry_at if next_wake is None else min(retry_at, next_wake)
         except Exception:

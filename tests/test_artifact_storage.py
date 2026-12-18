@@ -24,7 +24,6 @@ from viper._offload import PublicationSession
 from viper._storage_registry import StorageRegistry, StorageRegistryError
 from viper.artifact_values import (
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
 )
@@ -37,11 +36,11 @@ from viper.catalog import CatalogArtifact, CatalogFile
 from viper.cli import main
 from viper.cloud import ViperCloud
 from viper.references import (
-    FileIdentity,
     GcsStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     SnapshotFileRef,
+    _FileIdentity,
 )
 from viper.retention import set_artifact_retention
 from viper.storage import ArtifactStore
@@ -89,7 +88,9 @@ def _bundle(root: Path, *, shared: bool = False) -> CatalogArtifact:
         ResolvedBundleArtifact(
             relative_path="bundle",
             members=tuple(
-                ResolvedBundleMember(relative_path=Path(file.path).name, file=file)
+                ResolvedSingleFileArtifact(
+                    relative_path=Path(file.path).name, file=file
+                )
                 for file in files
             ),
         ),
@@ -349,14 +350,13 @@ def test_artifact_selection_preserves_defaults_names_and_ambiguity() -> None:
     assert select_artifact((first, second), "report") == second
     assert select_artifact((first, second), default=first) == first
     assert select_artifact((first, duplicate_name), duplicate_name) == duplicate_name
-    for candidates, selection in (
-        ((first, second), None),
-        ((first, duplicate_name), "model"),
-        ((first,), "missing"),
-        ((first,), second),
-    ):
-        with pytest.raises(ValueError, match="absent or ambiguous"):
-            select_artifact(candidates, selection)
+    with pytest.raises(ValueError, match="ambiguous.*evaluate, train.*stage="):
+        select_artifact((first, second))
+    with pytest.raises(ValueError, match="ambiguous.*other, train.*stage="):
+        select_artifact((first, duplicate_name), "model")
+    for selection in ("missing", second):
+        with pytest.raises(ValueError, match="absent"):
+            select_artifact((first,), selection)
 
 
 def test_storage_observes_each_shared_identity_once(
@@ -369,7 +369,10 @@ def test_storage_observes_each_shared_identity_once(
     observe_local = artifact_module._observe_local_copy
 
     def observed_policy(
-        connection: sqlite3.Connection, identity: FileIdentity, *, default_offload: bool
+        connection: sqlite3.Connection,
+        identity: _FileIdentity,
+        *,
+        default_offload: bool,
     ) -> bool:
         """Count the authoritative shared-byte policy evaluation."""
         counts["policy"] += 1

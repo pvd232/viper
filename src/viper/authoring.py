@@ -12,6 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Any, Literal, TypeVar, overload
 
 from pydantic import (
@@ -26,8 +27,8 @@ from pydantic import (
 )
 
 from . import keys
-from ._artifact_selection import artifact_producer, saved_artifact_selection
 from ._graph import enroll_plan_inputs
+from ._metric_signature import registered_reference
 from ._offload import current_session
 from ._schema import RelPath, RNGSeed
 from ._source import RunFetcher, run_git
@@ -45,12 +46,13 @@ from ._verification.plan import (
     verify_run_plan_relationships,
     verify_workspace_sources,
 )
-from .artifact_values import ArtifactPointer, StageArtifactRef
+from .artifact_values import Artifact, ArtifactPointer, StageArtifactRef
 from .benchmark import (
     BenchmarkDraft,
     BenchmarkSpec,
     MetricCriterion,
-    RunArtifactDraft,
+    _check_metric_bindings,
+    _SavedInput,
 )
 from .config import (
     Config,
@@ -66,7 +68,6 @@ from .evidence import VerificationError
 from .experiments import (
     ExperimentSpec,
     FactorSpec,
-    ReplicateSpec,
     VariantSpec,
     stage_config_sha256,
 )
@@ -96,17 +97,19 @@ from .ids import (
 )
 from .inputs import (
     ExternalInputRef,
-    FutureInputRef,
     InputRef,
-    LocalSource,
     StoredInputRef,
 )
 from .metrics import (
+    DecoratedMetric,
     MetricDraft,
     MetricObjectiveDraft,
     MetricObjectiveSpec,
     MetricSpec,
+    freeze_signature,
+    measure,
     metric_definition,
+    verify_metric_projects,
 )
 from .outputs import (
     OutputDraft,
@@ -115,13 +118,12 @@ from .outputs import (
 )
 from .references import (
     CallableRef,
-    FileIdentity,
     GitFileRef,
     GitSource,
-    LocalFileRef,
-    ResolvedArtifactPointerRef,
-    RunPlanRef,
-    RunResultRef,
+    PlanFile,
+    PointerFile,
+    _FileIdentity,
+    is_local_file,
     output_pointer_path,
 )
 from .repository import (
@@ -139,14 +141,13 @@ from .runs import (
 )
 from .runtime import (
     ComputeSpec,
-    CPUComputeSpec,
     EnvSpec,
-    ExecutionPolicyRef,
+    ExecutionMode,
     LocalEnvSpec,
     ParallelismSpec,
     RuntimeSpec,
     observe_python_env,
-    resolve_execution_policy,
+    resolve_plan_policy,
 )
 from .serialization import (
     load_stage_document,
@@ -168,7 +169,6 @@ from .stages import (
 )
 from .storage import (
     ArtifactStore,
-    LocalStorageDestination,
     LocalStoreError,
     StorageDestination,
     ViperCloudDestination,
@@ -177,7 +177,6 @@ from .storage import (
     local_artifact_store,
     workflow,
 )
-from .verification import select_artifact_in_run
 from .workspace import checked_plan_reference, checked_plan_stages
 
 
@@ -196,7 +195,7 @@ def _callable_reference(
     if outside is not None and not path.is_relative_to(root):
         raise ValueError(outside)
     relative = path.relative_to(root).as_posix()
-    identity = FileIdentity.from_bytes(path.read_bytes())
+    identity = _FileIdentity._from_bytes(path.read_bytes())
     return CallableRef(
         path=relative,
         symbol=value.__name__,
@@ -216,7 +215,7 @@ def _config_reference(
         return type_ref(config_type)
     if not path.is_relative_to(root):
         raise ValueError(f"{domain} config type is outside the workspace root")
-    identity = FileIdentity.from_bytes(path.read_bytes())
+    identity = _FileIdentity._from_bytes(path.read_bytes())
     return ConfigTypeRef(
         owner="workspace",
         path=path.relative_to(root).as_posix(),
@@ -274,7 +273,8 @@ class ExternalInputDraft(BaseModel):
     data_role: DataRole
 
 
-StageInputDraft = ExternalInputDraft | RunArtifactDraft | StageDraftOutputRef
+_BoundStageInput = ExternalInputDraft | _SavedInput | StageDraftOutputRef
+StageInputDraft = ExternalInputDraft | Artifact | StageDraftOutputRef
 
 
 class InputBinding(BaseModel):
@@ -285,7 +285,7 @@ class InputBinding(BaseModel):
     name: InputName = Field(
         description="Key used to read this input in context.inputs."
     )
-    source: RunArtifactDraft | StageDraftOutputRef = Field(
+    source: _SavedInput | StageDraftOutputRef = Field(
         description="Artifact selected from an earlier stage or completed run."
     )
 
@@ -337,7 +337,7 @@ class ComputationDraft(BaseSpecDraft):
     )
     file_access: StageFileAccessMode = "unrestricted"
 
-    inputs: dict[InputName, StageInputDraft] = Field(default_factory=dict)
+    inputs: dict[InputName, _BoundStageInput] = Field(default_factory=dict)
     input_roots: Literal["any", "download"] = "any"
     objective: MetricObjectiveDraft | None = None
     eval_id: EvalId | None = None
@@ -390,19 +390,6 @@ class StageDraft(BaseModel):
         }
 
 
-class FactorLevel(BaseModel):
-    """Select one named level of an experimental factor."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    factor_id: FactorId = Field(
-        description="Factor to which the selected level belongs."
-    )
-    level_id: LevelId = Field(
-        description="Level selected for this factor in a variant."
-    )
-
-
 class FactorDraft(BaseModel):
     """Hold the levels available for one experimental factor."""
 
@@ -414,7 +401,7 @@ class FactorDraft(BaseModel):
         description="Name used to select this factor's levels in variants.",
     )
 
-    def level(self, level_id: LevelId) -> FactorLevel:
+    def level(self, level_id: LevelId) -> tuple[FactorId, LevelId]:
         """Select a declared level, retaining the factor's identity."""
         if self.factor_id is None:
             raise ValueError("name the factor before selecting a level")
@@ -422,7 +409,7 @@ class FactorDraft(BaseModel):
             raise ValueError(
                 f"unknown level {level_id!r} for factor {self.factor_id!r}"
             )
-        return FactorLevel(factor_id=self.factor_id, level_id=level_id)
+        return self.factor_id, level_id
 
 
 class VariantDraft(BaseModel):
@@ -438,17 +425,6 @@ class VariantDraft(BaseModel):
     )
 
 
-class ReplicateDraft(BaseModel):
-    """Hold the seed assigned to one experiment replicate."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    seed: RNGSeed
-    replicate_id: ReplicateId | None = Field(
-        default=None, description="Name used to select this replicate in an experiment."
-    )
-
-
 class ExperimentDraft(BaseModel):
     """Hold the reusable variants and replicates in one experiment."""
 
@@ -457,7 +433,7 @@ class ExperimentDraft(BaseModel):
     experiment_id: ExperimentId
     factors: dict[FactorId, FactorDraft] = Field(default_factory=dict)
     variants: dict[VariantId, VariantDraft] = Field(min_length=1)
-    replicates: dict[ReplicateId, ReplicateDraft] = Field(min_length=1)
+    replicates: dict[ReplicateId, RNGSeed] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_variants(self) -> ExperimentDraft:
@@ -485,7 +461,7 @@ class RunPlanDraft(BaseModel):
     source: GitSource
     env: EnvSpec
     reproducibility: RuntimeSpec
-    execution_policy: ExecutionPolicyRef = Field(
+    execution_policy: ExecutionMode = Field(
         description="Policy selected during authoring",
     )
 
@@ -511,8 +487,7 @@ def factor(
     return FactorDraft(factor_id=factor_id, levels=levels)
 
 
-MatrixCell = tuple[FactorLevel, ...]
-MatrixFactory = Callable[[MatrixCell], VariantDraft | None]
+MatrixFactory = Callable[[Mapping[FactorId, LevelId]], VariantDraft]
 
 
 def matrix(
@@ -521,9 +496,9 @@ def matrix(
 ) -> tuple[VariantDraft, ...]:
     """Build one variant for every factor-level cell in declaration order.
 
-    The factory receives a tuple containing one selected level per factor.
-    Returning ``None`` omits that cell and is rejected. The returned variant
-    must retain exactly the supplied levels and have a unique ID.
+    The factory receives a read-only mapping from factor names to selected
+    levels. Read by name and pass the mapping directly to ``variant(levels=...)``.
+    Each combination requires a uniquely named variant with those levels.
     """
     named_factors = _named_drafts(factors, "factor_id")
     if not named_factors:
@@ -533,14 +508,14 @@ def matrix(
     variant_ids: set[VariantId] = set()
     factor_ids = tuple(named_factors)
     for level_ids in product(*(item.levels for item in named_factors.values())):
-        cell = tuple(
-            FactorLevel(factor_id=factor_id, level_id=level_id)
-            for factor_id, level_id in zip(factor_ids, level_ids, strict=True)
-        )
-        built = factory(cell)
         expected_levels = dict(zip(factor_ids, level_ids, strict=True))
+        built = factory(MappingProxyType(expected_levels))
         if built is None:
             raise ValueError(f"variant factory omitted matrix cell {expected_levels!r}")
+        if not isinstance(built, VariantDraft):
+            raise TypeError(
+                f"matrix factory must return a variant for {expected_levels!r}"
+            )
         if built.levels != expected_levels:
             raise ValueError(
                 "variant factory returned levels that differ from matrix cell "
@@ -558,7 +533,9 @@ def matrix(
 def variant(
     variant_id: VariantId | None = None,
     *,
-    levels: tuple[FactorLevel, ...] | dict[FactorId, LevelId] | None = None,
+    levels: tuple[tuple[FactorId, LevelId], ...]
+    | Mapping[FactorId, LevelId]
+    | None = None,
     stages: tuple[StageDraft, ...] | dict[StageId, StageDraft],
     estimator: StageDraftOutputRef,
 ) -> VariantDraft:
@@ -570,13 +547,13 @@ def variant(
     unnamed stages. Duplicate or conflicting names are rejected.
     """
     selected_levels: dict[FactorId, LevelId] = {}
-    if isinstance(levels, dict):
-        selected_levels = levels
+    if isinstance(levels, Mapping):
+        selected_levels = dict(levels)
     elif levels is not None:
-        for selection in levels:
-            if selection.factor_id in selected_levels:
-                raise ValueError(f"duplicate factor selection: {selection.factor_id!r}")
-            selected_levels[selection.factor_id] = selection.level_id
+        for factor_id, level_id in levels:
+            if factor_id in selected_levels:
+                raise ValueError(f"duplicate factor selection: {factor_id!r}")
+            selected_levels[factor_id] = level_id
     return VariantDraft(
         variant_id=variant_id,
         levels=selected_levels,
@@ -587,13 +564,11 @@ def variant(
 
 def replicate(
     replicate_id: ReplicateId | None = None, *, seed: RNGSeed
-) -> ReplicateDraft:
+) -> tuple[ReplicateId, RNGSeed]:
     """Declare a replicate, named seed_<seed> unless a name is supplied."""
     validated = TypeAdapter(RNGSeed).validate_python(seed)
-    return ReplicateDraft(
-        replicate_id=f"seed_{validated}" if replicate_id is None else replicate_id,
-        seed=validated,
-    )
+    name = f"seed_{validated}" if replicate_id is None else replicate_id
+    return TypeAdapter(ReplicateId).validate_python(name), validated
 
 
 def experiment_version_id(
@@ -608,7 +583,7 @@ def experiment_version_id(
     return TypeAdapter(ExperimentId).validate_python(f"{base_experiment_id}_v{version}")
 
 
-_DraftT = TypeVar("_DraftT", StageDraft, VariantDraft, ReplicateDraft, FactorDraft)
+_DraftT = TypeVar("_DraftT", StageDraft, VariantDraft, FactorDraft)
 
 
 def _named_drafts(
@@ -637,11 +612,29 @@ def experiment(
     *,
     experiment_id: ExperimentId,
     variants: tuple[VariantDraft, ...] | dict[VariantId, VariantDraft],
-    replicates: tuple[ReplicateDraft, ...] | dict[ReplicateId, ReplicateDraft],
+    replicates: tuple[tuple[ReplicateId, RNGSeed], ...]
+    | Mapping[ReplicateId, RNGSeed | tuple[ReplicateId, RNGSeed]],
     factors: tuple[FactorDraft, ...] | dict[FactorId, FactorDraft] | None = None,
     version: int | None = None,
 ) -> ExperimentDraft:
     """Declare one experiment over reusable variants and replicates."""
+    seeds: dict[ReplicateId, RNGSeed] = {}
+    if isinstance(replicates, Mapping):
+        for name, entry in replicates.items():
+            if isinstance(entry, tuple):
+                declared, seed = entry
+                if declared != name:
+                    raise ValueError("replicate_id conflicts with its mapping key")
+            else:
+                seed = entry
+            seeds[name] = seed
+    else:
+        for name, seed in replicates:
+            if not name:
+                raise ValueError("replicate_id is required for a sequence declaration")
+            if name in seeds:
+                raise ValueError(f"duplicate replicate_id: {name!r}")
+            seeds[name] = seed
     return ExperimentDraft(
         experiment_id=(
             experiment_id
@@ -650,7 +643,7 @@ def experiment(
         ),
         factors={} if factors is None else _named_drafts(factors, "factor_id"),
         variants=_named_drafts(variants, "variant_id"),
-        replicates=_named_drafts(replicates, "replicate_id"),
+        replicates=seeds,
     )
 
 
@@ -658,14 +651,20 @@ RunIdMap = dict[VariantId, dict[ReplicateId, RunId]]
 
 
 def _resolve_plan_environment(
-    source: GitSource | None, env: EnvSpec | None, compute: ComputeSpec | None
+    source: GitSource | None,
+    env: EnvSpec | None,
+    compute: ComputeSpec | None,
+    settings: RuntimeSpec,
 ) -> tuple[GitSource, EnvSpec]:
     """Capture authoring defaults without changing explicit declarations."""
+    if env is not None and compute is not None:
+        raise ValueError(
+            "compute selects the inferred local environment; supply env or compute"
+        )
+    device = env.compute if env is not None else compute
+    if settings.framework == "numpy" and device not in (None, "cpu"):
+        raise ValueError("NumPy runtime supports CPU execution only")
     if env is not None:
-        if compute is not None:
-            raise ValueError(
-                "compute selects the inferred local environment; supply env or compute"
-            )
         return (read_source() if source is None else source), env
     root = resolve_root()
     if source is None:
@@ -681,7 +680,7 @@ def _resolve_plan_environment(
             "a regular workspace-root uv.lock; commit it or supply env explicitly"
         )
     return source, LocalEnvSpec(
-        compute=CPUComputeSpec() if compute is None else compute,
+        compute="cpu" if compute is None else compute,
         lockfile=GitFileRef(
             repository=source.repository, commit=source.commit, path="uv.lock"
         ),
@@ -701,23 +700,29 @@ def plan(
     source: GitSource | None = None,
     env: EnvSpec | None = None,
     compute: ComputeSpec | None = None,
-    reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
-        "reproducible"
-    ),
+    framework: Literal["numpy", "jax", "torch"] | None = None,
+    reproducibility: Literal["reproducible", "relaxed"] | None = None,
+    runtime: RuntimeSpec | None = None,
     parallelism: ParallelismSpec | None = None,
 ) -> RunPlanDraft:
-    """Select a variant and replicate and assign a new run ID.
+    """Create an editable run plan for one experiment or standalone stage.
 
-    Copy the declarations so later edits to the originals leave this draft
-    unchanged. Nested draft values remain editable until the plan is saved.
-    execution.run() saves and executes the plan. Omit a variant or replicate
-    selection when the experiment contains exactly one of that kind.
-    Explicit names must exist in the experiment. Alternatively, stage creates
-    a single-stage experiment with the selected output and seed (default 0).
-    Omit source for the current Git identity and env for a local environment
-    with the pinned root uv.lock and observed Python environment. Compute
-    defaults to CPU; compute selects the inferred device when env is omitted.
-    Resolve these values during authoring.
+    For an experiment, select a variant and replicate when there are several.
+    For a standalone stage, use plan(stage=prepare, framework="numpy").
+    Only standalone stages accept output and seed. The default seed is zero.
+
+    The default framework is "torch". Choose "numpy" for CPU-only NumPy or
+    "jax" for JAX. All three default to reproducible execution. PyTorch and
+    JAX also accept reproducibility="relaxed". Only PyTorch presets accept
+    parallelism. For custom settings, pass runtime= instead of reproducibility
+    and parallelism. VIPER infers the framework from the runtime.
+
+    VIPER infers the Git source and local environment from the workspace,
+    committed uv.lock and active Python environment. Use compute to select a
+    device (default CPU) or supply an explicit env with its own device.
+
+    The draft has a new run ID and independent copies of the declarations.
+    Pass it to execution.run() to save and execute the plan.
     """
     run_id = _new_run_id()
     if stage is not None:
@@ -739,7 +744,7 @@ def plan(
                     levels={}, stages={stage_id: stage}, estimator=stage.outputs[output]
                 )
             },
-            replicates={"r1": ReplicateDraft(seed=0 if seed is None else seed)},
+            replicates={"r1": 0 if seed is None else seed},
         )
     elif experiment is None or seed is not None or output is not None:
         raise ValueError("select an experiment or a standalone stage")
@@ -755,14 +760,17 @@ def plan(
                 "replicate is required when the experiment has multiple replicates"
             )
         replicate = next(iter(experiment.replicates))
-    execution_policy, settings = resolve_execution_policy(
-        reproducibility, parallelism=parallelism
+    execution_policy, settings = resolve_plan_policy(
+        framework=framework,
+        reproducibility=reproducibility,
+        runtime=runtime,
+        parallelism=parallelism,
     )
     if variant not in experiment.variants:
         raise ValueError("variant is absent from the experiment")
     if replicate not in experiment.replicates:
         raise ValueError("replicate is absent from the experiment")
-    source, env = _resolve_plan_environment(source, env, compute)
+    source, env = _resolve_plan_environment(source, env, compute, settings)
     return deepcopy(
         RunPlanDraft(
             experiment=experiment,
@@ -784,7 +792,7 @@ class FrozenPlanFiles(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: RunPlan = Field(description="Compiled run specification saved by freezing.")
-    reference: RunPlanRef = Field(
+    reference: PlanFile = Field(
         description="Immutable reference to the saved run specification."
     )
     files: tuple[Path, ...] = Field(
@@ -803,16 +811,6 @@ class FrozenPlanFiles(BaseModel):
         return next(file for file in self.files if file.as_posix().endswith("/" + path))
 
 
-class _CompiledPlan(BaseModel):
-    """Hold one complete protocol graph before it is published."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    run: RunPlan
-    run_path: RelPath
-    files: dict[RelPath, bytes]
-
-
 def _spec_path(document: ExperimentSpec | VariantSpec | BenchmarkSpec) -> RelPath:
     """Name an authored definition at its canonical protocol path."""
     if isinstance(document, ExperimentSpec):
@@ -825,40 +823,37 @@ def _spec_path(document: ExperimentSpec | VariantSpec | BenchmarkSpec) -> RelPat
 def _freeze_input(
     root: Path,
     stages: Mapping[StageId, StageDraft],
-    draft: StageInputDraft,
+    draft: _BoundStageInput,
     cache: dict[int, InputRef] | None = None,
     *,
     destination: StorageDestination | None = None,
 ) -> InputRef:
     """Compile one input draft into its frozen reference."""
-    selected_destination = destination or LocalStorageDestination()
+    selected_destination = destination or "local"
     cached = None if cache is None else cache.get(id(draft))
     if cached is not None:
         return cached
     if isinstance(draft, ExternalInputDraft):
         path = resolve_path(root, draft.path, operation="read")
         return ExternalInputRef(
-            source=LocalSource(path=path.relative_to(root).as_posix()),
+            source=path.relative_to(root).as_posix(),
             data_role=draft.data_role,
         )
     if isinstance(draft, StageDraftOutputRef):
         owners = [name for name, stage in stages.items() if stage is draft.producer]
         if len(owners) != 1:
             raise ValueError("stage artifact must have one producer in this plan")
-        return FutureInputRef(
-            producer_stage_id=owners[0],
-            name=draft.output_name,
+        return StageArtifactRef(
+            stage_id=owners[0],
+            artifact_name=draft.output_name,
         )
     if (
         isinstance(selected_destination, ViperCloudDestination)
-        and isinstance(
-            draft.run.stored_at,
-            LocalFileRef,
-        )
+        and is_local_file(draft.run.stored_at)
         and current_session() is None
     ):
         raise ValueError("storage_graph_unreachable")
-    if current_session() is None and isinstance(draft.run.stored_at, LocalFileRef):
+    if current_session() is None and is_local_file(draft.run.stored_at):
         try:
             local_artifact_store(draft.run.stored_at).read(draft.run)
         except (OSError, LocalStoreError, VerificationError) as error:
@@ -878,7 +873,7 @@ def _freeze_input(
         destination=selected_destination if current_session() is None else None,
     )[pointer_path]
     stored = StoredInputRef(
-        pointer=ResolvedArtifactPointerRef.model_validate(published.model_dump()),
+        pointer=PointerFile.model_validate(published.model_dump()),
         path=draft.path,
         data_role=draft.data_role,
     )
@@ -1006,8 +1001,12 @@ def input(
 
 @overload
 def input(
-    name: InputName, *, source: RunArtifactDraft | StageDraftOutputRef
+    name: InputName, *, source: Artifact, path: RelPath | None = None
 ) -> InputBinding: ...
+
+
+@overload
+def input(name: InputName, *, source: StageDraftOutputRef) -> InputBinding: ...
 
 
 def input(
@@ -1015,17 +1014,29 @@ def input(
     *,
     path: RelPath | None = None,
     data_role: DataRole | None = None,
-    source: RunArtifactDraft | StageDraftOutputRef | None = None,
+    source: Artifact | StageDraftOutputRef | None = None,
 ) -> ExternalInputDraft | InputBinding:
     """Name a local file or upstream artifact for access through context.inputs.
 
     Local files require path and data_role. Upstream artifacts use source and
-    retain their producer's data role.
+    retain their producer's data role. For a saved artifact, path can override
+    the destination beneath inputs/ in this stage's workspace.
     """
     if source is not None:
-        if path is not None or data_role is not None:
-            raise ValueError("source inputs retain their existing path and data role")
-        return InputBinding(name=name, source=source)
+        if data_role is not None:
+            raise ValueError("source inputs retain their producer's data role")
+        bound = source._input if isinstance(source, Artifact) else source
+        if path is not None:
+            if not isinstance(bound, _SavedInput):
+                raise ValueError("only saved artifacts accept a destination path")
+            bound = _SavedInput(
+                run=bound.run,
+                artifact=bound.artifact,
+                benchmark_result=bound.benchmark_result,
+                path=path,
+                data_role=bound.data_role,
+            )
+        return InputBinding(name=name, source=bound)
     if path is None or data_role is None:
         raise ValueError("local inputs require path and data_role")
     return ExternalInputDraft(name=name, path=path, data_role=data_role)
@@ -1034,74 +1045,28 @@ def input(
 def _stage_inputs(
     inputs: tuple[StageInputDraft | InputBinding, ...]
     | Mapping[InputName, StageInputDraft],
-) -> dict[InputName, StageInputDraft]:
+) -> dict[InputName, _BoundStageInput]:
     """Resolve input names while preserving each selected artifact's producer."""
-    selected: dict[InputName, StageInputDraft] = {}
-    entries: (
-        tuple[tuple[InputName, StageInputDraft], ...]
-        | list[tuple[InputName, StageInputDraft]]
-    )
+    selected: dict[InputName, _BoundStageInput] = {}
+    entries: list[tuple[InputName, StageInputDraft | _SavedInput]]
     if isinstance(inputs, Mapping):
-        entries = tuple(inputs.items())
+        entries = list(inputs.items())
     else:
         entries = []
         for value in inputs:
             if isinstance(value, InputBinding):
                 entries.append((value.name, value.source))
-            elif isinstance(value, ExternalInputDraft):
-                entries.append((value.name, value))
             elif isinstance(value, StageDraftOutputRef):
                 entries.append((value.output_name, value))
             else:
-                entries.append((value.artifact.artifact_name, value))
+                entries.append((value.name, value))
     for name, value in entries:
         if isinstance(value, ExternalInputDraft) and value.name != name:
             raise ValueError("input name conflicts with its mapping key")
         if name in selected:
             raise ValueError(f"duplicate input name: {name!r}")
-        selected[name] = value
+        selected[name] = value._input if isinstance(value, Artifact) else value
     return selected
-
-
-def run_artifact(
-    run: Path | str | RunResultRef,
-    stage_id: StageId | None = None,
-    artifact_name: OutputName | None = None,
-    *,
-    root: Path | None = None,
-    path: RelPath | None = None,
-    data_role: DataRole | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> RunArtifactDraft:
-    """Select a saved artifact without loading its payload.
-
-    Omit the names to select the run's terminal artifact. Use both names for
-    another output. The producer supplies the data role and default input path.
-    """
-    with saved_artifact_selection(run, stage_id, artifact_name, root) as (
-        root,
-        reference,
-        selection,
-    ):
-        fetcher, policy, pointer, producer = artifact_producer(
-            root, reference, selection, None, trusted_source_repositories
-        )
-        with fetcher:
-            _, _, _, declaration, _ = select_artifact_in_run(
-                pointer,
-                verified_run=producer,
-                policy=policy,
-                fetcher=fetcher,
-                expected_data_role=data_role,
-            )
-            default_path = f"inputs/{pointer.artifact.artifact_name}"
-            return RunArtifactDraft(
-                run=reference,
-                artifact=pointer.artifact,
-                benchmark_result=pointer.benchmark_result,
-                path=path or f"{default_path}/{declaration.relative_path}",
-                data_role=declaration.data_role,
-            )
 
 
 def download(
@@ -1184,7 +1149,7 @@ def stage(
     inputs: tuple[StageInputDraft | InputBinding, ...]
     | Mapping[InputName, StageInputDraft] = (),
     outputs: dict[OutputName, OutputDraft],
-    metrics: tuple[MetricDraft[Any], ...] = (),
+    computations: tuple[MetricDraft[Any] | DecoratedMetric, ...] = (),
     objective: MetricObjectiveDraft | None = None,
     env: EnvSpec | None = None,
     eval_id: EvalId | None = None,
@@ -1196,18 +1161,21 @@ def stage(
     """Connect a decorated workspace function to its inputs and outputs.
 
     The decorator selects the stage kind and config class. Omit config to
-    instantiate that class with its defaults; required fields still need values.
+    use that class's defaults. Supply config if it has required fields.
     Tuple inputs use each file or artifact's name. input(name, source=artifact)
     assigns a different name for this function. Duplicate names are rejected.
     Omit inputs when frozen source and config fully determine the outputs.
-    Training and evaluation require an objective; evaluation also requires eval_id and
-    named split_inputs. An embedding objective is optional. Diagnostic outputs
-    are terminal and must be omitted from downstream input selections.
+    Pass each registered method, decorated function or configured measurement
+    in computations. Invoke each direct computation with context.evaluate().
+    Training and evaluation require an objective. Evaluation also requires
+    eval_id and named split_inputs. An embedding objective is optional.
+    Diagnostic outputs are terminal.
 
-    Returned output handles connect this stage to later stages. env overrides
-    the run environment. Verified reuse is the default. Select the fresh-execution
-    mode to force execution in a new run. Benchmark confirmation always executes
-    independently.
+    Pass draft.outputs["model"] to a later stage to connect the stages.
+    The optional env overrides the run environment. Verified reuse is the
+    default. Set reuse="never" to force a fresh execution. Benchmark
+    confirmation always executes independently.
+
     file_access="declared" requires a successful Python read-open for every
     input and checks CPython-visible open attempts against the declared paths.
     input_roots="download" requires every transitive input to end at an immutable
@@ -1231,7 +1199,10 @@ def stage(
                 "config": definition.config_type() if config is None else config,
                 "inputs": selected_inputs,
                 "outputs": outputs,
-                "metrics": metrics,
+                "metrics": tuple(
+                    item if isinstance(item, MetricDraft) else measure(item)
+                    for item in computations
+                ),
                 "env": env,
                 "reuse": reuse,
                 "file_access": file_access,
@@ -1251,16 +1222,18 @@ def _compile_metric(root: Path, draft: MetricDraft[Any]) -> MetricSpec:
     definition = metric_definition(draft.implementation)
     missing = "metric callable or config type has no Python source"
     config_type = type(draft.config)
-    implementation_path = _python_source(draft.implementation, missing)
     config_path = _python_source(config_type, missing)
-    implementation = _callable_reference(
-        root,
-        draft.implementation,
-        implementation_path,
-        outside="metric callable is outside the workspace root",
-    )
+    implementation = registered_reference(draft.implementation)
+    if implementation is None:
+        implementation = _callable_reference(
+            root,
+            draft.implementation,
+            _python_source(draft.implementation, missing),
+            outside="metric callable is outside the workspace root",
+        )
     config_reference = _config_reference(root, config_type, config_path, "metric")
     return MetricSpec(
+        signature=freeze_signature(root, implementation, draft.implementation),
         metric_id=definition.metric_id,
         implementation=implementation,
         config_type=config_reference,
@@ -1274,21 +1247,24 @@ def _compile_metric(root: Path, draft: MetricDraft[Any]) -> MetricSpec:
 def _compile_metrics(root: Path, draft: ExperimentDraft) -> tuple[MetricSpec, ...]:
     """Derive one consistent metric registry from every variant stage."""
     metrics: dict[str, MetricSpec] = {}
+    configured: list[MetricDraft[Any]] = []
     for variant_draft in draft.variants.values():
         for stage_draft in variant_draft.stages.values():
             spec = stage_draft.spec
             if not isinstance(spec, ComputationDraft):
                 continue
-            configured = list(spec.metrics)
+            configured.extend(spec.metrics)
             objective = spec.objective
             if objective is not None:
                 configured.append(objective.metric)
-            for metric_draft in configured:
-                metric = _compile_metric(root, metric_draft)
-                existing = metrics.get(metric.metric_id)
-                if existing is not None and existing != metric:
-                    raise ValueError("one metric ID has conflicting configurations")
-                metrics[metric.metric_id] = metric
+    if len(configured) > 1:
+        verify_metric_projects(root, *(item.implementation for item in configured))
+    for metric_draft in configured:
+        metric = _compile_metric(root, metric_draft)
+        existing = metrics.get(metric.metric_id)
+        if existing is not None and existing != metric:
+            raise ValueError("one metric ID has conflicting configurations")
+        metrics[metric.metric_id] = metric
     return tuple(metrics[metric_id] for metric_id in sorted(metrics))
 
 
@@ -1315,13 +1291,29 @@ def _compile_plan(
     draft: RunPlanDraft,
     *,
     destination: StorageDestination | None = None,
-) -> _CompiledPlan:
+) -> tuple[RunPlan, dict[RelPath, bytes]]:
     """Compile one draft into a complete in-memory protocol graph."""
     repository_root = resolve_root(root)
     require_source_history(repository_root, draft.source)
     experiment_draft = draft.experiment
     variant_draft = experiment_draft.variants[draft.variant]
-    replicate_draft = experiment_draft.replicates[draft.replicate]
+    selected_seed = experiment_draft.replicates[draft.replicate]
+    if draft.benchmark is not None:
+        # Editable drafts can change after plan(). Recheck selections before
+        # freezing inputs or discarding callable identity in the wire format.
+        draft.benchmark.check_selections()
+        evaluations = [
+            stage.spec
+            for stage in variant_draft.stages.values()
+            if isinstance(stage.spec, ComputationDraft) and stage.spec.kind == "eval"
+        ]
+        if len(evaluations) != 1:
+            raise ValueError("benchmark plans require exactly one eval stage")
+        _check_metric_bindings(
+            draft.benchmark.metrics,
+            evaluations[0].metrics,
+            "benchmark metrics must match the evaluation metric definitions",
+        )
     metrics = _compile_metrics(repository_root, experiment_draft)
     experiment_spec = ExperimentSpec(
         experiment_id=experiment_draft.experiment_id,
@@ -1330,10 +1322,7 @@ def _compile_plan(
             for factor_id, factor in sorted(experiment_draft.factors.items())
         ),
         variant_ids=tuple(sorted(experiment_draft.variants)),
-        replicates=tuple(
-            ReplicateSpec(replicate_id=replicate_id, seed=replicate.seed)
-            for replicate_id, replicate in sorted(experiment_draft.replicates.items())
-        ),
+        replicates=tuple(sorted(experiment_draft.replicates.items())),
         metrics=metrics,
     )
     variants = tuple(
@@ -1376,8 +1365,8 @@ def _compile_plan(
         benchmark_draft = draft.benchmark
 
         def resolve_benchmark_input(
-            value: RunArtifactDraft,
-        ) -> ResolvedArtifactPointerRef:
+            value: _SavedInput,
+        ) -> PointerFile:
             """Freeze one benchmark input as an exact completed-run pointer."""
             selected = _freeze_input(
                 repository_root,
@@ -1386,9 +1375,7 @@ def _compile_plan(
                 input_cache,
                 destination=destination,
             )
-            if not isinstance(selected, StoredInputRef) or not isinstance(
-                selected.pointer, ResolvedArtifactPointerRef
-            ):
+            if not isinstance(selected, StoredInputRef):
                 raise ValueError("benchmark inputs must select completed-run artifacts")
             return selected.pointer
 
@@ -1437,7 +1424,7 @@ def _compile_plan(
         variant_id=draft.variant,
         replicate_id=draft.replicate,
         benchmark_id=(None if benchmark_spec is None else benchmark_spec.benchmark_id),
-        seed=replicate_draft.seed,
+        seed=selected_seed,
         source=draft.source,
         env=draft.env,
         reproducibility=draft.reproducibility,
@@ -1454,7 +1441,7 @@ def _compile_graph(
     stages: Mapping[StageId, StageApplicationUnion],
     documents: Sequence[ExperimentSpec | VariantSpec | BenchmarkSpec],
     **run_fields: Any,
-) -> _CompiledPlan:
+) -> tuple[RunPlan, dict[RelPath, bytes]]:
     """Compile the complete graph and pin every serialized stage record."""
     files = {
         _spec_path(document): serialize_document(document) for document in documents
@@ -1474,7 +1461,7 @@ def _compile_graph(
     run = RunPlan.model_validate({**run_fields, "stages": tuple(refs)})
     path = f"{run_root(run)}/spec.yaml"
     files[path] = serialize_document(run)
-    return _CompiledPlan(run=run, run_path=path, files=files)
+    return run, files
 
 
 def freeze_run_plan(
@@ -1496,14 +1483,15 @@ def freeze_run_plan(
             draft.run_id,
             load_storage_settings(repository_root).destination,
         )
-        compiled = _compile_plan(
+        run, files = _compile_plan(
             repository_root,
             draft,
             destination=destination,
         )
         return _save_compiled_plan(
             repository_root,
-            compiled,
+            run,
+            files,
             publication.operation_path,
             trusted_source_repositories=trusted_source_repositories,
         )
@@ -1511,7 +1499,8 @@ def freeze_run_plan(
 
 def _save_compiled_plan(
     root: Path,
-    compiled: _CompiledPlan,
+    run: RunPlan,
+    files: dict[RelPath, bytes],
     publication_path: Path | None,
     *,
     trusted_source_repositories: frozenset[str] = frozenset(),
@@ -1519,37 +1508,33 @@ def _save_compiled_plan(
     """Admit source and inputs before writing and publishing the frozen graph."""
     if current_session() is not None:
         stages = {
-            stage.stage_id: load_stage_document(
-                parse_yaml_bytes(compiled.files[stage.spec])
-            )
-            for stage in compiled.run.stages
+            stage.stage_id: load_stage_document(parse_yaml_bytes(files[stage.spec]))
+            for stage in run.stages
         }
         verify_workspace_sources(
             root,
-            compiled.run,
+            run,
             stages,
             ExperimentSpec.model_validate(
-                parse_yaml_bytes(
-                    compiled.files[experiment_spec_path(compiled.run.experiment_id)]
-                )
+                parse_yaml_bytes(files[experiment_spec_path(run.experiment_id)])
             ),
         )
         enroll_plan_inputs(
             root,
-            compiled.run,
+            run,
             stages=stages,
             trusted_source_repositories=trusted_source_repositories,
         )
-    paths = tuple(
-        resolve_path(root, path, operation="write") for path in compiled.files
-    )
-    for path, raw in zip(paths, compiled.files.values(), strict=True):
+    paths = tuple(resolve_path(root, path, operation="write") for path in files)
+    for path, raw in zip(paths, files.values(), strict=True):
         write_synchronized(path, raw)
-    published = ArtifactStore(root).write(compiled.files)
-    reference = RunPlanRef.model_validate(published[compiled.run_path].model_dump())
+    published = ArtifactStore(root).write(files)
+    reference = PlanFile.model_validate(
+        published[f"{run_root(run)}/spec.yaml"].model_dump()
+    )
     StorageRegistry(root).register_frozen_plan(reference)
     return FrozenPlanFiles(
-        run=compiled.run,
+        run=run,
         reference=reference,
         files=paths,
         publication_path=publication_path,
@@ -1566,9 +1551,9 @@ def _stage_output(
     """Select a declared result output without guessing among several outputs."""
     if output is None:
         if kind == "train":
-            output = keys.Train.MODEL
+            output = keys.MODEL
         elif kind == "eval":
-            output = keys.Eval.PREDICTIONS
+            output = keys.PREDICTIONS
         elif len(names) == 1:
             output = names[0]
         else:
@@ -1622,7 +1607,7 @@ def freeze_stage_plan(
         {
             name: value
             for name, value in selected_stage.inputs.items()
-            if isinstance(value, FutureInputRef)
+            if isinstance(value, StageArtifactRef)
         }
         if isinstance(selected_stage, ComputationApplication)
         else {}
@@ -1682,11 +1667,11 @@ def freeze_stage_plan(
         stage_payload = selected_stage.model_dump(mode="python")
         for name, dependency in future.items():
             draft = supplied[name]
-            if not isinstance(draft, RunArtifactDraft):
+            if not isinstance(draft, _SavedInput):
                 raise StageSelectionError(
                     "standalone inputs must select completed runs"
                 )
-            declaration = stages[dependency.producer_stage_id].outputs[dependency.name]
+            declaration = stages[dependency.stage_id].outputs[dependency.artifact_name]
             if draft.data_role != declaration.data_role:
                 raise StageSelectionError(
                     "input data role differs from the parent stage"
@@ -1707,7 +1692,7 @@ def freeze_stage_plan(
                 )
             )
         derived_stage = load_stage_document(stage_payload)
-        compiled = _compile_graph(
+        run, files = _compile_graph(
             relative_root,
             {stage_id: derived_stage},
             (derived_experiment, derived_variant),
@@ -1720,7 +1705,7 @@ def freeze_stage_plan(
             },
         )
         verify_run_plan_relationships(
-            compiled.run,
+            run,
             derived_experiment,
             derived_variant,
             None,
@@ -1728,7 +1713,8 @@ def freeze_stage_plan(
         )
         return _save_compiled_plan(
             root,
-            compiled,
+            run,
+            files,
             publication.operation_path,
             trusted_source_repositories=trusted_source_repositories,
         )
@@ -1742,22 +1728,24 @@ def expand(
     source: GitSource | None = None,
     env: EnvSpec | None = None,
     compute: ComputeSpec | None = None,
-    reproducibility: Literal["reproducible", "relaxed"] | RuntimeSpec = (
-        "reproducible"
-    ),
+    framework: Literal["numpy", "jax", "torch"] | None = None,
+    reproducibility: Literal["reproducible", "relaxed"] | None = None,
+    runtime: RuntimeSpec | None = None,
     parallelism: ParallelismSpec | None = None,
     variants: tuple[VariantId, ...] | None = None,
     replicates: tuple[ReplicateId, ...] | None = None,
 ) -> tuple[RunPlanDraft, ...]:
     """Create plans for selected variant-replicate pairs in declaration order.
 
-    Omit run_ids to generate a new ID for each pair. An explicit mapping
-    assigns each selected pair its caller-supplied ID.
-    Omitted filters select all declared names. The returned tuple is
-    ordered by variant, then replicate, regardless of filter order. Each plan
-    is copied as in plan(); file writes occur during freezing.
-    Resolve source, environment, and policy defaults once for the selected set.
-    Compute selects the inferred local device, with CPU as the default.
+    Omit variants and replicates to include every pair. The returned tuple
+    follows variant order, then replicate order, regardless of filter order.
+    Omit run_ids to generate an ID for each pair or supply a mapping of
+    selected pairs to IDs.
+
+    The drafts share the source, environment and policy resolved for the batch.
+    As in plan(), use framework="numpy" for CPU NumPy, framework="jax" for JAX
+    or omit framework for PyTorch. Pass runtime= for custom settings. Each
+    draft is an independent copy. Freezing a draft writes its files.
     """
     if variants is not None and len(variants) != len(set(variants)):
         raise ValueError("variant filter contains duplicates")
@@ -1804,12 +1792,15 @@ def expand(
     if len(assigned) != len(set(assigned)):
         raise ValueError("run IDs must be unique")
 
-    execution_policy, settings = resolve_execution_policy(
-        reproducibility, parallelism=parallelism
+    execution_policy, settings = resolve_plan_policy(
+        framework=framework,
+        reproducibility=reproducibility,
+        runtime=runtime,
+        parallelism=parallelism,
     )
     if not assigned:
         return ()
-    source, env = _resolve_plan_environment(source, env, compute)
+    source, env = _resolve_plan_environment(source, env, compute, settings)
     return tuple(
         deepcopy(
             RunPlanDraft(

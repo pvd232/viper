@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -20,7 +20,7 @@ from viper import config, http
 from viper._file_identity import identify_path
 from viper._progress import Reporter
 from viper.artifact_values import (
-    FileObject,
+    Readable,
     ResolvedSingleFileArtifact,
 )
 from viper.authoring import DownloadSpecDraft, _freeze_stage, download
@@ -292,6 +292,7 @@ def _invoke_conforming_http(
         workspace,
         selected_destination,
     )
+    assert not hasattr(result, "identity")
     return result.body.read_bytes()
 
 
@@ -492,7 +493,7 @@ def test_inferred_policy_follows_only_same_origin_redirects(
     )
     outputs = {
         "body": output(
-            relative_path="body", loader=FileObject.read_bytes, data_role=DataRole.TRAIN
+            relative_path="body", loader=_load_body, data_role=DataRole.TRAIN
         )
     }
     transport = resolve_http(tmp_path, BuiltinHttpImplementationSpec())
@@ -566,7 +567,7 @@ def test_https_redirect_defaults(
         outputs={
             "body": output(
                 relative_path="body",
-                loader=FileObject.read_bytes,
+                loader=_load_body,
                 data_role=DataRole.TRAIN,
             )
         },
@@ -589,7 +590,7 @@ def test_https_redirect_defaults(
     with httpx.MockTransport(response) as transport:
 
         def fetch() -> bytes:
-            return invoke_http(
+            result, _ = http._invoke_http(
                 tmp_path,
                 resolve_http(tmp_path, BuiltinHttpImplementationSpec()),
                 request,
@@ -597,8 +598,9 @@ def test_https_redirect_defaults(
                 tmp_path,
                 tmp_path / "body",
                 environment={"DATA_TOKEN": "secret"},
-                _transport=cast(httpx.HTTPTransport, transport),
-            ).body.read_bytes()
+                transport=cast(httpx.HTTPTransport, transport),
+            )
+            return result.body.read_bytes()
 
         if allowed:
             assert fetch() == body
@@ -815,6 +817,12 @@ def test_project_http_receives_typed_configs_and_exact_destination(
     assert result.body == workspace / "body"
     assert result.body.read_bytes() == body
     assert result.response.status == 206
+    assert not hasattr(result, "identity")
+    supplied: dict[str, Any] = dict(
+        body=result.body, response=result.response, identity=None
+    )
+    with pytest.raises(TypeError, match="identity"):
+        http.HttpResult(**supplied)
 
     missing_executable = spec.model_copy(
         update={
@@ -998,6 +1006,7 @@ def test_streaming_size_limit_aborts_before_complete_body(
 
 def test_pooled_downloads_reuse_connections_without_sharing_cookies(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Observe concurrent, bounded HTTPX retrievals with isolated request state."""
     body = b"verified response"
@@ -1006,6 +1015,13 @@ def test_pooled_downloads_reuse_connections_without_sharing_cookies(
     cookies: list[str | None] = []
     lock = threading.Lock()
     barrier = threading.Barrier(2)
+    checked: list[Path] = []
+
+    def observe_body(path: Path):
+        checked.append(path)
+        return identify_path(path)
+
+    monkeypatch.setattr(http, "identify_path", observe_body)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1082,9 +1098,10 @@ def test_pooled_downloads_reuse_connections_without_sharing_cookies(
         assert 2 <= peak <= 12
         assert len(ports) <= 12
         assert cookies == [None] * len(names)
+        assert sorted(checked) == sorted(paths.values())
 
 
-def _load_body(path: FileObject) -> bytes:
+def _load_body(path: Readable) -> bytes:
     """Read test output bytes."""
     return path.read_bytes()
 
@@ -1110,15 +1127,12 @@ def test_authoring_pins_and_resolves_aria2(tmp_path: Path) -> None:
     )
     assert saved == spec
     resolved = resolve_http(tmp_path, saved)
-    (executable,) = resolved.external_executables
-    with executable.path.open("rb") as stream:
-        assert (
-            hashlib.file_digest(stream, "sha256").hexdigest() == executable.spec.sha256
-        )
+    (path,) = resolved.executable_paths
+    (executable,) = resolved.spec.executables
+    with path.open("rb") as stream:
+        assert hashlib.file_digest(stream, "sha256").hexdigest() == executable.sha256
     changed = saved.model_copy(
-        update={
-            "executables": (executable.spec.model_copy(update={"sha256": "0" * 64}),)
-        }
+        update={"executables": (executable.model_copy(update={"sha256": "0" * 64}),)}
     )
     with pytest.raises(HttpRetrievalError, match="executable identity differs"):
         resolve_http(tmp_path, changed)
@@ -1236,3 +1250,30 @@ def test_aria2_refreshes_expired_redirect_once(
         assert value.body.read_bytes() == b"verified response"
         assert value.response.response_url.query == "lease=2"
     assert received.count((source, None)) == 2
+
+
+def test_executable_paths_require_exact_arity_and_private_credential(
+    tmp_path: Path,
+) -> None:
+    """Reject surplus and missing paths. A transient secret stays out of repr."""
+    spec = ExternalExecutableSpec(
+        executable_id="aria2c", command="aria2c", sha256="a" * 64, bytes=1
+    )
+    with pytest.raises(ValidationError, match="executables differ"):
+        ResolvedHttpImplementation(
+            spec=BuiltinHttpImplementationSpec(id="aria2", executables=(spec,)),
+        )
+    with pytest.raises(ValidationError, match="executables differ"):
+        ResolvedHttpImplementation(
+            spec=BuiltinHttpImplementationSpec(), executable_paths=(tmp_path,)
+        )
+    context = http.HttpContext(
+        request=_request(),
+        credential="test-secret",
+        workspace=tmp_path,
+        destination=tmp_path / "out",
+        policy=_policy(host="data.example.test", port=443),
+        config=config.HttpConfig(),
+        executables={},
+    )
+    assert "test-secret" not in repr(context)

@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import sqlite3
+import sys
 import tempfile
 import unittest
 from collections.abc import Mapping
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime
+from fractions import Fraction
 from io import BytesIO
+from itertools import permutations, product
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +22,7 @@ import numpy as np
 import pytest
 import torch
 import yaml
-from pydantic import HttpUrl, TypeAdapter
+from pydantic import HttpUrl, TypeAdapter, ValidationError
 
 from tests.fixtures import (
     DEFAULT_ARTIFACT_LOADER_SOURCE,
@@ -36,11 +42,28 @@ from tests.fixtures import (
     verification_policy,
 )
 from tests.git_repository import run_git
+from viper import (
+    _methods,
+    _metric_records,
+    _rational_spec,
+    _registered,
+    config,
+    keys,
+    metrics,
+    publication,
+)
 from viper import _subprocess as subprocess
-from viper import config
+from viper import ontology as o
+from viper._batch_publication import _complete, _start
+from viper._measurement import metric_evidence
+from viper._metric_call import SpecificationObservation
+from viper._ontology import Recording
 from viper._schema import NonEmptyStr
 from viper._source import RunFetcher
 from viper._verification.attempt import (
+    _verify_measurement_stream,
+    _verify_stage_dependencies,
+    require_stage_measurements,
     verify_attempt_files,
 )
 from viper._verification.plan import (
@@ -75,58 +98,51 @@ from viper.evidence import (
 )
 from viper.experiments import (
     ExperimentSpec,
-    ReplicateSpec,
     VariantSpec,
     stage_config_sha256,
 )
 from viper.ids import InputName
 from viper.inputs import (
-    FutureInputRef,
     InputRef,
     ResolvedProducerInputRef,
     StoredInputRef,
 )
-from viper.keys import Train as TrainKeys
 from viper.metrics import MetricObjectiveSpec, MetricSpec
 from viper.outputs import OutputSpec
 from viper.randomness import JaxKeyState
 from viper.references import (
-    ArtifactPointerRef,
     CallableRef,
     GitFileRef,
     GitSource,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
-    ResolvedArtifactPointerRef,
+    InvocationFile,
+    PlanFile,
+    PointerFile,
     ResolvedFileRef,
-    ResolvedGitFileRef,
-    ResolvedStageInvocationRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
+    StoredFile,
+    is_huggingface_file,
 )
 from viper.repository import RootError, read_local_git_source, read_source
-from viper.reuse import ExecutedStageCompletion
+from viper.reuse import ExecutedStageCompletion, ReusedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
-    AttemptJournalRef,
-    ResolvedAttemptRef,
+    AttemptFile,
+    JournalFile,
     RunAttempt,
     RunPlan,
     RunResult,
     RunStageRef,
 )
 from viper.runtime import (
-    CPUBackendContext,
-    CPUComputeSpec,
     CPUContext,
     ExecutionContext,
-    ExecutionPolicyRef,
-    GCEBootImageRef,
     GCEEnvSpec,
     GCEHostContext,
+    GCEProvisioningRef,
     NativeLibraryContext,
     NativeThreadPoolContext,
     NumericalRuntimeContext,
@@ -135,20 +151,21 @@ from viper.runtime import (
 )
 from viper.serialization import document_digest, semantic_document_digest
 from viper.stages import (
-    BuildApplication,
     ComputationApplicationUnion,
     ComputationResult,
-    DiagnosticApplication,
     DownloadApplication,
     DownloadResult,
     EvalApplication,
+    StageApplicationUnion,
     StageContextBinding,
     StageInvocationReceipt,
     TrainApplication,
+    _BuildOrDiagnosticApplication,
 )
 from viper.storage import ArtifactStore
 from viper.verification import (
     VerificationSession,
+    _ProofWalk,
     _verify_pointer_producer_structure,
     _verify_producer_inputs,
     verify_pointer_producer,
@@ -178,27 +195,29 @@ ATTEMPT_JOURNAL_RAW = (
 )
 
 
-def attempt_journal(attempt_id: int) -> AttemptJournalRef:
+def attempt_journal(attempt_id: int) -> JournalFile:
     """Build one exact synthetic journal reference for an attempt fixture."""
-    return AttemptJournalRef(
+    return JournalFile.at(
         sha256=sha256(ATTEMPT_JOURNAL_RAW),
         bytes=len(ATTEMPT_JOURNAL_RAW),
         stored_at=git_file(f"{RUN_ROOT}/attempts/{attempt_id}/journal.jsonl"),
     )
 
 
-def attempt_reference(attempt: RunAttempt) -> tuple[ResolvedAttemptRef, bytes]:
+def attempt_reference(attempt: RunAttempt) -> tuple[AttemptFile, bytes]:
     """Serialize one attempt and return its immutable fixture reference."""
     raw = yaml_bytes(attempt)
     return (
-        ResolvedAttemptRef(
+        AttemptFile.at(
             sha256=sha256(raw),
             bytes=len(raw),
-            stored_at=HuggingFaceFileRef(
-                repository=HF_REPOSITORY,
-                commit=SNAPSHOT_COMMIT,
+            stored_at=StoredFile(
+                snapshot=HuggingFaceStageResultSnapshotRef(
+                    repository=HF_REPOSITORY,
+                    commit=SNAPSHOT_COMMIT,
+                    repo_type="dataset",
+                ),
                 path=f"{RUN_ROOT}/attempts/{attempt.attempt_id}/resolved.yaml",
-                repo_type="dataset",
             ),
         ),
         raw,
@@ -240,10 +259,10 @@ def git_file(path: str, *, commit: str = GIT_COMMIT) -> GitFileRef:
     )
 
 
-def artifact_pointer(path: str) -> ArtifactPointerRef:
+def artifact_pointer(path: str) -> GitFileRef:
     """Build one canonical promoted-artifact pointer reference."""
     output_name = Path(path).parent.name
-    return ArtifactPointerRef(
+    return GitFileRef(
         repository=REPOSITORY,
         commit=GIT_COMMIT,
         path=f".viper/pointers/{SHA_A}/download/{output_name}.pointer.yaml",
@@ -254,13 +273,14 @@ def environment() -> GCEEnvSpec:
     """Build the shared requested GCE environment."""
     return GCEEnvSpec(
         kind="gce",
-        provisioning=GCEBootImageRef(
+        provisioning=GCEProvisioningRef(
+            kind="boot_image",
             project="viper-project",
             name="viper-image",
             id="123456",
         ),
         machine_type="n2-standard-8",
-        compute=CPUComputeSpec(kind="cpu"),
+        compute="cpu",
         lockfile=git_file("uv.lock"),
         python_env=python_environment(),
     )
@@ -272,7 +292,8 @@ def execution_context(seed: int = 42) -> ExecutionContext:
         host=GCEHostContext(
             provider="gce",
             project_id="viper-project",
-            provisioning=GCEBootImageRef(
+            provisioning=GCEProvisioningRef(
+                kind="boot_image",
                 project="viper-project",
                 name="viper-image",
                 id="123456",
@@ -288,7 +309,7 @@ def execution_context(seed: int = 42) -> ExecutionContext:
             model="Intel Cascade Lake",
             instruction_features=("avx2",),
         ),
-        backend=CPUBackendContext(kind="cpu", device="cpu"),
+        backend="cpu",
         numerical_runtime=NumericalRuntimeContext(
             python_version="3.12.4",
             pytorch_version="2.7.1",
@@ -306,19 +327,19 @@ def execution_context(seed: int = 42) -> ExecutionContext:
     )
 
 
-def resolved_git(raw: bytes, path: str) -> ResolvedGitFileRef:
+def resolved_git(raw: bytes, path: str) -> ResolvedFileRef[GitFileRef]:
     """Bind exact bytes to their immutable Git location."""
-    return ResolvedGitFileRef(
+    return ResolvedFileRef[GitFileRef](
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=git_file(path),
     )
 
 
-def resolved_pointer(path: str) -> ResolvedArtifactPointerRef:
+def resolved_pointer(path: str) -> PointerFile:
     """Build one resolved artifact-pointer reference."""
     raw = b"pointer"
-    return ResolvedArtifactPointerRef(
+    return PointerFile.at(
         sha256=sha256(raw),
         bytes=len(raw),
         stored_at=artifact_pointer(path),
@@ -338,7 +359,7 @@ def run_spec(
     stage_specs: list[tuple[str, object]],
     *,
     estimator_stage: str = "train",
-    estimator_artifact: str = TrainKeys.MODEL,
+    estimator_artifact: str = keys.MODEL,
 ) -> tuple[RunPlan, dict[str, bytes]]:
     """Build a run plan and the stage-spec files it identifies."""
     documents: dict[str, bytes] = {}
@@ -358,7 +379,7 @@ def run_spec(
         )
         if isinstance(spec, TrainApplication):
             documents[str(spec.implementation.path)] = b"def fit(context):\n    pass\n"
-        elif isinstance(spec, BuildApplication):
+        elif isinstance(spec, _BuildOrDiagnosticApplication) and spec.kind == "build":
             documents[str(spec.implementation.path)] = (
                 b"def build_prior(context):\n    pass\n"
             )
@@ -372,7 +393,7 @@ def run_spec(
         source=GitSource(repository=REPOSITORY, commit=GIT_COMMIT),
         env=environment(),
         reproducibility=reproducibility(),
-        execution_policy=ExecutionPolicyRef(mode="custom"),
+        execution_policy="custom",
         stages=tuple(stage_refs),
         estimator=StageArtifactRef(
             stage_id=estimator_stage,
@@ -386,15 +407,14 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
     """Build a valid training-stage request."""
     inputs: dict[InputName, InputRef] = {}
     if future_prior:
-        inputs["prior"] = FutureInputRef(
-            kind="future",
-            producer_stage_id="build",
-            name="prior",
+        inputs["prior"] = StageArtifactRef(
+            stage_id="build",
+            artifact_name="prior",
         )
     else:
         inputs["training_dataset"] = StoredInputRef(
             kind="stored",
-            pointer=artifact_pointer("inputs/datasets/replogle/current.pointer.yaml"),
+            pointer=resolved_pointer("inputs/datasets/replogle/current.pointer.yaml"),
             path="inputs/datasets/replogle/dataset.h5ad",
             data_role=DataRole.TRAIN,
         )
@@ -416,14 +436,14 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
             {"epochs": 10, "batch_size": 64, "learning_rate": 0.001}
         ),
         outputs={  # pyright: ignore[reportArgumentType]
-            TrainKeys.MODEL: OutputSpec(
+            keys.MODEL: OutputSpec(
                 kind="file",
                 path=(f"{RUN_ROOT}/artifacts/train/model/parameters.safetensors"),
                 relative_path="parameters.safetensors",
                 loader=loader_ref("parameters"),
                 data_role=DataRole.TRAIN,
             ),
-            TrainKeys.RESUME_STATE: OutputSpec(
+            keys.RESUME_STATE: OutputSpec(
                 kind="file",
                 path=f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.pt",
                 relative_path="resume_state.pt",
@@ -434,9 +454,10 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
     )
 
 
-def build_spec() -> BuildApplication:
+def build_spec() -> _BuildOrDiagnosticApplication:
     """Build a valid prior-construction request."""
-    return BuildApplication(
+    return _BuildOrDiagnosticApplication(
+        kind="build",
         implementation=stage_implementation_ref(
             "domain/prior_builder.py",
             b"def build_prior(context):\n    pass\n",
@@ -446,7 +467,7 @@ def build_spec() -> BuildApplication:
         inputs={
             "depmap": StoredInputRef(
                 kind="stored",
-                pointer=artifact_pointer("inputs/priors/depmap/current.pointer.yaml"),
+                pointer=resolved_pointer("inputs/priors/depmap/current.pointer.yaml"),
                 path="inputs/priors/depmap/prior.parquet",
                 data_role=DataRole.TRAIN,
             )
@@ -468,13 +489,14 @@ def resolved_environment(lock_raw: bytes) -> ResolvedGCEEnv:
     """Bind the requested environment to its immutable machine image and lockfile."""
     return ResolvedGCEEnv(
         kind="gce",
-        provisioning=GCEBootImageRef(
+        provisioning=GCEProvisioningRef(
+            kind="boot_image",
             project="viper-project",
             name="viper-image",
             id="123456",
         ),
         machine_type="n2-standard-8",
-        compute=CPUComputeSpec(kind="cpu"),
+        compute="cpu",
         lockfile=resolved_git(lock_raw, "uv.lock"),
         python_env=python_environment(),
     )
@@ -483,12 +505,12 @@ def resolved_environment(lock_raw: bytes) -> ResolvedGCEEnv:
 def invocation_evidence(
     run: RunPlan,
     stage_id: str,
-    stage: TrainApplication | BuildApplication,
+    stage: TrainApplication | _BuildOrDiagnosticApplication,
     *,
     inputs: dict[str, str],
     started_at: datetime,
     completed_at: datetime,
-) -> tuple[ResolvedStageInvocationRef, bytes]:
+) -> tuple[InvocationFile, bytes]:
     """Build one invocation receipt and its immutable reference."""
     inputs = {
         name: stored_input_path(
@@ -525,13 +547,13 @@ def invocation_evidence(
     )
     raw = yaml_bytes(receipt)
     path = f"{RUN_ROOT}/attempts/1/invocations/{stage_id}.yaml"
-    reference = ResolvedStageInvocationRef(
+    reference = InvocationFile.at(
         sha256=sha256(raw),
         bytes=len(raw),
-        stored_at=HuggingFaceFileRef(
-            repository=HF_REPOSITORY,
-            commit=SNAPSHOT_COMMIT,
-            repo_type="dataset",
+        stored_at=StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository=HF_REPOSITORY, commit=SNAPSHOT_COMMIT, repo_type="dataset"
+            ),
             path=path,
         ),
     )
@@ -576,7 +598,7 @@ class FileVerificationTests(unittest.TestCase):
         )
         base = train_spec()
         outputs = dict(base.outputs)
-        outputs[TrainKeys.MODEL] = outputs[TrainKeys.MODEL].model_copy(
+        outputs[keys.MODEL] = outputs[keys.MODEL].model_copy(
             update={"loader": loader_ref("parameters", loader_raw)}
         )
         spec = base.model_copy(
@@ -586,7 +608,7 @@ class FileVerificationTests(unittest.TestCase):
             }
         )
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL]
+        declaration = spec.outputs[keys.MODEL]
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
@@ -617,14 +639,14 @@ class FileVerificationTests(unittest.TestCase):
             validation = load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=POLICY,
                 fetcher=reader,
             )
         self.assertEqual(hashes.call_count, 0)
 
-        self.assertEqual(validation.guarantee, "artifact.loadability")
+        self.assertEqual(validation, "artifact.loadability")
         self.assertEqual(original.read_bytes(), content)
 
         with (
@@ -637,7 +659,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=POLICY,
                 fetcher=lambda _: loader_raw,
@@ -647,7 +669,7 @@ class FileVerificationTests(unittest.TestCase):
         """Check both in-memory and local files, including same-length changes."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL].model_copy(update={"loader": None})
+        declaration = spec.outputs[keys.MODEL].model_copy(update={"loader": None})
         content = b"abcd"
         saved = SnapshotFileRef(
             path=str(declaration.path), sha256=sha256(content), bytes=len(content)
@@ -661,9 +683,9 @@ class FileVerificationTests(unittest.TestCase):
                 artifact=resolved, data_role=declaration.data_role, files=(file,)
             )
             result = load_verified_artifact(
-                run, declaration, TrainKeys.MODEL, verified, policy=POLICY
+                run, declaration, keys.MODEL, verified, policy=POLICY
             )
-            self.assertEqual(result.guarantee, "artifact.loadability")
+            self.assertEqual(result, "artifact.loadability")
 
         with (
             tempfile.TemporaryDirectory() as directory,
@@ -686,7 +708,7 @@ class FileVerificationTests(unittest.TestCase):
         """Reject loader execution when the source repository is not trusted."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL]
+        declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -711,7 +733,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=VerificationPolicy(trusted_source_repositories=frozenset()),
                 fetcher=lambda _: b"def load(path): return path.read_bytes()\n",
@@ -721,7 +743,7 @@ class FileVerificationTests(unittest.TestCase):
         """Reject loader bytes whose SHA-256 differs at the same byte count."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL]
+        declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -743,7 +765,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=POLICY,
                 fetcher=SyntheticSourceReader(lambda _: bytes(tampered)),
@@ -754,12 +776,12 @@ class FileVerificationTests(unittest.TestCase):
         loader_raw = b"def load(path):\n    raise ValueError('broken')\n"
         base = train_spec()
         outputs = dict(base.outputs)
-        outputs[TrainKeys.MODEL] = outputs[TrainKeys.MODEL].model_copy(
+        outputs[keys.MODEL] = outputs[keys.MODEL].model_copy(
             update={"loader": loader_ref("parameters", loader_raw)}
         )
         spec = base.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.MODEL]
+        declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -779,7 +801,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.MODEL,
+                keys.MODEL,
                 verified,
                 policy=POLICY,
                 fetcher=SyntheticSourceReader(lambda _: loader_raw),
@@ -790,12 +812,12 @@ class FileVerificationTests(unittest.TestCase):
         loader_raw = b"def load(path):\n    return {}\n"
         base = train_spec()
         outputs = dict(base.outputs)
-        outputs[TrainKeys.RESUME_STATE] = outputs[TrainKeys.RESUME_STATE].model_copy(
+        outputs[keys.RESUME_STATE] = outputs[keys.RESUME_STATE].model_copy(
             update={"loader": loader_ref("resume_state", loader_raw)}
         )
         spec = base.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.RESUME_STATE]
+        declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -818,7 +840,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.RESUME_STATE,
+                keys.RESUME_STATE,
                 verified,
                 policy=POLICY,
                 fetcher=SyntheticSourceReader(lambda _: loader_raw),
@@ -835,12 +857,12 @@ class FileVerificationTests(unittest.TestCase):
         )
         base = train_spec()
         outputs = dict(base.outputs)
-        outputs[TrainKeys.RESUME_STATE] = outputs[TrainKeys.RESUME_STATE].model_copy(
+        outputs[keys.RESUME_STATE] = outputs[keys.RESUME_STATE].model_copy(
             update={"loader": loader_ref("resume_state", loader_raw)}
         )
         spec = base.model_copy(update={"outputs": outputs})
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.RESUME_STATE]
+        declaration = spec.outputs[keys.RESUME_STATE]
         saved = resume_state()
         assert saved.dataloader is not None
         saved.dataloader.state_dict["pool_seen"] = np.array([1, 0], dtype=np.int32)
@@ -863,18 +885,18 @@ class FileVerificationTests(unittest.TestCase):
         validation = load_verified_artifact(
             run,
             declaration,
-            TrainKeys.RESUME_STATE,
+            keys.RESUME_STATE,
             verified,
             policy=POLICY,
             fetcher=SyntheticSourceReader(lambda _: loader_raw),
         )
-        self.assertEqual(validation.guarantee, "artifact.semantic.resume_state")
+        self.assertEqual(validation, "artifact.semantic.resume_state")
 
     def test_resume_state_must_match_run_dataloader(self) -> None:
         """Verify that resume state must match run dataloader."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.RESUME_STATE]
+        declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
 
         resolved = ResolvedSingleFileArtifact(
@@ -912,7 +934,7 @@ class FileVerificationTests(unittest.TestCase):
             load_verified_artifact(
                 run,
                 declaration,
-                TrainKeys.RESUME_STATE,
+                keys.RESUME_STATE,
                 verified,
                 policy=POLICY,
                 fetcher=SyntheticSourceReader(lambda _: loader_raw),
@@ -922,7 +944,7 @@ class FileVerificationTests(unittest.TestCase):
         """Match the saved generator and key identities to the run."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
-        declaration = spec.outputs[TrainKeys.RESUME_STATE]
+        declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
@@ -944,23 +966,16 @@ class FileVerificationTests(unittest.TestCase):
         )
         baseline = resume_state()
         rng = baseline.main_process_rng
-        numpy_state = rng.numpy
         mismatches = (
             (
                 "artifact.semantic.resume_state: NumPy generator names differ",
                 run,
-                rng.model_copy(
-                    update={"numpy": numpy_state.model_copy(update={"generators": {}})}
-                ),
+                rng.model_copy(update={"numpy_generators": {}}),
             ),
             (
                 "artifact.semantic.resume_state: legacy NumPy state differs",
                 run,
-                rng.model_copy(
-                    update={
-                        "numpy": numpy_state.model_copy(update={"legacy_global": None})
-                    }
-                ),
+                rng.model_copy(update={"numpy_legacy": None}),
             ),
             (
                 "artifact.semantic.resume_state: JAX keys differ",
@@ -1014,7 +1029,7 @@ class FileVerificationTests(unittest.TestCase):
                 )
                 value = mismatched.model_dump(mode="python")
                 loader_raw = (f"def load(path):\n    return {value!r}\n").encode()
-                declaration = spec.outputs[TrainKeys.RESUME_STATE].model_copy(
+                declaration = spec.outputs[keys.RESUME_STATE].model_copy(
                     update={"loader": loader_ref("resume_state", loader_raw)}
                 )
 
@@ -1022,7 +1037,7 @@ class FileVerificationTests(unittest.TestCase):
                     load_verified_artifact(
                         selected_run,
                         declaration,
-                        TrainKeys.RESUME_STATE,
+                        keys.RESUME_STATE,
                         verified,
                         policy=POLICY,
                         fetcher=SyntheticSourceReader(lambda _: loader_raw),
@@ -1132,12 +1147,11 @@ class FileVerificationTests(unittest.TestCase):
             "sha256": sha256(raw),
             "bytes": len(raw),
         }
-        seen: list[HuggingFaceFileRef] = []
+        seen: list[StoredFile[HuggingFaceStageResultSnapshotRef]] = []
 
         def fetcher(location: object) -> bytes:
             """Return fixture bytes for one storage location."""
-            self.assertIsInstance(location, HuggingFaceFileRef)
-            assert isinstance(location, HuggingFaceFileRef)
+            assert is_huggingface_file(location)
             seen.append(location)
             return raw
 
@@ -1148,7 +1162,7 @@ class FileVerificationTests(unittest.TestCase):
         )
 
         self.assertEqual(content, raw)
-        self.assertEqual(seen[0].commit, SNAPSHOT_COMMIT)
+        self.assertEqual(seen[0].snapshot.commit, SNAPSHOT_COMMIT)
 
 
 class RunAndStageVerificationTests(unittest.TestCase):
@@ -1159,7 +1173,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
         raw = yaml_bytes(run)
-        run_reference = RunPlanRef(
+        run_reference = PlanFile.at(
             sha256=sha256(raw),
             bytes=len(raw),
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1202,7 +1216,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         )
         self.assertEqual(
             verify_run_spec(
-                RunPlanRef(sha256=sha256(raw), bytes=len(raw), stored_at=equivalent),
+                PlanFile.at(sha256=sha256(raw), bytes=len(raw), stored_at=equivalent),
                 fetcher=lambda _: raw,
             ),
             run,
@@ -1211,7 +1225,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             update={"repository": "https://github.com/example/other"}
         )
         record = RunResult.model_construct(
-            spec=RunPlanRef(
+            spec=PlanFile.at(
                 sha256=sha256(raw),
                 bytes=len(raw),
                 stored_at=location,
@@ -1226,7 +1240,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         build = build_spec()
         train = train_spec(future_prior=True)
         run, documents = run_spec([("build", build), ("train", train)])
-        run_reference = RunPlanRef(
+        run_reference = PlanFile.at(
             sha256="f" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1257,7 +1271,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
         first = train_spec()
         second = train_spec()
         run, documents = run_spec([("train", first), ("train_02", second)])
-        run_reference = RunPlanRef(
+        run_reference = PlanFile.at(
             sha256="f" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1278,21 +1292,19 @@ class RunAndStageVerificationTests(unittest.TestCase):
         consumer_payload = build_spec().model_dump(mode="python")
         consumer_payload["inputs"] = {
             "first_model": {
-                "kind": "future",
-                "producer_stage_id": "train",
-                "name": TrainKeys.MODEL,
+                "stage_id": "train",
+                "artifact_name": keys.MODEL,
             },
             "second_model": {
-                "kind": "future",
-                "producer_stage_id": "train_02",
-                "name": TrainKeys.MODEL,
+                "stage_id": "train_02",
+                "artifact_name": keys.MODEL,
             },
         }
-        consumer = BuildApplication.model_validate(consumer_payload)
+        consumer = _BuildOrDiagnosticApplication.model_validate(consumer_payload)
         run, documents = run_spec(
             [("train", first), ("train_02", second), ("build", consumer)]
         )
-        run_reference = RunPlanRef(
+        run_reference = PlanFile.at(
             sha256="f" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
@@ -1322,10 +1334,10 @@ class RunAndStageVerificationTests(unittest.TestCase):
             "    return path.read_bytes()\n"
         ).encode()
         outputs = dict(spec.outputs)
-        outputs[TrainKeys.MODEL] = outputs[TrainKeys.MODEL].model_copy(
+        outputs[keys.MODEL] = outputs[keys.MODEL].model_copy(
             update={"loader": loader_ref("parameters", loader_raw)}
         )
-        outputs[TrainKeys.RESUME_STATE] = outputs[TrainKeys.RESUME_STATE].model_copy(
+        outputs[keys.RESUME_STATE] = outputs[keys.RESUME_STATE].model_copy(
             update={"loader": loader_ref("resume_state", loader_raw)}
         )
         spec = spec.model_copy(update={"outputs": outputs})
@@ -1368,20 +1380,20 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 )
             },
             artifacts={
-                TrainKeys.MODEL: ResolvedSingleFileArtifact(
+                keys.MODEL: ResolvedSingleFileArtifact(
                     kind="file",
-                    relative_path=spec.outputs[TrainKeys.MODEL].relative_path,
+                    relative_path=spec.outputs[keys.MODEL].relative_path,
                     file=SnapshotFileRef(
-                        path=str(spec.outputs[TrainKeys.MODEL].path),
+                        path=str(spec.outputs[keys.MODEL].path),
                         sha256=sha256(model_raw),
                         bytes=len(model_raw),
                     ),
                 ),
-                TrainKeys.RESUME_STATE: ResolvedSingleFileArtifact(
+                keys.RESUME_STATE: ResolvedSingleFileArtifact(
                     kind="file",
-                    relative_path=spec.outputs[TrainKeys.RESUME_STATE].relative_path,
+                    relative_path=spec.outputs[keys.RESUME_STATE].relative_path,
                     file=SnapshotFileRef(
-                        path=str(spec.outputs[TrainKeys.RESUME_STATE].path),
+                        path=str(spec.outputs[keys.RESUME_STATE].path),
                         sha256=sha256(resume_raw),
                         bytes=len(resume_raw),
                     ),
@@ -1418,8 +1430,8 @@ class RunAndStageVerificationTests(unittest.TestCase):
             str(spec.implementation.path): source_raw,
             invocation.stored_at.path: invocation_raw,
             "uv.lock": lock_raw,
-            str(spec.outputs[TrainKeys.MODEL].path): model_raw,
-            str(spec.outputs[TrainKeys.RESUME_STATE].path): resume_raw,
+            str(spec.outputs[keys.MODEL].path): model_raw,
+            str(spec.outputs[keys.RESUME_STATE].path): resume_raw,
             "project/loaders/parameters.py": loader_raw,
             "project/loaders/resume_state.py": loader_raw,
             attempt_ref.stored_at.path: attempt_raw,
@@ -1472,10 +1484,10 @@ class RunAndStageVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         measured_at = datetime(2026, 8, 21, 12, 30, tzinfo=UTC)
         measurement_raw = (
-            '{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV",'
+            '{"producer":{"run_id":"01ARZ3NDEKTSV4RRFFQ69G5FAV",'
             '"attempt_id":1,"stage_id":"train",'
-            '"metric_id":"training_loss","value":0.1,'
-            f'"measured_at":"{measured_at.isoformat()}"}}\n'
+            f'"measured_at":"{measured_at.isoformat()}"}},"fields":'
+            '[["training_loss",4591870180066957722]]}\n'
         ).encode()
         log_raw = b"training complete\n"
         stage = StageResultRef(
@@ -1500,14 +1512,14 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 ResolvedFileRef(
                     sha256=sha256(measurement_raw),
                     bytes=len(measurement_raw),
-                    stored_at=HuggingFaceFileRef(
-                        repository=HF_REPOSITORY,
-                        commit=SNAPSHOT_COMMIT,
-                        path=(
-                            f"{RUN_ROOT}/attempts/1/measurements/"
-                            "train.training_loss.jsonl"
+                    stored_at=StoredFile(
+                        snapshot=HuggingFaceStageResultSnapshotRef(
+                            repository=HF_REPOSITORY,
+                            commit=SNAPSHOT_COMMIT,
+                            repo_type="dataset",
                         ),
-                        repo_type="dataset",
+                        path=f"{RUN_ROOT}/attempts/1/measurements/"
+                        "train.training_loss.jsonl",
                     ),
                 ),
             ),
@@ -1515,11 +1527,13 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 ResolvedFileRef(
                     sha256=sha256(log_raw),
                     bytes=len(log_raw),
-                    stored_at=HuggingFaceFileRef(
-                        repository=HF_REPOSITORY,
-                        commit=SNAPSHOT_COMMIT,
+                    stored_at=StoredFile(
+                        snapshot=HuggingFaceStageResultSnapshotRef(
+                            repository=HF_REPOSITORY,
+                            commit=SNAPSHOT_COMMIT,
+                            repo_type="dataset",
+                        ),
                         path=f"{RUN_ROOT}/attempts/1/logs/train.stdout.log",
-                        repo_type="dataset",
                     ),
                 ),
             ),
@@ -1535,20 +1549,74 @@ class RunAndStageVerificationTests(unittest.TestCase):
             attempt,
             run,
             {"train": spec},
+            metric_specs=(metric_spec("training_loss", "evaluation"),),
             resolved_stages={},
             fetcher=lambda location: documents[location.path],
         )
 
         self.assertEqual(len(measurements), 1)
-        self.assertEqual(measurements[0].value, 0.1)
+        self.assertEqual(
+            measurements[0].fields, (("training_loss", 4591870180066957722),)
+        )
+        direct = metric_spec("training_loss", "training")
+        missing = attempt.model_copy(update={"measurement_files": ()})
+        for status in ("succeeded", "failed"):
+            with self.assertRaisesRegex(VerificationError, "at least one measurement"):
+                verify_attempt_files(
+                    missing.model_copy(update={"status": status}),
+                    run,
+                    {"train": spec},
+                    metric_specs=(direct,),
+                    resolved_stages={},
+                    fetcher=lambda location: documents[location.path],
+                )
+        reused = ComputationResult.model_construct(
+            completion=ReusedStageCompletion.model_construct()
+        )
+        self.assertEqual(
+            verify_attempt_files(
+                missing,
+                run,
+                {"train": spec},
+                metric_specs=(direct,),
+                resolved_stages={"train": reused},
+                fetcher=lambda location: documents[location.path],
+            ),
+            (),
+        )
+        with self.assertRaisesRegex(VerificationError, "reused stage"):
+            verify_attempt_files(
+                attempt,
+                run,
+                {"train": spec},
+                metric_specs=(direct,),
+                resolved_stages={"train": reused},
+                fetcher=lambda location: documents[location.path],
+            )
+        with self.assertRaisesRegex(VerificationError, "missing stage metric receipt"):
+            verify_attempt_files(
+                attempt,
+                run,
+                {"train": spec},
+                metric_specs=(metric_spec("training_loss", "training"),),
+                resolved_stages={},
+                fetcher=lambda location: documents[location.path],
+            )
 
+        assert is_huggingface_file(attempt.log_files[0].stored_at)
         split_snapshot = attempt.model_copy(
             update={
                 "log_files": (
                     attempt.log_files[0].model_copy(
                         update={
                             "stored_at": attempt.log_files[0].stored_at.model_copy(
-                                update={"commit": "d" * 40}
+                                update={
+                                    "snapshot": attempt.log_files[
+                                        0
+                                    ].stored_at.snapshot.model_copy(
+                                        update={"commit": "d" * 40}
+                                    )
+                                }
                             )
                         }
                     ),
@@ -1560,11 +1628,23 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 split_snapshot,
                 run,
                 {"train": spec},
+                metric_specs=(metric_spec("training_loss", "evaluation"),),
                 resolved_stages={},
                 fetcher=lambda location: documents[location.path],
             ),
             measurements,
         )
+
+    def test_direct_eval_measurements_are_singular(self) -> None:
+        """Check each declaration independently at stage exit and attempt replay."""
+        stage = EvalApplication.model_construct(metric_ids=("loss", "score"))
+        for count in (0, 2):
+            with self.assertRaisesRegex(VerificationError, "exactly one.*score"):
+                require_stage_measurements(
+                    "evaluate", stage, {"loss": 1, "score": count}
+                )
+        require_stage_measurements("evaluate", stage, {"loss": 1, "score": 1})
+        require_stage_measurements("train", train_spec(), {"training_loss": 2})
 
     def test_failed_attempt_may_retain_log_for_interrupted_stage(self) -> None:
         """Verify that failed attempt may retain log for interrupted stage."""
@@ -1585,11 +1665,13 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 ResolvedFileRef(
                     sha256=sha256(log_raw),
                     bytes=len(log_raw),
-                    stored_at=HuggingFaceFileRef(
-                        repository=HF_REPOSITORY,
-                        commit=SNAPSHOT_COMMIT,
+                    stored_at=StoredFile(
+                        snapshot=HuggingFaceStageResultSnapshotRef(
+                            repository=HF_REPOSITORY,
+                            commit=SNAPSHOT_COMMIT,
+                            repo_type="dataset",
+                        ),
                         path=f"{RUN_ROOT}/attempts/1/logs/train.stderr.log",
-                        repo_type="dataset",
                     ),
                 ),
             ),
@@ -1605,11 +1687,575 @@ class RunAndStageVerificationTests(unittest.TestCase):
             attempt,
             run,
             {"train": spec},
+            metric_specs=(),
             resolved_stages={},
             fetcher=lambda _: log_raw,
         )
 
         self.assertEqual(measurements, ())
+
+
+def _dependency_row(
+    name: str,
+    *inputs: tuple[str, str, str],
+    run_id: str = RUN_ID,
+    attempt_id: int = 1,
+    stage_id: str = "select",
+    metric_id: str | None = None,
+    position: int = 0,
+) -> metrics.RecordedMetric:
+    """Build a typed stream entry for the graph check after receipt verification."""
+    digest = sha256(name.encode())
+    fields = ("retention", "exclusion") if name == "rates" else ("value",)
+    observation = SpecificationObservation(
+        kind="boolean-rates" if name == "rates" else "rational",
+        dependencies=tuple(
+            (arg, sha256(parent.encode()), field) for arg, parent, field in inputs
+        ),
+        definition=name,
+        specification_sha256=digest,
+        checker_sha256=digest,
+        owner=digest,
+        plan=digest,
+        receipt=digest,
+        fields=fields,
+        exact=tuple((key, Fraction(1, 2)) for key in fields),
+        words=tuple((key, 0x3FE0000000000000) for key in fields),
+    )
+    entry = metrics._StageRecording(
+        metric_id=metric_id or name,
+        ref=o.ArtifactRef(digest=digest),
+        observation=observation,
+        position=position,
+        named=len(fields) > 1,
+    )
+    return metrics.RecordedMetric(
+        producer=Recording(
+            run_id=run_id,
+            attempt_id=attempt_id,
+            stage_id=stage_id,
+            measured_at=datetime(2026, 12, 18, tzinfo=UTC),
+            step=1,
+            evidence=entry.model_dump_json(),
+        ),
+        fields=observation.words,
+    )
+
+
+def _interleaved_rows(*, cycle: bool) -> list[metrics.RecordedMetric]:
+    """Two streams whose selected-field edges alone are always acyclic."""
+    from_b = ("source", "b1", "value")
+    from_a = ("source", "a1" if cycle else "a0", "value")
+    early, late = ((from_b,), ()) if cycle else ((), (from_b,))
+    a0 = _dependency_row("a0", *early, metric_id="a")
+    a1 = _dependency_row("a1", *late, metric_id="a", position=1)
+    b0 = _dependency_row("b0", from_a, metric_id="b")
+    b1 = _dependency_row("b1", metric_id="b", position=1)
+    return [b0, b1, a0, a1]
+
+
+def test_field_dependency_correspondence() -> None:
+    """FP-T17 compares live Lean and Python decisions on the same focused cases."""
+
+    def accepts(check, *args) -> bool:
+        try:
+            check(*args)
+        except (ValueError, VerificationError):
+            return False
+        return True
+
+    # Two distinct, equal occurrences with stored exact fractions. This fixture
+    # starts at the certificate boundary, independently of scientific replay.
+    plan = sha256(b"rates")
+    fields = ("retention", "exclusion")
+    inputs = ("controls", "passed")
+    definition = o.Definition(
+        purpose="metric",
+        implementation=plan,
+        inputs=(*inputs, "recording"),
+        outputs=fields,
+    )
+    scope = o.Data(
+        format="viper/boolean-rates/1",
+        content=json.dumps(
+            ["rates", "", inputs, fields, "", sha256(b"spec"), plan]
+        ).encode(),
+    )
+    coords = (
+        RUN_ID,
+        1,
+        "select_cells",
+        "rates",
+        0,
+        None,
+        1,
+        "2026-12-18T00:00:00+00:00",
+        True,
+    )
+    with closing(sqlite3.connect(":memory:")) as db:
+        records = o.Records(db, initialize=True)
+
+        def issue(position: int) -> o.ArtifactRef:
+            stamp = (*coords[:4], position, *coords[5:])
+            row = {
+                key: o.Data(format="viper/boolean-column/1", content=bits)
+                for key, bits in zip(inputs, (b"111", b"110"), strict=True)
+            }
+            owner = _start(
+                records,
+                definition,
+                ({**row, **dict(_metric_records._coordinates(records, stamp))},),
+                1,
+            )
+            exact = (("retention", Fraction(2, 3)), ("exclusion", Fraction(1, 3)))
+            _, (ref,) = _complete(
+                records, owner, (exact,), sha256(b"checker"), scope, scope.format
+            )
+            return ref
+
+        first, second = issue(0), issue(1)
+        keep, drop = first.select("retention"), first.select("exclusion")
+        literal = o.Data(format=_rational_spec._INPUT, content=b"2/3")
+
+        def resolve(
+            left=keep,
+            right=drop,
+            source=plan,
+            field="retention",
+            attempt=1,
+            group=fields,
+        ):
+            rules = (("retention", source, field), ("exclusion", plan, "exclusion"))
+            return _rational_spec.resolve_inputs(
+                records,
+                (("retention", left), ("exclusion", right)),
+                (RUN_ID, attempt, "select_cells", "ratio", 0, *coords[5:]),
+                (rules, group),
+            )
+
+        values, edges = resolve()
+        host = {
+            "third": values[1] == Fraction(1, 3),
+            "rounded": values[1] == Fraction.from_float(1 / 3),
+            "required_literal": accepts(resolve, literal),
+            "wrong_selector": accepts(resolve, keep, drop, plan, "exclusion"),
+            "wrong_plan": accepts(resolve, keep, drop, sha256(b"other")),
+            "wrong_attempt": accepts(resolve, keep, drop, plan, "retention", 2),
+            "mixed": accepts(resolve, keep, second.select("exclusion")),
+            "shared": edges == tuple((name, first.digest, name) for name in fields),
+            "wrong_group_order": accepts(
+                resolve, keep, drop, plan, "retention", 1, fields[::-1]
+            ),
+        }
+        # Read the same issued occurrence again with the verification cache
+        # warm. Every consumer must independently meet the stream constraint.
+        with _metric_records.verification_session():
+            for label, parent, stream, index in (
+                ("same_stream_prior", first, "rates", 1),
+                ("same_stream_forward", second, "rates", 0),
+                ("same_stream_equal", first, "rates", 0),
+                ("parallel_streams", second, "ratio", 0),
+            ):
+                host[label] = accepts(
+                    _metric_records.selected_parent,
+                    records,
+                    parent.select("retention"),
+                    (*coords[:3], stream, index, *coords[5:]),
+                )
+    rates = _dependency_row("rates")
+    ratio = _dependency_row("ratio", *((n, "rates", n) for n in fields))
+    back = _dependency_row("rates", ("value", "ratio", "value"))
+    child = _dependency_row(
+        "ratio", *((n, "rates", n) for n in fields), stage_id="report"
+    )
+    direct = frozenset({("select", "report")})
+    host["cross_direct"] = accepts(_verify_stage_dependencies, [rates, child], direct)
+    host["cross_undeclared"] = accepts(_verify_stage_dependencies, [rates, child])
+    host["cross_reverse"] = accepts(
+        _verify_stage_dependencies, [rates, child], frozenset({("report", "select")})
+    )
+    host["cross_attempt"] = accepts(
+        _verify_stage_dependencies,
+        [_dependency_row("rates", attempt_id=2), child],
+        direct,
+    )
+    host["order"] = accepts(_verify_stage_dependencies, [rates, ratio])
+    host["missing"] = accepts(_verify_stage_dependencies, [ratio])
+    host["cycle"] = accepts(_verify_stage_dependencies, [back, ratio])
+    host["interleaved_cycle"] = accepts(
+        _verify_stage_dependencies, _interleaved_rows(cycle=True)
+    )
+    host["interleaved_valid"] = accepts(
+        _verify_stage_dependencies, _interleaved_rows(cycle=False)
+    )
+    for spec in _methods.registry.values():
+        for name in spec.inputs:
+            for key in ("assignments", "centers", "iterations", "converged", "inertia"):
+                host[f"{spec.name}.{name}.{key}"] = accepts(
+                    _registered._selected_field, spec, name, first.select(key)
+                )
+
+    run = subprocess.run(
+        [
+            sys.executable,
+            "tools/verify_lean.py",
+            "Methods.CheckResult",
+            "Methods.CheckDependency",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    (cases,) = (
+        json.loads(line.split("VIPER_FIELD_CASES ", 1)[1])
+        for line in (run.stdout + run.stderr).splitlines()
+        if "VIPER_FIELD_CASES " in line
+    )
+    assert len(cases) == len(host)
+    assert dict(cases) == host
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+@pytest.mark.parametrize("shared", [True, False])
+def test_publication_requires_trust_on_each_project_edge(
+    monkeypatch: pytest.MonkeyPatch, reverse: bool, shared: bool
+) -> None:
+    """A sibling's trusted parent cannot authorize a result or definition reuse."""
+    # Isolate the walk from receipts and Lean. Both branches select the same
+    # project definition, but only the first branch declares it.
+    entries: dict[str, Any] = {}
+    plans: dict[str, Any] = {}
+    calls: dict[str, o.Application] = {}
+    scope = o.Data(format="project", content=b"")
+    recording = o.reference(scope)
+
+    def node(name: str, position: int, *args: o.Result) -> o.Result:
+        inputs = tuple(f"x{i}" for i in range(len(args)))
+        definition = o.Definition(
+            purpose="metric",
+            implementation=sha256(name.encode()),
+            inputs=inputs,
+            outputs=("value",),
+        )
+        stored = definition.model_copy(update={"inputs": (*inputs, "recording")})
+        entries[o.reference(stored).digest] = stored
+        call = o.Application(
+            definition=o.reference(stored),
+            arguments=tuple(
+                (key, o.reference(arg).select("value"))
+                for key, arg in zip(inputs, args, strict=True)
+            )
+            + (("recording", recording),),
+        )
+        result = o.Result(
+            producer=o.reference(call).select(position), fields=(("value", 0),)
+        )
+        ref = o.reference(result)
+        calls[ref.digest] = call
+        entries[ref.digest] = result
+        plans[name] = SimpleNamespace(
+            _definition=lambda: definition,
+            parents={},
+            __viper_metric__=SimpleNamespace(specification=name),
+        )
+        return result
+
+    source = node("source", 0)
+    declared = node("declared", 0, source)
+    other = node("other", 0, source if shared else node("source", 1))
+    branches = (declared, other) if reverse else (other, declared)
+    root = node("root", 0, *branches)
+    root = _metric_records._bind(
+        root,
+        o.reference(root),
+        exact=(("value", Fraction(0)),),
+        stage=(RUN_ID, 1, "select", "root", 0, None, None, None, False),
+    )
+    plans["declared"].parents = {sha256(b"source"): plans["source"]}
+    plans["root"].parents = {
+        sha256(k.encode()): plans[k] for k in ("declared", "other")
+    }
+    registry = SimpleNamespace(read=lambda ref, _: entries[ref.digest])
+    monkeypatch.setattr(_metric_records, "_records", lambda: nullcontext(registry))
+    monkeypatch.setattr(
+        _metric_records, "_issued_call", lambda _, ref, __: calls[ref.digest]
+    )
+    monkeypatch.setattr(publication, "_origin", lambda *_: (scope, "", ""))
+    monkeypatch.setattr(metrics, "_compile_specification", lambda fn: fn)
+    with pytest.raises(VerificationError, match="missing trusted parent"):
+        publication._claim(plans["root"], root)
+
+
+def test_stage_dependencies_accept_shared_parents_in_any_stream_order() -> None:
+    """A diamond and two distinct selections from one occurrence are both valid."""
+    rates = _dependency_row("rates")
+    ratio = _dependency_row(
+        "ratio", ("a", "rates", "retention"), ("b", "rates", "exclusion")
+    )
+    delta = _dependency_row("delta", ("a", "rates", "retention"))
+    combined = _dependency_row(
+        "combined", ("a", "ratio", "value"), ("b", "delta", "value")
+    )
+    _verify_stage_dependencies([combined, delta, ratio, rates])
+
+
+def test_stage_dependencies_respect_order_within_one_stream() -> None:
+    """Compare authenticated positions only inside a single computation stream."""
+    first = _dependency_row("first", metric_id="fit")
+    parent = _dependency_row("previous", metric_id="fit", position=1)
+    edge = ("input", "previous", "value")
+    with pytest.raises(VerificationError, match="cyclic stage"):
+        _verify_stage_dependencies(
+            [_dependency_row("next", edge, metric_id="fit"), parent]
+        )
+    with pytest.raises(VerificationError, match="repeated stage stream position"):
+        _verify_stage_dependencies(
+            [first, parent, _dependency_row("next", edge, metric_id="fit", position=1)]
+        )
+    with pytest.raises(VerificationError, match="missing stage stream predecessor"):
+        _verify_stage_dependencies([parent])
+    _verify_stage_dependencies(
+        [_dependency_row("next", edge, metric_id="fit", position=2), parent, first]
+    )
+    _verify_stage_dependencies([_dependency_row("score", edge), parent, first])
+
+
+def test_stage_dependencies_require_a_feasible_stream_interleaving() -> None:
+    """Independent stream positions can close a cycle across scientific edges."""
+    # A0 → B0 → B1 → A1 satisfies the sealed order of both streams.
+    _verify_stage_dependencies(_interleaved_rows(cycle=False))
+    # A0 → A1 → B0 → B1 → A0 has no valid interleaving.
+    with pytest.raises(VerificationError, match="cyclic stage"):
+        _verify_stage_dependencies(_interleaved_rows(cycle=True))
+
+
+def test_stage_dependencies_match_all_two_stream_orders() -> None:
+    """Compare the verifier with an exhaustive search of the six possible schedules."""
+    events = ("a0", "a1", "b0", "b1")
+    schedules = [
+        order
+        for order in permutations(events)
+        if order.index("a0") < order.index("a1")
+        and order.index("b0") < order.index("b1")
+    ]
+    # Each event may cite one of the two rows from the other stream or neither.
+    choices = [(None, "b0", "b1")] * 2 + [(None, "a0", "a1")] * 2
+    for sources in product(*choices):
+        edges = tuple(zip(events, sources, strict=True))
+        feasible = any(
+            all(
+                parent is None or order.index(parent) < order.index(child)
+                for child, parent in edges
+            )
+            for order in schedules
+        )
+        rows = [
+            _dependency_row(
+                child,
+                *(() if parent is None else (("x", parent, "value"),)),
+                metric_id=child[0],
+                position=int(child[1]),
+            )
+            for child, parent in edges
+        ]
+        for storage_order in permutations(rows):
+            if feasible:
+                _verify_stage_dependencies(list(storage_order))
+            else:
+                with pytest.raises(VerificationError, match="cyclic stage"):
+                    _verify_stage_dependencies(list(storage_order))
+
+
+def test_stage_dependencies_reject_detached_and_ambiguous_edges() -> None:
+    """An equal scalar or a citation from a foreign attempt cannot stand in."""
+    parent = _dependency_row("parent")
+    child = _dependency_row("child", ("input", "parent", "value"))
+    for rows in (
+        [child],
+        [child, _dependency_row("other")],
+        [child, _dependency_row("parent", run_id="0" * 26)],
+        [child, _dependency_row("parent", attempt_id=2)],
+        [child, _dependency_row("parent", stage_id="other")],
+    ):
+        with pytest.raises(VerificationError, match="missing or detached"):
+            _verify_stage_dependencies(rows)
+    with pytest.raises(VerificationError, match="repeated stage result"):
+        _verify_stage_dependencies([child, parent, parent])
+    ambiguous = _dependency_row(
+        "ratio", ("a", "rates", "retention"), ("a", "rates", "exclusion")
+    )
+    with pytest.raises(VerificationError, match="repeated stage dependency argument"):
+        _verify_stage_dependencies([ambiguous, _dependency_row("rates")])
+
+
+def test_stage_dependencies_require_declared_direct_predecessors() -> None:
+    """A direct edge never authorizes a sibling, grandparent or different attempt."""
+    links = frozenset({("fit", "score"), ("score", "report")})
+    first = _dependency_row("fit", stage_id="fit", metric_id="same")
+    second = _dependency_row(
+        "score", ("labels", "fit", "assignments"), stage_id="score", metric_id="same"
+    )
+    last = _dependency_row("report", ("score", "score", "value"), stage_id="report")
+    _verify_stage_dependencies([last, second, first], links)
+    for rows in (
+        [second],
+        [second, _dependency_row("fit", stage_id="sibling")],
+        [second, _dependency_row("fit", stage_id="fit", attempt_id=2)],
+        [second, _dependency_row("fit", stage_id="fit", run_id="0" * 26)],
+        [
+            first,
+            second,
+            _dependency_row("report", ("x", "fit", "value"), stage_id="report"),
+        ],
+        [first, _dependency_row("earlier", ("x", "fit", "value"), stage_id="before")],
+    ):
+        with pytest.raises(VerificationError, match="missing or detached"):
+            _verify_stage_dependencies(rows, links)
+
+
+def test_stage_dependencies_reject_cycles() -> None:
+    """Reject self and transitive cycles even when all references resolve."""
+    for size in (1, 3, 1100):
+        rows = [
+            _dependency_row(f"m{i}", ("input", f"m{(i + 1) % size}", "value"))
+            for i in range(size)
+        ]
+        with pytest.raises(VerificationError, match="cyclic stage"):
+            _verify_stage_dependencies(rows)
+
+
+def test_stage_receipts_require_the_original_occurrences(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recover distinct equal readings only from the ordered, sealed evidence."""
+    workspace = tmp_path / "producing"
+    workspace.mkdir()
+    (workspace / "viper.toml").touch()
+    path = workspace / "observations.jsonl"
+    sink = metrics.MeasurementSink(
+        path, run_id=RUN_ID, attempt_id=1, stage_id="train", metric_id="loss"
+    )
+    with monkeypatch.context() as local:
+        local.chdir(workspace)
+        handle = metrics.MetricHandle(
+            _float_value, sink, metrics._MetricInputs(config.MetricConfig())
+        )
+        first = handle.evaluate(2.0).ref
+        second = handle.evaluate(2.0).ref
+    rows = tuple(
+        metrics.RecordedMetric.model_validate_json(line)
+        for line in path.read_bytes().splitlines()
+    )
+    spec = metric_spec("loss", "training")
+    store = ArtifactStore(workspace)
+    stream_path = "attempts/1/measurements/train.loss.jsonl"
+    evidence_path = "attempts/1/metric_evidence/train.loss.jsonl"
+
+    def publish(raw: bytes | None) -> StoredFile:
+        files = {stream_path: path.read_bytes()}
+        if raw is not None:
+            files[evidence_path] = raw
+        location = store.write(files)[stream_path].stored_at
+        assert isinstance(location, StoredFile)
+        return location
+
+    with store.transaction() as records:
+        evidence = metric_evidence(records, (first, second))
+        reverse = metric_evidence(records, (second, first))
+    location = publish(evidence)
+    with RunFetcher(workspace, store, "") as fetcher:
+        _verify_measurement_stream(rows, spec, location, fetcher)
+        wrong = metrics.RecordedMetric.model_validate_json(
+            rows[0].model_dump_json().replace(first.digest, second.digest)
+        )
+        stripped = metrics.RecordedMetric(
+            producer=rows[1].producer.model_copy(update={"evidence": None}),
+            fields=(("loss", rows[1].fields[0][1]),),
+        )
+        for invalid in (
+            rows[::-1],
+            (rows[0], rows[0]),
+            (wrong,),
+            rows[1:],
+            (rows[0], stripped),
+        ):
+            with pytest.raises(VerificationError, match="stage metric occurrence"):
+                _verify_measurement_stream(invalid, spec, location, fetcher)
+        with pytest.raises(VerificationError, match="independent metric"):
+            _verify_measurement_stream(
+                rows[:1], metric_spec("loss", "evaluation"), location, fetcher
+            )
+    # Reissue the identical payload under a different producer. Each copied
+    # result is valid by itself and still must match its invocation receipt.
+    detail = metrics.stage_recording(rows[0])
+    assert detail is not None
+    obs = detail.observation
+    with o.Records.transaction(ArtifactStore(workspace).registry) as source:
+        original = source.read(first, o.Result)
+        app = source.read(original.producer, o.Application)
+        arguments = tuple(
+            (key, source.read(data, o.Data)) for key, data in app.arguments
+        )
+    for scope, implementation, workers in (
+        ("substitute", obs.plan, ("worker",)),
+        (obs.owner, "f" * 64, ("worker",)),
+        (obs.owner, obs.plan, ("worker", "second")),
+    ):
+        with closing(sqlite3.connect(":memory:")) as db:
+            registry = o.Records(db, initialize=True)
+            issued = registry.begin_call(
+                "metric",
+                implementation,
+                tuple((key, registry.publish(data)) for key, data in arguments),
+                obs.fields,
+                scope,
+                workers,
+            )
+            fake = registry.complete(o.Result(producer=issued, fields=original.fields))
+            row = metrics.RecordedMetric.model_validate_json(
+                rows[0].model_dump_json().replace(first.digest, fake.digest)
+            )
+            with pytest.raises(o.PublicationError, match="different native"):
+                _metric_records.validate_recording(
+                    registry, row, metrics.stage_recording(row)
+                )
+
+    restored_root = tmp_path / "restored"
+    restored_root.mkdir()
+    restored = ArtifactStore(restored_root)
+    with RunFetcher(restored_root, restored, "") as other:
+        _verify_measurement_stream(rows, spec, location, other)
+        with restored.transaction() as records:
+            assert metric_evidence(records, (first, second)) == evidence
+
+        # Sealing unchanged readings in another snapshot cannot authorize missing,
+        # extra, malformed or reordered evidence, even with a warm registry.
+        empty_root = tmp_path / "empty"
+        empty_root.mkdir()
+        empty = ArtifactStore(empty_root)
+        with empty.transaction(write=True):
+            pass
+        with RunFetcher(empty_root, empty, "") as cold:
+            for invalid_evidence in (
+                None,
+                evidence + b"\n" + evidence.splitlines()[0],
+                evidence[:-1] + b"!",
+                reverse,
+            ):
+                changed = publish(invalid_evidence)
+                for reader in (other, cold):
+                    with pytest.raises(VerificationError):
+                        _verify_measurement_stream(rows, spec, changed, reader)
+                with empty.transaction() as records:
+                    for ref in (first, second):
+                        with pytest.raises(o.PublicationError):
+                            records.read(ref, o.Result)
+
+
+def _float_value(value: float) -> float:
+    """Return a native reading for the recorded stream fixture."""
+    return float(value)
 
 
 def experiment_and_variant(
@@ -1623,7 +2269,7 @@ def experiment_and_variant(
             experiment_id="e001_strand",
             factors=(),
             variant_ids=("baseline",),
-            replicates=(ReplicateSpec(replicate_id="replicate_01", seed=42),),
+            replicates=(("replicate_01", 42),),
             metrics=metrics,
         ),
         VariantSpec(
@@ -1836,7 +2482,8 @@ class RunPlanRelationshipTests(unittest.TestCase):
     def test_plan_accepts_terminal_diagnostic_output(self) -> None:
         """Allow diagnostics as an ordinary run's terminal result."""
         build = build_spec()
-        diagnostic = DiagnosticApplication(
+        diagnostic = _BuildOrDiagnosticApplication(
+            kind="diagnostic",
             implementation=build.implementation,
             config_type=config_type_ref("diagnostic"),
             inputs=build.inputs,
@@ -1866,7 +2513,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                     "training_dataset": training_dataset,
                     "validation_dataset": StoredInputRef(
                         kind="stored",
-                        pointer=artifact_pointer(
+                        pointer=resolved_pointer(
                             "inputs/datasets/replogle_validation/current.pointer.yaml"
                         ),
                         path=("inputs/datasets/replogle_validation/dataset.h5ad"),
@@ -2078,7 +2725,13 @@ class RunPlanRelationshipTests(unittest.TestCase):
             self.fail("training_dataset must be a stored input")
         earlier_input = input_ref.model_copy(
             update={
-                "pointer": input_ref.pointer.model_copy(update={"commit": "d" * 40})
+                "pointer": input_ref.pointer.model_copy(
+                    update={
+                        "stored_at": input_ref.pointer.stored_at.model_copy(
+                            update={"commit": "d" * 40}
+                        )
+                    }
+                )
             }
         )
         selected_train = train.model_copy(
@@ -2112,14 +2765,13 @@ class RunPlanRelationshipTests(unittest.TestCase):
             ),
             split_inputs=("perturbation_split",),
             inputs={
-                "model": FutureInputRef(
-                    kind="future",
-                    producer_stage_id="train",
-                    name=TrainKeys.MODEL,
+                "model": StageArtifactRef(
+                    stage_id="train",
+                    artifact_name=keys.MODEL,
                 ),
                 "test": StoredInputRef(
                     kind="stored",
-                    pointer=artifact_pointer(
+                    pointer=resolved_pointer(
                         "inputs/datasets/replogle_test/current.pointer.yaml"
                     ),
                     path="inputs/datasets/replogle_test/dataset.h5ad",
@@ -2127,7 +2779,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
                 ),
                 "perturbation_split": StoredInputRef(
                     kind="stored",
-                    pointer=artifact_pointer(
+                    pointer=resolved_pointer(
                         "inputs/benchmarks/replogle/test_split.pointer.yaml"
                     ),
                     path="inputs/benchmarks/replogle/test_split.json",
@@ -2239,7 +2891,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
             )
         standalone_payload = evaluation.model_dump(mode="python")
         standalone_payload["inputs"]["model"] = StoredInputRef(
-            pointer=artifact_pointer("inputs/models/model.pointer.yaml"),
+            pointer=resolved_pointer("inputs/models/model.pointer.yaml"),
             path="inputs/models/model.json",
             data_role=DataRole.TRAIN,
         ).model_dump(mode="python")
@@ -2286,7 +2938,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
 
         other_train = train_spec().model_copy(update={"file_access": "declared"})
         wrong_evaluation_payload = evaluation.model_dump(mode="python")
-        wrong_evaluation_payload["inputs"]["model"]["producer_stage_id"] = "other_train"
+        wrong_evaluation_payload["inputs"]["model"]["stage_id"] = "other_train"
         wrong_evaluation = EvalApplication.model_validate(wrong_evaluation_payload)
         wrong_run, _ = run_spec(
             [
@@ -2350,18 +3002,18 @@ class StoredInputSelectionTests(unittest.TestCase):
         payload = train_spec().model_dump(mode="python")
         payload["inputs"].update(
             {
-                TrainKeys.MODEL: {
+                keys.MODEL: {
                     "kind": "stored",
                     "data_role": "train",
-                    "pointer": artifact_pointer(
+                    "pointer": resolved_pointer(
                         "inputs/models/toy/parameters.pointer.yaml"
                     ),
                     "path": "inputs/models/toy/parameters.bin",
                 },
-                TrainKeys.RESUME_STATE: {
+                keys.RESUME_STATE: {
                     "kind": "stored",
                     "data_role": "train",
-                    "pointer": artifact_pointer(
+                    "pointer": resolved_pointer(
                         "inputs/models/toy/resume_state.pointer.yaml"
                     ),
                     "path": "inputs/models/toy/resume_state.bin",
@@ -2370,25 +3022,25 @@ class StoredInputSelectionTests(unittest.TestCase):
         )
         spec = TrainApplication.model_validate(payload)
 
-        run_reference = RunResultRef(
+        run_reference = RunFile.at(
             sha256="3" * 64,
             bytes=100,
-            stored_at=HuggingFaceFileRef(
-                repository=HF_REPOSITORY,
-                commit="4" * 40,
+            stored_at=StoredFile(
+                snapshot=HuggingFaceStageResultSnapshotRef(
+                    repository=HF_REPOSITORY, commit="4" * 40, repo_type="dataset"
+                ),
                 path=f"{RUN_ROOT}/resolved.yaml",
-                repo_type="dataset",
             ),
         )
         model_pointer = ArtifactPointer(
             run=run_reference,
-            artifact=StageArtifactRef(stage_id="train", artifact_name=TrainKeys.MODEL),
+            artifact=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
         )
         state_pointer = ArtifactPointer(
             run=run_reference,
             artifact=StageArtifactRef(
                 stage_id="train",
-                artifact_name=TrainKeys.RESUME_STATE,
+                artifact_name=keys.RESUME_STATE,
             ),
         )
 
@@ -2396,25 +3048,65 @@ class StoredInputSelectionTests(unittest.TestCase):
             "train_resume",
             spec,
             {
-                TrainKeys.MODEL: model_pointer,
-                TrainKeys.RESUME_STATE: state_pointer,
+                keys.MODEL: model_pointer,
+                keys.RESUME_STATE: state_pointer,
             },
         )
 
-        other_run = run_reference.model_copy(
+        # The producer verifier authenticates each address before this join.
+        assert is_huggingface_file(run_reference.stored_at)
+        moved = run_reference.model_copy(
             update={
-                "stored_at": run_reference.stored_at.model_copy(
-                    update={"commit": "5" * 40}
+                "stored_at": StoredFile(
+                    snapshot=run_reference.stored_at.snapshot.model_copy(
+                        update={"commit": "5" * 40}
+                    ),
+                    path=run_reference.stored_at.path,
                 )
             }
         )
+        relocated = state_pointer.model_copy(update={"run": moved})
+        self.assertNotEqual(moved.stored_at, run_reference.stored_at)
+        self.assertEqual(relocated.occurrence(), state_pointer.occurrence())
+        self.assertNotEqual(relocated.occurrence(), model_pointer.occurrence())
+
+        def check_state(candidate: ArtifactPointer) -> None:
+            verify_stored_input_selections(
+                "train_resume",
+                spec,
+                {
+                    keys.MODEL: model_pointer,
+                    keys.RESUME_STATE: candidate,
+                },
+            )
+
+        check_state(relocated)
+        with self.assertRaisesRegex(VerificationError, "select resume_state"):
+            check_state(model_pointer)
+        with self.assertRaisesRegex(VerificationError, "one producer stage"):
+            check_state(
+                relocated.model_copy(
+                    update={
+                        "artifact": relocated.artifact.model_copy(
+                            update={"stage_id": "different"}
+                        )
+                    }
+                )
+            )
+        with self.assertRaisesRegex(VerificationError, "one resolved run"):
+            check_state(
+                relocated.model_copy(
+                    update={"run": moved.model_copy(update={"bytes": 101})}
+                )
+            )
+        other_run = moved.model_copy(update={"sha256": "6" * 64})
         with self.assertRaisesRegex(VerificationError, "one resolved run"):
             verify_stored_input_selections(
                 "train_resume",
                 spec,
                 {
-                    TrainKeys.MODEL: model_pointer,
-                    TrainKeys.RESUME_STATE: state_pointer.model_copy(
+                    keys.MODEL: model_pointer,
+                    keys.RESUME_STATE: state_pointer.model_copy(
                         update={"run": other_run}
                     ),
                 },
@@ -2517,20 +3209,20 @@ class FutureInputVerificationTests(unittest.TestCase):
                 ),
             },
             artifacts={
-                TrainKeys.MODEL: ResolvedSingleFileArtifact(
+                keys.MODEL: ResolvedSingleFileArtifact(
                     kind="file",
-                    relative_path=train.outputs[TrainKeys.MODEL].relative_path,
+                    relative_path=train.outputs[keys.MODEL].relative_path,
                     file=SnapshotFileRef(
-                        path=str(train.outputs[TrainKeys.MODEL].path),
+                        path=str(train.outputs[keys.MODEL].path),
                         sha256="1" * 64,
                         bytes=1,
                     ),
                 ),
-                TrainKeys.RESUME_STATE: ResolvedSingleFileArtifact(
+                keys.RESUME_STATE: ResolvedSingleFileArtifact(
                     kind="file",
-                    relative_path=train.outputs[TrainKeys.RESUME_STATE].relative_path,
+                    relative_path=train.outputs[keys.RESUME_STATE].relative_path,
                     file=SnapshotFileRef(
-                        path=str(train.outputs[TrainKeys.RESUME_STATE].path),
+                        path=str(train.outputs[keys.RESUME_STATE].path),
                         sha256="2" * 64,
                         bytes=1,
                     ),
@@ -2591,7 +3283,8 @@ def test_pointer_producer_reuses_structural_proof_without_payloads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Do not recursively reverify one immutable producer in the same execution."""
-    run_reference = RunResultRef.model_construct(
+    run_reference = RunFile.model_construct(
+        kind="resolved_run",
         sha256="d" * 64,
         bytes=1,
         stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
@@ -2644,7 +3337,8 @@ def test_pointer_producer_structure_skips_unselected_payloads(
     """Verify producer structure while leaving artifact bytes to the selector."""
     resolved_raw = b"resolved run"
     pointer = ArtifactPointer.model_construct(
-        run=RunResultRef.model_construct(
+        run=RunFile.model_construct(
+            kind="resolved_run",
             sha256=hashlib.sha256(resolved_raw).hexdigest(),
             bytes=len(resolved_raw),
             stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
@@ -2742,7 +3436,8 @@ def test_pointer_producer_rejects_active_run_cycle(
 ) -> None:
     """Reject a producer graph cycle before caching an incomplete proof."""
     pointer = ArtifactPointer.model_construct(
-        run=RunResultRef.model_construct(
+        run=RunFile.model_construct(
+            kind="resolved_run",
             sha256="d" * 64,
             bytes=1,
             stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
@@ -2760,3 +3455,41 @@ def test_pointer_producer_rejects_active_run_cycle(
         VerificationError, match="cycle in stored producer relationships"
     ):
         verify_pointer_producer(pointer, policy=POLICY, fetcher=None)
+
+
+@pytest.mark.parametrize("kind", ["build", "diagnostic"])
+def test_stage_tag_selects_config_before_decoding(kind: str) -> None:
+    """Equal JSON shapes admit just the config type selected by the stage."""
+    fields = build_spec().model_dump(mode="json")
+    fields.update(kind=kind, config_type=config_type_ref(kind).model_dump(mode="json"))
+    expected, wrong = (
+        (config.BuildConfig, config.DiagnosticConfig)
+        if kind == "build"
+        else (config.DiagnosticConfig, config.BuildConfig)
+    )
+    application = TypeAdapter(StageApplicationUnion)
+    selected = application.validate_python(fields)
+    assert isinstance(selected, _BuildOrDiagnosticApplication)
+    assert type(selected.config) is expected
+    assert application.validate_json(selected.model_dump_json()) == selected
+    with pytest.raises(ValidationError, match="config"):
+        application.validate_python({**fields, "config": wrong()})
+    del fields["kind"]
+    with pytest.raises(ValidationError, match="kind"):
+        application.validate_python(fields)
+
+
+def test_proof_failure_retries_and_active_owner_beats_cache() -> None:
+    """An active owner cannot reenter via a previously verified alias."""
+    walk = _ProofWalk[str, int]("cycle")
+    assert walk.walk("saved", lambda: 1, cycle_key="owner") == 1
+    with pytest.raises(VerificationError, match="cycle"):
+        walk.walk(
+            "new",
+            lambda: walk.walk("saved", lambda: 2, cycle_key="owner"),
+            cycle_key="owner",
+        )
+    assert walk.walk("new", lambda: 3, cycle_key="owner") == 3
+    assert walk.walk("new", lambda: 4, cycle_key="owner") == 3
+    assert walk.walk("saved", lambda: 5, cycle_key="owner") == 1
+    assert _ProofWalk[str, int]("cycle").walk("saved", lambda: 6) == 6

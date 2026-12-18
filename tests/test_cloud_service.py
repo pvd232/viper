@@ -22,7 +22,7 @@ from requests.adapters import HTTPAdapter
 import viper._subprocess as subprocess
 from tests.fixtures import MemoryHub, hub_http_error
 from tests.test_storage import InMemoryViperCloudProvider
-from viper import execution
+from viper import cloud as cloud_api
 from viper._cloud import (
     GcsRepository,
     HuggingFaceRepository,
@@ -50,19 +50,20 @@ from viper.huggingface import (
     hub_http_module,
 )
 from viper.references import (
-    GcsFileRef,
-    HuggingFaceFileRef,
+    GcsStageResultSnapshotRef,
     HuggingFaceStageResultSnapshotRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
+    StoredFile,
+    is_gcs_file,
+    is_huggingface_file,
     resolve_snapshot_file_ref,
     snapshot_location,
 )
 from viper.serialization import document_digest
 from viper.storage import (
     ArtifactStore,
-    RunPromotionPolicy,
     TransferLimits,
     snapshot_file,
 )
@@ -113,9 +114,9 @@ def test_hugging_face_repository_publishes_one_self_describing_reference(
     )
 
     reference = resolve_snapshot_file_ref(snapshot, identity)
-    assert isinstance(reference.stored_at, HuggingFaceFileRef)
-    assert reference.stored_at.repository == "machina/viper-artifacts"
-    assert reference.stored_at.commit == "a" * 40
+    assert is_huggingface_file(reference.stored_at)
+    assert reference.stored_at.snapshot.repository == "machina/viper-artifacts"
+    assert reference.stored_at.snapshot.commit == "a" * 40
     assert api.create_repo_calls == 1
     assert api.create_commit_calls == 1
     assert set(api.files) == {
@@ -262,19 +263,19 @@ space = TransferSpace(
     storage.TransferLimits(staging_bytes=1024, cache_bytes=1024, connections=1),
 )
 if "google" not in blocked:
-    from viper.gcs import GcsProvider
     with patch("viper.gcs.storage.Client", return_value=Mock()):
         cloud = ViperCloud(Path.cwd(), GcsRepository(bucket="unused"))
-    assert isinstance(cloud.provider, GcsProvider)
+    assert isinstance(cloud.provider, sys.modules["viper.gcs"].GcsProvider)
     space.configure_cloud(cloud)
     assert cloud.provider.max_workers == 1
     assert "huggingface_hub" not in sys.modules
 elif "huggingface_hub" not in blocked:
-    from viper.huggingface import HuggingFaceProvider
     with patch("viper.huggingface.HfApi", return_value=Mock()):
         cloud = ViperCloud(Path.cwd(), HuggingFaceRepository(
             repository="owner/unused", repo_type="dataset"))
-    assert isinstance(cloud.provider, HuggingFaceProvider)
+    assert isinstance(
+        cloud.provider, sys.modules["viper.huggingface"].HuggingFaceProvider
+    )
     space.configure_cloud(cloud)
     assert cloud.provider.upload_threads == 1
     assert "google.cloud.storage" not in sys.modules
@@ -361,7 +362,7 @@ def test_fresh_workspace_materializes_each_provider_reference(
         {"artifacts/model.bin": raw},
     )
     gcs_location = snapshot_location(gcs_snapshot, gcs_files[0].path)
-    assert isinstance(gcs_location, GcsFileRef)
+    assert is_gcs_file(gcs_location)
     gcs_reference = ResolvedFileRef(stored_at=gcs_location, **identity)
     gcs_cloud = ViperCloud(
         fresh,
@@ -395,11 +396,13 @@ def test_fresh_workspace_materializes_each_provider_reference(
         lambda location: manifest if location.path == "manifest.json" else remote_file,
     )
     hf_reference = ResolvedFileRef(
-        stored_at=HuggingFaceFileRef(
-            repository="machina/viper-artifacts",
-            commit="a" * 40,
+        stored_at=StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository="machina/viper-artifacts",
+                commit="a" * 40,
+                repo_type="dataset",
+            ),
             path="artifacts/model.bin",
-            repo_type="dataset",
         ),
         **identity,
     )
@@ -645,10 +648,10 @@ def test_native_hub_transport(
             api=huggingface_hub.HfApi(token=False),
         )
         provider.stream_files = True
-        location = HuggingFaceFileRef(
-            repository="owner/copies",
-            repo_type="dataset",
-            commit="a" * 40,
+        location = StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository="owner/copies", repo_type="dataset", commit="a" * 40
+            ),
             path="file",
         )
         identity = SnapshotFileRef(
@@ -693,10 +696,10 @@ def test_streamed_hub_file_checks_size_and_hash(
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     provider = HuggingFaceProvider(tmp_path, "owner/copies", "dataset")
     provider.stream_files = True
-    location = HuggingFaceFileRef(
-        repository="owner/copies",
-        repo_type="dataset",
-        commit="a" * 40,
+    location = StoredFile(
+        snapshot=HuggingFaceStageResultSnapshotRef(
+            repository="owner/copies", repo_type="dataset", commit="a" * 40
+        ),
         path="weights.bin",
     )
     identity = SnapshotFileRef(
@@ -827,10 +830,10 @@ def test_transfer_space_checks_capacity_and_preserves_source_files(
     (local,) = ArtifactStore(tmp_path).resolved_files({"original.bin": b"weights"})
     original = fetcher.path(local)
     remote = ResolvedFileRef(
-        stored_at=HuggingFaceFileRef(
-            repository="owner/copies",
-            repo_type="dataset",
-            commit="a" * 40,
+        stored_at=StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository="owner/copies", repo_type="dataset", commit="a" * 40
+            ),
             path="weights.bin",
         ),
         bytes=7,
@@ -881,35 +884,33 @@ def test_additional_publication_uses_a_separate_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: str, provider: str
 ) -> None:
     """Pass the exact copy request to a child and validate the returned hosts."""
-    original = RunResultRef(
-        stored_at=GcsFileRef(
-            bucket="original",
-            owner="owner",
-            workspace="runs",
-            revision="a" * 64,
+    original = RunFile.at(
+        stored_at=StoredFile(
+            snapshot=GcsStageResultSnapshotRef(
+                bucket="original", owner="owner", workspace="runs", revision="a" * 64
+            ),
             path="run.yaml",
         ),
         sha256="b" * 64,
         bytes=8,
     )
     if provider == "huggingface":
-        location = HuggingFaceFileRef(
-            repository="owner/additional",
-            repo_type="dataset",
-            commit="c" * 40,
+        location = StoredFile(
+            snapshot=HuggingFaceStageResultSnapshotRef(
+                repository="owner/additional", repo_type="dataset", commit="c" * 40
+            ),
             path="run.yaml",
         )
         host = HuggingFaceRepository(repository="owner/additional", repo_type="dataset")
     else:
-        location = GcsFileRef(
-            bucket="additional",
-            owner="owner",
-            workspace="runs",
-            revision="c" * 64,
+        location = StoredFile(
+            snapshot=GcsStageResultSnapshotRef(
+                bucket="additional", owner="owner", workspace="runs", revision="c" * 64
+            ),
             path="run.yaml",
         )
         host = GcsRepository(bucket="additional")
-    copied = RunResultRef(
+    copied = RunFile.at(
         stored_at=location, sha256=original.sha256, bytes=original.bytes
     )
     limits = TransferLimits(staging_bytes=2048, cache_bytes=1024, connections=2)
@@ -927,7 +928,7 @@ def test_additional_publication_uses_a_separate_process(
         assert request["inventory"]["schema_version"] == 1
         assert request["limits"] == limits.model_dump()
         assert request["inventory"]["roots"] == [original.model_dump(mode="json")]
-        assert request["policy"]["hosts"] == [host.model_dump(mode="json")]
+        assert request["hosts"] == [host.model_dump(mode="json")]
         response = {
             "passed": True,
             "host": host.model_dump(mode="json"),
@@ -962,7 +963,7 @@ def test_additional_publication_uses_a_separate_process(
             publications = []
         if reply == "extra_host":
             publications.append(response)
-        return execution.subprocess.CompletedProcess(
+        return cloud_api.subprocess.CompletedProcess(
             args=command,
             returncode=1 if reply == "failed" else 0,
             stdout="invalid"
@@ -971,13 +972,13 @@ def test_additional_publication_uses_a_separate_process(
             stderr="copy interrupted\n" if reply == "failed" else "",
         )
 
-    monkeypatch.setattr(execution.subprocess, "run", run)
+    monkeypatch.setattr(cloud_api.subprocess, "run", run)
     if reply == "valid":
-        assert execution.promote_run_to_cloud(
+        assert cloud_api.publish(
             original,
             ViperCloudDestination(owner="owner", workspace="runs"),
             root=tmp_path,
-            policy=RunPromotionPolicy(hosts=(host,)),
+            hosts=(host,),
             limits=limits,
         ) == (copied,)
     else:
@@ -985,11 +986,11 @@ def test_additional_publication_uses_a_separate_process(
             "copy interrupted" if reply == "failed" else "publication result is invalid"
         )
         with pytest.raises(RunPromotionError, match=message):
-            execution.promote_run_to_cloud(
+            cloud_api.publish(
                 original,
                 ViperCloudDestination(owner="owner", workspace="runs"),
                 root=tmp_path,
-                policy=RunPromotionPolicy(hosts=(host,)),
+                hosts=(host,),
                 limits=limits,
             )
     assert len(calls) == 1

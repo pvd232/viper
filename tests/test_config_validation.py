@@ -223,6 +223,8 @@ def test_config_validation_preserves_cwd_and_workspace_import_scope(
     )
     raw = (
         "from pathlib import Path\n"
+        "import sys\n"
+        "import config_helpers\n"
         "from pydantic import field_validator\n"
         "from viper import config\n"
         "class TinyTrainConfig(config.TrainConfig):\n"
@@ -230,9 +232,9 @@ def test_config_validation_preserves_cwd_and_workspace_import_scope(
         "    @field_validator('epochs')\n"
         "    @classmethod\n"
         "    def check(cls, value):\n"
-        "        from config_helpers import positive\n"
+        "        assert sys.modules['config_helpers'] is config_helpers\n"
         f"        assert Path.cwd() == Path({str(caller)!r})\n"
-        "        return positive(value)\n"
+        "        return config_helpers.positive(value)\n"
     ).encode()
     path = root / "config_type.py"
     path.write_bytes(raw)

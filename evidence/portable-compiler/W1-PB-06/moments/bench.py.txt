@@ -1,0 +1,149 @@
+"""Measure matched per-request statistics after independent graph admission."""
+import importlib.util
+import json
+import platform
+import random
+import sys
+from fractions import Fraction
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns as clock
+
+import numpy as np
+
+from tests.test_portable_gram import _bank
+from viper import _portable_gram as gram
+from viper import _portable_sharing as cs
+
+spec = importlib.util.spec_from_file_location("viper._gram_previous","previous.py")
+prior = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = prior
+spec.loader.exec_module(prior)
+seed = 241717
+m, n = 19, 2000
+x = np.random.default_rng(seed).standard_normal((m,n)).astype("<f4").astype("f8")
+xt = x.T.copy()
+ij = np.triu_indices(m,1)
+pairs = list(zip(ij[0].tolist(),ij[1].tolist(),strict=True))
+count = len(pairs)
+D = max(float(v).as_integer_ratio()[1] for v in x.flat)
+rows = [[int(v*D) for v in row] for row in x.tolist()]
+values = [Fraction(sum(a*b for a,b in zip(rows[i],rows[j],strict=True)),D*D) for i,j in pairs]
+total = sum(values,Fraction())
+mean = total/count
+var = sum((v-mean)**2 for v in values)/count
+oracle = (total,mean,var)
+request = _bank(x,pairs)
+
+def prepare(module):
+    original=cs.discover
+    admitted=0
+    def observe(r):
+        nonlocal admitted
+        graph=original(r)
+        admitted=clock()
+        return graph
+    cs.discover=observe
+    try:
+        t=clock()
+        plan=module.prepare(request)
+        end=clock()
+    finally:
+        cs.discover=original
+    assert plan is not None and admitted>t
+    return plan, [admitted-t,end-admitted]
+
+old,old_ns = prepare(prior)
+new,new_ns = prepare(gram)
+assert old.denominator==new.denominator==D*D
+assert old.shift==new.shift and new.shift==22
+assert old.evaluate()==new.evaluate()==tuple(zip(new.addresses,values,strict=True))
+assert new.total()==total and new.population_variance()==var
+# Reuse the exact same input representation with just the complete-pair rule disabled.
+rule = gram._pair_total
+try:
+    gram._pair_total = lambda *args: None
+    plane_run = gram._compile(tuple(map(tuple,rows)),tuple(pairs))[2]
+finally:
+    gram._pair_total = rule
+def planes():
+    return Fraction(plane_run.total(),count*D*D)
+assert planes()==mean
+
+def fraction_mean():
+    return sum(v for _,v in old.evaluate())/count
+
+def fraction_stats():
+    xs=[v for _,v in old.evaluate()]
+    s=sum(xs)
+    c=s/count
+    return s,c,sum((v-c)**2 for v in xs)/count
+
+def shared_mean():
+    return Fraction(sum(old.numerators()),count*old.denominator)
+
+def shared_stats():
+    a=old.numerators()
+    s=sum(a)
+    q=sum(v*v for v in a)
+    d=old.denominator
+    return Fraction(s,d),Fraction(s,count*d),Fraction(count*q-s*s,(count*d)**2)
+
+def fused_stats():
+    s=new.moments()
+    return s.total(),s.mean(),s.population_variance()
+
+def scalar():
+    return np.array([np.dot(x[i],x[j]) for i,j in pairs])
+
+def matrix():
+    return (x@x.T)[ij]
+
+def transposed():
+    return (x@xt)[ij]
+
+def identity():
+    # Only valid for the complete set of distinct unordered pairs.
+    summed=x.sum(axis=0)
+    return (summed@summed-np.einsum("ij,ij->",x,x))/(2*count)
+
+def numpy_stats(y):
+    # Share the center with the population variance.
+    s=y.sum()
+    c=s/count
+    delta=y-c
+    return s,c,(delta@delta)/count
+
+routes={
+    "mean":{"applied":fraction_mean, "shared":shared_mean, "fused":new.mean,"plane":planes,
+            "numpy171":lambda:scalar().mean(),"numpyGram":lambda:matrix().mean(),
+            "numpyTranspose":lambda:transposed().mean(),"numpyIdentity":identity},
+    "statistics":{"applied":fraction_stats, "shared":shared_stats, "fused":fused_stats,
+            "numpy171":lambda:numpy_stats(scalar()),"numpyGram":lambda:numpy_stats(matrix()),
+            "numpyTranspose":lambda:numpy_stats(transposed())},
+}
+rng=random.Random(seed)
+keys=[(g,k) for g,r in routes.items() for k in r]
+times={g:{k:[] for k in routes[g]} for g in routes}
+rounded={g:{} for g in routes}
+for rep in range(-3,32):
+    rng.shuffle(keys)
+    for g,k in keys:
+        fn=routes[g][k]
+        start=clock()
+        for _ in range(8):
+            result=fn()
+        duration=(clock()-start)/8
+        expected=mean if g=="mean" else oracle
+        if not k.startswith("numpy"):
+            assert result==expected,(g,k,result,expected)
+        rounded[g][k]=[float(v).hex() for v in ((result,) if g=="mean" else result)]
+        if rep>=0:
+            times[g][k].append(duration)
+result=dict(seed=seed,shape=x.shape,pairs=count,shift=new.shift,denominator=new.denominator,
+            host=platform.platform(),python=sys.version.split()[0],numpy=np.__version__,
+            old_ns=old_ns,new_ns=new_ns,exact=[str(v) for v in oracle],rounded=rounded,ns=times)
+for group,methods in times.items():
+    print(group,{k:round(median(v)/1000,3) for k,v in methods.items()},flush=True)
+print(result["exact"],result["new_ns"])
+Path(sys.argv[1]).write_text(json.dumps(result,separators=(",",":"))+"\n")

@@ -6,11 +6,12 @@ import os
 from pathlib import Path
 
 from ..artifact_loaders import (
+    ArtifactGuarantee,
     ArtifactLoaderError,
     ArtifactLoaderWorkerContext,
-    ArtifactLoaderWorkerResult,
     validate_artifact_context,
 )
+from ..worker import WorkerOutcome
 
 
 def main() -> int:
@@ -23,13 +24,15 @@ def main() -> int:
     )
     context.result_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        result = ArtifactLoaderWorkerResult(
-            validation=validate_artifact_context(context)
+        result = WorkerOutcome[ArtifactGuarantee](
+            value=validate_artifact_context(context)
         )
     except ArtifactLoaderError as exc:
-        result = ArtifactLoaderWorkerResult(error=str(exc))
+        result = WorkerOutcome[ArtifactGuarantee](error=str(exc))
     except Exception as exc:
-        result = ArtifactLoaderWorkerResult(error=f"unexpected worker error: {exc}")
+        result = WorkerOutcome[ArtifactGuarantee](
+            error=f"unexpected worker error: {exc}"
+        )
     context.result_path.write_text(result.model_dump_json(), encoding="utf-8")
     return 0
 

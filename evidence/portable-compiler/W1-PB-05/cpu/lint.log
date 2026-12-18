@@ -1,0 +1,3 @@
+ruff check src/viper/_portable_checker.py src/viper/_portable_scalar.py src/viper/_portable_scalar_inputs.py src/viper/_portable_tree.py src/viper/_portable_types.py tests/conftest.py tests/test_portable_coordinates.py tests/test_portable_rational.py tests/test_portable_reductions.py tests/test_portable_scalar_inputs.py tests/test_portable_selection.py tests/test_portable_tree.py tools/generate_lean_models.py
+All checks passed!
+OK

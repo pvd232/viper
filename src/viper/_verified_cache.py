@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ._file_identity import FileObservation, identify_path
 from .evidence import VerificationError
-from .references import FileIdentity, ResolvedFileRef, mismatch
+from .references import ResolvedFileRef, _FileIdentity, mismatch
 
 
 def verify_resolved_file_bytes(
@@ -45,7 +45,7 @@ class VerifiedObjectCache:
         return verify_resolved_file_bytes(reference, path.read_bytes())
 
     @staticmethod
-    def observe_path(reference: FileIdentity, path: Path) -> FileObservation:
+    def observe_path(reference: _FileIdentity, path: Path) -> FileObservation:
         """Bind verification to an unchanged opened descriptor."""
         try:
             _, observed = identify_path(path, expected=reference)

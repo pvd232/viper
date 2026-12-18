@@ -1,0 +1,122 @@
+schema_version = 1
+checklist_id = "portable-compiler"
+title = "Portable metric compiler verification"
+coordination_repository_id = "viper"
+checklist_path = "checklists/portable-compiler.md"
+contract_paths = ["contracts/portable-compiler.toml"]
+
+[[phases]]
+number = 1
+title = "Source interpretation and batch semantics"
+requirement_ids = ["PROJ-01", "GPU-01"]
+
+[[phases]]
+number = 2
+title = "Shared expressions and scheduling"
+requirement_ids = ["CSE-01", "CSE-02", "CSE-03", "CSE-04", "GPU-02"]
+
+[[phases]]
+number = 3
+title = "Independent workers, verified scientific results and explicit audits"
+requirement_ids = ["CSE-05", "MR-01", "DIAG-01", "DIAG-02", "RPT-01"]
+
+[[phases]]
+number = 4
+title = "Rational primitives, automatic planning and certification"
+requirement_ids = ["RAT-01", "RAT-02", "GPU-03", "RAT-03"]
+
+[[phases]]
+number = 5
+title = "Device execution and evidence"
+requirement_ids = ["GPU-04", "GPU-05", "GPU-06", "BE-02", "CERT-01"]
+
+[[phases]]
+number = 6
+title = "User API and native execution"
+requirement_ids = ["API-01", "API-02", "ROUTE-01"]
+
+[[phases]]
+number = 7
+title = "Capture and result integrity"
+requirement_ids = ["FE-01", "ROUTE-02", "ROUTE-03"]
+
+[[phases]]
+number = 8
+title = "Three frontend implementations"
+requirement_ids = ["FE-02", "FE-03", "FE-04", "FE-05", "FE-06"]
+
+[[phases]]
+number = 9
+title = "Backend and user acceptance"
+requirement_ids = ["BE-01", "API-03"]
+
+[[phases]]
+number = 10
+title = "Stable reference and benchmark manifest"
+requirement_ids = ["PERF-01"]
+
+[[phases]]
+number = 11
+title = "Four controlled optimization rounds"
+requirement_ids = ["OPT-01", "OPT-02", "OPT-03", "OPT-04"]
+
+[[phases]]
+number = 12
+title = "Holdout comparison and speed decisions"
+requirement_ids = ["PERF-02", "PERF-03"]
+
+[[repository_bindings]]
+repository_id = "viper"
+checkout = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu"
+
+[[repository_bindings.executables]]
+command = "python"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python"
+
+[[repository_bindings.executables]]
+command = "python3"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python3"
+
+[[repository_bindings.executables]]
+command = "pyrefly"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/pyrefly"
+
+[[repository_bindings.executables]]
+command = "ruff"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/ruff"
+
+[[repository_bindings.executables]]
+command = "pytest"
+path = "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/pytest"
+
+[[repository_bindings.executables]]
+command = "lean"
+path = "/Users/machina/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+
+[[repository_bindings.executables]]
+command = "lake"
+path = "/Users/machina/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lake"
+
+[[repository_bindings.executables]]
+command = "leanchecker"
+path = "/Users/machina/.elan/toolchains/leanprover--lean4---v4.37.0/bin/leanchecker"
+
+[[repository_bindings.executables]]
+command = "git"
+path = "/usr/bin/git"
+
+[[repository_bindings.executables]]
+command = "make"
+path = "/usr/bin/make"
+
+[[repository_bindings.executables]]
+command = "env"
+path = "/usr/bin/env"
+
+[[repository_bindings.executables]]
+command = "sh"
+path = "/bin/sh"
+
+[[repository_bindings.executables]]
+command = "aria2c"
+path = "/opt/homebrew/bin/aria2c"

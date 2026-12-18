@@ -8,30 +8,35 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 
+from .._config.validation import config_type_path, instantiate_config
+from .._metric_signature import MetricSignature
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
-from ..artifact_values import ArtifactObject
-from ..execution._metric import MetricWorkerContext, MetricWorkerResult
+from ..artifact_values import _ArtifactObject
+from ..config import MetricConfig
+from ..evidence import MetricExecutionReceipt
+from ..execution._metric import MetricWorkerContext
 from ..metrics import (
-    MetricContext,
-    MetricExecutionReceipt,
+    _MetricInputs,
+    _validated_metric,
+    invoke_metric,
     is_recomputed_metric,
-    load_metric,
-    validate_metric_definition,
 )
 from ..reuse import ReuseFileIdentity, ReuseInputIdentity
 from ..runtime import (
     apply_reproducibility,
     autocast_context,
+    backend_kind,
     observe_execution,
     observe_process_startup,
     observe_python_env,
 )
 from ..storage import ArtifactStore
+from ..worker import WorkerOutcome
 from .objects import reference_object
 
 
-def _write_result(path: Path, result: MetricWorkerResult) -> None:
+def _write_result(path: Path, result: WorkerOutcome[MetricExecutionReceipt]) -> None:
     """Write the complete metric-worker result as one JSON document."""
     path.write_text(result.model_dump_json(), encoding="utf-8")
 
@@ -49,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     context = MetricWorkerContext.model_validate_json(
         Path(context_value).read_text(encoding="utf-8")
     )
+    if isinstance(context.metric.signature, MetricSignature):
+        raise ValueError("bound signature requires verified metric inputs")
     root = context.repository_root.resolve()
     started_at = datetime.now(UTC)
     readers = WorkflowReaders(PayloadLocks(root, context.reader_store))
@@ -63,7 +70,9 @@ def main(argv: list[str] | None = None) -> int:
             context.metric.dependencies
         ):
             raise ValueError("metric dependency bindings differ from MetricSpec")
-        validate_metric_definition(root, context.metric)
+        callable_metric = _validated_metric(root, context.metric)
+        if isinstance(callable_metric, type):
+            raise ValueError("recomputed metric requires a function")
         if not is_recomputed_metric(context.metric):
             raise ValueError("dedicated metric worker requires a recomputed metric")
 
@@ -78,17 +87,21 @@ def main(argv: list[str] | None = None) -> int:
         execution_context = observe_execution(
             effective_environment, context.run.reproducibility
         )
-        callable_metric = load_metric(
-            root / context.metric.implementation.path,
-            context.metric.implementation.symbol,
+        config = instantiate_config(
+            config_type_path(root, context.metric.config_type),
+            context.metric.config_type,
+            context.metric.config,
+            MetricConfig,
         )
+        if not isinstance(config, MetricConfig):
+            raise ValueError("expected a metric config")
         fetcher = RunFetcher(
             root,
             ArtifactStore(root, context.reader_store, targets=context.targets),
             str(context.run.source.repository),
         )
-        inputs: dict[str, ArtifactObject] = {}
-        artifacts: dict[str, ArtifactObject] = {}
+        inputs: dict[str, _ArtifactObject] = {}
+        artifacts: dict[str, _ArtifactObject] = {}
         for binding, names in zip(
             context.dependencies, context.member_names, strict=True
         ):
@@ -113,22 +126,21 @@ def main(argv: list[str] | None = None) -> int:
             for ref in binding.files:
                 fetcher.path(ref)
         with autocast_context(
-            context.run.reproducibility, backend=effective_environment.compute.kind
+            context.run.reproducibility,
+            backend=backend_kind(effective_environment.compute),
         ):
             startup = observe_process_startup(
                 initialization=initialization,
                 reproducibility=context.run.reproducibility,
-                backend=effective_environment.compute.kind,
-                policy_version=context.run.execution_policy.version,
+                backend=backend_kind(effective_environment.compute),
             )
-            value = float(
-                callable_metric(
-                    MetricContext(
-                        inputs=MappingProxyType(inputs),
-                        artifacts=MappingProxyType(artifacts),
-                        config=context.metric.config,
-                    )
-                )
+            value = invoke_metric(
+                callable_metric,
+                _MetricInputs(
+                    inputs=MappingProxyType(inputs),
+                    artifacts=MappingProxyType(artifacts),
+                    config=config,
+                ),
             )
         completed_at = datetime.now(UTC)
         receipt = MetricExecutionReceipt(
@@ -151,11 +163,13 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         _write_result(
             context.result_path,
-            MetricWorkerResult(error=f"{type(exc).__name__}: {exc}"),
+            WorkerOutcome[MetricExecutionReceipt](error=f"{type(exc).__name__}: {exc}"),
         )
         return 1
     else:
-        _write_result(context.result_path, MetricWorkerResult(receipt=receipt))
+        _write_result(
+            context.result_path, WorkerOutcome[MetricExecutionReceipt](value=receipt)
+        )
         return 0
     finally:
         if fetcher is not None:

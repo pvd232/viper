@@ -21,7 +21,8 @@ from viper._storage_locks import PayloadLocks
 from viper._verification.attempt import _verify_declared_file_access
 from viper._workers.file_access import StageFileAccessError, StageFileAccessObserver
 from viper.config import BuildConfig
-from viper.execution._metric import MetricWorkerContext, MetricWorkerResult
+from viper.evidence import MetricExecutionReceipt
+from viper.execution._metric import MetricWorkerContext
 from viper.execution._stage import (
     StageWorkerContext,
     StageWorkerResult,
@@ -30,9 +31,15 @@ from viper.execution._stage import (
 )
 from viper.metrics import MetricDependency, MetricSpec, ResolvedMetricDependency
 from viper.outputs import OutputSpec
-from viper.references import FileIdentity, LocalFileRef, ResolvedFileRef
+from viper.references import (
+    LocalStageResultSnapshotRef,
+    ResolvedFileRef,
+    StoredFile,
+    _FileIdentity,
+)
 from viper.reuse import ReuseFileIdentity, ReuseInputIdentity
 from viper.stages import StageApplication, StageContextBinding
+from viper.worker import WorkerOutcome
 from viper.workspace import attempt_output_paths
 
 _RUN = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
@@ -48,9 +55,9 @@ def _output() -> OutputSpec:
     )
 
 
-def _identity(raw: bytes) -> FileIdentity:
+def _identity(raw: bytes) -> _FileIdentity:
     """Identify the exact bytes protected by a child reader."""
-    return FileIdentity(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
+    return _FileIdentity(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw))
 
 
 def test_attempt_outputs_preserve_previous_original_and_logical_address(
@@ -200,7 +207,10 @@ def test_metric_child_holds_dependency_files_before_validation(
     reference = ResolvedFileRef(
         sha256=identity.sha256,
         bytes=identity.bytes,
-        stored_at=LocalFileRef(workspace=tmp_path, commit="a" * 64, path="predictions"),
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="a" * 64),
+            path="predictions",
+        ),
     )
     dependency = MetricDependency(source="artifact", name="result", data_role="test")
     store = ".viper/metric-store"
@@ -210,7 +220,7 @@ def test_metric_child_holds_dependency_files_before_validation(
         reader_store=store,
         result_path=tmp_path / "result.json",
         metric=MetricSpec.model_construct(
-            metric_id="score", dependencies=(dependency,)
+            metric_id="score", signature="context", dependencies=(dependency,)
         ),
         stage=StageApplication.model_construct(metric_ids=("score",)),
         dependencies=(
@@ -236,7 +246,9 @@ def test_metric_child_holds_dependency_files_before_validation(
         metric_worker, "validate_metric_definition", validation_boundary
     )
     assert metric_worker.main([]) == 1
-    result = MetricWorkerResult.model_validate_json(context.result_path.read_bytes())
+    result = WorkerOutcome[MetricExecutionReceipt].model_validate_json(
+        context.result_path.read_bytes()
+    )
     assert result.error is not None and "test validation stop" in result.error
     with locks.exclusive(identity) as acquired:
         assert acquired

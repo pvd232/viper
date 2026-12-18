@@ -1,8 +1,14 @@
 import Artifact.Batch
 import Artifact.Keyed
 
-/-! Coverage concerns the lookup built from the checked observations.
-    A separate resolver can still answer unobserved keys arbitrarily. -/
+/-!
+# Which keys does the checked lookup cover?
+
+A batch can establish the values at the requested keys while saying
+nothing about the rest of the source. A Domain enumerates every supported
+key. Checking coverage against it upgrades the lookup built from these
+observations to the all-keys contract. The proof applies only to that lookup.
+-/
 
 namespace Artifact.Checker
 variable {A K V W : Type} [DecidableEq K]

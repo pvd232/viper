@@ -27,23 +27,19 @@ computation in a new run.
 
 Use a refresh to index older or imported runs, rebuild a deleted catalog, or
 recover from a registration warning. `runs` contains the two results returned by
-`execution.run()`. `root` is the workspace path, and `trusted` contains its source
-repository URL. Verify and
-index the selected runs before querying them:
+`execution.run()`. `trusted` contains the source repository URL you approve
+for these runs. Verify and index the selected runs before querying them.
 
 ```python
 from viper import api
 from viper.catalog import catalog
 
 refresh = api.catalog_refresh(
-    api.CatalogRefreshRequest(
-        root=root,
-        run_paths=tuple(result.path for result in runs),
-        trusted_source_repositories=trusted,
-    )
+    run_paths=tuple(result.path for result in runs),
+    trusted_source_repositories=trusted,
 )
-index = catalog(root=root)
-print(refresh.result.accepted)
+index = catalog()
+print(refresh.accepted)
 ```
 
 Refresh rebuilds `.viper/catalog.sqlite3` in a SQLite write transaction.
@@ -88,7 +84,7 @@ can change. Keep the filters unchanged when requesting the next page:
 ```python
 from viper.catalog import MeasurementQuery
 
-query = MeasurementQuery(metric_ids=("mean_squared_error",), limit=7)
+query = MeasurementQuery(metric_ids=("training_mse",), limit=7)
 while True:
     page = index.measurements(query)
     for measurement in page.items:
@@ -103,9 +99,29 @@ Use `index.runs(RunQuery(...))`, `index.artifacts(ArtifactQuery(...))`, and
 example demonstrates run and artifact filters alongside measurement pagination.
 Each artifact row contains the immutable run reference, stage ID, output name,
 and data role. The [catalog inference program](cloud-storage.md#discover-a-model-in-the-catalog)
-shows how to pass a selected row directly to `viper.artifacts.artifact()`.
+shows how to pass a selected row directly to `viper.artifact()`.
 
 ## Inspect artifact storage
+
+The Python functions below accept the same run key (`viper.references.RunKey`).
+Pass the manifest path, full indexed run ID, cloud URI or saved reference directly.
+Import `runs` with `from viper import runs`. For a completed run named `result`, both
+`runs.resolve(result.path)` and
+`runs.resolve(result.run_id)` select the same immutable
+reference when the run has a single indexed publication. Use the manifest
+path when the ID identifies multiple publications or the catalog is unavailable.
+
+Import `artifact` from `viper`. Pass a run key to `artifact(result.run_id)`
+to select the estimator or use `artifact(result.run_id, "model", stage="train")`
+to select an exact output. Read the selected artifact with `.open()` or
+pass it directly as a stage input.
+
+From a nested directory, VIPER resolves `experiments/…` paths
+from the workspace root. An absolute manifest path also works outside the
+workspace. A local saved reference carries its original workspace when none
+is active. For ID lookup from elsewhere, supply `root=workspace`.
+See the [artifact reader](cloud-storage.md#execute-with-cloud-publication)
+for file and bundle access.
 
 Inspect several outputs by name, or use a full run ID to select one output.
 The ID below belongs to the small documentation fixture; replace it with your
@@ -129,25 +145,25 @@ Repeat filters to include several values, and use `--limit` and `--cursor` for p
 The same observation is available through the typed API:
 
 ```python
-from viper.api import ArtifactStatusRequest, artifact_status
+from viper.api import artifact_status
 from viper.artifacts import ArtifactStorageStatus
 
 status = artifact_status(
-    ArtifactStatusRequest(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", artifact="atlas")
+    run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", artifact="atlas"
 )
-assert isinstance(status.result, ArtifactStorageStatus)
-print(status.result.preference)
+assert isinstance(status, ArtifactStorageStatus)
+print(status.preference)
 ```
 
-The corresponding write operation is `viper.api.artifact_policy()`. Its `ArtifactPolicyRequest`
+The write operation `viper.api.artifact_policy()`
 accepts the same `run_id` and `artifact`, plus a `preference` of `keep`, `offload`,
 or `inherit`. See [the matching CLI commands](cloud-storage.md#local-availability-and-retention).
 
 `viper.artifacts.artifact_storage()` accepts a `CatalogArtifact` directly and
 returns the same `ArtifactStorageStatus` value. For batches,
 `artifact_storage_many()` shares copy observations across the supplied catalog
-rows. `ArtifactStatusRequest(query=ArtifactQuery(...))` returns a
-`CatalogPage[ArtifactStorageStatus]` in `result`; the query is exclusive with
+rows. `artifact_status(query=ArtifactQuery(...))` returns a
+`CatalogPage[ArtifactStorageStatus]`. Pass either a query or the pair
 `run_id` and `artifact`. Inspection reads the local
 catalog, storage registry, and recorded backing proofs, then observes filesystem
 metadata. It runs outside the publication and restoration workflows.
@@ -169,14 +185,14 @@ through [`viper artifact-policy`](cloud-storage.md#local-availability-and-retent
 
 ## Publish an observation
 
-`knowledge(root=root)` opens the knowledge store. In the complete example,
+`knowledge()` opens the knowledge store. In the complete example,
 `left` is one completed run and `weight` is read from its restored model:
 
 ```python
 from datetime import UTC, datetime
 from viper.knowledge import AssertionQuery, JournalAssertion, JournalEvidence, knowledge
 
-store = knowledge(root=root)
+store = knowledge()
 publication = store.publish(
     JournalAssertion(
         assertion_id="fitted_slope",
@@ -189,7 +205,7 @@ publication = store.publish(
     )
 )
 index.refresh_knowledge((publication.manifest,))
-observations = index.knowledge.assertions(AssertionQuery(statuses=("proposed",)))
+observations = index.assertions(AssertionQuery(statuses=("proposed",)))
 print(len(observations.items))
 ```
 
@@ -248,7 +264,7 @@ and retain the filters. Select assertions by kind, status or evidence kind, then
 After the knowledge-search example, call `search_knowledge` with:
 
 ```json
-{"query": {"kind": "diagnostics", "metric_ids": ["mean_squared_error", "slope_error"], "limit": 20}}
+{"query": {"kind": "diagnostics", "metric_ids": ["training_mse", "slope_error"], "limit": 20}}
 ```
 
 Copy the two actual `record.value.components[].value` values in their recorded

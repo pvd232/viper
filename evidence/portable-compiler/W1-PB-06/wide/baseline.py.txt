@@ -1,0 +1,176 @@
+"""Benchmark the prepared scalar on dyadic and full-precision binary32 rows."""
+
+import hashlib
+import json
+import multiprocessing as mp
+import os
+import random
+import sys
+from fractions import Fraction
+from time import perf_counter_ns as clock
+
+import numpy as np
+
+from tests._sharing_cases import SCOPE, call
+from viper import _portable_prepared as fast
+from viper import _portable_scheduling as sc
+from viper import _portable_sharing as cs
+from viper import portable as p
+
+N, SESSIONS, SEED = 2000, 32, 241717
+SIMPLE = np.array(
+    [[((i * k + k) % 127 - 63) / 128 for i in range(N)] for k in range(1, 7)],
+    dtype="<f4",
+)
+WIDE = np.random.default_rng(SEED).standard_normal((6, N)).astype("<f4")
+
+
+def setup(data):
+    """Project once and retain the trusted graph and canonical answer."""
+    axis = tuple(f"c{i}" for i in range(N))
+    a, c, b, d = (p.input(k, axis) for k in "acbd")
+    same = p.add(p.dot(a, c), p.dot(b, d))
+    cross = p.add(p.dot(a, d), p.dot(b, c))
+    gap = p.scale(p.Rational(numerator=1, denominator=2), p.sub(same, cross))
+    item = call(
+        9,
+        [("gap", gap)],
+        [("a", (4,)), ("c", (9,)), ("b", (7,)), ("d", (16,))],
+        axis=axis,
+        rows=data,
+    )
+    request = cs.Request(SCOPE, (item,), ("A",))
+    plan = sc.schedule(request)
+    expected = cs.evaluate(request, plan.graph)[0][1]
+    # Independent oracle from float32 coordinates, with no VIPER decoding.
+    a, c, b, d = (
+        list(map(Fraction.from_float, data[i].tolist())) for i in (0, 2, 1, 4)
+    )
+    assert (
+        expected
+        == sum((x - y) * (z - w) for x, z, y, w in zip(a, c, b, d, strict=True)) / 2
+    )
+    return request, plan, expected
+
+
+def measure(payload, data, rng, narrow):
+    """Separate admission, numerical preparation, single calls and warm groups."""
+    request, plan, expected = payload
+    original = cs.discover
+
+    def timed_admission(r):
+        nonlocal admitted
+        graph = original(r)
+        admitted = clock()
+        return graph
+
+    cs.discover = timed_admission
+    admitted = 0
+    try:
+        t = clock()
+        ready = fast.prepare(request)
+        end = clock()
+    finally:
+        cs.discover = original
+    assert ready.int64 is narrow and ready.evaluate() == expected
+    raw = tuple(data[i] for i in (0, 2, 1, 4))
+    a, c, b, d = (x.astype(np.float64) for x in raw)
+
+    def four():
+        return ((np.dot(a, c) + np.dot(b, d)) - (np.dot(a, d) + np.dot(b, c))) * 0.5
+
+    def one():
+        return np.dot(a - b, c - d) * 0.5
+
+    def scheduled():
+        return sc._execute_checked(plan, request.batches, ()).fields[0][1]
+
+    routes = dict(prepared=ready.evaluate, numpy4=four, numpy1=one, scheduler=scheduled)
+    samples = {k: [] for k in routes}
+    bursts = {k: [] for k in routes if k != "scheduler"}
+    words = {}
+    order = list(routes)
+    for rep in range(-2, 5):
+        rng.shuffle(order)
+        for key in order:
+            fn = routes[key]
+            start = clock()
+            answer = fn()
+            dt = clock() - start
+            if key in ("prepared", "scheduler"):
+                assert answer == expected
+            words[key] = float(answer).hex()
+            if rep >= 0:
+                samples[key].append(dt)
+    # Resolve timer noise for the microsecond kernels with equal work groups.
+    order = list(bursts)
+    for rep in range(-2, 5):
+        rng.shuffle(order)
+        for key in order:
+            fn = routes[key]
+            start = clock()
+            for _ in range(32):
+                answer = fn()
+            dt = clock() - start
+            if key == "prepared":
+                assert answer == expected
+            if rep >= 0:
+                bursts[key].append(dt)
+    return dict(
+        admission_ns=admitted - t,
+        preparation_ns=end - admitted,
+        denominator=ready.denominator,
+        int64=narrow,
+        exact=str(expected),
+        words=words,
+        samples_ns=samples,
+        groups_ns=bursts,
+    )
+
+
+def session(idx, small, wide):
+    """Alternate workload order in separate processes."""
+    rng = random.Random(SEED + idx)
+    jobs = [("simple", small, SIMPLE, True), ("wide", wide, WIDE, False)]
+    if idx % 2:
+        jobs.reverse()
+    print(
+        json.dumps(
+            dict(
+                session=idx,
+                pid=os.getpid(),
+                results={
+                    name: measure(payload, data, rng, flag)
+                    for name, payload, data, flag in jobs
+                },
+            )
+        ),
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    print(
+        json.dumps(
+            dict(
+                python=sys.version,
+                numpy=np.__version__,
+                width=N,
+                seed=SEED,
+                sessions=SESSIONS,
+                warmups=2,
+                repeats=5,
+                group=32,
+                inputs=[
+                    hashlib.sha256(data.tobytes()).hexdigest()
+                    for data in (SIMPLE, WIDE)
+                ],
+                script_sha256=hashlib.sha256(open(__file__, "rb").read()).hexdigest(),
+            )
+        ),
+        flush=True,
+    )
+    small, wide = setup(SIMPLE), setup(WIDE)
+    with mp.get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
+        for i in range(SESSIONS):
+            pool.apply(session, (i, small, wide))

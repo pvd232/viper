@@ -10,7 +10,7 @@ from ..artifact_values import ResolvedArtifact
 from ..http import ResolvedHttpRetrieval
 from ..ids import InputName
 from ..inputs import DownloadSourceClosureReceipt, ResolvedInputRef
-from ..references import ResolvedFileRef, ResolvedGitFileRef, ResolvedStageInvocationRef
+from ..references import GitFileRef, InvocationFile, ResolvedFileRef
 from ..reuse import ExecutedStageCompletion
 from ..runtime import (
     EnvSpec,
@@ -82,10 +82,10 @@ def resolve_stage(
     stage: ComputationApplicationUnion,
     *,
     application: ResolvedFileRef,
-    source: ResolvedGitFileRef,
+    source: ResolvedFileRef[GitFileRef],
     env: ResolvedLocalEnv | ResolvedGCEEnv,
     process: StageProcessResult,
-    invocation: ResolvedStageInvocationRef,
+    invocation: InvocationFile,
     inputs: dict[InputName, ResolvedInputRef],
     completed_at: datetime,
     download_source_closure: DownloadSourceClosureReceipt | None = None,

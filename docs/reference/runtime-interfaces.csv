@@ -1,0 +1,63 @@
+module,record,fields,slot,consumer,first,second
+runtime.py,GCEProvisioningRef,kind project name id,kind,Resolve an image name in the boot image namespace,"""boot_image""","""machine_image"""
+runtime.py,PythonDistributionObservation,name version root,root,Locate the installed distribution at the interpreter root,"""/venv""","""/system"""
+runtime.py,PythonEnvironmentDiagnosis,interpreter python_version search_paths distributions,distributions,Detect conflicting versions of one normalized package,"[""1"",""2""]","[""1"",""1""]"
+runtime.py,PythonEnvironmentError,diagnosis,__init__,Handle an ambiguous interpreter as a diagnosed failure,"""ambiguous""","""unrelated"""
+runtime.py,CUDAComputeSpec,model count,count,Can one observed L4 satisfy the request,1,2
+runtime.py,NumPyRandomnessSpec,generators capture_legacy_global,capture_legacy_global,Initialize the global MT19937 stream alongside named generators,true,false
+runtime.py,TorchDeterminismSpec,deterministic_algorithms deterministic_warn_only cudnn_deterministic cudnn_benchmark cublas_workspace_config,deterministic_warn_only,Raise on an unsupported deterministic operation,false,true
+runtime.py,TorchPrecisionSpec,float32_matmul_precision cudnn_allow_tf32 autocast_dtype,autocast_dtype,Enter a mixed precision region,"""bfloat16""",null
+runtime.py,ParallelismSpec,process_count torch_intraop_threads torch_interop_threads dataloader,torch_interop_threads,Match a worker with one inter-op thread,1,2
+runtime.py,ReproducibilitySpec,determinism precision parallelism numpy_randomness jax_keys framework,jax_keys,Initialize an explicit JAX key in a Torch run,"[""sampling""]",[]
+runtime.py,NumPyReproducibilitySpec,framework threads numpy_randomness jax_keys,threads,Require one BLAS thread in a NumPy worker,1,4
+runtime.py,JaxReproducibilitySpec,framework deterministic_algorithms matmul_precision enable_x64 threefry_partitionable threads numpy_randomness jax_keys,enable_x64,Enable double precision in JAX before compilation,true,false
+runtime.py,GeneratorInitializationReceipt,family seed name device_index state_sha256 jax_implementation,seed,Match the planned seed for this generator,7,8
+runtime.py,PythonEnvSpec,python_version distributions,distributions,Match the planned NumPy version,"[[""numpy"",""2.5.5""]]","[[""numpy"",""2.5.4""]]"
+runtime.py,GCEEnvironment,kind provisioning machine_type compute lockfile python_env,machine_type,Match the provisioned machine type,"""n2-standard-2""","""n2-standard-4"""
+runtime.py,LocalEnvironment,kind compute lockfile python_env,compute,Select a local CPU worker with a fixed lock,null,"[""L4"",1]"
+runtime.py,TorchCUDAControls,linalg_library blas_library nvidia_tf32_override torch_allow_tf32_cublas_override,nvidia_tf32_override,Detect an external override disabling TF32,"""0""",null
+runtime.py,RuntimeControlsReceipt,backend cuda deterministic_algorithms deterministic_warn_only cudnn_deterministic cudnn_benchmark cudnn_allow_tf32 float32_matmul_precision torch_intraop_threads torch_interop_threads autocast_enabled autocast_dtype,autocast_enabled,Compare actual autocast mode with a disabled request,false,true
+runtime.py,JaxRuntimeControlsReceipt,framework backend matmul_precision enable_x64 threefry_partitionable default_prng_impl random_seed_offset disable_jit enable_compilation_cache,random_seed_offset,Reject a nonzero JAX seed offset at invocation,0,1
+runtime.py,ProcessStartupReceipt,env observed_controls reproducibility generators,env,Check the child process hash seed,"[[""PYTHONHASHSEED"",""7""]]","[[""PYTHONHASHSEED"",""8""]]"
+runtime.py,GCEHostContext,provider project_id provisioning machine_type zone guest_os_name guest_os_version kernel_release,zone,Locate an observed machine in the requested audit zone,"""asia-east1-a""","""asia-east1-b"""
+runtime.py,LocalHostContext,provider operating_system release architecture,operating_system,Identify a local Linux host,"""Linux""","""Darwin"""
+runtime.py,CPUContext,architecture model instruction_features,instruction_features,Determine availability of AVX2 at dispatch,"[""avx"",""avx2""]","[""avx""]"
+runtime.py,CUDADeviceContext,ordinal model compute_capability_major compute_capability_minor memory_bytes,ordinal,Detect a repeated device ordinal when appending to device zero,1,0
+runtime.py,CUDABackendContext,gpu_devices nvidia_driver_version pytorch_cuda_version cudnn_version jax_platform_version,gpu_devices,Check observed device multiplicity for a two-device request,"[""L4"",""L4""]","[""L4""]"
+runtime.py,NativeLibraryContext,implementation version,version,Compare BLAS builds independently of thread count,"""0.3.28""","""0.3.29"""
+runtime.py,NativeThreadPoolContext,implementation version threads,threads,Identify oversubscription at a fixed BLAS version,4,1
+runtime.py,NumericalRuntimeContext,python_version pytorch_version numpy_version blas lapack native_thread_pools framework jax_version jaxlib_version,numpy_version,Verify the imported NumPy build against the package lock,"""2.5.5""","""2.5.4"""
+runtime.py,ExecutionContext,host cpu backend numerical_runtime,backend,Compare the observed backend with a CPU request,null,"[""L4""]"
+runtime.py,RuntimeInitialization,numpy_generators jax_keys generators,numpy_generators,Bind a live generator for a stage parameter,"[""training""]",[]
+randomness.py,PythonRNGState,version internal_state gaussian_cache,gaussian_cache,Return a cached Python Gaussian without advancing the stream,0,null
+randomness.py,PCG64GeneratorState,state inc has_uint32 uinteger,uinteger,Read the buffered low bit with a pending 32-bit draw,7,8
+randomness.py,LegacyNumPyRNGState,keys position has_gaussian cached_gaussian,position,Twist the MT19937 array before the next draw,624,623
+randomness.py,JaxKeyState,implementation words,implementation,Restore a four-word key under the requested RBG algorithm,"""rbg""","""unsafe_rbg"""
+randomness.py,MainProcessRNGState,python numpy_generators numpy_legacy torch_cpu torch_cuda jax_keys,numpy_generators,Check the complete set of named checkpoint streams,"[""training""]","[""training"",""sampling""]"
+evidence.py,VerificationError,args,raise,Route invalid evidence separately from an unrelated value error,"""invalid_evidence""","""unrelated"""
+evidence.py,VerificationPolicy,trusted_source_repositories,trusted_source_repositories,Permit execution for the canonical source repository,"[""example/model""]",[]
+evidence.py,MetricExecutionReceipt,schema_version run_id attempt_id metric_id stage_id purpose implementation config_type config dependencies startup execution_context python_env value started_at completed_at outcome,purpose,Admit only a production worker in the measurement position,"""measurement""","""verification"""
+evidence.py,MetricVerificationReceipt,schema_version citation production recomputation comparator passed completed_at,recomputation,Compare an independent result to zero under exact equality,0,1
+evidence.py,VerifiedSnapshotFile,reference content local_path,content,Use memory or read the verified local file,"""payload""",null
+evidence.py,VerifiedArtifact,artifact files data_role references,data_role,Match a training dependency on identical bytes,"""train""","""test"""
+evidence.py,VerifiedRunPlan,run reference experiment variant benchmark stages,stages,Resolve a planned stage before any attempt,"[""train""]","[""evaluate""]"
+evidence.py,VerifiedProducerRun,result plan attempts resolved_stages,resolved_stages,Resolve a completed producer in a run with two planned stages,"[""train"",""evaluate""]","[""evaluate""]"
+evidence.py,VerifiedRunResult,result plan attempts resolved_stages measurements measurement_references inputs reuse attempt_stages attempt_inputs attempt_reuse,measurements,Locate the measured loss after payload verification,"[""loss""]",[]
+evidence.py,VerifiedBenchmarkResult,result run confirmation confirmation_stages confirmation_measurements,confirmation_measurements,Compare the independent confirmation with a primary value of seven,[7],[8]
+reuse.py,ReuseFileIdentity,sha256 bytes relative_path,relative_path,Distinguish bundle membership from a single unnamed blob,"""weights.bin""",null
+reuse.py,ReuseInputIdentity,input_name data_role files,input_name,Match an artifact to the correct argument of a computation,"""training""","""validation"""
+reuse.py,StageReuseKey,schema_version stage_id stage_sha256 inputs seed env_sha256 reproducibility_sha256 metric_sha256s,seed,Permit reuse only for the requested seed,7,8
+reuse.py,ReusedStageFile,artifact_name source target,target,Match the destination path after verifying equal byte identities,"""outputs/model""","""outputs/resume_state"""
+reuse.py,ReusedMetricEvidence,metric_id measurement verification,verification,Check whether a recomputed metric has its independent verification file,"""check.json""",null
+reuse.py,StageReuseReceipt,schema_version key source_run source_attempt source_stage files metrics completed_at,metrics,Require complete ordered coverage of the two planned metrics,"[""loss"",""score""]","[""score"",""loss""]"
+reuse.py,ExecutedStageCompletion,kind source env execution_context startup invocation command,invocation,Locate this worker invocation for a fresh completion,"""attempt/1""","""attempt/2"""
+reuse.py,ReusedStageCompletion,kind receipt lockfile,receipt,Follow the verified remapping for a reused completion,"""stage/reuse.yaml""","""other/reuse.yaml"""
+reuse.py,StageReuseCandidate,key source_run source_attempt attempt_id source_stage completed_at,attempt_id,Resolve a candidate against the selected source attempt before publication,1,2
+execution/_stage.py,StageExecutionError,message invocation stdout stderr,__init__,Preserve available invocation evidence on failure,"""failed""",null
+execution/_stage.py,StageProcessInterrupted,outcome,__init__,Distinguish preemption from explicit cancellation,"""preempted""","""cancelled"""
+execution/_stage.py,StageWorkerContext,schema_version repository_root run_spec_path binding implementation plan_identity experiment_identity result_path physical_inputs input_identities result_streams producer_inputs targets reader_store,input_identities,Verify the materialized input set at worker admission,"[""dataset""]",[]
+execution/_stage.py,StageWorkerResult,execution_context python_env startup invocation error,error,Decide whether the worker returned a failure,"""missing output""",null
+execution/_stage.py,StageProcessResult,command artifacts publication_sources execution_context python_env startup invocation stdout stderr,stderr,Retain diagnostics emitted independently of the worker result,"""warning""",""""""
+references.py,StageResultRef,stage_id snapshot resolved_spec,snapshot,Authenticate the snapshot of the published computation,"""commit-a""","""commit-b"""
+stages.py,StageInvocationReceipt,implementation context context_digest started_at completed_at outcome file_access,outcome,Admit only a successful invocation as evidence of execution,"""succeeded""","""failed"""
+stages.py,ComputationResult,schema_version kind application artifacts completed_at completion inputs download_source_closure,completion,Select the execution or reuse verification procedure,"""executed""","""reused"""

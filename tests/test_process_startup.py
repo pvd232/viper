@@ -19,8 +19,8 @@ from viper.references import GitFileRef
 from viper.repository import read_local_git_source, read_source
 from viper.resume import DataLoaderConfiguration
 from viper.runtime import (
-    CPUBackendContext,
-    CPUComputeSpec,
+    ComputeBackendContext,
+    ComputeSpec,
     CUDABackendContext,
     CUDAComputeSpec,
     CUDADeviceContext,
@@ -155,7 +155,7 @@ def test_runtime_observation_does_not_invoke_platform_processor(
     monkeypatch.setattr(runtime.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(runtime.platform, "processor", reject_processor_probe)
 
-    observed = runtime.observe_local_execution(CPUComputeSpec())
+    observed = runtime.observe_local_execution("cpu")
 
     assert observed.cpu.model == observed.cpu.architecture
 
@@ -198,7 +198,6 @@ def _controls() -> ReproducibilitySpec:
         precision=TorchPrecisionSpec(
             float32_matmul_precision="highest",
             cudnn_allow_tf32=False,
-            autocast_enabled=False,
             autocast_dtype=None,
         ),
         parallelism=ParallelismSpec(
@@ -216,7 +215,7 @@ def _controls() -> ReproducibilitySpec:
 
 def test_process_environment_hides_cuda_from_a_cpu_stage() -> None:
     """Derive the complete allowlisted startup mapping for CPU execution."""
-    values = process_environment(7, _controls(), CPUComputeSpec())
+    values = process_environment(7, _controls(), "cpu")
 
     assert values == {
         "PYTHONHASHSEED": "7",
@@ -230,11 +229,10 @@ def test_process_environment_hides_cuda_from_a_cpu_stage() -> None:
     }
 
 
-@pytest.mark.parametrize("version", [1, 2])
 def test_torch_thread_limits_follow_the_frozen_policy(
-    monkeypatch: pytest.MonkeyPatch, version: int
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Preserve legacy launch behavior and override inherited BLAS limits in v2."""
+    """Override inherited BLAS limits in each worker."""
     settings = _controls()
     settings = settings.model_copy(
         update={
@@ -244,11 +242,9 @@ def test_torch_thread_limits_follow_the_frozen_policy(
         }
     )
     monkeypatch.setenv("OPENBLAS_NUM_THREADS", "8")
-    env = runtime.child_process_environment(
-        7, settings, CPUComputeSpec(), policy_version=version
-    )
+    env = runtime.child_process_environment(7, settings, "cpu")
     assert env["OMP_NUM_THREADS"] == env["MKL_NUM_THREADS"] == "3"
-    assert env["OPENBLAS_NUM_THREADS"] == ("8" if version == 1 else "3")
+    assert env["OPENBLAS_NUM_THREADS"] == "3"
 
 
 def test_cuda_preferences_and_tf32_observations(
@@ -293,7 +289,7 @@ def test_explicit_numpy_runtime_records_and_verifies_only_its_own_controls(
         runtime, "torch_runtime", lambda: pytest.fail("selected NumPy loaded Torch")
     )
     monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
-    compute = CPUComputeSpec()
+    compute = "cpu"
     for key, value in process_environment(7, settings, compute).items():
         monkeypatch.setenv(key, value)
     initialized = apply_reproducibility(7, settings)
@@ -304,7 +300,7 @@ def test_explicit_numpy_runtime_records_and_verifies_only_its_own_controls(
         "numpy_generator",
         "numpy_legacy",
     }
-    assert isinstance(receipt.observed_controls, runtime.NumPyRuntimeControlsReceipt)
+    assert receipt.observed_controls == "numpy"
     assert (
         runtime.ProcessStartupReceipt.model_validate_json(receipt.model_dump_json())
         == receipt
@@ -363,7 +359,7 @@ def _cuda_backend(*models: str) -> CUDABackendContext:
 
 def test_startup_backend_accepts_matching_cpu_and_cuda_evidence() -> None:
     """Accept the backend kind, device count, and model fixed by each request."""
-    validate_execution_backend(CPUComputeSpec(), CPUBackendContext())
+    validate_execution_backend("cpu", "cpu")
     validate_execution_backend(
         CUDAComputeSpec(model="NVIDIA L4", count=1),
         _cuda_backend("NVIDIA L4"),
@@ -374,7 +370,7 @@ def test_startup_backend_accepts_matching_cpu_and_cuda_evidence() -> None:
     ("compute", "backend", "message"),
     (
         (
-            CPUComputeSpec(),
+            "cpu",
             _cuda_backend("NVIDIA L4"),
             "another backend kind",
         ),
@@ -392,8 +388,8 @@ def test_startup_backend_accepts_matching_cpu_and_cuda_evidence() -> None:
     ids=("kind", "count", "model"),
 )
 def test_startup_backend_rejects_changed_observed_evidence(
-    compute: CPUComputeSpec | CUDAComputeSpec,
-    backend: CPUBackendContext | CUDABackendContext,
+    compute: ComputeSpec,
+    backend: ComputeBackendContext,
     message: str,
 ) -> None:
     """Reject each observed backend fact that differs from the frozen request."""
@@ -406,7 +402,7 @@ def test_named_jax_startup_receipts_and_verification(tmp_path: Path) -> None:
     controls = _controls().model_copy(
         update={"jax_keys": {"training": "threefry2x32", "evaluation": "rbg"}}
     )
-    environment = runtime.child_process_environment(7, controls, CPUComputeSpec())
+    environment = runtime.child_process_environment(7, controls, "cpu")
     program = """
 import hashlib
 from viper.randomness import capture_jax_key
@@ -434,15 +430,17 @@ print(startup.model_dump_json())
         text=True,
     )
     receipt = runtime.ProcessStartupReceipt.model_validate_json(completed.stdout)
-    verify_process_startup("train", 7, controls, CPUComputeSpec(), receipt)
-    # The same historical receipt must fail when a current plan requires BLAS evidence.
-    legacy_env = process_environment(7, controls, CPUComputeSpec(), policy_version=1)
-    legacy = receipt.model_copy(update={"env": legacy_env})
-    verify_process_startup(
-        "train", 7, controls, CPUComputeSpec(), legacy, policy_version=1
-    )
+    verify_process_startup("train", 7, controls, "cpu", receipt)
+    incomplete = receipt.env.copy()
+    del incomplete["OPENBLAS_NUM_THREADS"]
     with pytest.raises(VerificationError, match="startup env differs"):
-        verify_process_startup("train", 7, controls, CPUComputeSpec(), legacy)
+        verify_process_startup(
+            "train",
+            7,
+            controls,
+            "cpu",
+            receipt.model_copy(update={"env": incomplete}),
+        )
 
     selected = next(item for item in receipt.generators if item.family == "jax_key")
     for changed, message in (
@@ -466,7 +464,7 @@ print(startup.model_dump_json())
                 "train",
                 7,
                 controls,
-                CPUComputeSpec(),
+                "cpu",
                 receipt.model_copy(update={"generators": changed}),
             )
 
@@ -486,7 +484,7 @@ assert "jax" not in sys.modules
 """
     completed = _subprocess.run(
         (sys.executable, "-c", program),
-        env=runtime.child_process_environment(7, controls, CPUComputeSpec()),
+        env=runtime.child_process_environment(7, controls, "cpu"),
         capture_output=True,
         text=True,
         check=False,

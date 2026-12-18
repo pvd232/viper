@@ -1,0 +1,51 @@
+"""Test the public selector against a verified producer with repeated names."""
+
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from tests.test_offload_workflow import _reference_selection, _workspace
+from viper import Artifact, artifact
+from viper.authoring import _stage_inputs, input
+from viper.catalog import CatalogArtifact
+from viper.roles import DataRole
+from viper.verification import VerificationSession
+
+
+def test_saved_artifact_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default, catalog and explicit selectors must keep the same occurrence."""
+    _workspace(tmp_path)
+    fetcher, pointer, producer, _ = _reference_selection(tmp_path)
+    fetcher.close()
+    verify = Mock(return_value=producer)
+    monkeypatch.setattr(VerificationSession, "verify_producer", verify)
+    monkeypatch.chdir(tmp_path)
+    selected = artifact(pointer.run, "model")
+    verify.assert_called_once_with(pointer.run)
+    assert isinstance(selected, Artifact)
+    assert selected.name == "model" and selected.stage_id == "train"
+    assert selected.run_id == producer.plan.run.run_id
+    assert selected.data_role == DataRole.TRAIN
+    assert selected == artifact(pointer.run)
+    assert _stage_inputs((selected,)) == {"model": selected._input}
+    assert _stage_inputs({"alias": selected}) == {"alias": selected._input}
+    with pytest.raises(ValueError, match="absent"):
+        artifact(pointer.run, "missing")
+    with pytest.raises(ValueError, match="requires an artifact name"):
+        artifact(pointer.run, stage="train")
+    with pytest.raises(ValueError, match="beneath inputs"):
+        input("alias", source=selected, path="outside/model")
+    producer.resolved_stages["alternative"] = producer.resolved_stages["train"]
+    with pytest.raises(ValueError, match="ambiguous.*alternative, train"):
+        artifact(pointer.run, "model")
+    assert selected == artifact(pointer.run, "model", stage="train")
+    assert selected == artifact(pointer.run)
+    row = CatalogArtifact.model_construct(
+        run=pointer.run, stage_id="train", artifact_name="model"
+    )
+    assert selected == artifact(row)
+    with pytest.raises(ValueError, match="already specifies"):
+        artifact(row, "model")

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import viper._subprocess as subprocess
 
+from ._measurement import observations
 from ._offload import current_session
 from ._schema import NonEmptyStr, ProtocolModel
 from ._source import RunFetcher
@@ -30,11 +31,12 @@ from .knowledge import (
     KnowledgeVector,
     knowledge,
 )
-from .references import ResolvedFileRef, RunResultRef
+from .metrics import recorded_id
+from .references import ResolvedFileRef, RunFile
 from .repository import read_source, resolve_execution_path, resolve_path
 from .runs import RunResult
 from .serialization import document_digest, parse_yaml_bytes
-from .storage import ArtifactStore, LocalStorageDestination, storage_root
+from .storage import ArtifactStore, storage_root
 from .verification import verify_run_result
 
 _LOGGER = logging.getLogger(__name__)
@@ -42,7 +44,7 @@ _DEFAULT_ENCODER_TIMEOUT_SECONDS = 600
 _HEADING = re.compile(rb" {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*(?:\r?\n)?$")
 _FIELD = re.compile(r"^([A-Za-z][A-Za-z _-]*):[ \t]*(.*)$")
 _FENCE = re.compile(rb" {0,3}(`{3,}|~{3,})([^\r\n]*)(?:\r?\n)?$")
-_KINDS = {
+_KINDS: dict[str, Literal["observation", "hypothesis", "decision", "note"]] = {
     "hypothesis": "hypothesis",
     "hypotheses": "hypothesis",
     "question and hypothesis": "hypothesis",
@@ -78,17 +80,24 @@ class JournalPassage(ProtocolModel):
         description="Exact UTF-8 passage, preserving whitespace and line endings."
     )
     byte_start: int = Field(ge=0, description="Inclusive source byte offset.")
-    byte_end: int = Field(gt=0, description="Exclusive source byte offset.")
     section: NonEmptyStr = Field(
         description="Nearest Markdown heading outside code fences."
-    )
-    kind: Literal["observation", "hypothesis", "decision", "note"] = Field(
-        description="Author-declared claim category; other sections remain notes."
     )
     fields: dict[str, str] = Field(
         default_factory=dict,
         description="Author-written hypothesis, controls, and other scientific labels.",
     )
+
+    @property
+    def byte_end(self) -> int:
+        """Exclusive byte offset in the original UTF-8 source."""
+        return self.byte_start + len(self.text.encode("utf-8"))
+
+    @property
+    def kind(self) -> Literal["observation", "hypothesis", "decision", "note"]:
+        """Use a hypothesis label only when the heading leaves the kind open."""
+        kind = _KINDS.get(self.section.casefold(), "note")
+        return "hypothesis" if kind == "note" and "hypothesis" in self.fields else kind
 
 
 class JournalPublicationResult(BaseModel):
@@ -184,17 +193,12 @@ def parse_journal(raw: bytes) -> tuple[JournalPassage, ...]:
                 if key in fields:
                     raise ValueError(f"duplicate journal field: {key}")
                 fields[key] = matched[2]
-        kind = _KINDS.get(section.casefold(), "note")
-        if "hypothesis" in fields and kind == "note":
-            kind = "hypothesis"
         passages.append(
             JournalPassage.model_validate(
                 {
                     "text": text,
                     "byte_start": start,
-                    "byte_end": end,
                     "section": section,
-                    "kind": kind,
                     "fields": fields,
                 }
             )
@@ -253,7 +257,7 @@ def encode_journal(
 
 
 def publish_completed_journal(
-    root: Path, run: RunResultRef, verified: VerifiedRunResult
+    root: Path, run: RunFile, verified: VerifiedRunResult
 ) -> JournalPublicationResult:
     """Publish current experiment notes after the run's immutable closure.
 
@@ -270,7 +274,7 @@ def publish_completed_journal(
     path = resolve_path(root, relative, operation="read")
     raw = path.read_bytes()
     passages = parse_journal(raw)
-    destination = LocalStorageDestination()
+    destination = "local"
     source_path = f"knowledge/journals/{hashlib.sha256(raw).hexdigest()}.md"
     source = ArtifactStore(root).write(
         {source_path: raw},
@@ -281,6 +285,17 @@ def publish_completed_journal(
     # create different assertion/vector bytes just because the clock advanced.
     created_at = verified.result.completed_at
     declarations: list[JournalAssertion] = []
+    occurrences = (
+        tuple(
+            observations(
+                verified.measurements,
+                verified.measurement_references,
+                verified.plan.experiment.metrics,
+            )
+        )
+        if any("metric" in p.fields for p in passages)
+        else ()
+    )
     for passage in passages:
         evidence = [JournalEvidence(kind="run", reference=run)]
         if "metric" not in passage.fields and any(
@@ -289,30 +304,29 @@ def publish_completed_journal(
             raise ValueError("journal Stage/Epoch/Step selectors require Metric")
         if "metric" in passage.fields:
             selected = [
-                (measurement, reference)
-                for measurement, reference in zip(
-                    verified.measurements, verified.measurement_references, strict=True
-                )
-                if measurement.metric_id == passage.fields["metric"]
+                (reference, citation)
+                for measurement, reference, citation in occurrences
+                if recorded_id(measurement) == passage.fields["metric"]
                 and (
                     "stage" not in passage.fields
-                    or measurement.stage_id == passage.fields["stage"]
+                    or measurement.producer.stage_id == passage.fields["stage"]
                 )
                 and (
                     "epoch" not in passage.fields
-                    or str(measurement.epoch) == passage.fields["epoch"]
+                    or str(measurement.producer.epoch) == passage.fields["epoch"]
                 )
                 and (
                     "step" not in passage.fields
-                    or str(measurement.step) == passage.fields["step"]
+                    or str(measurement.producer.step) == passage.fields["step"]
                 )
             ]
             if not selected:
                 raise ValueError("journal measurement selector has no saved match")
-            references = {reference.sha256: reference for _, reference in selected}
             evidence.extend(
-                JournalEvidence(kind="measurement", reference=references[key])
-                for key in sorted(references)
+                JournalEvidence(
+                    kind="measurement", reference=reference, citation=citation
+                )
+                for reference, citation in selected
             )
         assertion = JournalAssertion(
             assertion_id=f"journal-{source.sha256}-{passage.byte_start}-{run.sha256}",
@@ -387,14 +401,14 @@ def publish_run_journal(
     reference = ArtifactStore(root).resolved_files(
         {path.relative_to(root).as_posix(): raw}
     )[0]
-    run = RunResultRef(
+    run = RunFile.at(
         sha256=reference.sha256, bytes=reference.bytes, stored_at=reference.stored_at
     )
     return publish_completed_journal(root, run, verified)
 
 
 def capture_completed_journal(
-    root: Path, run: RunResultRef, verified: VerifiedRunResult
+    root: Path, run: RunFile, verified: VerifiedRunResult
 ) -> None:
     """Warn on journal failure and preserve the completed experiment's result."""
     try:

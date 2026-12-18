@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -23,10 +22,12 @@ from ._schema import SHA256, NonEmptyStr, ProtocolModel
 from ._storage_locks import file_lock
 from .ids import MetricId, StageId
 from .references import (
-    LocalFileRef,
-    ResolvedArtifactPointerRef,
+    ArtifactRef,
+    PointerFile,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
+    SnapshotFileRef,
+    is_local_file,
 )
 from .serialization import (
     document_digest,
@@ -46,41 +47,40 @@ AssertionId = Annotated[str, StringConstraints(min_length=1)]
 VectorViewId = Annotated[str, StringConstraints(min_length=1)]
 
 
-class DiagnosticComponent(ProtocolModel):
-    """Bind one metric value to its immutable measurement."""
-
-    metric_id: MetricId
-    measurement: ResolvedFileRef
-    value: float = Field(allow_inf_nan=False)
-
-
-def diagnostic_component_sha256(components: tuple[DiagnosticComponent, ...]) -> str:
-    """Hash one ordered diagnostic component tuple."""
-    payload = [component.model_dump(mode="json") for component in components]
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(raw).hexdigest()
+_metric_id = TypeAdapter(MetricId)
 
 
 class DiagnosticSignature(ProtocolModel):
-    """Store a deterministic metric signature for one stage."""
+    """Cite the ordered metric fields that form one stage's diagnostic."""
 
-    schema_version: Literal[1] = 1
-    run: RunResultRef
+    schema_version: Literal[2] = 2
+    run: RunFile
     stage_id: StageId
-    components: tuple[DiagnosticComponent, ...] = Field(min_length=1)
-    component_sha256: SHA256
+    components: tuple[ArtifactRef, ...] = Field(min_length=1)
     created_at: AwareDatetime
+
+    @property
+    def metric_ids(self) -> tuple[MetricId, ...]:
+        """Read the name selected on each whole metric or original history row."""
+        return tuple(
+            _metric_id.validate_python(ref.selector[-1]) for ref in self.components
+        )
 
     @model_validator(mode="after")
     def validate_components(self) -> Self:
-        """Require stable component order and the exact component digest."""
+        """Admit named fields only, with a single optional history index."""
+        for ref in self.components:
+            match ref.selector:
+                case (str(),) | (int(), str()):
+                    pass
+                case _:
+                    raise ValueError("expected a metric field selection")
         keys = tuple(
-            (str(item.metric_id), item.measurement.sha256) for item in self.components
+            (name, ref.digest, ref.selector[:-1])
+            for name, ref in zip(self.metric_ids, self.components, strict=True)
         )
         if keys != tuple(sorted(set(keys))):
             raise ValueError("diagnostic components must be unique and sorted")
-        if self.component_sha256 != diagnostic_component_sha256(self.components):
-            raise ValueError("diagnostic component digest differs")
         return self
 
 
@@ -98,6 +98,14 @@ class JournalEvidence(ProtocolModel):
 
     kind: JournalEvidenceKind
     reference: ResolvedFileRef
+    citation: ArtifactRef | None = Field(default=None, exclude_if=lambda x: x is None)
+
+    @model_validator(mode="after")
+    def require_occurrence(self) -> Self:
+        """A scalar citation must identify its original occurrence."""
+        if self.kind == "measurement" and self.citation is None:
+            raise ValueError("measurement evidence requires a citation")
+        return self
 
 
 class JournalSource(ProtocolModel):
@@ -200,14 +208,6 @@ class DiagnosticVectorView(ProtocolModel):
         return self
 
 
-class JournalEncoderFile(ProtocolModel):
-    """Record the exact local model or tokenizer file used for encoding."""
-
-    path: NonEmptyStr = Field(description="File path within the pinned model snapshot.")
-    sha256: SHA256 = Field(description="Digest of the loaded file bytes.")
-    bytes: int = Field(ge=0, description="Size of the loaded file.")
-
-
 class JournalEncoderSpec(ProtocolModel):
     """Pin Qwen weights, preprocessing, and the numerical encoding runtime."""
 
@@ -271,7 +271,7 @@ class JournalEncoderSpec(ProtocolModel):
     safetensors_version: NonEmptyStr = Field(
         description="Observed model-file loader distribution version."
     )
-    files: tuple[JournalEncoderFile, ...] = Field(
+    files: tuple[SnapshotFileRef, ...] = Field(
         min_length=1,
         description="Sorted byte identities of model and tokenizer snapshot files.",
     )
@@ -309,7 +309,7 @@ class JournalVectorView(ProtocolModel):
     kind: Literal["journal"] = "journal"
     view_id: VectorViewId
     version: NonEmptyStr
-    embedder: ResolvedArtifactPointerRef | JournalEncoderSpec = Field(
+    embedder: PointerFile | JournalEncoderSpec = Field(
         description="Immutable embedder artifact or pinned learned-encoder settings."
     )
     dimensions: int = Field(ge=1)
@@ -406,7 +406,7 @@ class DiagnosticQuery(BaseModel):
 
     kind: Literal["diagnostics"] = "diagnostics"
 
-    runs: tuple[RunResultRef, ...] = ()
+    runs: tuple[RunFile, ...] = ()
     stage_ids: tuple[StageId, ...] = ()
     metric_ids: tuple[MetricId, ...] = ()
     limit: int = Field(default=50, ge=1, le=500)
@@ -476,23 +476,6 @@ class SimilarityMatch(BaseModel):
     distance: float = Field(ge=0.0, allow_inf_nan=False)
 
 
-class KnowledgePage(BaseModel):
-    """Return one deterministic page of knowledge records."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    items: tuple[CatalogKnowledgeRecord, ...]
-    next_cursor: str | None = None
-
-
-class SimilarityPage(BaseModel):
-    """Return one bounded exact-distance result."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    items: tuple[SimilarityMatch, ...]
-
-
 class KnowledgeStore:
     """Publish knowledge records and one immutable manifest chain."""
 
@@ -523,7 +506,7 @@ class KnowledgeStore:
         if isinstance(value, JournalAssertion):
             if value.source is not None:
                 reference = value.source.document
-                if not isinstance(reference.stored_at, LocalFileRef):
+                if not is_local_file(reference.stored_at):
                     raise ValueError("journal source verification requires local files")
                 raw = local_artifact_store(reference.stored_at).read(reference)
                 passage = raw[value.source.byte_start : value.source.byte_end]
@@ -532,7 +515,7 @@ class KnowledgeStore:
                         "journal source passage differs from assertion text"
                     )
         elif isinstance(value, KnowledgeVector):
-            if not isinstance(value.source.stored_at, LocalFileRef):
+            if not is_local_file(value.source.stored_at):
                 raise ValueError(
                     "knowledge verification currently requires local files"
                 )
@@ -594,20 +577,17 @@ __all__ = [
     "AssertionQuery",
     "AssertionId",
     "CatalogKnowledgeRecord",
-    "DiagnosticComponent",
     "DiagnosticQuery",
     "DiagnosticSignature",
     "DiagnosticVectorView",
     "JournalAssertion",
     "JournalSource",
-    "JournalEncoderFile",
     "JournalEncoderSpec",
     "JournalEncoding",
     "JournalEvidence",
     "JournalEvidenceKind",
     "JournalVectorView",
     "KnowledgeManifest",
-    "KnowledgePage",
     "KnowledgeQuery",
     "KnowledgePublicationResult",
     "KnowledgeRecord",
@@ -616,10 +596,8 @@ __all__ = [
     "KnowledgeStore",
     "KnowledgeVector",
     "SimilarityMatch",
-    "SimilarityPage",
     "SimilarityQuery",
     "VectorViewId",
     "VectorViewSpec",
-    "diagnostic_component_sha256",
     "knowledge",
 ]

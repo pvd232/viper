@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -10,6 +9,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field, SerializeAsAny
 
 from ._offload import current_session
+from ._portable_run import decode_result
 from ._schema import ArtifactName, ProtocolModel
 from ._source import RunFetcher
 from ._verification.paths import (
@@ -25,32 +25,32 @@ from .artifact_values import (
     StageArtifactRef,
 )
 from .benchmark import BenchmarkResult, BenchmarkSpec
+from .evidence import MetricVerificationReceipt
 from .experiments import ExperimentSpec, VariantSpec
 from .ids import InputName, StageId
 from .inputs import ResolvedExternalInputRef, StoredInputRef
-from .metrics import MetricVerificationReceipt
 from .references import (
-    ArtifactPointerRef,
+    BenchmarkFile,
+    BenchmarkSpecFile,
     GitSource,
     LocalStageResultSnapshotRef,
-    ResolvedArtifactPointerRef,
-    ResolvedBenchmarkResultRef,
-    ResolvedBenchmarkSpecRef,
+    PlanFile,
+    PointerFile,
     ResolvedFileRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
     StageResultSnapshotRef,
-    StorageModel,
+    StorageRef,
+    TerminalFile,
     resolve_snapshot_file_ref,
     same_git_repository,
     snapshot_for,
     snapshot_location,
 )
 from .repository import read_source
-from .reuse import ResolvedStageReuseRef, StageReuseReceipt
-from .runs import ResolvedAttemptRef, RunAttempt, RunPlan, RunResult
+from .reuse import ReuseFile, StageReuseReceipt
+from .runs import AttemptFile, RunAttempt, RunPlan, RunResult
 from .serialization import (
     load_stage_document,
     load_stage_result_document,
@@ -83,13 +83,9 @@ class PromotionInventory(ProtocolModel):
     schema_version: Literal[1] = Field(
         default=1, description="Inventory format version."
     )
-    roots: tuple[RunResultRef, ...] = Field(
-        min_length=1, description="Runs to publish."
-    )
+    roots: tuple[RunFile, ...] = Field(min_length=1, description="Runs to publish.")
     supporting_roots: tuple[
-        SerializeAsAny[
-            StageResultRef | ResolvedFileRef | RunResultRef | ResolvedBenchmarkResultRef
-        ],
+        SerializeAsAny[StageResultRef | ResolvedFileRef | TerminalFile],
         ...,
     ] = Field(
         default=(),
@@ -113,12 +109,12 @@ class RunGraphReader:
         self.fetcher = fetcher
         self.error_type = error_type
         self._read_budget: _ReadBudget | None = None
-        self.source_files: dict[StorageModel, tuple[int, str]] = {}
-        self.source_members: dict[StageResultSnapshotRef, tuple[StorageModel, ...]] = {}
+        self.source_files: dict[StorageRef, tuple[int, str]] = {}
+        self.source_members: dict[StageResultSnapshotRef, tuple[StorageRef, ...]] = {}
         self.documents: dict[SourceSnapshot, dict[str, BaseModel]] = {}
-        self._reading: list[StorageModel] = []
+        self._reading: list[StorageRef] = []
 
-    def _record_file(self, location: StorageModel, size: int, digest: str) -> None:
+    def _record_file(self, location: StorageRef, size: int, digest: str) -> None:
         """Record a file once and reject conflicting sizes or hashes."""
         previous = self.source_files.get(location)
         if previous is not None and previous != (size, digest):
@@ -168,19 +164,19 @@ class RunGraphReader:
     @staticmethod
     def document_decoder(reference: ResolvedFileRef) -> _DocumentDecoder | None:
         """Select a document schema from the reference's protocol role."""
-        if isinstance(reference, RunResultRef):
+        if isinstance(reference, RunFile):
             return RunResult.model_validate
-        if isinstance(reference, RunPlanRef):
+        if isinstance(reference, PlanFile):
             return RunPlan.model_validate
-        if isinstance(reference, ResolvedAttemptRef):
+        if isinstance(reference, AttemptFile):
             return RunAttempt.model_validate
-        if isinstance(reference, ResolvedArtifactPointerRef):
+        if isinstance(reference, PointerFile):
             return ArtifactPointer.model_validate
-        if isinstance(reference, ResolvedStageReuseRef):
+        if isinstance(reference, ReuseFile):
             return StageReuseReceipt.model_validate
-        if isinstance(reference, ResolvedBenchmarkSpecRef):
+        if isinstance(reference, BenchmarkSpecFile):
             return BenchmarkSpec.model_validate
-        if isinstance(reference, ResolvedBenchmarkResultRef):
+        if isinstance(reference, BenchmarkFile):
             return BenchmarkResult.model_validate
         return None
 
@@ -212,9 +208,13 @@ class RunGraphReader:
                 self.discover_reference(document.application, load_stage_document)
             if isinstance(document, RunAttempt):
                 for metric in document.metric_verification_files:
-                    self.discover_reference(
-                        metric, MetricVerificationReceipt.model_validate
-                    )
+                    if metric.stored_at.path.endswith(".portable.json"):
+                        # Visit both immutable audit dependencies during export.
+                        self.discover_reference(metric, decode_result)
+                    else:
+                        self.discover_reference(
+                            metric, MetricVerificationReceipt.model_validate
+                        )
             if isinstance(document, BenchmarkResult):
                 for metric in document.metrics:
                     self.discover_reference(
@@ -309,13 +309,6 @@ class RunGraphReader:
 
     def discover_typed(self, value: Any) -> None:
         """Walk typed objects and register every referenced protocol document."""
-        if isinstance(value, ArtifactPointerRef):
-            raw = self.fetcher(value)
-            reference = ResolvedArtifactPointerRef(
-                stored_at=value, sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw)
-            )
-            self.discover_reference(reference)
-            return
         if isinstance(value, SnapshotFileRef) and self._reading:
             snapshot = snapshot_for(self._reading[-1])
             reference = resolve_snapshot_file_ref(snapshot, value)
@@ -367,10 +360,10 @@ def register_stage_artifacts(
 
 def enroll_run(
     root: Path,
-    reference: RunResultRef,
+    reference: RunFile,
     *,
     trusted_source_repositories: frozenset[str] = frozenset(),
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    benchmark_result: BenchmarkFile | None = None,
 ) -> tuple[StageResultSnapshotRef, ...]:
     """Verify a saved run and register its required files for cloud publication."""
     session = current_session()

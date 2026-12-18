@@ -1,4 +1,4 @@
-"""Save and read files through the local Viper store or cloud storage."""
+"""Publish and read records and files through the VIPER workspace store."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ import os
 import shutil
 import tomllib
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Annotated, Literal, TypeVar
+from typing import Literal, TypeVar
 
 from pydantic import (
     Field,
@@ -21,6 +21,7 @@ from pydantic import (
 from viper._discovery import committed_copy_version
 from viper._offload import copy_matches_target
 
+from . import ontology as _records
 from ._cloud import (
     GcsRepository,
     LocalSource,
@@ -70,21 +71,20 @@ from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationError
 from .ids import RunId
 from .references import (
+    BenchmarkFile,
     CloudStageResultSnapshotRef,
-    GcsFileRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
     GitSource,
-    HuggingFaceFileRef,
     HuggingFaceStageResultSnapshotRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultSnapshotRef,
-    StorageModel,
+    StorageRef,
+    StoredFile,
+    is_cloud_file,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -92,7 +92,8 @@ from .repository import PathError, find_root, resolve_path
 from .serialization import document_digest, synchronize_directory, write_synchronized
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
-_Terminal = TypeVar("_Terminal", RunResultRef, ResolvedBenchmarkResultRef)
+_Record = TypeVar("_Record")
+_Terminal = TypeVar("_Terminal", RunFile, BenchmarkFile)
 
 
 class LocalStoreError(RuntimeError):
@@ -103,26 +104,14 @@ class StorageConfigurationError(ViperCloudError):
     """Report invalid storage settings or a changed run destination."""
 
 
-class LocalStorageDestination(ProtocolModel):
-    """Save published files in the local Viper store."""
-
-    kind: Literal["local"] = Field(
-        default="local",
-        description="Discriminator selecting ROOT/.viper/store publication.",
-    )
-
-
-StorageDestination = Annotated[
-    LocalStorageDestination | ViperCloudDestination,
-    Field(discriminator="kind"),
-]
+StorageDestination = Literal["local"] | ViperCloudDestination
 
 
 class StorageSettings(ProtocolModel):
     """Choose where to publish files and whether to keep local copies."""
 
     destination: StorageDestination = Field(
-        default_factory=LocalStorageDestination,
+        default="local",
         description="Destination used for every immutable publication in one run.",
     )
     repository: ViperCloudRepository | None = Field(
@@ -147,15 +136,6 @@ class StorageSettings(ProtocolModel):
             raise ValueError("viper_cloud repository is required for cloud destination")
 
         return self
-
-
-class RunPromotionPolicy(ProtocolModel):
-    """Choose cloud destinations for a complete run."""
-
-    hosts: tuple[ViperCloudRepository, ...] = Field(
-        min_length=1,
-        description="Destination cloud repositories for graph publication.",
-    )
 
 
 class TransferLimits(ProtocolModel):
@@ -206,7 +186,7 @@ def storage_root(
 
 
 class ArtifactStore:
-    """Store inventories and resolve files from local or cloud storage."""
+    """Publish scientific records and resolve verified files locally or from cloud."""
 
     def __init__(
         self,
@@ -247,6 +227,37 @@ class ArtifactStore:
             tuple[tuple[PublicationTarget, ViperCloud], ...] | None
         ) = None
         self._discovered: dict[StageResultSnapshotRef, tuple[SnapshotCopy, ...]] = {}
+
+    def transaction(
+        self, *, write: bool = False
+    ) -> AbstractContextManager[_records.Records]:
+        """Read one snapshot or commit a group of dependent records atomically.
+
+        Use the yielded records for all operations in the group. Raising an
+        exception before leaving the context rolls back the whole group.
+        """
+        return _records.Records.transaction(self.registry, write=write)
+
+    def read_record(
+        self,
+        ref: _records.ArtifactRef,
+        expected: type[_Record],
+        *,
+        producer: _records.ArtifactRef | None = None,
+    ) -> _Record:
+        """Authenticate a record's type and optional producer in one read.
+
+        Use metrics.load(ref) to recover a measurement and its numerical evidence.
+        """
+        with self.transaction() as records:
+            return records.read(ref, expected, producer=producer)
+
+    def publish(
+        self, record: _records.Data | _records.Definition | _records.Application
+    ) -> _records.ArtifactRef:
+        """Publish one data object, definition or bound application."""
+        with self.transaction(write=True) as records:
+            return records.publish(record)
 
     def discovery_clients(self) -> tuple[tuple[PublicationTarget, ViperCloud], ...]:
         """Open the configured discovery targets."""
@@ -372,7 +383,7 @@ class ArtifactStore:
         for remote in read_records(
             self.discovery_clients(), directory, ResolvedFileRef
         ):
-            if not isinstance(remote.stored_at, (GcsFileRef, HuggingFaceFileRef)) or (
+            if not is_cloud_file(remote.stored_at) or (
                 remote.sha256,
                 remote.bytes,
             ) != (reference.sha256, reference.bytes):
@@ -384,7 +395,7 @@ class ArtifactStore:
     ) -> None:
         """Check a file's membership in the sealed cloud revision."""
         location = remote.stored_at
-        if not isinstance(location, (GcsFileRef, HuggingFaceFileRef)):
+        if not is_cloud_file(location):
             raise VerificationError("discovered file requires a cloud address")
         snapshot = snapshot_for(location)
         if copy is not None:
@@ -407,9 +418,9 @@ class ArtifactStore:
             self.discovery_clients(), directory, ResolvedFileRef
         ):
             address = locator.stored_at
-            if not isinstance(
-                address, (GcsFileRef, HuggingFaceFileRef)
-            ) or address.path != proof_member_path(location):
+            if not is_cloud_file(address) or address.path != proof_member_path(
+                location
+            ):
                 raise VerificationError("discovered Git proof has another address")
             snapshot = snapshot_for(address)
             try:
@@ -456,7 +467,7 @@ class ArtifactStore:
         elif destination is None:
             destination = load_storage_settings(root).destination
         cloud = None
-        if session is not None or isinstance(destination, LocalStorageDestination):
+        if session is not None or (destination == "local"):
             snapshot, members = self.capture(files, path_custody="output")
         else:
             assert isinstance(destination, ViperCloudDestination)
@@ -771,7 +782,7 @@ class ArtifactStore:
 
     def reference(
         self,
-        location: ResolvedFileRef | StorageModel | str | Path,
+        location: ResolvedFileRef | StorageRef | str | Path,
         *,
         cloud: _CloudSource | None = None,
     ) -> ResolvedFileRef:
@@ -813,7 +824,7 @@ class ArtifactStore:
 
     def resolve(
         self,
-        reference: ResolvedFileRef | StorageModel | str | Path,
+        reference: ResolvedFileRef | StorageRef | str | Path,
         *,
         cloud: _CloudSource | None = None,
     ) -> Path:
@@ -826,7 +837,7 @@ class ArtifactStore:
 
     def read(
         self,
-        reference: ResolvedFileRef | StorageModel | str | Path,
+        reference: ResolvedFileRef | StorageRef | str | Path,
         *,
         cloud: _CloudSource | None = None,
     ) -> bytes:
@@ -835,7 +846,7 @@ class ArtifactStore:
 
     def read_resolved(
         self,
-        reference: ResolvedFileRef | StorageModel | str | Path,
+        reference: ResolvedFileRef | StorageRef | str | Path,
         *,
         cloud: _CloudSource | None = None,
     ) -> tuple[bytes, Path]:
@@ -890,9 +901,7 @@ class ArtifactStore:
         finally:
             temporary.unlink(missing_ok=True)
         synchronize_directory(installed.parent)
-        if not self.task_owned_cache and isinstance(
-            remote.stored_at, (GcsFileRef, HuggingFaceFileRef)
-        ):
+        if not self.task_owned_cache and is_cloud_file(remote.stored_at):
             self.registry.register_verified_file(remote)
         return installed
 
@@ -1014,7 +1023,7 @@ class ArtifactStore:
                             break
             for remote in self.registry.file_backings(reference):
                 yield remote, None, False
-            if isinstance(location, (GcsFileRef, HuggingFaceFileRef)):
+            if is_cloud_file(location):
                 yield reference, None, False
             for remote, copy in self._discovered_remotes(reference):
                 yield remote, copy, True
@@ -1065,7 +1074,7 @@ class ArtifactStore:
 
     def _cloud(
         self,
-        location: StorageModel | CloudStageResultSnapshotRef,
+        location: StorageRef | CloudStageResultSnapshotRef,
         cloud: _CloudSource | None = None,
         *,
         root: Path | None = None,
@@ -1074,14 +1083,11 @@ class ArtifactStore:
         """Reuse a cloud client for the exact repository and credentials."""
         if cloud is not None:
             return cloud() if callable(cloud) else cloud
-        if not isinstance(
-            location,
-            (
-                GcsFileRef,
-                HuggingFaceFileRef,
-                GcsStageResultSnapshotRef,
-                HuggingFaceStageResultSnapshotRef,
-            ),
+        if not (
+            is_cloud_file(location)
+            or isinstance(
+                location, (GcsStageResultSnapshotRef, HuggingFaceStageResultSnapshotRef)
+            )
         ):
             raise TypeError("reference is not cloud-backed")
         root = self.repository_root if root is None else root
@@ -1107,11 +1113,13 @@ class ArtifactStore:
 
 
 def local_artifact_store(
-    location: LocalFileRef | LocalStageResultSnapshotRef,
+    location: StoredFile[LocalStageResultSnapshotRef] | LocalStageResultSnapshotRef,
     *,
     targets: tuple[PublicationTarget, ...] = (),
 ) -> ArtifactStore:
     """Open the store named in the original local reference."""
+    if isinstance(location, StoredFile):
+        location = location.snapshot
     if (scope := local_scope_root()) is not None:
         store = location.store if location.workspace == scope else ".viper/store"
         return ArtifactStore(scope, store, targets=targets)
@@ -1121,7 +1129,7 @@ def local_artifact_store(
 def _parse_storage_destination(value: object) -> StorageDestination:
     """Read the configured storage destination."""
     if value == "local":
-        return LocalStorageDestination()
+        return "local"
     if not isinstance(value, str) or not value.startswith("viper://"):
         raise StorageConfigurationError("storage destination is invalid")
     address = value.removeprefix("viper://")
@@ -1163,7 +1171,7 @@ def _check_destination(
     owner: PublicationSession, destination: StorageDestination
 ) -> None:
     """Reject a destination that changes an active workflow's targets."""
-    if isinstance(destination, LocalStorageDestination):
+    if destination == "local":
         matches = not owner.targets
     else:
         matches = bool(owner.targets) and all(
@@ -1200,7 +1208,7 @@ def workflow(
         targets = owner.targets
     elif targets is None:
         targets = ()
-        if not isinstance(destination, LocalStorageDestination):
+        if destination != "local":
             settings = load_storage_settings(root)
             selected_destination = destination or settings.destination
             if isinstance(selected_destination, ViperCloudDestination):
@@ -1276,10 +1284,10 @@ def import_publication_copies(
     check_space: Callable[[int], None] | None = None,
     prepare_cloud: Callable[[ViperCloud], None] | None = None,
 ) -> None:
-    """Restore complete portable cloud copies and retain their original references.
+    """Restore complete cloud snapshots and retain their original references.
 
-    Verify the full inventory and bytes before registering a new backing proof;
-    keep downloaded files in the shared cache and reuse identical verified proofs.
+    Verify the inventory and bytes before registering a new backing proof.
+    Keep downloaded files in the shared cache and reuse matching proofs.
     Optional transfer hooks enforce a dedicated budget. Workflow completion
     remains a separate operation.
     """
@@ -1432,7 +1440,12 @@ def bind_run_destination(
             "storage destination path is invalid"
         ) from error
     try:
-        write_synchronized(target, canonical_json_bytes(destination))
+        write_synchronized(
+            target,
+            b'"local"\n'
+            if destination == "local"
+            else canonical_json_bytes(destination),
+        )
     except FileExistsError:
         pass
 

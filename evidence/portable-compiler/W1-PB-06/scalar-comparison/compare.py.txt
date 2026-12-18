@@ -1,0 +1,172 @@
+"""Decision diagnostic. Timers start after one shared graph admission.
+
+Each fresh process warms twice then runs five paired, randomized single calls.
+Use one BLAS thread, exact dyadic inputs and one output for every timed route.
+A separate instrumented call measures time inside the real arithmetic methods.
+"""
+
+import hashlib
+import json
+import multiprocessing as mp
+import os
+import platform
+import random
+import sys
+from collections import Counter
+from dataclasses import replace
+from fractions import Fraction
+from time import perf_counter_ns
+
+import numpy as np
+
+from tests._sharing_cases import SCOPE, call
+from viper import _portable_scheduling as sc
+from viper import _portable_sharing as cs
+from viper import portable as p
+
+N = 2000
+SESSIONS = 32
+SEED = 241717
+DATA = np.array(
+    [[((i * k + k) % 127 - 63) / 128 for i in range(N)] for k in range(1, 7)],
+    dtype="<f4",
+)
+
+
+def admit():
+    """Build the previous one-field signed request. Check the four source rows."""
+    axis = tuple(f"c{i}" for i in range(N))
+    a, c, b, d = (p.input(role, axis) for role in "acbd")
+    half = p.Rational(numerator=1, denominator=2)
+    same = p.add(p.dot(a, c), p.dot(b, d))
+    crossed = p.add(p.dot(a, d), p.dot(b, c))
+    gap = p.scale(half, p.sub(same, crossed))
+    bindings = [("a", (4,)), ("c", (9,)), ("b", (7,)), ("d", (16,))]
+    sample = call(9, [("gap", gap)], bindings, axis=axis, rows=DATA)
+    request = cs.Request(SCOPE, (sample,), ("A",))
+    auto = sc.schedule(request)
+    expected = cs.evaluate(request, auto.graph)
+    assert expected[0][1] == Fraction(102485, 32768)
+    for plan in (auto, replace(auto, factors=())):
+        assert sc.execute(request, plan).fields == expected
+    return auto, expected
+
+
+def session(idx, auto, expected):
+    """Time the same scalar on inputs with exactly representable products."""
+    raw = tuple(DATA[i] for i in (0, 2, 1, 4))
+    a, c, b, d = (x.astype(np.float64) for x in raw)
+    target = expected[0][1]
+    reference = replace(auto, factors=())
+
+    def four(x=a, z=c, y=b, w=d):
+        return ((np.dot(x, z) + np.dot(y, w)) - (np.dot(x, w) + np.dot(y, z))) * 0.5
+
+    def one(x=a, z=c, y=b, w=d):
+        return np.dot(x - y, z - w) * 0.5
+
+    def cast_four():
+        return four(*(x.astype(np.float64) for x in raw))
+
+    def cast_one():
+        return one(*(x.astype(np.float64) for x in raw))
+
+    def viper(plan):
+        return sc._execute_checked(plan, ("A",), ())
+
+    # Exact operands prepared once. Both paths still do all scalar arithmetic.
+    inputs = [s for s in auto.graph.nodes if s.op.tag == "input"]
+    va, vc, vb, vd = (cs.compute(s.op, ()) for s in inputs)
+    sub, dot = cs.Op("vsub", inputs[0].op.axis), cs.Op("dot", inputs[0].op.axis)
+
+    def prepared_exact():
+        x = cs.compute(sub, (va, vb))
+        y = cs.compute(sub, (vc, vd))
+        return cs.compute(dot, (x, y)) * Fraction(1, 2)
+
+    methods = {
+        "reference": lambda: viper(reference),
+        "auto": lambda: viper(auto),
+        "numpy4_cast": cast_four,
+        "numpy1_cast": cast_one,
+        "numpy4_prepared": four,
+        "numpy1_prepared": one,
+        "fraction_prepared": prepared_exact,
+    }
+    order = list(methods)
+    rng = random.Random(SEED + idx)
+    samples = {k: [] for k in methods}
+    orders = []
+    for rep in range(-2, 5):
+        rng.shuffle(order)
+        orders.append(list(order))
+        for name in order:
+            fn = methods[name]
+            t = perf_counter_ns()
+            result = fn()
+            elapsed = perf_counter_ns() - t
+            if name in ("auto", "reference"):
+                assert result.fields == expected and not result.failed
+                if name == "auto":
+                    assert result.decision and result.decision.winner != 0
+            else:
+                assert Fraction(result) == target
+            if rep >= 0:
+                samples[name].append(elapsed)
+
+    # Keep instrumentation outside every paired interval.
+    timings, counts = Counter(), Counter()
+    compute = cs.compute
+
+    def observed(op, args):
+        t = perf_counter_ns()
+        answer = compute(op, args)
+        timings[op.tag] += perf_counter_ns() - t
+        counts[op.tag] += 1
+        return answer
+
+    cs.compute = observed
+    try:
+        t = perf_counter_ns()
+        answer = viper(auto)
+        total = perf_counter_ns() - t
+    finally:
+        cs.compute = compute
+    assert answer.fields == expected
+    assert counts == {"input": 4, "dot": 1, "vsub": 2, "scale": 1}
+    return {
+        "session": idx,
+        "pid": os.getpid(),
+        "samples_ns": samples,
+        "orders": orders,
+        "profile_ns": dict(timings),
+        "total_ns": total,
+        "ops": dict(counts),
+    }
+
+
+if __name__ == "__main__":
+    plan, expected = admit()
+    print(
+        json.dumps(
+            dict(
+                sessions=SESSIONS,
+                seed=SEED,
+                warmups=2,
+                samples=5,
+                python=sys.version,
+                numpy=np.__version__,
+                system=platform.platform(),
+                input_sha256=hashlib.sha256(DATA.tobytes()).hexdigest(),
+                shape=list(DATA.shape),
+                gap=str(expected[0][1]),
+                script_sha256=hashlib.sha256(open(__file__, "rb").read()).hexdigest(),
+            )
+        ),
+        flush=True,
+    )
+    # One worker at a time. No session reuses a previous interpreter.
+    with mp.get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
+        for i in range(SESSIONS):
+            r = pool.apply(session, (i, plan, expected))
+            print(json.dumps(r), flush=True)

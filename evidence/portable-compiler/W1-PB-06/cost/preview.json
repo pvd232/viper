@@ -1,0 +1,113 @@
+{
+  "block": "W1-PB-06",
+  "requirement": "GPU-03",
+  "stage": "Guided exact CPU scheduler automatic selection preview",
+  "contract": "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd",
+  "declaration_file_sha256": "d6aaeec69cc7b735fe25c4365d1a1428ab4e7f7dd539388853e2fdbf421ede11",
+  "mac_base": "73267210a13b410549ded01f9b6b5518b7c78621",
+  "vm_base": "d0f8d65c218ee934f456ae89473902d6856c06e3 plus applied bilinear, discovery, graphs",
+  "input_sha256": "d7611fb148fd4d65cea0f680f3aa4a549b0873321924a2f6f9beed5bf1cccbc7",
+  "input_count": 338,
+  "patch_sha256": "878cdf7814a34b9ec0bc3251d32e30564f555cab846ece0a85704c710d2b346b",
+  "commands": [
+    "files=(src/viper/_portable_planning.py src/viper/_portable_scheduling.py tests/test_portable_planning.py)\nexport PYTHONPATH=\"$PWD/src:$PWD\" RUFF_CACHE_DIR=\"$PWD/ruff\" PYTHONDONTWRITEBYTECODE=1\nruff format --check \"${files[@]}\" | tee format.log\nruff check --select D100,D101,D102,D103,D104,D105,D106,D107 \"${files[@]}\" | tee docs.log\nruff check \"${files[@]}\" | tee ruff.log\npyrefly check --python-interpreter-path \"$(command -v python)\" \"${files[@]}\" 2>&1 | tee types.log",
+    "(cd lean\nlake build Portable.Certification.Cost 2>&1 | tee ../build.log\nlake env leanchecker -v Portable.Certification.Cost > ../kernel.log 2>&1 || { tail -30 ../kernel.log; exit 1; }\ntail -3 ../kernel.log\nlake env lean VerifyAxioms.lean > ../axioms.log 2>&1 || { tail -20 ../axioms.log; exit 1; }\ntail -3 ../axioms.log\necho \"Axiom audit passed\" | tee -a ../axioms.log\n)",
+    "python -m pytest -q -p no:cacheprovider tests/test_portable_planning.py -o junit_family=xunit1 --junitxml=planning.xml >planning.log 2>&1 &\np=$!\npython -m pytest -q -p no:cacheprovider tests/test_portable_scheduling.py::test_cross_batch_sharing tests/test_portable_scheduling.py::test_failed_tile tests/test_portable_scheduling.py::test_padding_as_result tests/test_portable_graph_trace.py::test_actual_worker_visits -o junit_family=xunit1 --junitxml=integration.xml >integration.log 2>&1 &\nq=$!\nfail=0\nwait \"$p\" || fail=1\nwait \"$q\" || fail=1\ntail -24 planning.log\ntail -18 integration.log\ntest \"$fail\" -eq 0",
+    "python bench.py"
+  ],
+  "passed_on_both": [
+    "tests/test_portable_graph_trace.py::test_actual_worker_visits",
+    "tests/test_portable_planning.py::test_automatic_dispatch[1-costs0-1]",
+    "tests/test_portable_planning.py::test_automatic_dispatch[5-costs1-4]",
+    "tests/test_portable_planning.py::test_automatic_dispatch[7-costs2-4]",
+    "tests/test_portable_planning.py::test_cost_changes_legality",
+    "tests/test_portable_planning.py::test_executed_products[1]",
+    "tests/test_portable_planning.py::test_executed_products[5]",
+    "tests/test_portable_planning.py::test_executed_products[7]",
+    "tests/test_portable_planning.py::test_fallback_and_nested_search",
+    "tests/test_portable_planning.py::test_guard_order",
+    "tests/test_portable_planning.py::test_invalid_factors",
+    "tests/test_portable_planning.py::test_keep_reference",
+    "tests/test_portable_planning.py::test_nested_difference[False]",
+    "tests/test_portable_planning.py::test_nested_difference[True]",
+    "tests/test_portable_planning.py::test_premature_rounding",
+    "tests/test_portable_planning.py::test_reprice_eviction",
+    "tests/test_portable_planning.py::test_scaled_contrast[acbd]",
+    "tests/test_portable_planning.py::test_scaled_contrast[wxyz]",
+    "tests/test_portable_planning.py::test_shared_replacements",
+    "tests/test_portable_planning.py::test_shared_rewrite_failure",
+    "tests/test_portable_scheduling.py::test_cross_batch_sharing",
+    "tests/test_portable_scheduling.py::test_failed_tile[False]",
+    "tests/test_portable_scheduling.py::test_failed_tile[True]",
+    "tests/test_portable_scheduling.py::test_padding_as_result"
+  ],
+  "covered_named_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_premature_rounding",
+      "tests/test_portable_planning.py::test_cost_changes_legality"
+    ],
+    "VR-V2": []
+  },
+  "pending_runtime_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_force_all_legal_plans",
+      "tests/test_portable_planning.py::test_wrong_multiplier",
+      "tests/test_portable_planning.py::test_wrong_field_order",
+      "tests/test_portable_planning.py::test_template_only_dispatch",
+      "tests/test_portable_planning.py::test_hidden_domain_failure_in_dead_code",
+      "tests/test_portable_planning.py::test_forged_rewrite_derivation"
+    ],
+    "VR-V2": [
+      "tests/test_portable_rational_replay.py::test_nested_formula_shares",
+      "tests/test_portable_rational_replay.py::test_hidden_failure",
+      "tests/test_portable_rational_replay.py::test_stale_v2_binding"
+    ]
+  },
+  "search": {
+    "rules": "v1 checked dot factors",
+    "limit": 32,
+    "order": "reference, all reachable, combinations by ascending size and discovery order",
+    "tie": "first minimum"
+  },
+  "model": "Read one per element. Dot two per coordinate, vector subtraction one per coordinate, scalar arithmetic one. Count shared work once per cache lifetime.",
+  "counts": [
+    {
+      "fields": 1,
+      "reference_dots": 4,
+      "automatic_dots": 1,
+      "costs": [
+        29,
+        17
+      ]
+    },
+    {
+      "fields": 5,
+      "reference_dots": 4,
+      "automatic_dots": 4,
+      "costs": [
+        29,
+        33
+      ]
+    },
+    {
+      "fields": 7,
+      "reference_dots": 4,
+      "automatic_dots": 4,
+      "costs": [
+        29,
+        37
+      ]
+    }
+  ],
+  "benchmark_scope": "Synthetic width 2000. Timed scheduler after validation including automatic selection. 10 alternating pairs per host. No worker launch, publication, authentication or GPU.",
+  "medians": {
+    "mac": "median ms reference=23.923 automatic=21.416 ratio=1.117",
+    "linux": "median ms reference=41.003 automatic=36.575 ratio=1.121"
+  },
+  "vm_directory": "/home/machina/evidence/viper/checks/W1-PB-06-cost-01",
+  "lean": "first_minimum and selection_preserves over a nonempty fixed list of candidates",
+  "pending": [
+    "Worker dispatch and reader replay",
+    "Lean composition, production correspondence and formal acceptance"
+  ]
+}

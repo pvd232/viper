@@ -1,0 +1,2 @@
+ WARN PYTHONPATH environment variable is set to `/tmp/viper-compact.kEJf3fCj/src:/tmp/viper-compact.kEJf3fCj`. Checks in other environments may not include these paths.
+ INFO 0 errors (1 warning not shown, use `--min-severity=warn` to see it)

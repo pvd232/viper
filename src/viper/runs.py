@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
 from . import keys
+from ._deferred import _graph, _terminal, results, storage
 from ._schema import (
     SHA256,
     BenchmarkId,
@@ -18,20 +20,54 @@ from ._schema import (
 from .artifact_values import StageArtifactRef
 from .ids import ExperimentId, ReplicateId, RunId, StageId, VariantId
 from .references import (
+    Document,
     GitSource,
+    InvocationFile,
+    PlanFile,
     ResolvedFileRef,
-    ResolvedStageInvocationRef,
-    RunPlanRef,
+    RunFile,
+    RunKey,
     StageResultRef,
-    StorageModel,
+    StorageRef,
     storage_file,
 )
 from .runtime import (
     EnvSpec,
-    ExecutionPolicyRef,
+    ExecutionMode,
     RuntimeSpec,
     validate_execution_policy,
 )
+
+
+def resolve(run: RunKey, *, root: Path | None = None) -> RunFile:
+    """Resolve a manifest path, unique indexed run ID, cloud URI or saved reference.
+
+    A resolved.yaml path selects one publication and supplies its workspace
+    when root is omitted. A full run ID must match one verified catalog entry
+    in the selected workspace.
+    """
+    return _terminal.resolve_run_reference(run, root=root)
+
+
+def register_for_publication(
+    run: RunKey,
+    *,
+    root: Path | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> results.RunRegistration:
+    """Verify a run and register its files with the workspace publication workflow.
+
+    Inherit the current workflow's targets or open one with the workspace settings.
+    The registration identifies the operation and the verified snapshots it covers.
+    """
+    root, selected = _terminal.run_key(run, root)
+    reference = resolve(selected, root=root)
+    with storage.workflow(root) as publication:
+        sources = _graph.enroll_run(
+            root, reference, trusted_source_repositories=trusted_source_repositories
+        )
+        return results.RunRegistration(publication.operation_path, sources)
+
 
 AttemptStatus = Literal[
     "succeeded",
@@ -65,10 +101,7 @@ class AttemptFailure(ProtocolModel):
     occurred_at: AwareDatetime
 
 
-class AttemptJournalRef(ResolvedFileRef):
-    """Identify one immutable attempt journal."""
-
-    kind: Literal["attempt_journal"] = "attempt_journal"
+JournalFile = Document[Literal["attempt_journal"]]
 
 
 class RunAttempt(ProtocolModel):
@@ -83,8 +116,8 @@ class RunAttempt(ProtocolModel):
     completed_at: AwareDatetime
 
     resolved_stages: tuple[StageResultRef, ...]
-    invocations: tuple[ResolvedStageInvocationRef, ...]
-    journal: AttemptJournalRef
+    invocations: tuple[InvocationFile, ...]
+    journal: JournalFile
     measurement_files: tuple[ResolvedFileRef, ...]
     metric_verification_files: tuple[ResolvedFileRef, ...] = ()
     log_files: tuple[ResolvedFileRef, ...]
@@ -144,14 +177,14 @@ class RunAttempt(ProtocolModel):
         )
         if len(set(locations)) != len(locations):
             raise ValueError("attempt evidence storage locations must be unique")
+        paths = {ref.stored_at.path for ref in self.measurement_files}
+        if len(paths) != len(self.measurement_files):
+            raise ValueError("measurement file paths must be unique within an attempt")
 
         return self
 
 
-class ResolvedAttemptRef(ResolvedFileRef):
-    """Identify one canonical immutable RunAttempt document."""
-
-    kind: Literal["resolved_attempt"] = "resolved_attempt"
+AttemptFile = Document[Literal["resolved_attempt"]]
 
 
 class RunStageRef(ProtocolModel):
@@ -162,7 +195,7 @@ class RunStageRef(ProtocolModel):
     sha256: SHA256
     bytes: int = Field(ge=0)
 
-    def resolve(self, plan: StorageModel) -> ResolvedFileRef:
+    def resolve(self, plan: StorageRef) -> ResolvedFileRef:
         """Locate this application in the exact frozen plan snapshot."""
         return ResolvedFileRef(
             sha256=self.sha256,
@@ -185,7 +218,7 @@ class RunPlan(ProtocolModel):
     source: GitSource
     env: EnvSpec
     reproducibility: RuntimeSpec
-    execution_policy: ExecutionPolicyRef = Field(
+    execution_policy: ExecutionMode = Field(
         description="Selected execution policy for the run",
     )
     stages: tuple[RunStageRef, ...] = Field(min_length=1)
@@ -221,10 +254,7 @@ class RunPlan(ProtocolModel):
         if self.estimator.stage_id not in set(stage_ids):
             raise ValueError("estimator must select a declared run stage")
 
-        if (
-            self.benchmark_id is not None
-            and self.estimator.artifact_name != keys.Train.MODEL
-        ):
+        if self.benchmark_id is not None and self.estimator.artifact_name != keys.MODEL:
             raise ValueError("a benchmarked run must select the model artifact")
 
         return self
@@ -235,11 +265,11 @@ class RunResult(ProtocolModel):
 
     schema_version: Literal[2] = 2
 
-    spec: RunPlanRef
+    spec: PlanFile
 
     status: Literal["succeeded", "failed", "cancelled"]
 
-    attempts: tuple[ResolvedAttemptRef, ...] = Field(min_length=1)
+    attempts: tuple[AttemptFile, ...] = Field(min_length=1)
     successful_attempt_id: int | None
 
     completed_at: AwareDatetime

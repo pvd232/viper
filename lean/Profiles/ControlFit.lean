@@ -1,8 +1,16 @@
 import Artifact.Keyed
 import Artifact.Batch
 
-/-! One optional format. The generic checker and proofs never import this module.
-    The trusted decoder presents float32 payloads as unsigned IEEE binary32 words. -/
+/-!
+# Interpreting a table as a control fit
+
+The shared field is an ordered list of gene identifiers. Each row binds
+one cluster identifier to a binary32 word per coordinate. Table admission
+rules out duplicate keys. This profile adds the axis, length and finite
+value checks. Another profile can reuse the table proof with different
+conditions.
+-/
+
 namespace Profiles.ControlFit
 open Artifact
 

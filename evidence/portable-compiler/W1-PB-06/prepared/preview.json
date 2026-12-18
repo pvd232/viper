@@ -1,0 +1,327 @@
+{
+  "block": "W1-PB-06",
+  "requirement": "GPU-03",
+  "stage": "Private prepared scalar CPU preview. No worker or public API change.",
+  "contract": "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd",
+  "declaration_file_sha256": "d6aaeec69cc7b735fe25c4365d1a1428ab4e7f7dd539388853e2fdbf421ede11",
+  "mac_base": "59b4aa2590bac83c96aeded66b0a661b40094bb5",
+  "vm_base": "d0f8d65c218ee934f456ae89473902d6856c06e3 plus applied bilinear, discovery, graphs and cost steps",
+  "input_sha256": "9ee0207fc135ff057e9e0984f003541102ed7d07464075d2d9db1187436f4823",
+  "input_count": 339,
+  "patch_sha256": "6c161f09c7e499fed95eb680b60495eff59a612c5a7f485b65c0df4fb1cf0fa5",
+  "commands": [
+    "files=(src/viper/_portable_prepared.py src/viper/_portable_sharing.py tests/test_portable_prepared.py tests/conftest.py)\nexport PYTHONPATH=\"$PWD/src:$PWD\" RUFF_CACHE_DIR=\"$PWD/ruff\" PYTHONDONTWRITEBYTECODE=1\nruff format --check \"${files[@]}\" | tee format.log\nruff check --select D100,D101,D102,D103,D104,D105,D106,D107 \"${files[@]}\" | tee docs.log\nruff check \"${files[@]}\" | tee ruff.log\npyrefly check --python-interpreter-path \"$(command -v python)\" \"${files[@]}\" 2>&1 | tee types.log",
+    "(cd lean\nlake build Portable.Certification.Prepared 2>&1 | tee ../build.log\nlake env leanchecker -v Portable.Certification.Prepared > ../kernel.log 2>&1 || { tail -30 ../kernel.log; exit 1; }\ntail -3 ../kernel.log\nlake env lean VerifyAxioms.lean > ../axioms.log 2>&1 || { tail -20 ../axioms.log; exit 1; }\ntail -3 ../axioms.log\necho \"Axiom audit passed\" | tee -a ../axioms.log\n)",
+    "python -m pytest -q -p no:cacheprovider tests/test_portable_prepared.py -o junit_family=xunit1 --junitxml=prepared.xml >prepared.log 2>&1 &\np=$!\npython -m pytest -q -p no:cacheprovider tests/test_portable_planning.py tests/test_portable_sharing.py -o junit_family=xunit1 --junitxml=regression.xml >regression.log 2>&1 &\nq=$!\nfail=0\nwait \"$p\" || fail=1\nwait \"$q\" || fail=1\ntail -28 prepared.log\ntail -12 regression.log\ntest \"$fail\" -eq 0",
+    "export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 BLIS_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1; python bench.py"
+  ],
+  "passed_on_both": [
+    "tests/test_portable_planning.py::test_automatic_dispatch[1-costs0-1]",
+    "tests/test_portable_planning.py::test_automatic_dispatch[5-costs1-4]",
+    "tests/test_portable_planning.py::test_automatic_dispatch[7-costs2-4]",
+    "tests/test_portable_planning.py::test_cost_changes_legality",
+    "tests/test_portable_planning.py::test_executed_products[1]",
+    "tests/test_portable_planning.py::test_executed_products[5]",
+    "tests/test_portable_planning.py::test_executed_products[7]",
+    "tests/test_portable_planning.py::test_fallback_and_nested_search",
+    "tests/test_portable_planning.py::test_guard_order",
+    "tests/test_portable_planning.py::test_invalid_factors",
+    "tests/test_portable_planning.py::test_keep_reference",
+    "tests/test_portable_planning.py::test_nested_difference[False]",
+    "tests/test_portable_planning.py::test_nested_difference[True]",
+    "tests/test_portable_planning.py::test_premature_rounding",
+    "tests/test_portable_planning.py::test_reprice_eviction",
+    "tests/test_portable_planning.py::test_scaled_contrast[acbd]",
+    "tests/test_portable_planning.py::test_scaled_contrast[wxyz]",
+    "tests/test_portable_planning.py::test_shared_replacements",
+    "tests/test_portable_planning.py::test_shared_rewrite_failure",
+    "tests/test_portable_prepared.py::test_admission",
+    "tests/test_portable_prepared.py::test_guarded_subtraction",
+    "tests/test_portable_prepared.py::test_integer_range[x0-y0-True]",
+    "tests/test_portable_prepared.py::test_integer_range[x1-y1-False]",
+    "tests/test_portable_prepared.py::test_integer_range[x2-y2-False]",
+    "tests/test_portable_prepared.py::test_integer_range[x3-y3-True]",
+    "tests/test_portable_prepared.py::test_integer_range[x4-y4-False]",
+    "tests/test_portable_prepared.py::test_mixed_means",
+    "tests/test_portable_prepared.py::test_prepared_scalar",
+    "tests/test_portable_sharing.py::test_collision",
+    "tests/test_portable_sharing.py::test_cycle",
+    "tests/test_portable_sharing.py::test_duplicate_class_and_surplus_node",
+    "tests/test_portable_sharing.py::test_expand_every_root",
+    "tests/test_portable_sharing.py::test_forged_output_map",
+    "tests/test_portable_sharing.py::test_one_mean_two_roles",
+    "tests/test_portable_sharing.py::test_ordered_children",
+    "tests/test_portable_sharing.py::test_source_pin_and_coefficient_classes",
+    "tests/test_portable_sharing.py::test_unequal_source",
+    "tests/test_portable_sharing.py::test_wrong_edge"
+  ],
+  "covered_named_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_premature_rounding",
+      "tests/test_portable_planning.py::test_cost_changes_legality"
+    ],
+    "VR-V2": []
+  },
+  "pending_runtime_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_force_all_legal_plans",
+      "tests/test_portable_planning.py::test_wrong_multiplier",
+      "tests/test_portable_planning.py::test_wrong_field_order",
+      "tests/test_portable_planning.py::test_template_only_dispatch",
+      "tests/test_portable_planning.py::test_hidden_domain_failure_in_dead_code",
+      "tests/test_portable_planning.py::test_forged_rewrite_derivation"
+    ],
+    "VR-V2": [
+      "tests/test_portable_rational_replay.py::test_nested_formula_shares",
+      "tests/test_portable_rational_replay.py::test_hidden_failure",
+      "tests/test_portable_rational_replay.py::test_stale_v2_binding"
+    ]
+  },
+  "benchmark": "32 paired process sessions per host with two warmups and five timed rounds, each shuffled. Compare median session medians for singles and groups of 32 repeated scalar calls separately. Preparation includes selection after graph admission. Excludes worker launch, publication and replay.",
+  "benchmark_environments": [
+    {
+      "python": "3.14.10 (main, Nov 24 2026, 16:50:58) [Clang 23.1.3 ]",
+      "numpy": "2.5.5",
+      "width": 2000,
+      "seed": 241717,
+      "sessions": 32,
+      "warmups": 2,
+      "repeats": 5,
+      "group": 32,
+      "inputs": [
+        "fe6d97c630680e0f0f57308cfc826f21e137b98f6bec2117468b3fe5dbe36543",
+        "1064ae15e8b0044b4d78ff88240e58820456c287bd7e3487d9af5f7e54cee1af"
+      ],
+      "script_sha256": "b79a25f58bb9b8997424c89d0155d2aae81f9bc8e4b9f04be780f51a63d0910e"
+    },
+    {
+      "python": "3.14.6 (main, Aug  4 2026, 18:27:20) [Clang 22.1.3 ]",
+      "numpy": "2.5.5",
+      "width": 2000,
+      "seed": 241717,
+      "sessions": 32,
+      "warmups": 2,
+      "repeats": 5,
+      "group": 32,
+      "inputs": [
+        "fe6d97c630680e0f0f57308cfc826f21e137b98f6bec2117468b3fe5dbe36543",
+        "1064ae15e8b0044b4d78ff88240e58820456c287bd7e3487d9af5f7e54cee1af"
+      ],
+      "script_sha256": "b79a25f58bb9b8997424c89d0155d2aae81f9bc8e4b9f04be780f51a63d0910e"
+    }
+  ],
+  "timings": {
+    "mac": {
+      "simple": {
+        "exact": "102485/32768",
+        "denominator": 128,
+        "admission_ms": {
+          "median": 178.4256255,
+          "p95": 188.557208
+        },
+        "preparation_ms": {
+          "median": 4.927771,
+          "p95": 5.72775
+        },
+        "single_us": {
+          "prepared": {
+            "median": 21.646,
+            "p95": 40.375
+          },
+          "numpy4": {
+            "median": 7.083,
+            "p95": 19.917
+          },
+          "numpy1": {
+            "median": 10.167,
+            "p95": 23.666
+          },
+          "scheduler": {
+            "median": 21530.875,
+            "p95": 24288.208
+          }
+        },
+        "group_us_per_call": {
+          "prepared": {
+            "median": 4.741546875,
+            "p95": 5.05209375
+          },
+          "numpy4": {
+            "median": 2.916671875,
+            "p95": 3.13540625
+          },
+          "numpy1": {
+            "median": 2.06640625,
+            "p95": 2.1640625
+          }
+        },
+        "numpy4_ulp_errors": [
+          0.0
+        ],
+        "numpy1_ulp_errors": [
+          0.0
+        ]
+      },
+      "wide": {
+        "exact": "-2229549819013428674869/36893488147419103232",
+        "denominator": 17179869184,
+        "admission_ms": {
+          "median": 177.887208,
+          "p95": 194.483084
+        },
+        "preparation_ms": {
+          "median": 5.056083,
+          "p95": 5.640833
+        },
+        "single_us": {
+          "prepared": {
+            "median": 407.2295,
+            "p95": 448.541
+          },
+          "numpy4": {
+            "median": 5.979,
+            "p95": 22.0
+          },
+          "numpy1": {
+            "median": 12.1875,
+            "p95": 26.125
+          },
+          "scheduler": {
+            "median": 23914.583,
+            "p95": 25615.917
+          }
+        },
+        "group_us_per_call": {
+          "prepared": {
+            "median": 383.29818750000004,
+            "p95": 407.98178125
+          },
+          "numpy4": {
+            "median": 3.063140625,
+            "p95": 3.47528125
+          },
+          "numpy1": {
+            "median": 2.32746875,
+            "p95": 2.9935
+          }
+        },
+        "numpy4_ulp_errors": [
+          3.0
+        ],
+        "numpy1_ulp_errors": [
+          -2.0
+        ]
+      }
+    },
+    "linux": {
+      "simple": {
+        "exact": "102485/32768",
+        "denominator": 128,
+        "admission_ms": {
+          "median": 208.78085399999998,
+          "p95": 245.649682
+        },
+        "preparation_ms": {
+          "median": 7.39209,
+          "p95": 9.326359
+        },
+        "single_us": {
+          "prepared": {
+            "median": 64.575,
+            "p95": 81.07
+          },
+          "numpy4": {
+            "median": 24.27,
+            "p95": 53.09
+          },
+          "numpy1": {
+            "median": 24.189999999999998,
+            "p95": 66.68
+          },
+          "scheduler": {
+            "median": 34668.1175,
+            "p95": 42935.507
+          }
+        },
+        "group_us_per_call": {
+          "prepared": {
+            "median": 8.4175,
+            "p95": 12.760625
+          },
+          "numpy4": {
+            "median": 4.5321875,
+            "p95": 6.6953125
+          },
+          "numpy1": {
+            "median": 3.62734375,
+            "p95": 5.556875
+          }
+        },
+        "numpy4_ulp_errors": [
+          0.0
+        ],
+        "numpy1_ulp_errors": [
+          0.0
+        ]
+      },
+      "wide": {
+        "exact": "-2229549819013428674869/36893488147419103232",
+        "denominator": 17179869184,
+        "admission_ms": {
+          "median": 209.35139850000002,
+          "p95": 247.127672
+        },
+        "preparation_ms": {
+          "median": 7.5477745,
+          "p95": 8.749169
+        },
+        "single_us": {
+          "prepared": {
+            "median": 656.8050000000001,
+            "p95": 827.251
+          },
+          "numpy4": {
+            "median": 16.450499999999998,
+            "p95": 57.69
+          },
+          "numpy1": {
+            "median": 28.6645,
+            "p95": 68.9
+          },
+          "scheduler": {
+            "median": 38933.332500000004,
+            "p95": 45032.246
+          }
+        },
+        "group_us_per_call": {
+          "prepared": {
+            "median": 569.62790625,
+            "p95": 776.457125
+          },
+          "numpy4": {
+            "median": 5.485453125,
+            "p95": 6.2240625
+          },
+          "numpy1": {
+            "median": 4.685625,
+            "p95": 5.8884375
+          }
+        },
+        "numpy4_ulp_errors": [
+          0.0
+        ],
+        "numpy1_ulp_errors": [
+          0.0
+        ]
+      }
+    }
+  },
+  "scope": "Dyadic fixed-point fixture and seeded normal binary32 fixture, each width 2000. NumPy uses prepared float64 rows. Exact values checked against independent Fraction.from_float and canonical evaluation. Diagnostic only.",
+  "vm_directory": "/home/machina/evidence/viper/checks/W1-PB-06-prepared-01",
+  "lean": "Prepared.sub_exact, dot_exact and restore_scale for bounded signed integers and rational scaling. No native implementation correspondence claim.",
+  "pending": [
+    "Batched lowering",
+    "Worker dispatch and reader replay",
+    "Lean composition, production correspondence and formal acceptance"
+  ]
+}

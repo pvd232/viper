@@ -1,0 +1,2 @@
+128 new sets median / p95 us 195.7085 355.791
+Median ms {'eight': 289.229625, 'grouped': 42.595834, 'first_fresh': 45.275084, 'first_session': 21.273833, 'eight_session': 26.872708, 'grouped_session': 26.096209, 'numeric': 0.186892, 'eight_hot': 1.381944, 'grouped_hot': 0.903469, 'rebuilt': 33.130458, 'numpy64': 0.073545, 'numpy32': 0.051997, 'numpy_eight': 0.580175, 'scalar64': 0.123287}

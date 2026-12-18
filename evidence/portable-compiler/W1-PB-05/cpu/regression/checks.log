@@ -1,0 +1,7 @@
+/home/machina/projects/viper/.venv/bin/python -m pytest -q -p no:cacheprovider --rootdir=. -o junit_family=legacy --junitxml=/home/machina/evidence/viper/checks/W1-PB-05-closure.ROp4GY/proof/regression/tests.xml tests/test_portable_batch.py tests/test_portable_coordinates.py tests/test_portable_cosine.py tests/test_portable_expression.py tests/test_portable_graph_trace.py tests/test_portable_metric_reuse.py tests/test_portable_plan.py tests/test_portable_projection.py tests/test_portable_rational.py tests/test_portable_reductions.py tests/test_portable_result_artifact.py tests/test_portable_retention.py tests/test_portable_scalar_inputs.py tests/test_portable_scheduling.py tests/test_portable_selection.py tests/test_portable_sharing.py tests/test_portable_sharing_reference.py tests/test_portable_sharing_replay.py tests/test_portable_tree.py tests/test_portable_uses.py tests/test_portable_verification.py tests/test_process_startup.py::test_repository_launch_sites_use_spawn_safe_subprocess
+........................................................................ [ 28%]
+........................................................................ [ 56%]
+........................................................................ [ 85%]
+......................................                                   [100%]
+254 passed in 412.75s (0:06:52)
+exit=0

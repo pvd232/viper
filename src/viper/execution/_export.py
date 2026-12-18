@@ -7,31 +7,43 @@ import inspect
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 from pydantic import TypeAdapter, ValidationError
 
+from .. import ontology as o
+from .._measurement import metric_evidence, metric_snapshot
 from .._schema import SHA256, RelPath
-from .._source import RunFetcher
+from .._source import RunFetcher, run_source_policy
+from .._terminal import read_run_document, run_key
+from .._verification.attempt import stage_metric_records
 from .._verification.storage import fetch_git_file_bytes
 from .._verified_cache import verify_resolved_file_bytes
 from ..config import Config, ConfigTypeRef
-from ..evidence import VerificationError, VerificationPolicy
-from ..http import ExternalExecutableSpec, ResolvedExternalExecutable
+from ..evidence import VerificationError, VerificationPolicy, VerifiedRunResult
+from ..http import ExternalExecutableSpec
 from ..references import (
     GitFileRef,
     ResolvedFileRef,
+    RunKey,
     SnapshotFileRef,
     StageResultSnapshotRef,
-    StorageModel,
     StorageRef,
+    StoredFile,
     snapshot_location,
 )
-from ..repository import read_local_git_source, resolve_execution_path
+from ..repository import (
+    RootError,
+    read_local_git_source,
+    read_source,
+    resolve_root,
+)
 from ..runs import RunPlan, RunResult
 from ..serialization import parse_yaml_bytes, unique_json_object
 from ..storage import ArtifactStore
@@ -75,11 +87,11 @@ class _RecordingFetcher:
 
     def __init__(self, delegate: RunFetcher) -> None:
         self.delegate = delegate
+        self.repository_root = delegate.repository_root
         self.payloads: dict[str, tuple[dict[str, Any], bytes]] = {}
-        self.snapshots: dict[str, tuple[str, ...]] = {}
-        self.snapshot_paths: dict[str, tuple[RelPath, ...]] = {}
+        self.snapshots: dict[str, tuple[tuple[RelPath, str], ...]] = {}
 
-    def __call__(self, location: StorageModel) -> bytes:
+    def __call__(self, location: StorageRef) -> bytes:
         """Retrieve and retain one payload by its complete storage locator."""
         source = location.model_dump(mode="json")
         key = _source_key(source)
@@ -125,12 +137,13 @@ class _RecordingFetcher:
 
     def read_external_executable(
         self,
-        executable: ResolvedExternalExecutable,
+        spec: ExternalExecutableSpec,
+        path: Path,
     ) -> bytes:
         """Read and retain one resolved external executable."""
         return self._retain_local(
-            _host_source(executable.spec),
-            executable.path.read_bytes(),
+            _host_source(spec),
+            path.read_bytes(),
         )
 
     def read_external_executable_spec(self, spec: ExternalExecutableSpec) -> bytes:
@@ -150,16 +163,15 @@ class _RecordingFetcher:
         """Record the complete ordered membership of one immutable snapshot."""
         source = snapshot.model_dump(mode="json")
         snapshot_key = _source_key(source)
-        if snapshot_key in self.snapshot_paths:
-            return self.snapshot_paths[snapshot_key]
+        if snapshot_key in self.snapshots:
+            return tuple(path for path, _ in self.snapshots[snapshot_key])
         paths = self.delegate.list_snapshot_files(snapshot)
         members = []
         for path in paths:
             location = snapshot_location(snapshot, path)
             self(location)
-            members.append(_source_key(location.model_dump(mode="json")))
+            members.append((path, _source_key(location.model_dump(mode="json"))))
         self.snapshots[snapshot_key] = tuple(members)
-        self.snapshot_paths[snapshot_key] = paths
         return paths
 
     def observe_snapshot(
@@ -171,6 +183,20 @@ class _RecordingFetcher:
         if reference.path not in self.list_snapshot_files(snapshot):
             raise RunExportError("referenced file is absent from its snapshot")
 
+    @contextmanager
+    def metric_records(
+        self, refs: tuple[o.ArtifactRef, ...], location: StoredFile
+    ) -> Iterator[o.Records]:
+        """Keep verified calls and checks from the exact snapshot used by the run."""
+        with stage_metric_records(refs, location, self.delegate) as records:
+            yield records
+        # Include any additional audits made after the attempt was sealed.
+        with self.delegate.store.transaction() as records:
+            self._retain_local(
+                {"kind": "metric_evidence", "results": [ref.digest for ref in refs]},
+                metric_evidence(records, refs),
+            )
+
 
 class _BundleFetcher:
     """Serve evidence exclusively from the exported bundle."""
@@ -180,10 +206,19 @@ class _BundleFetcher:
         root: Path,
         manifest: RunBundleManifest,
         repository_root: Path | None = None,
+        *,
+        local_only: bool = False,
     ) -> None:
         self.root = root
+        self.local_only = local_only
         self.repository_root = repository_root or Path.cwd()
         self.entries = {entry.path: entry for entry in manifest.entries}
+        self.metric_db: sqlite3.Connection | None = None
+        self.unused_metrics = {
+            entry.path
+            for entry in manifest.entries
+            if entry.source.get("kind") == "metric_evidence"
+        }
         self.entries_by_source = {
             _source_key(entry.source): entry.path
             for entry in manifest.entries
@@ -193,7 +228,7 @@ class _BundleFetcher:
             snapshot.source_sha256: snapshot.members for snapshot in manifest.snapshots
         }
 
-    def __call__(self, location: StorageModel) -> bytes:
+    def __call__(self, location: StorageRef) -> bytes:
         """Read one bound object or reject the absent original location."""
         return self._read_local(location.model_dump(mode="json"))
 
@@ -209,7 +244,11 @@ class _BundleFetcher:
             raise VerificationError("executable source requires explicit approval")
         try:
             authoritative = read_local_git_source(self.repository_root, location)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            if self.local_only:
+                raise VerificationError(
+                    "source requires the pinned local Git history"
+                ) from exc
             authoritative = fetch_git_file_bytes(location)
         raw = self(location)
         if raw != authoritative:
@@ -234,10 +273,11 @@ class _BundleFetcher:
 
     def read_external_executable(
         self,
-        executable: ResolvedExternalExecutable,
+        spec: ExternalExecutableSpec,
+        path: Path,
     ) -> bytes:
         """Read one bundled executable selected by a resolved retrieval."""
-        return self.read_external_executable_spec(executable.spec)
+        return self.read_external_executable_spec(spec)
 
     def read_external_executable_spec(self, spec: ExternalExecutableSpec) -> bytes:
         """Read one bundled executable selected by a planned retrieval."""
@@ -275,6 +315,30 @@ class _BundleFetcher:
         """Require each referenced file to belong to its declared snapshot."""
         if reference.path not in self.list_snapshot_files(snapshot):
             raise RunExportError("referenced file is absent from its snapshot")
+
+    @contextmanager
+    def metric_records(
+        self, refs: tuple[o.ArtifactRef, ...], location: StoredFile
+    ) -> Iterator[o.Records]:
+        """Resolve stage receipts exclusively from the manifest-bound record set."""
+        source = {"kind": "metric_evidence", "results": [ref.digest for ref in refs]}
+        raw = self._read_local(source)
+        entry = self.entries[self.entries_by_source[_source_key(source)]]
+        if hashlib.sha256(raw).hexdigest() != entry.sha256:
+            raise RunExportError("bundle metric evidence changed")
+        # Shared ownership across streams disallows worker and assignment
+        # collisions. Require every stream to carry its own full closure.
+        with (
+            nullcontext(self.metric_db)
+            if self.metric_db is not None
+            else closing(sqlite3.connect(":memory:"))
+        ) as db:
+            db.execute("PRAGMA query_only = OFF")
+            records = metric_snapshot(db, raw)
+            if metric_evidence(records, refs) != raw:
+                raise RunExportError("different metric evidence or publication order")
+            yield records
+            self.unused_metrics.discard(entry.path)
 
 
 def _entry(
@@ -318,50 +382,46 @@ def _source_repository(
     return str(run.source.repository)
 
 
-def export_run(
-    resolved_run_path: Path,
+def export(
+    run: RunKey,
     output: Path,
     *,
     root: Path | None = None,
-    trusted_source_repositories: frozenset[str],
+    trusted_source_repositories: frozenset[str] | None = None,
 ) -> RunExportResult:
-    """Verify a finished run and export the files needed to check it offline."""
-    if root is None:
-        root, terminal_path = resolve_execution_path(
-            resolved_run_path, require_git=False
-        )
-    else:
-        root = root.resolve()
-        terminal_path = (root / resolved_run_path).resolve()
+    """Export a resolved run with its checked measurements and dependencies.
+
+    The manifest locates the stored run. By default the caller's active workspace
+    or explicit root supplies the trusted Git history. A supplied trust set
+    replaces that default and permits approved Git retrieval.
+    """
+    checkout = root
+    root, selected = run_key(run, root)
     destination = output.resolve()
-    if not terminal_path.is_relative_to(root):
-        raise RunExportError("resolved run path is outside the workspace root")
     if destination.exists() or destination.is_symlink():
         raise RunExportError("bundle output already exists")
-    terminal_raw = terminal_path.read_bytes()
     try:
-        resolved_run = RunResult.model_validate(parse_yaml_bytes(terminal_raw))
+        terminal_raw, resolved_run = read_run_document(selected, root=root)
     except (yaml.YAMLError, ValueError, TypeError) as exc:
         raise RunExportError("terminal run document is invalid") from exc
+    # The submitted run can locate evidence but cannot nominate its own trust root.
+    try:
+        policy, local_source = run_source_policy(checkout, trusted_source_repositories)
+    except VerificationError as exc:
+        raise RunExportError(
+            "export requires a local Git workspace or explicit source trust"
+        ) from exc
     store = ArtifactStore(root)
     source_repository = _source_repository(
         resolved_run,
         repository_root=root,
         store=store,
     )
-    delegate = RunFetcher(
-        root,
-        store,
-        source_repository,
-    )
-    recording = _RecordingFetcher(delegate)
-    verify_run_result(
-        resolved_run,
-        policy=VerificationPolicy(
-            trusted_source_repositories=trusted_source_repositories
-        ),
-        fetcher=recording,
-    )
+    with RunFetcher(
+        root, store, source_repository, local_source=local_source
+    ) as reader:
+        recording = _RecordingFetcher(reader)
+        verify_run_result(resolved_run, policy=policy, fetcher=recording)
     payloads = recording.payloads
     entries = [_entry("root/resolved.yaml", {"kind": "root_run"}, terminal_raw)]
     objects: dict[RelPath, bytes] = {"root/resolved.yaml": terminal_raw}
@@ -372,7 +432,7 @@ def export_run(
     snapshots = tuple(
         RunBundleSnapshot(
             source_sha256=key,
-            members=tuple(f"objects/{item[:2]}/{item}" for item in members),
+            members=tuple(f"objects/{item[:2]}/{item}" for _, item in members),
         )
         for key, members in sorted(recording.snapshots.items())
     )
@@ -398,7 +458,6 @@ def export_run(
         raise
     return RunExportResult(
         bundle_path=destination,
-        manifest_path=destination / "manifest.json",
         manifest_sha256=hashlib.sha256(manifest_raw).hexdigest(),
         file_count=len(entries),
         total_bytes=sum(item.bytes for item in entries),
@@ -419,14 +478,39 @@ def _load_manifest(path: Path) -> tuple[RunBundleManifest, bytes]:
         raise RunExportError("bundle manifest is invalid") from exc
 
 
-def verify_run_bundle(
+def verify(
     bundle_path: Path,
     *,
-    trusted_source_repositories: frozenset[str],
+    trusted_source_repositories: frozenset[str] | None = None,
     expected_manifest_sha256: SHA256 | None = None,
     root: Path | None = None,
 ) -> RunExportResult:
-    """Verify bundled evidence and check executable source against Git."""
+    """Verify evidence and compare executable source with the trusted Git history.
+
+    By default the active workspace or explicit root must contain the pinned
+    source in its own Git history. Supply a trust set to permit approved remote
+    Git retrieval. An explicit empty set approves no executable source.
+
+    Pass the original export's manifest digest to authenticate the complete set
+    and order of audit records, including later replays.
+    """
+    summary, _ = verify_bundle(
+        bundle_path,
+        trusted_source_repositories=trusted_source_repositories,
+        expected_manifest_sha256=expected_manifest_sha256,
+        root=root,
+    )
+    return summary
+
+
+def verify_bundle(
+    bundle_path: Path,
+    *,
+    trusted_source_repositories: frozenset[str] | None = None,
+    expected_manifest_sha256: SHA256 | None = None,
+    root: Path | None = None,
+) -> tuple[RunExportResult, VerifiedRunResult]:
+    """Keep the authenticated run available for checks on its measurements."""
     bundle = bundle_path.resolve()
     if not bundle.is_dir() or bundle_path.is_symlink():
         raise RunExportError("bundle path is not a regular directory")
@@ -459,14 +543,28 @@ def verify_run_bundle(
         resolved_run = RunResult.model_validate(
             parse_yaml_bytes((bundle / manifest.root_run).read_bytes())
         )
-        fetcher = _BundleFetcher(bundle, manifest, root)
-        verify_run_result(
-            resolved_run,
-            policy=VerificationPolicy(
-                trusted_source_repositories=trusted_source_repositories
-            ),
-            fetcher=fetcher,
-        )
+        local_only = trusted_source_repositories is None
+        if trusted_source_repositories is None:
+            root = resolve_root(root)
+            trusted_source_repositories = frozenset({str(read_source(root).repository)})
+        elif root is None:
+            try:
+                root = resolve_root()
+            except RootError:
+                # An explicitly trusted remote may have no local checkout.
+                root = None
+        fetcher = _BundleFetcher(bundle, manifest, root, local_only=local_only)
+        with closing(sqlite3.connect(":memory:")) as db:
+            fetcher.metric_db = db
+            verified = verify_run_result(
+                resolved_run,
+                policy=VerificationPolicy(
+                    trusted_source_repositories=trusted_source_repositories
+                ),
+                fetcher=fetcher,
+            )
+            if fetcher.unused_metrics:
+                raise RunExportError("unreferenced metric evidence")
     except (
         RunExportError,
         VerificationError,
@@ -475,10 +573,10 @@ def verify_run_bundle(
         TypeError,
     ) as exc:
         raise RunExportError("bundle evidence graph is invalid") from exc
-    return RunExportResult(
+    summary = RunExportResult(
         bundle_path=bundle,
-        manifest_path=bundle / "manifest.json",
         manifest_sha256=manifest_sha256,
         file_count=len(manifest.entries),
         total_bytes=sum(item.bytes for item in manifest.entries),
     )
+    return summary, verified

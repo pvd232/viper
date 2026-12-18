@@ -7,6 +7,7 @@ import json
 import re
 import sys
 from argparse import ArgumentParser
+from contextlib import redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NoReturn
@@ -17,21 +18,23 @@ from ._cli_render import (
     render_artifacts,
     render_execution,
 )
+from ._deferred import mcp
 from ._progress import machine_output
 from .api import (
     OPERATIONS,
     APIModel,
-    ArtifactStatusSuccess,
+    ArtifactStorageStatus,
+    CatalogArtifact,
+    CatalogPage,
     CompareRunsSuccess,
     OperationName,
-    SearchArtifactsSuccess,
-    SearchRunsSuccess,
+    Response,
     SuccessModel,
     ViperFailure,
     dispatch,
     result_json_bytes,
 )
-from .inspection import RunChange
+from .inspection import Change
 from .serialization import document_digest
 
 RootArg = Literal["root", "left_root", "right_root"]
@@ -151,8 +154,9 @@ _STAGE = re.compile(r"^(?:resolved_stages|stage_specs)\.([^.]+)\.")
 _ARTIFACT = re.compile(r"^resolved_stages\.[^.]+\.artifacts\.[^.]+\.")
 
 
-def _compare_runs_summary(result: CompareRunsSuccess) -> dict[str, Any]:
+def _compare_runs_summary(response: CompareRunsSuccess) -> dict[str, Any]:
     """Summarize meaningful settings and output changes in a comparison."""
+    result = response.result
     order: dict[str, int] = {}
     for change in result.changes:
         match = re.match(r"run_spec\.stages\[(\d+)\]\.spec(?:\.|$)", change.path)
@@ -163,12 +167,12 @@ def _compare_runs_summary(result: CompareRunsSuccess) -> dict[str, Any]:
                     if stage:
                         order.setdefault(stage[1], int(match[1]))
 
-    def stage_id(change: RunChange) -> str:
+    def stage_id(change: Change) -> str:
         """Find the stage named in a comparison path."""
         match = _STAGE.match(change.path)
         return match[1] if match else ""
 
-    def rank(change: RunChange) -> tuple[int, bool, str]:
+    def rank(change: Change) -> tuple[int, bool, str]:
         """Sort stage changes in plan order, then prefer artifact digests."""
         return (
             order.get(stage_id(change), 9000) if stage_id(change) else 10000,
@@ -217,9 +221,8 @@ def _compare_runs_summary(result: CompareRunsSuccess) -> dict[str, Any]:
     protocol.sort(key=rank)
     return {
         "schema_version": 1,
-        **result.model_dump(
-            mode="json", include={"left_run_id", "right_run_id", "identical"}
-        ),
+        **result.model_dump(mode="json", include={"left_run_id", "right_run_id"}),
+        "identical": result.identical,
         "change_count": len(result.changes),
         "semantic_change_count": len(semantic),
         "filtered_noise_count": len(result.changes) - len(semantic),
@@ -369,10 +372,10 @@ def build_parser() -> ArgumentParser:
     )
 
     for name, operand, help_text in (
-        ("stage", "stage_spec", "execute a frozen stage as a complete run"),
-        ("run", "run_spec", "execute and verify one complete run"),
-        ("retry", "run_spec", "append an attempt to a failed run"),
-        ("execute-benchmark", "resolved_run", "execute benchmark confirmation"),
+        ("stage", "path", "execute a frozen stage as a complete run"),
+        ("run", "path", "execute and verify one complete run"),
+        ("retry", "path", "append an attempt to a failed run"),
+        ("execute-benchmark", "path", "execute benchmark confirmation"),
     ):
         rooted(name, help_text, operand, infer=True, trust="optional").add_argument(
             "--timeout-seconds",
@@ -463,6 +466,31 @@ def build_parser() -> ArgumentParser:
                 "artifact-policy.\n"
                 "See also: viper artifact-status --help; viper artifact-policy --help"
             )
+
+    paper = commands.add_parser(
+        "paper", help="build or verify a paper from VIPER results"
+    )
+    paper_commands = paper.add_subparsers(dest="paper_command", required=True)
+    for action, description in (
+        ("build", "verify claims and build the paper PDF"),
+        ("verify", "check the existing PDF against its claims"),
+    ):
+        command = paper_commands.add_parser(action, help=description)
+        add_root(command)
+        if action == "build":
+            command.add_argument(
+                "--logo",
+                action="store_true",
+                help="add the VIPER coil to the last page",
+            )
+        command.add_argument(
+            "bindings",
+            nargs="?",
+            type=Path,
+            default=argparse.SUPPRESS,
+            help="trusted Python file to execute relative to the workspace "
+            "(default: paper/bindings.py)",
+        )
 
     knowledge = commands.add_parser(
         "knowledge",
@@ -787,6 +815,8 @@ def _operation_and_payload(
     values.pop("json_output")
     if command == "env":
         command = f"env-{values.pop('environment_command')}"
+    if command == "paper":
+        command = f"{values.pop('paper_command')}-paper"
     if command == "knowledge":
         knowledge_command = values.pop("knowledge_command")
         if knowledge_command == "refresh":
@@ -849,29 +879,29 @@ def _operation_and_payload(
 
 
 def _artifact_completion_times(
-    result: SearchArtifactsSuccess,
+    result: Response[Literal["search_artifacts"], CatalogPage[CatalogArtifact]],
     root: Path | None,
 ) -> tuple[dict[str, datetime], tuple[str, ...]]:
     """Read completion times together for the artifact page's immutable run records."""
-    pending = {document_digest(item.run) for item in result.page.items}
+    pending = {document_digest(item.run) for item in result.result.items}
     completed: dict[str, datetime] = {}
     query: dict[str, Any] = {
-        "run_ids": sorted({str(item.run_id) for item in result.page.items}),
+        "run_ids": sorted({str(item.run_id) for item in result.result.items}),
         "limit": 500,
     }
     while pending:
         response = dispatch("search_runs", {"root": root, "query": query})
         if isinstance(response, ViperFailure):
             return completed, (f"Completion times unavailable: {response.message}",)
-        assert isinstance(response, SearchRunsSuccess)
-        for run in response.page.items:
+        assert isinstance(response, Response) and response.operation == "search_runs"
+        for run in response.result.items:
             key = document_digest(run.run)
             if key in pending:
                 completed[key] = run.completed_at
                 pending.remove(key)
-        if response.page.next_cursor is None:
+        if response.result.next_cursor is None:
             break
-        query["cursor"] = response.page.next_cursor
+        query["cursor"] = response.result.next_cursor
     return completed, (
         ("Some completion times are absent from the catalog.",) if pending else ()
     )
@@ -887,12 +917,23 @@ def _render(
     """Write one result to its declared channel and return an exit status."""
     if json_output:
         sys.stdout.buffer.write(result_json_bytes(result))
+    elif isinstance(result, Response) and result.operation in {
+        "build_paper",
+        "verify_paper",
+    }:
+        print(result.result)
     elif isinstance(
-        result, ExecutionReceipt | SearchArtifactsSuccess | ArtifactStatusSuccess
+        result,
+        ExecutionReceipt
+        | Response[Literal["search_artifacts"], CatalogPage[CatalogArtifact]]
+        | Response[
+            Literal["artifact_status"],
+            ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
+        ],
     ):
-        if isinstance(result, SearchArtifactsSuccess):
-            print(render_artifacts(result.page, completion_times or {}))
-        elif isinstance(result, ArtifactStatusSuccess):
+        if isinstance(result, Response) and result.operation == "search_artifacts":
+            print(render_artifacts(result.result, completion_times or {}))
+        elif isinstance(result, Response) and result.operation == "artifact_status":
             print(render_artifact_status(result.result, show_paths=show_paths))
         else:
             print(render_execution(result))
@@ -906,7 +947,7 @@ def _render(
     if isinstance(result, ViperFailure):
         return 1
     assert isinstance(result, SuccessModel)
-    if result.operation == "preflight" and not getattr(result, "ready"):
+    if result.operation == "preflight" and not getattr(result, "result").ready:
         return 1
     return 0
 
@@ -933,7 +974,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if request is None:
         try:
-            from . import mcp  # noqa: PLC0415
+            serve_stdio = mcp.serve_stdio
         except ModuleNotFoundError as error:
             if error.name not in {"mcp", "anyio"}:
                 raise
@@ -946,16 +987,25 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 json_output=parsed.json_output,
             )
-        mcp.serve_stdio(parsed.root, parsed.access)
+        serve_stdio(parsed.root, parsed.access)
         return 0
 
     operation, payload = request
     with machine_output(parsed.json_output):
-        result = dispatch(operation, payload)
+        if parsed.command == "paper":
+            # Bindings may print diagnostics. Reserve stdout for the PDF path or JSON.
+            with redirect_stdout(sys.stderr):
+                result = dispatch(operation, payload)
+        else:
+            result = dispatch(operation, payload)
     if isinstance(result, CompareRunsSuccess) and parsed.summary_output is not None:
         _write_json_sidecar(parsed.summary_output, _compare_runs_summary(result))
     completion_times = None
-    if isinstance(result, SearchArtifactsSuccess) and not parsed.json_output:
+    if (
+        isinstance(result, Response)
+        and result.operation == "search_artifacts"
+        and not parsed.json_output
+    ):
         completion_times, warnings = _artifact_completion_times(
             result, payload.get("root")
         )

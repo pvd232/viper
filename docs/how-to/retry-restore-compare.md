@@ -19,10 +19,9 @@ to code, inputs, or settings require a new plan.
 
 ```python
 from pathlib import Path
-from viper import execution
-from viper.repository import resolve_root
 
-root = resolve_root()
+from viper import execution
+
 plan_path = Path("experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/spec.yaml")
 retried = execution.retry(plan_path)
 print(retried.status)
@@ -37,16 +36,15 @@ explains failure handling.
 Use the `result:` path printed by the CPU quickstart:
 
 ```python
-from viper import execution
-from viper.repository import resolve_root
-from viper.restoration import ArtifactRestoreSelector
+from pathlib import Path
 
-root = resolve_root()
-run_path = root / "experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml"
+from viper import execution
+from viper.artifact_values import StageArtifactRef
+
+run_path = Path("experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml")
 restored = execution.restore(
     run_path,
-    root=root,
-    artifacts=(ArtifactRestoreSelector(stage_id="train", artifact_name="model"),),
+    artifacts=(StageArtifactRef(stage_id="train", artifact_name="model"),),
 )
 for artifact in restored.artifacts:
     for file in artifact.files:
@@ -61,10 +59,10 @@ The frozen artifact record retains this declared path separately from the
 immutable storage reference. Restoration therefore remains independent of the
 local or cloud storage layout.
 
-When a new plan consumes artifacts from the completed run, call
-`execution.resolve_run_reference(run_path, root=root)` after defining `root` and
-`run_path` as above. Pass the resulting immutable reference to the prior-run
-input.
+To obtain an immutable reference, use `from viper import runs` and call
+`runs.resolve(run_path)` or `runs.resolve(run_id)` for a uniquely indexed run.
+For a new plan, use `from viper import artifact` and pass
+`artifact(run_path, "model", stage="train")` directly as a stage input.
 
 VIPER checks every selected source and existing destination before writing; it
 rejects overlapping paths or different existing bytes. Payloads are copied in
@@ -82,47 +80,34 @@ from pathlib import Path
 
 from viper import api
 from viper.inspection import attempt_status
-from viper.repository import read_source, resolve_root
 
-root = resolve_root()
-run_path = root / "experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml"
+run_path = Path("experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml")
 journal_path = Path("<JOURNAL_PATH>")
-trusted = frozenset({str(read_source(root).repository)})
 print(attempt_status(journal_path).state)
-graph = api.lineage(
-    api.LineageRequest(root=root, path=run_path, trusted_source_repositories=trusted)
-)
+graph = api.lineage(run=run_path)
 for edge in graph.edges:
     print(edge)
 ```
 
 The journal reports attempt progress. Lineage verifies the run and identifies
-its stage, artifact, and reuse relationships.
+its stage, artifact, and reuse relationships. For an indexed run, you can pass
+`api.lineage(run="<YOUR_RUN_ID>")`. Both lineage and comparison use the active
+checkout's Git history to verify source by default. For external sources, pass
+`trusted_source_repositories` with the set of repositories you approve.
 
 ## Compare two runs
 
 Select the two saved results to compare:
 
 ```python
-from viper import api
-from viper.repository import read_source, resolve_root
+from pathlib import Path
 
-root = resolve_root()
-baseline_path = (
-    root / "experiments/cpu_quickstart/runs/baseline/<FIRST_RUN_ID>/resolved.yaml"
-)
-candidate_path = (
-    root / "experiments/cpu_quickstart/runs/baseline/<SECOND_RUN_ID>/resolved.yaml"
-)
-trusted = frozenset({str(read_source(root).repository)})
+from viper import api
+
+runs = Path("experiments/cpu_quickstart/runs/baseline")
 comparison = api.compare_runs(
-    api.CompareRunsRequest(
-        left_root=root,
-        right_root=root,
-        left_path=baseline_path,
-        right_path=candidate_path,
-        trusted_source_repositories=trusted,
-    )
+    left=runs / "<FIRST_RUN_ID>" / "resolved.yaml",
+    right=runs / "<SECOND_RUN_ID>" / "resolved.yaml",
 )
 for change in comparison.changes:
     print(change)
@@ -134,7 +119,7 @@ artifact digests when comparing the produced files.
 
 The [CLI reference](../reference/cli.md) documents equivalent terminal commands.
 
-## Export portable evidence
+## Export run evidence
 
 Run the complete [export program](../../examples/export_run.py):
 
@@ -142,13 +127,20 @@ Run the complete [export program](../../examples/export_run.py):
 python -m examples.export_run
 ```
 
-The program trains once, calls `execution.export_run()` with the saved result
-path and explicit source trust, then calls `execution.verify_run_bundle()` with
-the returned `bundle_path` and `manifest_sha256`. Verification uses the exported
-files as its source of evidence and checks executable loaders against their
-original Git commits. Pass `repository_root` for a local source checkout; otherwise
-VIPER uses the current checkout or approved remote. Both operations reuse the saved training outputs. Preserve the manifest digest separately when
-transferring a bundle so the recipient can check the expected identity.
+Import `bundles` and `execution` from `viper`. The program trains once and
+calls `execution.export(result.path, output)` to create a bundle. It then
+calls `bundles.verify(exported.bundle_path, expected_manifest_sha256=exported.manifest_sha256)`.
+Keep the digest separately from the bundle so the recipient can check the
+entire exported history.
+
+For recorded metrics, the bundle carries each result, its original call,
+the worker assignments and the ordered verification evidence. Verification
+uses a temporary read-only registry built from that evidence. The producing
+workspace can be offline. Executable source still requires its original Git
+history. By default, VIPER verifies the pinned source against the active
+workspace’s Git history. Use `root=checkout` to select a different local
+checkout. For external sources, pass `trusted_source_repositories` with the
+complete set of approved repositories. An explicit empty set approves none.
 
 The export result exposes `bundle_path`, `manifest_path`, `manifest_sha256`,
 `file_count`, and `total_bytes`. Use `bundle_path` to locate the exported directory.
@@ -167,9 +159,9 @@ the [CPU quickstart](../../examples/cpu_quickstart.py) and select both output ha
 checkpoint_inputs = (training.outputs["model"], training.outputs["resume_state"])
 ```
 
-For a completed run, select both files with `run_artifact()` and pass them under
-those same input names. Include the dataset and any other inputs your function
-uses in the new stage's `inputs` tuple.
+For a completed run, pass `result.outputs["model"]` and
+`result.outputs["resume_state"]` under those same input names. Include the
+dataset and any other inputs your function uses in the new stage's `inputs` tuple.
 
 This complete PyTorch example performs one update, saves a checkpoint, and
 restores it into a new model, optimizer, and loader. It verifies that the next
@@ -244,11 +236,11 @@ the binary stream to `torch.load(..., weights_only=True)`. For saved VIPER resum
 state, open the file value and load the checkpoint inside the stream scope:
 
 ```python
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable
 from viper.resume import load_resume_state
 
 state = context.inputs["resume_state"]
-assert isinstance(state, FileObject)
+assert isinstance(state, Readable)
 with state.open() as stream:
     resume_state = load_resume_state(stream)
 ```
@@ -272,8 +264,10 @@ python -m pip install '.[jax]'
 python -m examples.jax_training
 ```
 
-Select `JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})`
-as the plan's `reproducibility`. Workers initialize named keys from the
+Use `plan(experiment=study, framework="jax")` for the default JAX controls.
+The example needs a named key, so it passes
+`runtime=JaxReproducibilitySpec(jax_keys={"training": "threefry2x32"})`.
+VIPER infers JAX from that specification. Workers initialize named keys from the
 replicate seed and record their identities, along with JAX configuration,
 compiler startup flags and runtime versions. Highest matmul precision is
 the default. For CUDA, install compatible JAX CUDA dependencies, specify
@@ -284,6 +278,10 @@ and capture it with `capture_main_process_rng(..., capture_torch=False,
 jax_keys=keys)`. Restore with `restore_main_process_rng(..., jax_keys=keys)`
 using a mutable key mapping. VIPER checks the saved names and implementations.
 Mixed-framework PyTorch training retains its existing resume helpers.
+
+After the final update, the example computes the full-dataset loss once.
+`context.metrics[training_mse].log(loss, step=int(state.step))` saves
+that JAX scalar as a native observation at the same step as the checkpoint.
 
 The example serializes application-owned parameters, momentum, sampler
 position and a `ResumeState` in JSON, with `data_state` instead of a

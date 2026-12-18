@@ -1,9 +1,16 @@
 import Wire
 
-/-! Trace success of the actual string-level verifier into the chosen
-    interpretation, scope, roles, witnesses and optional total lookup. -/
+/-!
+# Reading a successful text verdict backward
 
-open Lean Artifact
+Start at verified, which concerns the three original strings. Dispatch
+identifies the source profile, then run_sound recovers the obligations
+for the decoded batch. The proof concerns the parser's actual output.
+Python must still associate each channel with the intended artifact,
+request and observation.
+-/
+
+open Artifact
 namespace Wire
 
 private theorem bind_ok {α β : Type} {x : Except String α} {f : α → Except String β} {b : β} :

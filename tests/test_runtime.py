@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+import csv
+import inspect
+import random
+from dataclasses import fields, is_dataclass
+from importlib import import_module
 from pathlib import Path
 
+import numpy as np
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
 import viper.runtime as runtime
+from viper.randomness import (
+    MainProcessRNGState,
+    capture_main_process_rng,
+    restore_main_process_rng,
+)
 
 
 def test_numpy_framework_defaults_without_changing_serialized_identity() -> None:
@@ -82,7 +93,7 @@ def test_python_env_conflict_reports_actionable_locations(
     diagnosis = caught.value.diagnosis
     assert diagnosis.interpreter == tmp_path / "bin/python"
     assert diagnosis.search_paths == tuple(str(root) for root in roots)
-    assert diagnosis.conflicts[0].name == "cffi"
+    assert tuple(diagnosis.conflicts) == ("cffi",)
     assert diagnosis.violations == ("conflicting_versions",)
 
 
@@ -122,3 +133,112 @@ def test_python_env_preserves_the_active_interpreter_symlink(
     diagnosis = runtime.diagnose_python_env()
 
     assert diagnosis.interpreter == executable
+
+
+def test_scalar_alternatives_reject_legacy_cpu_and_numpy_records() -> None:
+    """A CPU request, a CPU observation and a NumPy reading have no payload."""
+    for schema, tag, legacy in (
+        (runtime.ComputeSpec, "cpu", {"kind": "cpu"}),
+        (runtime.ComputeBackendContext, "cpu", {"kind": "cpu", "device": "cpu"}),
+        (
+            runtime.ObservedRuntimeControls,
+            "numpy",
+            {"framework": "numpy", "backend": "cpu"},
+        ),
+    ):
+        adapter: TypeAdapter[object] = TypeAdapter(schema)
+        assert adapter.validate_python(tag) == tag
+        with pytest.raises(ValidationError):
+            adapter.validate_python(legacy)
+    with pytest.raises(ValidationError):
+        runtime.CUDAComputeSpec.model_validate({"model": "L4", "count": 0})
+
+
+def test_diagnosis_is_derived_and_same_version_roots_are_unambiguous(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Changing roots preserves a pin, while changing a version prevents a pin."""
+    entries = [
+        _Distribution("package", "1", tmp_path / root) for root in ("one", "two")
+    ]
+    monkeypatch.setattr(
+        runtime.importlib.metadata, "distributions", lambda: iter(entries)
+    )
+    diagnosis = runtime.diagnose_python_env()
+    assert len(diagnosis.distributions) == 2
+    assert diagnosis.healthy and not diagnosis.conflicts
+    assert runtime.observe_python_env().distributions == (("package", "1"),)
+    entries[1].version = "2"
+    conflict = runtime.diagnose_python_env()
+    assert not conflict.healthy
+    assert conflict.conflicts["package"] == conflict.distributions
+    with pytest.raises(ValidationError):
+        runtime.PythonEnvironmentDiagnosis.model_validate(
+            {**conflict.model_dump(), "healthy": True}
+        )
+    with pytest.raises(ValidationError, match="unique"):
+        runtime.PythonEnvSpec(
+            python_version="3.14", distributions=(("package", "1"), ("package", "2"))
+        )
+
+
+def test_checkpoint_restores_pending_uint32_and_legacy_gaussian() -> None:
+    """Round-trip real partially consumed streams through the reduced wire schema."""
+    python_state = random.getstate()
+    numpy_state = np.random.get_state()
+    try:
+        generator = np.random.Generator(np.random.PCG64(7))
+        generator.integers(0, 2**32, dtype=np.uint32)
+        np.random.seed(7)
+        np.random.standard_normal()
+        random.seed(7)
+        random.gauss(0, 1)
+        saved = capture_main_process_rng(
+            {"training": generator}, capture_legacy_global=True, capture_torch=False
+        )
+        assert saved.numpy_generators["training"].has_uint32 == 1
+        assert saved.numpy_legacy is not None and saved.numpy_legacy.has_gaussian == 1
+        assert saved.python.gaussian_cache is not None
+        decoded = MainProcessRNGState.model_validate_json(saved.model_dump_json())
+        assert decoded == saved
+
+        def draw() -> tuple[bytes, bytes, float]:
+            return (
+                generator.integers(0, 2**32, 9, dtype=np.uint32).tobytes(),
+                np.random.standard_normal(7).tobytes(),
+                random.gauss(0, 1),
+            )
+
+        expected = draw()
+        restore_main_process_rng(decoded, {"training": generator})
+        assert draw() == expected
+    finally:
+        random.setstate(python_state)
+        np.random.set_state(numpy_state)
+
+
+def test_runtime_interfaces_match_lean() -> None:
+    """Check live fields, inherited slots and failure constructors against Lean."""
+    source = Path(__file__).parents[1] / "docs/reference/runtime-interfaces.csv"
+    with source.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    observed: dict[frozenset[str], str] = {}
+    for row in rows:
+        module = import_module("viper." + row["module"][:-3].replace("/", "."))
+        name = row["record"]
+        record = getattr(module, name)
+        if issubclass(record, BaseException):
+            if record.__init__ is ValueError.__init__:
+                names = ["args"]
+            else:
+                names = list(inspect.signature(record).parameters)
+        elif is_dataclass(record):
+            names = [field.name for field in fields(record)]
+        else:
+            names = list(record.model_fields)
+        assert names == row["fields"].split(), name
+        signature = frozenset(names)
+        assert signature not in observed, (name, observed.get(signature))
+        observed[signature] = name
+    assert len(observed) == len(rows) > 0

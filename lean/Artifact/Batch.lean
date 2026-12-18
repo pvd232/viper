@@ -1,7 +1,15 @@
 import Artifact.Core
 
-/-! One frozen request against one source. Roles are ordered and may share a key.
-    The caller supplies the expected scope separately from the observed scope. -/
+/-!
+# One request against one source
+
+A role is a parameter name. A key selects a source value. Two distinct
+roles may select the same key, but a role cannot occur twice. The caller
+supplies the expected scope separately from what the worker reports.
+
+This file checks the list of arguments for one call. Diagnostic.Batch
+checks a sequence of authorized executions of a plan.
+-/
 namespace Artifact
 
 /-- Observations carry their actual role, key, and the value delivered. -/
@@ -61,6 +69,14 @@ def bindings (source expected observed : P) (request : List (String × K))
   decide (request ≠ []) && decide (request.map Prod.fst).Nodup &&
   decide (xs.map (fun x => (x.role, x.key)) = request)
 
+/-- Translate the Boolean test once. Both soundness and completeness
+use the same binding rule, including order and role uniqueness. -/
+theorem bindings_iff (source expected observed : P)
+    (request : List (String × K)) (xs : List (Observation K V)) :
+    bindings source expected observed request xs = true ↔
+      Bound source expected observed request xs := by
+  simp only [bindings, Bool.and_eq_true, decide_eq_true_eq, Bound, and_assoc]
+
 /-- The same operation called by the executable after typed decoding. -/
 def batch (a : A) (source expected observed : P)
     (request : List (String × K)) (pairs : List (Observation K V × W)) : Bool :=
@@ -73,8 +89,10 @@ theorem batch_sound {a : A} {src req obs : P} {keys : List (String × K)}
     Bound src req obs keys (pairs.map Prod.fst) ∧
     ∀ x w, (x,w) ∈ pairs → c.hit a x.key x.value w = true := by
   obtain ⟨hb,hv⟩ := Bool.and_eq_true_iff.mp h
-  simp only [bindings, Bool.and_eq_true, decide_eq_true_eq, and_assoc] at hb
-  exact ⟨hb, fun x w mem => List.all_eq_true.mp hv (x,w) mem⟩
+  constructor
+  · exact (bindings_iff src req obs keys (pairs.map Prod.fst)).mp hb
+  · intro x w mem
+    exact List.all_eq_true.mp hv (x, w) mem
 
 /-- Whole-batch soundness and certificate completeness. Replacing the list
     by a permutation, dropping an item, or changing the scope changes the claim. -/
@@ -84,9 +102,7 @@ theorem batch_iff (a : A) (source expected observed : P)
     c.SupportedBatch a source expected observed request xs := by
   unfold SupportedBatch
   rw [← c.values_iff]
-  have hb : bindings source expected observed request xs = true ↔
-      Bound source expected observed request xs := by
-    simp only [bindings, Bool.and_eq_true, decide_eq_true_eq, Bound, and_assoc]
+  have hb := bindings_iff source expected observed request xs
   constructor
   · rintro ⟨ps, h, hp⟩
     obtain ⟨hk, hv⟩ := Bool.and_eq_true_iff.mp hp

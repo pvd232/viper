@@ -1,0 +1,51 @@
+"""Compare complete-pair means with identical column-sum preparation privileges."""
+import json,random,sys
+from fractions import Fraction
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns as clock
+import numpy as np
+from viper import _portable_gram as gram
+
+def sweep(m):
+    x=np.random.default_rng(241717).standard_normal((m,2000)).astype("<f4").astype("f8")
+    scale=max(float(t).as_integer_ratio()[1] for t in x.flat)
+    rows=tuple(map(tuple,(x*scale).astype("i8").tolist()))
+    pairs=tuple((i,j) for i in range(m) for j in range(i+1,m))
+    count=len(pairs)
+    num=sum(sum(a*b for a,b in zip(rows[i],rows[j],strict=True)) for i,j in pairs)
+    target=Fraction(num,count*scale**2)
+    k,b,run=gram._compile(rows,pairs)
+    assert run.total()==num==sum(run())
+    # Both paths can keep the column sum. Recompute all products on every call.
+    flat=x.reshape(-1)
+    summed=x.sum(axis=0)
+    def numpy_prepared():
+        return (summed@summed-flat@flat)/(2*count)
+    def exact():
+        return Fraction(run.total(),count*scale**2)
+    def numpy_pairs():
+        return np.mean([np.dot(x[i],x[j]) for i,j in pairs])
+    routes={"exact":exact,"numpyPrepared":numpy_prepared,"numpyPairs":numpy_pairs}
+    keys=list(routes)
+    rng=random.Random(241717)
+    samples={k:[] for k in keys}
+    for t in range(-3,32):
+        rng.shuffle(keys)
+        for name in keys:
+            f=routes[name]
+            start=clock()
+            for _ in range(16):
+                ans=f()
+            elapsed=(clock()-start)/16
+            if name=="exact":
+                assert ans==target
+            if t>=0:
+                samples[name].append(elapsed)
+    return dict(rows=m,pairs=count,shift=k,route=run.total.__qualname__,answer=str(target),
+                prepared_hex=float(numpy_prepared()).hex(),rounded_hex=float(target).hex(),
+                median_us={k:round(median(t)/1000,4) for k,t in samples.items()})
+results=[sweep(m) for m in (8,12,16,19,24,32)]
+Path(sys.argv[1]).write_text(json.dumps(results,separators=(",",":"))+"\n")
+for r in results:
+    print(r['rows'],r['route'],r['median_us'])

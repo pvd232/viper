@@ -12,8 +12,44 @@ roots = ["Profiles.ControlFit"]
 
 [[lean_lib]]
 name = "Wire"
-roots = ["Wire", "WireProof"]
+roots = ["Wire", "WireProof", "PackedFit", "FrameCodec"]
+
+[[lean_lib]]
+name = "Delivery"
+roots = ["Delivery", "CertifiedEntry", "MetricSignature", "Bridge", "Diagnostic", "Occurrence", "Batch", "StageProvenance", "MetricAddress"]
+
+[[lean_lib]]
+name = "Portable"
+
+[[lean_lib]]
+name = "Methods"
+
+[[lean_lib]]
+name = "Probe"
 
 [[lean_exe]]
 name = "probe"
-root = "Probe"
+root = "Main"
+
+[[lean_exe]]
+name = "verifyPortableOutput"
+root = "VerifyPortableOutput"
+
+# Register the standalone test readers for the normal build and kernel replay.
+[[lean_lib]]
+name = "CheckReaders"
+roots = [
+  "CheckCore", "CheckCoordinates", "CheckExpansions", "CheckGeometry", "CheckMapping", "CheckRational",
+  "CheckReductions", "CheckSelection", "CheckSeries", "CheckTreeSchema",
+]
+
+[[lean_lib]]
+name = "Ontology"
+
+[[lean_exe]]
+name = "verifyScreen"
+root = "VerifyScreen"
+
+[[lean_exe]]
+name = "verifyColumns32"
+root = "VerifyColumns32"

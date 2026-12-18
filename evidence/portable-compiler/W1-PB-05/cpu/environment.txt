@@ -1,0 +1,8 @@
+allocate-cpu-1797418427-160603995234338
+Python 3.14.6
+Lean (version 4.37.0, x86_64-unknown-linux-gnu, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)
+ruff 0.17.7
+pyrefly 1.4.0
+43eaaa82c2c7fd8abd9e60f4c1fb5298d6d1ab719a85cf202f563aff71383784  /home/machina/evidence/viper/checks/W1-PB-05-expansions.2ZKHdQ/check_patch.py
+bebb5d83ea223c882f978ff17dc3daf1863bb1b2d9f2b0496a80bd9ca0a7da06  /home/machina/evidence/viper/checks/W1-PB-05-expansions.2ZKHdQ/runs/preview-kk9vk1sb/bebb5d83ea223c882f978ff17dc3daf1863bb1b2d9f2b0496a80bd9ca0a7da06.json
+d6aaeec69cc7b735fe25c4365d1a1428ab4e7f7dd539388853e2fdbf421ede11  contracts/portable-compiler.toml

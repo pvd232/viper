@@ -17,39 +17,38 @@ from pydantic import BaseModel, ValidationError, model_serializer
 from tests.fixtures import (
     artifact_loader_ref,
     config_type_ref,
+    metric_signature,
     metric_spec,
     stage_implementation_ref,
 )
-from viper import artifact_loaders, config
-from viper.artifact_values import ResolvedBundleArtifact
+from viper import artifact_loaders, config, keys
+from viper.artifact_values import ResolvedBundleArtifact, StageArtifactRef
 from viper.evidence import VerificationPolicy, build_stage_reuse_key
 from viper.experiments import VariantSpec, stage_config_sha256
 from viper.inputs import (
     ExternalInputRef,
-    FutureInputRef,
-    LocalSource,
     ResolvedExternalInputRef,
     StoredInputRef,
 )
-from viper.keys import Eval as EvalKeys
-from viper.keys import Train as TrainKeys
 from viper.knowledge import (
     DiagnosticVectorView,
     KnowledgeVector,
 )
 from viper.metrics import FloatComparator, MetricDependency, MetricSpec
 from viper.references import (
-    ArtifactPointerRef,
     CallableRef,
-    FileIdentity,
     GitFileRef,
     GitSource,
-    LocalFileRef,
-    ResolvedArtifactPointerRef,
+    LocalStageResultSnapshotRef,
+    PlanFile,
+    PointerFile,
     ResolvedFileRef,
-    ResolvedGitFileRef,
+    RunFile,
     SnapshotFileRef,
+    StoredFile,
+    _FileIdentity,
 )
+from viper.references import Document as ReferenceDocument
 from viper.reuse import (
     ReusedStageFile,
     ReuseFileIdentity,
@@ -75,7 +74,6 @@ from viper.serialization import (
 from viper.stages import (
     ComputationApplication,
     StageContextBinding,
-    StageDependencyRef,
     StageImplementationRef,
     TrainApplication,
 )
@@ -86,13 +84,13 @@ SHA_B = "b" * 64
 GIT_COMMIT = "a" * 40
 
 
-def test_callable_identity_preserves_version_one_serialization() -> None:
-    """Keep explicit callable records byte-for-byte compatible."""
+def test_callable_identity_and_canonical_snapshot_order() -> None:
+    """Keep callable bytes stable and use the shared snapshot order for dependencies."""
     raw = b"def load(path): return path.read_bytes()"
-    identity = FileIdentity.from_bytes(raw)
+    identity = _FileIdentity._from_bytes(raw)
     assert identity.bytes == len(raw)
     assert identity.sha256 == hashlib.sha256(raw).hexdigest()
-    assert FileIdentity.from_bytes(b"").bytes == 0
+    assert _FileIdentity._from_bytes(b"").bytes == 0
     expected = {
         "path": "project/loaders/bytes_file.py",
         "symbol": "load",
@@ -107,7 +105,7 @@ def test_callable_identity_preserves_version_one_serialization() -> None:
     stage = StageImplementationRef(
         **expected,
         dependencies=(
-            StageDependencyRef(path="project/helper.py", sha256=SHA_B, bytes=1),
+            SnapshotFileRef(path="project/helper.py", sha256=SHA_B, bytes=1),
         ),
     )
     assert isinstance(stage, CallableRef)
@@ -116,7 +114,7 @@ def test_callable_identity_preserves_version_one_serialization() -> None:
         {
             **expected,
             "dependencies": [
-                {"path": "project/helper.py", "sha256": SHA_B, "bytes": 1}
+                {"sha256": SHA_B, "bytes": 1, "path": "project/helper.py"}
             ],
         },
         allow_unicode=True,
@@ -151,18 +149,19 @@ def test_file_reference_types_share_exact_byte_identity() -> None:
     resolved = ResolvedFileRef(
         sha256=SHA_A,
         bytes=7,
-        stored_at=LocalFileRef(
-            workspace=Path("/tmp/workspace"),
-            commit=SHA_A,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/tmp/workspace"), commit=SHA_A
+            ),
             path="objects/value.bin",
         ),
     )
     snapshot = SnapshotFileRef(path="value.bin", sha256=SHA_A, bytes=7)
     reuse = ReuseFileIdentity(relative_path="value.bin", sha256=SHA_A, bytes=7)
 
-    assert isinstance(resolved, FileIdentity)
-    assert isinstance(snapshot, FileIdentity)
-    assert isinstance(reuse, FileIdentity)
+    assert isinstance(resolved, _FileIdentity)
+    assert isinstance(snapshot, _FileIdentity)
+    assert isinstance(reuse, _FileIdentity)
     assert resolved.model_dump() == {
         "sha256": SHA_A,
         "bytes": 7,
@@ -179,13 +178,13 @@ def test_file_reference_types_share_exact_byte_identity() -> None:
         "relative_path": "value.bin",
     }
 
-    pointer = ArtifactPointerRef(
+    pointer = GitFileRef(
         repository="https://github.com/example/viper-project",
         commit=GIT_COMMIT,
         path=f".viper/pointers/{SHA_A}/download/data.pointer.yaml",
     )
-    for model in (ResolvedGitFileRef, ResolvedArtifactPointerRef):
-        reference = model(stored_at=pointer, sha256=SHA_B, bytes=7)
+    for model in (ResolvedFileRef[GitFileRef], PointerFile):
+        reference = model.model_validate(dict(stored_at=pointer, sha256=SHA_B, bytes=7))
         assert type(reference.stored_at) is GitFileRef
         assert reference == model.model_validate_json(reference.model_dump_json())
 
@@ -205,7 +204,7 @@ def test_local_file_reference_requires_workspace() -> None:
     payload.pop("workspace")
 
     with pytest.raises(ValidationError):
-        LocalFileRef.model_validate(payload)
+        StoredFile.model_validate(payload)
 
 
 def test_knowledge_vectors_preserve_view_identity() -> None:
@@ -220,9 +219,10 @@ def test_knowledge_vectors_preserve_view_identity() -> None:
     source = ResolvedFileRef(
         sha256=SHA_A,
         bytes=10,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit=SHA_B,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit=SHA_B
+            ),
             path="knowledge/signature.yaml",
         ),
     )
@@ -264,11 +264,11 @@ def environment(*, compute: dict | None = None) -> dict:
             "id": "123456789",
         },
         "machine_type": "n2-standard-8",
-        "compute": compute or {"kind": "cpu"},
+        "compute": compute or "cpu",
         "lockfile": git_file("uv.lock"),
         "python_env": {
             "python_version": "3.13.0",
-            "distributions": [{"name": "viper-provenance", "version": "0.1.0"}],
+            "distributions": [["viper-provenance", "0.1.0"]],
         },
     }
 
@@ -286,7 +286,6 @@ def reproducibility() -> dict:
         "precision": {
             "float32_matmul_precision": "highest",
             "cudnn_allow_tf32": False,
-            "autocast_enabled": False,
             "autocast_dtype": None,
         },
         "parallelism": {
@@ -336,9 +335,14 @@ def stored_input(
     output_name = Path(pointer_path).parent.name
     return {
         "kind": "stored",
-        "pointer": git_file(
-            f".viper/pointers/{SHA_A}/download/{output_name}.pointer.yaml"
-        ),
+        "pointer": {
+            "kind": "artifact_pointer",
+            "sha256": SHA_B,
+            "bytes": 7,
+            "stored_at": git_file(
+                f".viper/pointers/{SHA_A}/download/{output_name}.pointer.yaml"
+            ),
+        },
         "path": path,
         "data_role": data_role.value,
     }
@@ -366,12 +370,12 @@ def train_payload() -> dict:
             "learning_rate": 0.001,
         },
         "outputs": {
-            TrainKeys.MODEL: artifact(
+            keys.MODEL: artifact(
                 f"{RUN_ROOT}/artifacts/train/model/parameters.safetensors",
                 "parameters.safetensors",
                 "parameters",
             ),
-            TrainKeys.RESUME_STATE: artifact(
+            keys.RESUME_STATE: artifact(
                 f"{RUN_ROOT}/artifacts/train/resume_state/resume_state.pt",
                 "resume_state.pt",
                 "resume_state",
@@ -395,7 +399,7 @@ def run_payload() -> dict:
         },
         "env": environment(),
         "reproducibility": reproducibility(),
-        "execution_policy": {"mode": "custom", "version": 1},
+        "execution_policy": "custom",
         "stages": [
             {
                 "stage_id": "train",
@@ -406,7 +410,7 @@ def run_payload() -> dict:
         ],
         "estimator": {
             "stage_id": "train",
-            "artifact_name": TrainKeys.MODEL,
+            "artifact_name": keys.MODEL,
         },
     }
 
@@ -422,7 +426,7 @@ class RunPlanTests(unittest.TestCase):
         self.assertIsInstance(run.env, GCEEnvironmentSpec)
         assert isinstance(run.env, GCEEnvironmentSpec)
         self.assertEqual(run.env.machine_type, "n2-standard-8")
-        self.assertEqual(run.estimator.artifact_name, TrainKeys.MODEL)
+        self.assertEqual(run.estimator.artifact_name, keys.MODEL)
 
     def test_unbenchmarked_run_may_select_a_declared_terminal_artifact(self) -> None:
         """Allow plan verification to resolve an unbenchmarked result."""
@@ -489,11 +493,13 @@ class RunPlanTests(unittest.TestCase):
     def test_attempt_file_storage_locations_are_unique(self) -> None:
         """Verify that attempt file storage locations are unique."""
         location = {
-            "kind": "huggingface",
-            "repository": "example/viper-runs",
-            "commit": GIT_COMMIT,
+            "snapshot": {
+                "kind": "huggingface",
+                "repository": "example/viper-runs",
+                "commit": GIT_COMMIT,
+                "repo_type": "dataset",
+            },
             "path": f"{RUN_ROOT}/logs/1.train.stdout.log",
-            "repo_type": "dataset",
         }
         payload = {
             "attempt_id": 1,
@@ -544,8 +550,9 @@ class ConfigContractTests(unittest.TestCase):
 
     def test_metric_implementation_accepts_user_repository_path(self) -> None:
         """Bind a metric to any exact Python file in the user repository."""
-        source = b"def compute(context):\n    return 0.0\n"
+        source = b"def compute(predictions):\n    return 0.0\n"
         metric = MetricSpec(
+            signature=metric_signature("predictions"),
             config_type=config.type_ref(config.MetricConfig),
             metric_id="pearson_correlation",
             implementation=CallableRef(
@@ -572,6 +579,7 @@ class ConfigContractTests(unittest.TestCase):
         """Reject a metric path that does not identify a Python file."""
         with self.assertRaisesRegex(ValidationError, "Python file"):
             MetricSpec(
+                signature=metric_signature("predictions"),
                 config_type=config.type_ref(config.MetricConfig),
                 metric_id="pearson_correlation",
                 implementation=CallableRef(
@@ -608,7 +616,6 @@ class RuntimeInvariantTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "ordinals"):
             CUDABackendContext.model_validate(
                 {
-                    "kind": "cuda",
                     "gpu_devices": [device, device],
                     "nvidia_driver_version": "580.65",
                     "pytorch_cuda_version": "12.8",
@@ -661,21 +668,21 @@ class TrainingCheckpointTests(unittest.TestCase):
             TrainApplication.model_validate(alternate_input)
 
         invalid_pointer = train_payload()
-        invalid_pointer["inputs"]["training_dataset"]["pointer"]["path"] = (
-            "inputs/datasets/replogle.pointer.yaml"
-        )
+        invalid_pointer["inputs"]["training_dataset"]["pointer"]["stored_at"][
+            "path"
+        ] = "inputs/datasets/replogle.pointer.yaml"
         with self.assertRaisesRegex(ValidationError, "output pointer path"):
             TrainApplication.model_validate(invalid_pointer)
 
         invalid_output = train_payload()
-        invalid_output["outputs"][TrainKeys.MODEL]["path"] = (
+        invalid_output["outputs"][keys.MODEL]["path"] = (
             "artifacts/parameters.safetensors"
         )
         with self.assertRaisesRegex(ValidationError, "stage and output identity"):
             TrainApplication.model_validate(invalid_output)
 
         wrong_stage_identity = train_payload()
-        wrong_stage_identity["outputs"][TrainKeys.MODEL]["path"] = (
+        wrong_stage_identity["outputs"][keys.MODEL]["path"] = (
             f"{RUN_ROOT}/artifacts/priors/strand/parameters.safetensors"
         )
         with self.assertRaisesRegex(ValidationError, "stage and output identity"):
@@ -701,33 +708,33 @@ class TrainingCheckpointTests(unittest.TestCase):
     def test_artifact_identity_is_independent_of_script_directory(self) -> None:
         """Allow protocol artifact identity to differ from source-code layout."""
         payload = train_payload()
-        payload["outputs"][TrainKeys.MODEL]["path"] = (
+        payload["outputs"][keys.MODEL]["path"] = (
             f"{RUN_ROOT}/artifacts/train/model/alternate.safetensors"
         )
-        payload["outputs"][TrainKeys.MODEL]["relative_path"] = "alternate.safetensors"
+        payload["outputs"][keys.MODEL]["relative_path"] = "alternate.safetensors"
 
         spec = TrainApplication.model_validate(payload)
 
         self.assertTrue(
-            spec.outputs[TrainKeys.MODEL].path.endswith("/alternate.safetensors")
+            spec.outputs[keys.MODEL].path.endswith("/alternate.safetensors")
         )
 
     def test_reserved_artifact_names_are_stage_specific(self) -> None:
         """Verify that reserved artifact names are stage specific."""
         payload = train_payload()
-        payload["outputs"][EvalKeys.PREDICTIONS] = artifact(
+        payload["outputs"][keys.PREDICTIONS] = artifact(
             f"{RUN_ROOT}/artifacts/train/predictions/predictions.json",
             "predictions.json",
             "json_file",
         )
 
         spec = TrainApplication.model_validate(payload)
-        self.assertIn(EvalKeys.PREDICTIONS, spec.outputs)
+        self.assertIn(keys.PREDICTIONS, spec.outputs)
 
     def test_train_requires_both_terminal_checkpoint_artifacts(self) -> None:
         """Verify that train requires both terminal checkpoint artifacts."""
         payload = train_payload()
-        del payload["outputs"][TrainKeys.RESUME_STATE]
+        del payload["outputs"][keys.RESUME_STATE]
 
         with self.assertRaisesRegex(ValidationError, "state"):
             TrainApplication.model_validate(payload)
@@ -738,23 +745,21 @@ class TrainingCheckpointTests(unittest.TestCase):
         payload["inputs"].update(
             {
                 "model": {
-                    "kind": "future",
-                    "producer_stage_id": "train_01",
-                    "name": TrainKeys.MODEL,
+                    "stage_id": "train_01",
+                    "artifact_name": keys.MODEL,
                 },
                 "resume_state": {
-                    "kind": "future",
-                    "producer_stage_id": "train_01",
-                    "name": TrainKeys.RESUME_STATE,
+                    "stage_id": "train_01",
+                    "artifact_name": keys.RESUME_STATE,
                 },
             }
         )
 
         spec = TrainApplication.model_validate(payload)
         checkpoint = spec.inputs["model"]
-        assert isinstance(checkpoint, FutureInputRef)
+        assert isinstance(checkpoint, StageArtifactRef)
         self.assertEqual(
-            checkpoint.producer_stage_id,
+            checkpoint.stage_id,
             "train_01",
         )
 
@@ -762,9 +767,8 @@ class TrainingCheckpointTests(unittest.TestCase):
         """Verify that checkpoint inputs must occur together."""
         payload = train_payload()
         payload["inputs"]["model"] = {
-            "kind": "future",
-            "producer_stage_id": "train_01",
-            "name": TrainKeys.MODEL,
+            "stage_id": "train_01",
+            "artifact_name": keys.MODEL,
         }
 
         with self.assertRaisesRegex(ValidationError, "declared together"):
@@ -776,14 +780,12 @@ class TrainingCheckpointTests(unittest.TestCase):
         payload["inputs"].update(
             {
                 "model": {
-                    "kind": "future",
-                    "producer_stage_id": "train_01",
-                    "name": TrainKeys.MODEL,
+                    "stage_id": "train_01",
+                    "artifact_name": keys.MODEL,
                 },
                 "resume_state": {
-                    "kind": "future",
-                    "producer_stage_id": "train_02",
-                    "name": TrainKeys.RESUME_STATE,
+                    "stage_id": "train_02",
+                    "artifact_name": keys.RESUME_STATE,
                 },
             }
         )
@@ -831,9 +833,8 @@ class EvaluationTests(unittest.TestCase):
                 "split_inputs": ["perturbation_split"],
                 "inputs": {
                     "model": {
-                        "kind": "future",
-                        "producer_stage_id": "train",
-                        "name": TrainKeys.MODEL,
+                        "stage_id": "train",
+                        "artifact_name": keys.MODEL,
                     },
                     "test": stored_input(
                         "inputs/datasets/replogle_test/dataset.h5ad",
@@ -848,7 +849,7 @@ class EvaluationTests(unittest.TestCase):
                 },
                 "config": {},
                 "outputs": {
-                    EvalKeys.PREDICTIONS: artifact(
+                    keys.PREDICTIONS: artifact(
                         f"{RUN_ROOT}/artifacts/eval/predictions/predictions.json",
                         "predictions.json",
                         "json_file",
@@ -858,7 +859,7 @@ class EvaluationTests(unittest.TestCase):
             }
         )
 
-        self.assertIn(EvalKeys.PREDICTIONS, spec.outputs)
+        self.assertIn(keys.PREDICTIONS, spec.outputs)
         duplicate = spec.model_dump(mode="json")
         duplicate["metric_ids"] = ["pearson_correlation", "pearson_correlation"]
         with self.assertRaisesRegex(ValidationError, "stage metric IDs must be unique"):
@@ -878,9 +879,8 @@ class EvaluationTests(unittest.TestCase):
             "split_inputs": ["test_split"],
             "inputs": {
                 "model": {
-                    "kind": "future",
-                    "producer_stage_id": "train",
-                    "name": TrainKeys.MODEL,
+                    "stage_id": "train",
+                    "artifact_name": keys.MODEL,
                 },
                 "test": stored_input(
                     "inputs/datasets/test/data.bin",
@@ -895,7 +895,7 @@ class EvaluationTests(unittest.TestCase):
             },
             "config": {},
             "outputs": {
-                EvalKeys.PREDICTIONS: {
+                keys.PREDICTIONS: {
                     "kind": "bundle",
                     "path": (f"{RUN_ROOT}/artifacts/eval/predictions/bundle"),
                     "relative_path": "bundle",
@@ -909,7 +909,7 @@ class EvaluationTests(unittest.TestCase):
 
         spec = EvaluateSpec.model_validate(payload)
 
-        self.assertEqual(spec.outputs[EvalKeys.PREDICTIONS].kind, "bundle")
+        self.assertEqual(spec.outputs[keys.PREDICTIONS].kind, "bundle")
 
     def test_evaluation_inputs_use_role_specific_paths(self) -> None:
         """Verify that evaluation inputs use role specific paths."""
@@ -944,7 +944,7 @@ class EvaluationTests(unittest.TestCase):
             },
             "config": {},
             "outputs": {
-                EvalKeys.PREDICTIONS: artifact(
+                keys.PREDICTIONS: artifact(
                     f"{RUN_ROOT}/artifacts/eval/predictions/predictions.json",
                     "predictions.json",
                     "json_file",
@@ -984,7 +984,7 @@ class EvaluationTests(unittest.TestCase):
             DataRole.TEST,
         )
         payload["inputs"]["model"] = ExternalInputRef(
-            source=LocalSource(path="inputs/raw/parameters.safetensors"),
+            source="inputs/raw/parameters.safetensors",
             data_role=DataRole.TRAIN,
         ).model_dump(mode="json")
         EvaluateSpec.model_validate(payload)
@@ -1029,13 +1029,13 @@ class EvaluationTests(unittest.TestCase):
             },
             "config": {},
             "outputs": {
-                EvalKeys.PREDICTIONS: artifact(
+                keys.PREDICTIONS: artifact(
                     f"{RUN_ROOT}/artifacts/eval/predictions/predictions.json",
                     "predictions.json",
                     "json_file",
                     DataRole.TEST,
                 ),
-                TrainKeys.MODEL: artifact(
+                keys.MODEL: artifact(
                     f"{RUN_ROOT}/artifacts/eval/model/parameters.safetensors",
                     "parameters.safetensors",
                     "parameters",
@@ -1045,7 +1045,7 @@ class EvaluationTests(unittest.TestCase):
         }
 
         spec = EvaluateSpec.model_validate(payload)
-        self.assertIn(TrainKeys.MODEL, spec.outputs)
+        self.assertIn(keys.MODEL, spec.outputs)
 
 
 class ArtifactAndVariantTests(unittest.TestCase):
@@ -1217,7 +1217,7 @@ class YAMLLoadingTests(unittest.TestCase):
 def test_external_inputs_are_local_only() -> None:
     """Keep external roots local and same-run selection artifact-named."""
     declared = ExternalInputRef(
-        source=LocalSource(path="inputs/raw/dataset.bin"),
+        source="inputs/raw/dataset.bin",
         data_role=DataRole.TRAIN,
     )
     resolved = ResolvedExternalInputRef(
@@ -1229,15 +1229,15 @@ def test_external_inputs_are_local_only() -> None:
         ),
         data_role=declared.data_role,
     )
-    future = FutureInputRef(producer_stage_id="download", name="dataset")
+    future = StageArtifactRef(stage_id="download", artifact_name="dataset")
 
     assert "path" not in ExternalInputRef.model_fields
     assert resolved.source == declared.source
     assert resolved.file.path.endswith("/inputs/train/dataset.bin")
-    assert future.name == "dataset"
-    assert "producer_artifact" not in FutureInputRef.model_fields
+    assert future.artifact_name == "dataset"
+    assert "producer_artifact" not in StageArtifactRef.model_fields
 
-    with pytest.raises(ValidationError, match="local"):
+    with pytest.raises(ValidationError, match="source"):
         ExternalInputRef.model_validate(
             {
                 "kind": "external",
@@ -1398,7 +1398,7 @@ class _BoundKeyArguments(TypedDict):
     env: GCEEnvironmentSpec
     reproducibility: ReproducibilitySpec
     metrics: dict[str, MetricSpec]
-    lockfile: ResolvedGitFileRef | None
+    lockfile: ResolvedFileRef[GitFileRef] | None
 
 
 def _bound_key_arguments() -> _BoundKeyArguments:
@@ -1420,18 +1420,20 @@ def _bound_key_arguments() -> _BoundKeyArguments:
         "env": env,
         "reproducibility": ReproducibilitySpec.model_validate(reproducibility()),
         "metrics": {metric.metric_id: metric},
-        "lockfile": ResolvedGitFileRef(sha256=SHA_A, bytes=7, stored_at=env.lockfile),
+        "lockfile": ResolvedFileRef[GitFileRef](
+            sha256=SHA_A, bytes=7, stored_at=env.lockfile
+        ),
     }
 
 
-def test_torch_policy_versions_have_distinct_reuse_keys() -> None:
-    """Keep v1 cache entries readable and separate from v2 thread guarantees."""
-    args = _bound_key_arguments()
-    legacy = build_stage_reuse_key(**args, policy_version=1)
-    assert legacy == build_stage_reuse_key(**args)
-    current = build_stage_reuse_key(**args, policy_version=2)
-    assert "policy_version" not in legacy.model_dump()
-    assert stage_reuse_key_sha256(legacy) != stage_reuse_key_sha256(current)
+def test_reuse_key_excludes_retired_startup_protocol() -> None:
+    """Reject keys that could have omitted native BLAS controls."""
+    key = build_stage_reuse_key(**_bound_key_arguments())
+    assert key.schema_version == 6
+    with pytest.raises(ValidationError):
+        type(key).model_validate(dict(key.model_dump(), schema_version=5))
+    with pytest.raises(ValidationError):
+        type(key).model_validate(dict(key.model_dump(), policy_version=1))
 
 
 def test_bound_computation_identity_ignores_execution_identifiers() -> None:
@@ -1441,7 +1443,7 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     stage = args["stage"].model_dump(mode="json")
     moved_pointer = args.copy()
     stored = stage["inputs"]["training_dataset"]
-    stored["pointer"]["commit"] = "b" * 40
+    stored["pointer"]["stored_at"]["commit"] = "b" * 40
     stored["path"] = "inputs/renamed/elsewhere.bin"
     moved_pointer["stage"] = TrainApplication.model_validate(stage)
     assert build_stage_reuse_key(**moved_pointer) == original
@@ -1452,9 +1454,8 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
         )
     stage["reuse"] = "never"
     stage["inputs"]["training_dataset"] = {
-        "kind": "future",
-        "producer_stage_id": "other_producer",
-        "name": "dataset",
+        "stage_id": "other_producer",
+        "artifact_name": "dataset",
     }
     stage["input_roots"] = "download"
     lockfile = args["lockfile"]
@@ -1470,7 +1471,7 @@ def test_bound_computation_identity_ignores_execution_identifiers() -> None:
     moved_args["env"] = moved_env
     moved_args["lockfile"] = lockfile.model_copy(update={"stored_at": moved_lockfile})
     moved = build_stage_reuse_key(**moved_args)
-    assert moved.schema_version == 5
+    assert moved.schema_version == 6
     assert bound_computation_sha256(moved) == bound_computation_sha256(original)
     # Catalog reuse remains scoped to the stage name for receipt ownership.
     assert stage_reuse_key_sha256(moved) != stage_reuse_key_sha256(original)
@@ -1528,7 +1529,7 @@ def test_bound_computation_identity_rejects_changed_argument(field: str) -> None
         stage["implementation"]["sha256"] = SHA_B
     elif field == "dependency":
         stage["implementation"]["dependencies"] = [
-            {"path": "project/helper.py", "sha256": SHA_B, "bytes": 1}
+            {"sha256": SHA_B, "bytes": 1, "path": "project/helper.py"}
         ]
     elif field == "output":
         output = stage["outputs"]["model"]
@@ -1704,3 +1705,34 @@ def test_existing_git_reference_keeps_serialized_repository_identity() -> None:
     assert VerificationPolicy(
         frozenset({"git@github.com:owner/repo.git"})
     ).permits_source(reference.repository)
+
+
+def test_document_role_is_part_of_the_slot() -> None:
+    """Even byte-identical files in different roles must remain distinguishable."""
+    raw = dict(
+        stored_at=GitFileRef(
+            repository=REPOSITORY, commit=GIT_COMMIT, path="plan.yaml"
+        ),
+        sha256=SHA_B,
+        bytes=7,
+    )
+    plan = PlanFile.model_validate(raw)
+    assert ReferenceDocument.model_validate(plan.model_dump()).kind == "run_spec"
+    with pytest.raises(ValueError):
+        RunFile.model_validate(plan.model_dump())
+    with pytest.raises(ValueError):
+        ReferenceDocument.model_validate(raw)
+
+
+@pytest.mark.parametrize("path,size", [("src/helper.txt", 1), ("src/helper.py", 0)])
+def test_snapshot_member_needs_nonempty_python_source(path: str, size: int) -> None:
+    """A valid snapshot member may still fail callable admission."""
+    item = SnapshotFileRef(path=path, sha256=SHA_B, bytes=size)
+    with pytest.raises(ValidationError, match="Python"):
+        StageImplementationRef(
+            path="src/build.py",
+            symbol="build",
+            sha256=SHA_A,
+            bytes=1,
+            dependencies=(item,),
+        )

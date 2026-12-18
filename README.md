@@ -25,21 +25,33 @@ verified run evidence
 
 ## Install VIPER
 
-This development preview provides `viper-provenance==0.7.6b2`. Install the wheel from GitHub:
+Install `viper-provenance==0.7.6b5` from the
+[preview release](https://github.com/pvd232/viper/releases/tag/preview-0.7.6b5).
+Each wheel includes both Lean verifiers and the exact CPU kernels. The
+installation needs Python 3.11 or newer. The packaged binaries run without
+a compiler, a Lean installation or a VIPER checkout.
+
+On Linux x86-64 with glibc 2.34 or newer, run
 
 ```bash
-python -m pip install 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b2/viper_provenance-0.7.6b2-py3-none-any.whl'
+python -m pip install 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b5/viper_provenance-0.7.6b5-py3-none-manylinux_2_34_x86_64.whl'
 ```
 
-With uv, add it to your project:
+On Apple silicon with macOS 14 or newer, run
 
 ```bash
-uv add 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b2/viper_provenance-0.7.6b2-py3-none-any.whl'
+python -m pip install 'https://github.com/pvd232/viper/releases/download/preview-0.7.6b5/viper_provenance-0.7.6b5-py3-none-macosx_14_0_arm64.whl'
 ```
 
-The base installation supports local artifact management, provenance inspection,
-and explicitly selected CPU NumPy computation
-(`NumPyReproducibilitySpec()`). The default PyTorch execution
+You can also pass the matching wheel URL to `uv add`. For the optional
+aria2 transport on macOS, install `aria2` with Homebrew.
+
+The base installation supports local artifact management, provenance inspection
+and CPU computation with `plan(stage=fit, framework="numpy")`. Set
+`framework="jax"` for JAX. Plans default to `framework="torch"` and
+`reproducibility="reproducible"`. Torch and JAX also support
+`reproducibility="relaxed"`. Pass `runtime=` for custom controls.
+The default PyTorch execution
 policy requires `viper-provenance[torch]`. PyTorch training checkpoints require
 the `resume` extra; CPU NumPy and [JAX](docs/how-to/retry-restore-compare.md#jax-training)
 use application-owned checkpoints. The `gcs`, `hf`, `journal`, `jax`, and
@@ -75,18 +87,17 @@ as `examples/cpu_quickstart.py`, commit the file, and run it.
 
 ### Define the metric and training stage
 
-VIPER calls the training function with a `StageContext`. It supplies the declared
-immutable input values through `context.inputs` and writable output sinks through `context.outputs`.
-Attaching a metric to the stage makes it available by its `metric_id` through
-`context.metrics`; calling `.record()` computes and saves a measurement.
-See [the context attributes](docs/how-to/stages.md#use-the-stage-context).
+VIPER passes a `StageContext` to the training function. Use
+`context.input_file("dataset")` to read the CSV and `context.outputs` to write
+the model and checkpoint. See [the stage context guide](docs/how-to/stages.md#use-the-stage-context).
 
-Every metric function must accept a `MetricContext` as its first argument.
-VIPER supplies it with the metric's settings and immutable file values. The training
-function supplies predictions and targets through `.record()`. This MSE
-calculation needs only those numbers, so `_context` marks the required context
-argument as unused. Metrics that read saved predictions use the file values in the context. The [metric guide](docs/how-to/metrics-and-benchmarks.md)
-shows both approaches, with complete training and saved-prediction examples.
+The metric takes predictions and targets directly. Use the function itself
+as the key in `context.metrics[training_mse]`. After each weight update,
+`evaluate()` computes and saves the loss. Read `result.value` immediately
+and keep `result.ref` to reload it later with `metrics.load(ref)`. When
+your training loop already computed the loss, use `log(loss, step=step)`.
+The [metric guide](docs/how-to/metrics-and-benchmarks.md) covers both
+workflows and recomputation from saved predictions.
 
 ```python
 """Run one complete VIPER training plan on the local CPU."""
@@ -96,11 +107,10 @@ from __future__ import annotations
 import json
 
 from viper import execution
-from viper.artifact_values import FileObject
-from viper.artifacts import artifact
+from viper.artifact_values import Readable
 from viper.authoring import experiment, input, plan, replicate, stage, variant
-from viper.config import MetricConfig, TrainConfig
-from viper.metrics import MetricContext, measure, metric, min
+from viper.config import TrainConfig
+from viper.metrics import measure, min, observation
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
@@ -114,26 +124,25 @@ from viper.roles import DataRole
 from viper.stages import StageContext, train
 
 
-def load_json(path: FileObject) -> dict[str, float | int]:
+def load_json(path: Readable) -> dict[str, float | int]:
     """Load one model or checkpoint written by the training stage."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_state(path: FileObject) -> ResumeState:
+def load_state(path: Readable) -> ResumeState:
     """Load and validate the terminal training state."""
     with path.open() as stream:
         return load_resume_state(stream)
 
 
-@metric(metric_id="mean_squared_error", mode="stateless")
-def mean_squared_error(
-    _context: MetricContext[MetricConfig],
+@observation
+def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
     """Compute mean squared error over matching predictions and targets."""
     if not targets:
-        raise ValueError("mean_squared_error requires at least one target")
+        raise ValueError("training_mse requires at least one target")
     return sum(
         (prediction - target) ** 2
         for prediction, target in zip(predictions, targets, strict=True)
@@ -154,15 +163,17 @@ def fit(context: StageContext[TrainConfig]) -> None:
     epoch = 0
     for epoch in range(1, 21):
         predictions = tuple(weight * x for x, _ in rows)
-        measurement = context.metrics["mean_squared_error"].record(
-            predictions, targets, epoch=epoch, step=epoch
-        )
-        loss = measurement.value
         errors = tuple(
             prediction - target for prediction, target in zip(predictions, targets)
         )
         gradient = 2 * sum(error * x for error, (x, _) in zip(errors, rows)) / len(rows)
         weight -= 0.05 * gradient
+        # Measure the weights saved in the checkpoint.
+        updated = tuple(weight * x for x, _ in rows)
+        result = context.evaluate(
+            training_mse, updated, targets, epoch=epoch, step=epoch
+        )
+        loss = result.value
 
     model = context.outputs["model"]
     model.parent.mkdir(parents=True, exist_ok=True)
@@ -186,7 +197,7 @@ def fit(context: StageContext[TrainConfig]) -> None:
 ### Declare the experiment
 
 ```python
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 training = stage(
     fit,
     stage_id="train",
@@ -204,7 +215,7 @@ training = stage(
             data_role=DataRole.TRAIN,
         ),
     },
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
 )
 study = experiment(
@@ -232,13 +243,23 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
-        print(f"model: {stream.read().decode('utf-8').strip()}")
+    print(f"model: {resolved_run.output.read_text().strip()}")
     print(f"result: {resolved_run.path}")
 ```
 
-The complete [policy example](examples/execution_policies.py) runs the same
-experiment with `reproducible`, `relaxed`, or `custom` settings. Relaxed permits
+The run's declared estimator is `resolved_run.output`. Select its checkpoint
+with `resolved_run.outputs["resume_state"]`. You can pass either artifact to
+a later stage or open it directly.
+
+To reopen an output later, use `from viper import artifact`. Pass a manifest
+to `artifact(resolved_run.path)` or a unique ID to `artifact(resolved_run.run_id)`.
+Use `artifact(run_id, "model", stage="train")` when several stages produced
+an output called `model`.
+The [catalog guide](docs/how-to/catalog-knowledge-mcp.md#inspect-artifact-storage)
+covers lookup by ID and reuse in another experiment.
+
+The [policy example](examples/execution_policies.py) runs the same
+experiment with reproducible, relaxed and custom settings. Relaxed permits
 nondeterministic algorithms. Verification checks each run against its own plan;
 comparing artifacts from two runs is a separate operation.
 
@@ -271,7 +292,7 @@ after successful workflow completion and verified cloud publication. The default
 After training, copy the printed `resolved.yaml` path. The
 [cloud training and inference workflow](docs/how-to/cloud-storage.md#execute-with-cloud-publication)
 shows complete programs for publishing a model and opening it later with
-`viper.artifacts.artifact(run_path).open()`. The catalog provides another
+`viper.artifact(run_path).open()`. The catalog provides another
 selection route. VIPER restores missing payloads and automatically offloads
 eligible local copies. The saved YAML and catalog keep the identities required
 for later access.
@@ -280,7 +301,7 @@ for later access.
 
 Use the [repository environment](#run-the-cpu-quickstart) to generate the
 current starter outside VIPER's checkout. The generated project pins
-the VIPER 0.7.6b2 preview wheel. uv locks and installs its dependencies.
+the VIPER 0.7.6b5 preview wheel. uv locks and installs its dependencies.
 
 ```bash
 viper init ../my-workspace
@@ -333,13 +354,15 @@ Continue from a saved plan or run result:
 | Retry a failed run | `viper.execution.retry()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
 | Confirm a benchmark | `viper.execution.benchmark()` | [Metrics and benchmarks](docs/how-to/metrics-and-benchmarks.md) |
 | Restore verified artifacts | `viper.execution.restore()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
-| Reference a completed local run | `viper.execution.resolve_run_reference()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
+| Resolve a saved run | `viper.runs.resolve()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
 | Inspect lineage or compare runs | `viper.api.lineage()` and `viper.api.compare_runs()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
 | Search completed measurements | `catalog().sync()` for cloud results; `catalog().measurements()` | [Catalog, knowledge, and MCP](docs/how-to/catalog-knowledge-mcp.md) |
 | Reuse verified stages or force computation | `stage(reuse="never")` overrides default verified reuse | [Reuse example](examples/reuse.py) |
-| Publish and search measured knowledge | `knowledge()` and `catalog().knowledge` | [Measured vector search](docs/tutorials/knowledge-search.md) |
+| Publish and search measured knowledge | `knowledge()` and `catalog().similar()` | [Measured vector search](docs/tutorials/knowledge-search.md) |
 | Capture structured journals and learned vectors | Default-on `JOURNAL.md` capture; `api.publish_run_journal()` for later edits | [Complete journal workflow](docs/how-to/journals.md) |
-| Export a portable evidence graph | `execution.export_run()` and `execution.verify_run_bundle()` | [Export example](examples/export_run.py) |
+| Export and verify a run bundle | `execution.export()` and `bundles.verify()` | [Export example](examples/export_run.py) |
+| Register a saved run for publication | `runs.register_for_publication()` | [Workspace publication](docs/how-to/cloud-storage.md#register-a-saved-run-for-publication) |
+| Publish a verified copy to a chosen destination | `cloud.publish()` | [Cloud copy](docs/how-to/cloud-storage.md#publish-a-copy-of-a-saved-run) |
 | Publish, restore, and retain artifacts | `storage.workflow()` and `storage.offload` configuration | [Cloud storage](docs/how-to/cloud-storage.md) |
 | Give an agent typed access | `viper mcp --root .` | [Agent interface](docs/reference/agents.md) |
 

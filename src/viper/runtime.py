@@ -17,13 +17,14 @@ from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast, overload
+from typing import Annotated, Any, Generic, Literal, TypeVar, cast, overload
 
 import numpy as np
 from pydantic import Field, model_validator
 
 from . import _jax_runtime
 from ._framework import jax_module, torch_runtime
+from ._ontology import ExecutionMode
 from ._schema import (
     SHA256,
     NonEmptyStr,
@@ -38,40 +39,18 @@ from .randomness import (
     capture_jax_key,
     initialize_jax_keys,
 )
-from .references import GitFileRef, ResolvedGitFileRef
+from .references import GitFileRef, ResolvedFileRef
 from .resume import DataLoaderConfiguration
 from .worker import worker_python_path
 
 
-class GCEBootImageRef(ProtocolModel):
-    """Select one immutable Google Compute Engine boot image."""
+class GCEProvisioningRef(ProtocolModel):
+    """Select an immutable image in the indicated Compute Engine namespace."""
 
-    kind: Literal["boot_image"] = "boot_image"
+    kind: Literal["boot_image", "machine_image"]
     project: NonEmptyStr
     name: NonEmptyStr
     id: NonEmptyStr
-
-
-class GCEMachineImageRef(ProtocolModel):
-    """Select one immutable Google Compute Engine machine image."""
-
-    kind: Literal["machine_image"] = "machine_image"
-    project: NonEmptyStr
-    name: NonEmptyStr
-    id: NonEmptyStr
-
-
-GCEProvisioningRef = Annotated[
-    GCEBootImageRef | GCEMachineImageRef,
-    Field(discriminator="kind"),
-]
-
-
-class PythonDistributionSpec(ProtocolModel):
-    """Fix one normalized installed Python distribution and version."""
-
-    name: NormalizedDistributionName
-    version: NonEmptyStr
 
 
 class PythonDistributionObservation(ProtocolModel):
@@ -80,13 +59,6 @@ class PythonDistributionObservation(ProtocolModel):
     name: NormalizedDistributionName
     version: NonEmptyStr
     root: Path
-
-
-class PythonDistributionConflict(ProtocolModel):
-    """Record every installation for one name with conflicting versions."""
-
-    name: NormalizedDistributionName
-    installations: tuple[PythonDistributionObservation, ...] = Field(min_length=2)
 
 
 PythonEnvironmentViolation = Literal["no_distributions", "conflicting_versions"]
@@ -99,23 +71,30 @@ class PythonEnvironmentDiagnosis(ProtocolModel):
     python_version: NonEmptyStr
     search_paths: tuple[str, ...]
     distributions: tuple[PythonDistributionObservation, ...]
-    conflicts: tuple[PythonDistributionConflict, ...]
-    violations: tuple[PythonEnvironmentViolation, ...]
-    healthy: bool
 
-    @model_validator(mode="after")
-    def validate_health(self) -> PythonEnvironmentDiagnosis:
-        """Bind health and violation kinds to the observed distribution set."""
-        expected: list[PythonEnvironmentViolation] = []
+    @property
+    def conflicts(self) -> dict[str, tuple[PythonDistributionObservation, ...]]:
+        """Group installations only where a name has several versions."""
+        grouped: dict[str, list[PythonDistributionObservation]] = {}
+        for item in self.distributions:
+            grouped.setdefault(item.name, []).append(item)
+        return {
+            name: tuple(installations)
+            for name, installations in grouped.items()
+            if len({item.version for item in installations}) > 1
+        }
+
+    @property
+    def violations(self) -> tuple[PythonEnvironmentViolation, ...]:
+        """Diagnose the observed installations, including an empty search."""
         if not self.distributions:
-            expected.append("no_distributions")
-        if self.conflicts:
-            expected.append("conflicting_versions")
-        if self.violations != tuple(expected):
-            raise ValueError("violations do not match the observed distribution set")
-        if self.healthy != (not self.violations):
-            raise ValueError("healthy must be true exactly when violations are absent")
-        return self
+            return ("no_distributions",)
+        return ("conflicting_versions",) if self.conflicts else ()
+
+    @property
+    def healthy(self) -> bool:
+        """Can these installations define an unambiguous environment?"""
+        return not self.violations
 
 
 class PythonEnvironmentError(RuntimeError):
@@ -124,11 +103,9 @@ class PythonEnvironmentError(RuntimeError):
     def __init__(self, diagnosis: PythonEnvironmentDiagnosis) -> None:
         """Format every conflict location into the exception message."""
         conflicts = "; ".join(
-            f"{conflict.name}: "
-            + ", ".join(
-                f"{item.version} at {item.root}" for item in conflict.installations
-            )
-            for conflict in diagnosis.conflicts
+            f"{name}: "
+            + ", ".join(f"{item.version} at {item.root}" for item in installations)
+            for name, installations in diagnosis.conflicts.items()
         )
         search_paths = ", ".join(diagnosis.search_paths)
         detail = conflicts or "no installed distributions"
@@ -140,24 +117,14 @@ class PythonEnvironmentError(RuntimeError):
         self.diagnosis = diagnosis
 
 
-class CPUComputeSpec(ProtocolModel):
-    """Request CPU execution for a stage."""
-
-    kind: Literal["cpu"] = "cpu"
-
-
 class CUDAComputeSpec(ProtocolModel):
     """Request a specific CUDA device model and count."""
 
-    kind: Literal["cuda"] = "cuda"
     model: NonEmptyStr
     count: int = Field(ge=1)
 
 
-ComputeSpec = Annotated[
-    CPUComputeSpec | CUDAComputeSpec,
-    Field(discriminator="kind"),
-]
+ComputeSpec = Literal["cpu"] | CUDAComputeSpec
 
 
 class NumPyRandomnessSpec(ProtocolModel):
@@ -183,21 +150,7 @@ class TorchPrecisionSpec(ProtocolModel):
     float32_matmul_precision: Literal["highest", "high", "medium"]
     cudnn_allow_tf32: bool
 
-    autocast_enabled: bool
     autocast_dtype: Literal["float16", "bfloat16"] | None
-
-    @model_validator(mode="after")
-    def validate_autocast(self) -> TorchPrecisionSpec:
-        """Require an autocast dtype exactly when autocast is enabled."""
-        if self.autocast_enabled and self.autocast_dtype is None:
-            raise ValueError("autocast_dtype is required when autocast_enabled is true")
-
-        if not self.autocast_enabled and self.autocast_dtype is not None:
-            raise ValueError(
-                "autocast_dtype must be null when autocast_enabled is false"
-            )
-
-        return self
 
 
 class ParallelismSpec(ProtocolModel):
@@ -211,7 +164,7 @@ class ParallelismSpec(ProtocolModel):
 
 
 class ReproducibilitySpec(ProtocolModel):
-    """Numerical controls applied to every stage in a run."""
+    """Configure PyTorch determinism, precision, threads and random generators."""
 
     determinism: TorchDeterminismSpec
     precision: TorchPrecisionSpec
@@ -220,9 +173,7 @@ class ReproducibilitySpec(ProtocolModel):
     jax_keys: dict[HumanId, JaxPRNGImplementation] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
-    framework: Literal["torch"] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    framework: Literal["torch"] = "torch"
 
 
 class NumPyReproducibilitySpec(ProtocolModel):
@@ -258,22 +209,10 @@ class JaxReproducibilitySpec(ProtocolModel):
 RuntimeSpec = ReproducibilitySpec | NumPyReproducibilitySpec | JaxReproducibilitySpec
 
 
-class ExecutionPolicyRef(ProtocolModel):
-    """Identify the mode and version used to select execution settings."""
-
-    mode: Literal["reproducible", "relaxed", "custom"] = Field(
-        description="Preset used to select settings, or custom for caller settings."
-    )
-    version: Literal[1, 2] = Field(
-        default=1,
-        description="Version of the numerical startup policy.",
-    )
-
-
 def _preset_settings(
     mode: Literal["reproducible", "relaxed"], parallelism: ParallelismSpec
 ) -> ReproducibilitySpec:
-    """Build default numerical settings ."""
+    """Build the PyTorch numerical preset with independent resource settings."""
     deterministic = mode == "reproducible"
     return ReproducibilitySpec(
         framework="torch",
@@ -287,7 +226,6 @@ def _preset_settings(
         precision=TorchPrecisionSpec(
             float32_matmul_precision="highest",
             cudnn_allow_tf32=False,
-            autocast_enabled=False,
             autocast_dtype=None,
         ),
         parallelism=parallelism,
@@ -304,7 +242,7 @@ def resolve_execution_policy(
     | ReproducibilitySpec = "reproducible",
     *,
     parallelism: ParallelismSpec | None = None,
-) -> tuple[ExecutionPolicyRef, ReproducibilitySpec]: ...
+) -> tuple[ExecutionMode, ReproducibilitySpec]: ...
 
 
 @overload
@@ -312,7 +250,7 @@ def resolve_execution_policy(
     selection: NumPyReproducibilitySpec,
     *,
     parallelism: ParallelismSpec | None = None,
-) -> tuple[ExecutionPolicyRef, NumPyReproducibilitySpec]: ...
+) -> tuple[ExecutionMode, NumPyReproducibilitySpec]: ...
 
 
 @overload
@@ -320,14 +258,14 @@ def resolve_execution_policy(
     selection: JaxReproducibilitySpec,
     *,
     parallelism: ParallelismSpec | None = None,
-) -> tuple[ExecutionPolicyRef, JaxReproducibilitySpec]: ...
+) -> tuple[ExecutionMode, JaxReproducibilitySpec]: ...
 
 
 def resolve_execution_policy(
     selection: Literal["reproducible", "relaxed"] | RuntimeSpec = "reproducible",
     *,
     parallelism: ParallelismSpec | None = None,
-) -> tuple[ExecutionPolicyRef, RuntimeSpec]:
+) -> tuple[ExecutionMode, RuntimeSpec]:
     """Return policy identity and validated settings for later runtime application.
 
     Explicit settings select custom, even when their values equal a preset.
@@ -349,12 +287,7 @@ def resolve_execution_policy(
                 else "JAX settings already specify native library threads"
             )
         values = selection.model_dump()
-        if isinstance(selection, ReproducibilitySpec):
-            values["framework"] = "torch"
-        version = 2 if isinstance(selection, ReproducibilitySpec) else 1
-        return ExecutionPolicyRef(mode="custom", version=version), type(
-            selection
-        ).model_validate(values)
+        return "custom", type(selection).model_validate(values)
     if selection not in {"reproducible", "relaxed"}:
         raise ValueError("execution policy must be reproducible, relaxed, or a spec")
 
@@ -370,25 +303,66 @@ def resolve_execution_policy(
             dataloader=DataLoaderConfiguration(workers=0),
         )
     parallelism = ParallelismSpec.model_validate(parallelism.model_dump())
-    return ExecutionPolicyRef(mode=selection, version=2), _preset_settings(
-        selection, parallelism
-    )
+    return selection, _preset_settings(selection, parallelism)
 
 
-def validate_execution_policy(
-    policy: ExecutionPolicyRef, settings: RuntimeSpec
-) -> None:
-    """Reject a preset label whose saved numerical settings differ from that preset."""
-    if policy.mode == "custom":
-        return
-    if not isinstance(settings, ReproducibilitySpec):
+def resolve_plan_policy(
+    *,
+    framework: Literal["numpy", "jax", "torch"] | None = None,
+    reproducibility: Literal["reproducible", "relaxed"] | None = None,
+    runtime: RuntimeSpec | None = None,
+    parallelism: ParallelismSpec | None = None,
+) -> tuple[ExecutionMode, RuntimeSpec]:
+    """Return the policy name and concrete runtime settings for a run plan.
+
+    The defaults are PyTorch and reproducible execution. An explicit runtime
+    selects the custom policy and supplies all settings, including parallelism.
+    Any explicit framework must match the supplied runtime.
+    """
+    if framework is not None and framework not in ("numpy", "jax", "torch"):
+        raise ValueError("framework must be 'numpy', 'jax' or 'torch'")
+    if runtime is not None:
+        if not isinstance(runtime, RuntimeSpec):
+            raise ValueError("runtime must be a framework runtime specification")
+        if framework is not None and framework != runtime.framework:
+            raise ValueError("framework differs from runtime.framework")
+        if reproducibility is not None:
+            raise ValueError("runtime and reproducibility are mutually exclusive")
+        if parallelism is not None:
+            raise ValueError("runtime already defines parallelism")
+        return resolve_execution_policy(runtime)
+
+    mode = "reproducible" if reproducibility is None else reproducibility
+    if mode not in ("reproducible", "relaxed"):
         raise ValueError(
-            f"{settings.framework} execution requires explicit custom settings"
+            "reproducibility must be 'reproducible' or 'relaxed'. "
+            "Use runtime= for custom settings."
         )
-    expected = _preset_settings(policy.mode, settings.parallelism)
-    if settings.model_dump(exclude={"parallelism", "framework"}) != expected.model_dump(
-        exclude={"parallelism", "framework"}
-    ):
+    if framework is None or framework == "torch":
+        return resolve_execution_policy(mode, parallelism=parallelism)
+    if parallelism is not None:
+        raise ValueError(
+            "parallelism requires framework='torch'. Set threads in runtime."
+        )
+    if framework == "numpy":
+        if mode == "relaxed":
+            raise ValueError("NumPy has no relaxed algorithm preset")
+        return mode, NumPyReproducibilitySpec()
+    return mode, JaxReproducibilitySpec(deterministic_algorithms=mode == "reproducible")
+
+
+def validate_execution_policy(policy: ExecutionMode, settings: RuntimeSpec) -> None:
+    """Validate frozen presets without observing the reader's thread defaults."""
+    if policy == "custom":
+        return
+    _, expected = resolve_plan_policy(
+        framework=settings.framework,
+        reproducibility=policy,
+        parallelism=settings.parallelism
+        if isinstance(settings, ReproducibilitySpec)
+        else None,
+    )
+    if settings != expected:
         raise ValueError("execution policy differs from saved numerical settings")
 
 
@@ -452,12 +426,14 @@ class PythonEnvSpec(ProtocolModel):
     """Fix the interpreter and installed distributions used by a stage."""
 
     python_version: NonEmptyStr
-    distributions: tuple[PythonDistributionSpec, ...] = Field(min_length=1)
+    distributions: tuple[tuple[NormalizedDistributionName, NonEmptyStr], ...] = Field(
+        min_length=1
+    )
 
     @model_validator(mode="after")
     def validate_distribution_order(self) -> PythonEnvSpec:
         """Require one canonically ordered entry for each distribution name."""
-        names = tuple(distribution.name for distribution in self.distributions)
+        names = tuple(name for name, _ in self.distributions)
         if names != tuple(sorted(names)):
             raise ValueError("Python distributions must be sorted by name")
         if len(set(names)) != len(names):
@@ -465,44 +441,35 @@ class PythonEnvSpec(ProtocolModel):
         return self
 
 
-class GCEEnvSpec(ProtocolModel):
+_Lock = TypeVar("_Lock", GitFileRef, ResolvedFileRef[GitFileRef])
+
+
+class GCEEnvironment(ProtocolModel, Generic[_Lock]):
     """Declare the requested Google Compute Engine env."""
 
     kind: Literal["gce"] = "gce"
     provisioning: GCEProvisioningRef
     machine_type: NonEmptyStr
     compute: ComputeSpec
-    lockfile: GitFileRef
+    lockfile: _Lock
     python_env: PythonEnvSpec
 
 
-class ResolvedGCEEnv(ProtocolModel):
-    """Record the env realized for one stage execution."""
-
-    kind: Literal["gce"] = "gce"
-    provisioning: GCEProvisioningRef
-    machine_type: NonEmptyStr
-    compute: ComputeSpec
-    lockfile: ResolvedGitFileRef
-    python_env: PythonEnvSpec
+GCEEnvSpec = GCEEnvironment[GitFileRef]
+ResolvedGCEEnv = GCEEnvironment[ResolvedFileRef[GitFileRef]]
 
 
-class LocalEnvSpec(ProtocolModel):
+class LocalEnvironment(ProtocolModel, Generic[_Lock]):
     """Declare a local development env fixed by one lockfile."""
 
     kind: Literal["local"] = "local"
-    compute: ComputeSpec = Field(default_factory=CPUComputeSpec)
-    lockfile: GitFileRef
+    compute: ComputeSpec = "cpu"
+    lockfile: _Lock
     python_env: PythonEnvSpec
 
 
-class ResolvedLocalEnv(ProtocolModel):
-    """Record the local development env used by one stage."""
-
-    kind: Literal["local"] = "local"
-    compute: ComputeSpec = Field(default_factory=CPUComputeSpec)
-    lockfile: ResolvedGitFileRef
-    python_env: PythonEnvSpec
+LocalEnvSpec = LocalEnvironment[GitFileRef]
+ResolvedLocalEnv = LocalEnvironment[ResolvedFileRef[GitFileRef]]
 
 
 EnvSpec = Annotated[
@@ -573,13 +540,6 @@ def observe_runtime_controls(
     return torch_runtime().observe_controls(backend)
 
 
-class NumPyRuntimeControlsReceipt(ProtocolModel):
-    """Identify CPU NumPy execution without claiming Torch or unsupported controls."""
-
-    framework: Literal["numpy"] = "numpy"
-    backend: Literal["cpu"] = "cpu"
-
-
 class JaxRuntimeControlsReceipt(ProtocolModel):
     """Read JAX's active configuration and selected platform."""
 
@@ -595,7 +555,7 @@ class JaxRuntimeControlsReceipt(ProtocolModel):
 
 
 ObservedRuntimeControls = (
-    RuntimeControlsReceipt | NumPyRuntimeControlsReceipt | JaxRuntimeControlsReceipt
+    RuntimeControlsReceipt | Literal["numpy"] | JaxRuntimeControlsReceipt
 )
 
 
@@ -658,13 +618,6 @@ class CPUContext(ProtocolModel):
     instruction_features: tuple[NonEmptyStr, ...] = Field(min_length=1)
 
 
-class CPUBackendContext(ProtocolModel):
-    """Record CPU-only PyTorch execution."""
-
-    kind: Literal["cpu"] = "cpu"
-    device: Literal["cpu"] = "cpu"
-
-
 class CUDADeviceContext(ProtocolModel):
     """Record one CUDA device observed at execution."""
 
@@ -679,8 +632,6 @@ class CUDADeviceContext(ProtocolModel):
 
 class CUDABackendContext(ProtocolModel):
     """The CUDA backend and devices observed during execution."""
-
-    kind: Literal["cuda"] = "cuda"
 
     gpu_devices: tuple[CUDADeviceContext, ...] = Field(min_length=1)
 
@@ -714,10 +665,7 @@ class CUDABackendContext(ProtocolModel):
         return self
 
 
-ComputeBackendContext = Annotated[
-    CPUBackendContext | CUDABackendContext,
-    Field(discriminator="kind"),
-]
+ComputeBackendContext = Literal["cpu"] | CUDABackendContext
 
 
 class NativeLibraryContext(ProtocolModel):
@@ -743,9 +691,7 @@ class NumericalRuntimeContext(ProtocolModel):
     blas: NativeLibraryContext
     lapack: NativeLibraryContext
     native_thread_pools: tuple[NativeThreadPoolContext, ...]
-    framework: Literal["torch", "numpy", "jax"] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    framework: Literal["torch", "numpy", "jax"] = "torch"
     jax_version: NonEmptyStr | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -788,13 +734,18 @@ class ExecutionContext(ProtocolModel):
     numerical_runtime: NumericalRuntimeContext
 
 
+def backend_kind(value: ComputeSpec | ComputeBackendContext) -> Literal["cpu", "cuda"]:
+    """Select the platform from a request or an independent reading."""
+    return "cpu" if value == "cpu" else "cuda"
+
+
 def validate_execution_backend(
     compute: ComputeSpec, backend: ComputeBackendContext
 ) -> None:
     """Match the observed backend kind, CUDA count and model to the request."""
-    if compute.kind != backend.kind:
+    if backend_kind(compute) != backend_kind(backend):
         raise ValueError("startup.backend: observed another backend kind")
-    if compute.kind == "cuda" and backend.kind == "cuda":
+    if compute != "cpu" and backend != "cpu":
         if len(backend.gpu_devices) != compute.count:
             raise ValueError("startup.backend: observed another CUDA device count")
         if any(device.model != compute.model for device in backend.gpu_devices):
@@ -807,21 +758,19 @@ def validate_execution_environment(
     reproducibility: RuntimeSpec | None = None,
 ) -> None:
     """Match observed host, framework and backend to the frozen execution request."""
-    observed = context.numerical_runtime.framework or "torch"
-    if reproducibility is not None and observed != (
-        reproducibility.framework or "torch"
-    ):
+    observed = context.numerical_runtime.framework
+    if reproducibility is not None and observed != reproducibility.framework:
         raise ValueError("startup.framework: observed another numerical framework")
     if observed == "numpy":
-        if context.backend.kind != "cpu":
+        if context.backend != "cpu":
             raise ValueError("NumPy runtime supports CPU execution only")
-        versions = {item.name: item.version for item in env.python_env.distributions}
+        versions = dict(env.python_env.distributions)
         if versions.get("numpy") != context.numerical_runtime.numpy_version:
             raise ValueError(
                 "startup.framework: observed NumPy version differs from the plan"
             )
     if observed == "jax":
-        versions = {item.name: item.version for item in env.python_env.distributions}
+        versions = dict(env.python_env.distributions)
         numerical = context.numerical_runtime
         if any(
             versions.get(name) != actual
@@ -834,7 +783,7 @@ def validate_execution_environment(
             raise ValueError(
                 "startup.framework: observed JAX versions differ from the plan"
             )
-    if context.backend.kind == "cuda" and (
+    if context.backend != "cpu" and (
         (context.backend.jax_platform_version is not None) != (observed == "jax")
     ):
         raise ValueError("startup.framework: CUDA evidence differs from the runtime")
@@ -919,7 +868,8 @@ def observe_gce_provisioning(
         ):
             raise RuntimeError(f"invalid GCE image metadata path: {value}")
         project, name = parts[1], parts[4]
-        return GCEBootImageRef(
+        return GCEProvisioningRef(
+            kind="boot_image",
             project=project,
             name=name,
             id=provisioning_id_get("boot_image", project, name),
@@ -934,7 +884,9 @@ def observe_gce_provisioning(
     observed_id = provisioning_id_get(kind, project, name)
     if declared_id != observed_id:
         raise RuntimeError("GCE machine-image metadata ID differs from the API")
-    return GCEMachineImageRef(project=project, name=name, id=observed_id)
+    return GCEProvisioningRef(
+        kind="machine_image", project=project, name=name, id=observed_id
+    )
 
 
 _NATIVE_THREAD_VARIABLES: tuple[StartupVariable, ...] = (
@@ -946,30 +898,17 @@ _NATIVE_THREAD_VARIABLES: tuple[StartupVariable, ...] = (
 )
 
 
-def _thread_variables(
-    reproducibility: RuntimeSpec, policy_version: int
-) -> tuple[StartupVariable, ...]:
-    """Select the native thread limits governed by the frozen policy."""
-    if isinstance(reproducibility, ReproducibilitySpec) and policy_version == 1:
-        return ("OMP_NUM_THREADS", "MKL_NUM_THREADS")
-    return _NATIVE_THREAD_VARIABLES
-
-
 def process_environment(
     seed: RNGSeed,
     reproducibility: RuntimeSpec,
     compute: ComputeSpec,
     *,
     cuda_ordinal: int | None = None,
-    policy_version: int = 2,
 ) -> dict[StartupVariable, str]:
     """Return environment variables that must exist when Python starts."""
     values: dict[StartupVariable, str] = {"PYTHONHASHSEED": str(seed)}
     if isinstance(reproducibility, (NumPyReproducibilitySpec, JaxReproducibilitySpec)):
-        if (
-            isinstance(reproducibility, NumPyReproducibilitySpec)
-            and compute.kind != "cpu"
-        ):
+        if isinstance(reproducibility, NumPyReproducibilitySpec) and compute != "cpu":
             raise ValueError("NumPy runtime supports CPU execution only")
         threads = reproducibility.threads
         if isinstance(reproducibility, JaxReproducibilitySpec):
@@ -979,7 +918,7 @@ def process_environment(
         workspace = reproducibility.determinism.cublas_workspace_config
         if workspace is not None:
             values["CUBLAS_WORKSPACE_CONFIG"] = workspace
-    for name in _thread_variables(reproducibility, policy_version):
+    for name in _NATIVE_THREAD_VARIABLES:
         values[name] = str(threads)
     if isinstance(compute, CUDAComputeSpec):
         if compute.count != 1:
@@ -996,14 +935,10 @@ def child_process_environment(
     seed: RNGSeed,
     reproducibility: RuntimeSpec,
     compute: ComputeSpec,
-    *,
-    policy_version: int = 2,
 ) -> dict[str, str]:
     """Prepare fresh startup controls and package precedence for a scientific child."""
     cuda_ordinal = (
-        select_cuda_device(compute.model, reproducibility)
-        if compute.kind == "cuda"
-        else None
+        select_cuda_device(compute.model, reproducibility) if compute != "cpu" else None
     )
     env = os.environ.copy()
     env.pop("CUBLAS_WORKSPACE_CONFIG", None)
@@ -1013,7 +948,6 @@ def child_process_environment(
             reproducibility,
             compute,
             cuda_ordinal=cuda_ordinal,
-            policy_version=policy_version,
         ).items()
     )
     env["PYTHONPATH"] = worker_python_path(env.get("PYTHONPATH"))
@@ -1034,15 +968,13 @@ def _numpy_state_bytes(generator: np.random.Generator) -> bytes:
     ).encode("utf-8")
 
 
-def _startup_environment(
-    reproducibility: RuntimeSpec, policy_version: int
-) -> dict[StartupVariable, str]:
+def _startup_environment(reproducibility: RuntimeSpec) -> dict[StartupVariable, str]:
     """Read the allowlisted startup variables from the active child process."""
     names: tuple[StartupVariable, ...] = (
         "CUBLAS_WORKSPACE_CONFIG",
         "CUDA_VISIBLE_DEVICES",
         "PYTHONHASHSEED",
-        *_thread_variables(reproducibility, policy_version),
+        *_NATIVE_THREAD_VARIABLES,
     )
     if isinstance(reproducibility, JaxReproducibilitySpec):
         names += _jax_runtime.STARTUP_VARIABLES
@@ -1077,27 +1009,11 @@ def diagnose_python_env() -> PythonEnvironmentDiagnosis:
             key=lambda item: (item.name, item.version, item.root.as_posix()),
         )
     )
-    grouped: dict[str, list[PythonDistributionObservation]] = {}
-    for installation in ordered:
-        grouped.setdefault(installation.name, []).append(installation)
-    conflicts = tuple(
-        PythonDistributionConflict(name=name, installations=tuple(grouped[name]))
-        for name in sorted(grouped)
-        if len({item.version for item in grouped[name]}) > 1
-    )
-    violations: list[PythonEnvironmentViolation] = []
-    if not ordered:
-        violations.append("no_distributions")
-    if conflicts:
-        violations.append("conflicting_versions")
     return PythonEnvironmentDiagnosis(
         interpreter=Path(os.path.abspath(sys.executable)),
         python_version=platform.python_version(),
         search_paths=tuple(sys.path),
         distributions=ordered,
-        conflicts=conflicts,
-        violations=tuple(violations),
-        healthy=not violations,
     )
 
 
@@ -1109,10 +1025,7 @@ def observe_python_env() -> PythonEnvSpec:
     versions = {item.name: item.version for item in diagnosis.distributions}
     return PythonEnvSpec(
         python_version=diagnosis.python_version,
-        distributions=tuple(
-            PythonDistributionSpec(name=name, version=versions[name])
-            for name in sorted(versions)
-        ),
+        distributions=tuple(sorted(versions.items())),
     )
 
 
@@ -1182,21 +1095,19 @@ def observe_process_startup(
     initialization: RuntimeInitialization,
     reproducibility: RuntimeSpec,
     backend: Literal["cpu", "cuda"],
-    *,
-    policy_version: int = 2,
 ) -> ProcessStartupReceipt:
-    """Construct startup evidence inside the context used to invoke user code ."""
+    """Record the active framework controls and seeded generators at startup."""
     controls: ObservedRuntimeControls
     if isinstance(reproducibility, JaxReproducibilitySpec):
         controls = _jax_runtime.observe_controls()
     elif isinstance(reproducibility, NumPyReproducibilitySpec):
         if backend == "cuda":
             raise ValueError("NumPy runtime supports CPU execution only")
-        controls = NumPyRuntimeControlsReceipt()
+        controls = "numpy"
     else:
         controls = torch_runtime().observe_controls(backend)
     return ProcessStartupReceipt(
-        env=_startup_environment(reproducibility, policy_version),
+        env=_startup_environment(reproducibility),
         reproducibility=reproducibility,
         generators=initialization.generators,
         observed_controls=controls,
@@ -1251,19 +1162,19 @@ def _observe_execution(
     reproducibility: RuntimeSpec | None = None,
 ) -> ExecutionContext:
     """Capture CPU, backend, and numerical runtime facts for one observed host."""
-    backend: ComputeBackendContext = CPUBackendContext()
+    backend: ComputeBackendContext = "cpu"
     pytorch_version = jax_version = jaxlib_version = None
     native_thread_pools: tuple[NativeThreadPoolContext, ...] = ()
     if isinstance(reproducibility, JaxReproducibilitySpec):
         jax_version, jaxlib_version = _jax_runtime.observe_versions(compute)
-        if compute.kind == "cuda":
+        if compute != "cpu":
             backend = _jax_runtime.observe_cuda()
     elif isinstance(reproducibility, NumPyReproducibilitySpec):
-        if compute.kind == "cuda":
+        if compute != "cpu":
             raise ValueError("NumPy runtime supports CPU execution only")
     else:
         torch = torch_runtime()
-        if compute.kind == "cuda":
+        if compute != "cpu":
             backend = torch.observe_cuda()
         pytorch_version = torch.version
         native_thread_pools = torch.thread_pools()
@@ -1287,7 +1198,7 @@ def _observe_execution(
             pytorch_version=pytorch_version,
             framework=reproducibility.framework
             if reproducibility is not None
-            else None,
+            else "torch",
             numpy_version=np.__version__,
             jax_version=jax_version,
             jaxlib_version=jaxlib_version,

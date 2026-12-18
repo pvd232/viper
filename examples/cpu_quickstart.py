@@ -5,11 +5,10 @@ from __future__ import annotations
 import json
 
 from viper import execution
-from viper.artifact_values import FileObject
-from viper.artifacts import artifact
+from viper.artifact_values import Readable
 from viper.authoring import experiment, input, plan, replicate, stage, variant
-from viper.config import MetricConfig, TrainConfig
-from viper.metrics import MetricContext, measure, metric, min
+from viper.config import TrainConfig
+from viper.metrics import measure, min, observation
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
@@ -23,26 +22,25 @@ from viper.roles import DataRole
 from viper.stages import StageContext, train
 
 
-def load_json(path: FileObject) -> dict[str, float | int]:
+def load_json(path: Readable) -> dict[str, float | int]:
     """Load one model or checkpoint written by the training stage."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_state(path: FileObject) -> ResumeState:
+def load_state(path: Readable) -> ResumeState:
     """Load and validate the terminal training state."""
     with path.open() as stream:
         return load_resume_state(stream)
 
 
-@metric(metric_id="mean_squared_error", mode="stateless")
-def mean_squared_error(
-    _context: MetricContext[MetricConfig],
+@observation
+def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
     """Compute mean squared error over matching predictions and targets."""
     if not targets:
-        raise ValueError("mean_squared_error requires at least one target")
+        raise ValueError("training_mse requires at least one target")
     return sum(
         (prediction - target) ** 2
         for prediction, target in zip(predictions, targets, strict=True)
@@ -63,15 +61,17 @@ def fit(context: StageContext[TrainConfig]) -> None:
     epoch = 0
     for epoch in range(1, 21):
         predictions = tuple(weight * x for x, _ in rows)
-        measurement = context.metrics["mean_squared_error"].record(
-            predictions, targets, epoch=epoch, step=epoch
-        )
-        loss = measurement.value
         errors = tuple(
             prediction - target for prediction, target in zip(predictions, targets)
         )
         gradient = 2 * sum(error * x for error, (x, _) in zip(errors, rows)) / len(rows)
         weight -= 0.05 * gradient
+        # Measure the weights saved in the checkpoint.
+        updated = tuple(weight * x for x, _ in rows)
+        result = context.evaluate(
+            training_mse, updated, targets, epoch=epoch, step=epoch
+        )
+        loss = result.value
 
     model = context.outputs["model"]
     model.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +92,7 @@ def fit(context: StageContext[TrainConfig]) -> None:
     )
 
 
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 training = stage(
     fit,
     stage_id="train",
@@ -110,7 +110,7 @@ training = stage(
             data_role=DataRole.TRAIN,
         ),
     },
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
 )
 study = experiment(
@@ -130,6 +130,5 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
-        print(f"model: {stream.read().decode('utf-8').strip()}")
+    print(f"model: {resolved_run.output.read_text().strip()}")
     print(f"result: {resolved_run.path}")

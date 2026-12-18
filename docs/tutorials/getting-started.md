@@ -41,12 +41,10 @@ and targets.
 
 ### 1. Define the metric and output loaders
 
-Every metric function must accept a `MetricContext` first. VIPER supplies it
-with the metric's settings and immutable file values; a metric that reads
-saved predictions opens those values. Here the training function passes predictions
-and targets through `.record()`, and MSE needs only those numbers. `_context`
-marks the required context argument as unused. The output loaders read the
-files the training function will write.
+The training function passes predictions and targets to `evaluate()`. The
+metric accepts those values directly. VIPER infers from the function
+declaration that each call computes a fresh value. The output loaders
+read the files that the training function writes.
 
 ```python
 """Run one complete VIPER training plan on the local CPU."""
@@ -56,11 +54,10 @@ from __future__ import annotations
 import json
 
 from viper import execution
-from viper.artifact_values import FileObject
-from viper.artifacts import artifact
+from viper.artifact_values import Readable
 from viper.authoring import experiment, input, plan, replicate, stage, variant
-from viper.config import MetricConfig, TrainConfig
-from viper.metrics import MetricContext, measure, metric, min
+from viper.config import TrainConfig
+from viper.metrics import measure, min, observation
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
@@ -74,26 +71,25 @@ from viper.roles import DataRole
 from viper.stages import StageContext, train
 
 
-def load_json(path: FileObject) -> dict[str, float | int]:
+def load_json(path: Readable) -> dict[str, float | int]:
     """Load one model or checkpoint written by the training stage."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_state(path: FileObject) -> ResumeState:
+def load_state(path: Readable) -> ResumeState:
     """Load and validate the terminal training state."""
     with path.open() as stream:
         return load_resume_state(stream)
 
 
-@metric(metric_id="mean_squared_error", mode="stateless")
-def mean_squared_error(
-    _context: MetricContext[MetricConfig],
+@observation
+def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
     """Compute mean squared error over matching predictions and targets."""
     if not targets:
-        raise ValueError("mean_squared_error requires at least one target")
+        raise ValueError("training_mse requires at least one target")
     return sum(
         (prediction - target) ** 2
         for prediction, target in zip(predictions, targets, strict=True)
@@ -108,10 +104,10 @@ stage runs. The declaration in step 3 supplies the names used here:
 - `context.input_file("dataset")` is the immutable value of the declared CSV input.
 - `context.outputs["model"]` and `context.outputs["resume_state"]` are the
   destinations for the two output files.
-- `context.metrics["mean_squared_error"]` is the handle for the attached
-  metric. Its `record()` method calls the metric with predictions and targets,
-  saves the measurement, and returns a `Measurement` object. Its `.value`
-  contains the computed mean squared error.
+- `context.metrics[training_mse]` selects the metric by function.
+  After each weight update, `evaluate()` computes and saves the loss. The
+  checkpoint uses `result.value` directly. Keep `result.ref` if you want
+  to reload the same measurement later with `metrics.load(ref)`.
 - `context.numpy_generators` contains the initialized generators whose state
   the checkpoint saves for resuming training.
 
@@ -134,15 +130,17 @@ def fit(context: StageContext[TrainConfig]) -> None:
     epoch = 0
     for epoch in range(1, 21):
         predictions = tuple(weight * x for x, _ in rows)
-        measurement = context.metrics["mean_squared_error"].record(
-            predictions, targets, epoch=epoch, step=epoch
-        )
-        loss = measurement.value
         errors = tuple(
             prediction - target for prediction, target in zip(predictions, targets)
         )
         gradient = 2 * sum(error * x for error, (x, _) in zip(errors, rows)) / len(rows)
         weight -= 0.05 * gradient
+        # Measure the weights saved in the checkpoint.
+        updated = tuple(weight * x for x, _ in rows)
+        result = context.evaluate(
+            training_mse, updated, targets, epoch=epoch, step=epoch
+        )
+        loss = result.value
 
     model = context.outputs["model"]
     model.parent.mkdir(parents=True, exist_ok=True)
@@ -166,7 +164,7 @@ def fit(context: StageContext[TrainConfig]) -> None:
 ### 3. Declare the experiment
 
 ```python
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 training = stage(
     fit,
     stage_id="train",
@@ -184,7 +182,7 @@ training = stage(
             data_role=DataRole.TRAIN,
         ),
     },
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
 )
 study = experiment(
@@ -207,15 +205,17 @@ automatically. Experiments with several choices require their names.
 
 `plan()` captures the current workspace, Git commit, committed `uv.lock`, and
 installed Python environment. The entry point runs the experiment declared above.
-Omitting `reproducibility` selects reproducible execution.
+This PyTorch example uses the defaults, `framework="torch"` and
+`reproducibility="reproducible"`. For a NumPy stage, use
+`plan(stage=prepare, framework="numpy")`. See the
+[framework settings](../reference/configuration.md#reproducibility).
 
 ```python
 if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
-        print(f"model: {stream.read().decode('utf-8').strip()}")
+    print(f"model: {resolved_run.output.read_text().strip()}")
     print(f"result: {resolved_run.path}")
 ```
 
@@ -240,8 +240,10 @@ references to its plan and outputs. The model's logical snapshot member is:
 experiments/cpu_quickstart/runs/baseline/<run-id>/artifacts/train/model/model.json
 ```
 
-The quickstart opens its declared estimator through `artifact(resolved_run.reference).open()`.
-The same accessor accepts the printed YAML path in a later process. VIPER finds
+The quickstart reads the declared model with `resolved_run.output.read_text()`.
+Use `resolved_run.outputs["resume_state"]` to select the checkpoint. In a later
+process, use `from viper import artifact` and pass the printed YAML path to
+`artifact(run_path)` to recover the model. VIPER finds
 the current verified bytes, restores missing payloads, and manages the reader
 lifetime. Reused outputs may share an earlier run's physical file.
 

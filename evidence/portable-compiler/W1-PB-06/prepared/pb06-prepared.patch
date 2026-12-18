@@ -1,0 +1,385 @@
+diff --git a/lean/Portable/Certification/Prepared.lean b/lean/Portable/Certification/Prepared.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..8d9c0c0abb2bd969c2f550a0bd15e88107e199d5
+--- /dev/null
++++ b/lean/Portable/Certification/Prepared.lean
+@@ -0,0 +1,70 @@
++import Std
++
++/-! Exact fixed-width arithmetic on integer coordinates with a common unit. -/
++namespace Portable.Certification.Prepared
++
++abbrev limit : Nat := 2^63 - 1
++
++private theorem exact64 (x : Int) (h : x.natAbs ≤ limit) :
++    (Int64.ofInt x).toInt = x := by
++  apply Int64.toInt_ofInt_of_le <;> unfold limit at h <;> omega
++
++private theorem nowrap (x : Int) (h : x.natAbs ≤ limit) :
++    x.bmod (2^64) = x := by
++  apply Int.bmod_eq_of_le <;> unfold limit at h <;> omega
++
++/-- The sum of two magnitude bounds licenses a signed vector difference. -/
++theorem sub_exact (x y : Int) (a b : Nat)
++    (hx : x.natAbs ≤ a) (hy : y.natAbs ≤ b) (safe : a + b ≤ limit) :
++    (Int64.ofInt x - Int64.ofInt y).toInt = x - y ∧ (x-y).natAbs ≤ a+b := by
++  have bound := Nat.le_trans (Int.natAbs_sub_le x y) (Nat.add_le_add hx hy)
++  rw [Int64.toInt_sub, exact64 x (by omega), exact64 y (by omega),
++      nowrap _ (Nat.le_trans bound safe)]
++  exact ⟨rfl, bound⟩
++
++/-- Signed products and sums, with the same pairing as the integer oracle. -/
++def dot64 : List (Int × Int) → Int64
++  | [] => 0
++  | (x,y) :: rest => Int64.ofInt x * Int64.ofInt y + dot64 rest
++
++def dotZ (pairs : List (Int × Int)) : Int :=
++  (pairs.map fun p => p.1 * p.2).sum
++
++/-- Every partial sum fits. No product or accumulation can wrap. -/
++theorem dot_exact (pairs : List (Int × Int)) (a b : Nat)
++    (ha : a ≤ limit) (hb : b ≤ limit)
++    (inputs : ∀ p ∈ pairs, p.1.natAbs ≤ a ∧ p.2.natAbs ≤ b)
++    (safe : pairs.length * (a*b) ≤ limit) :
++    (dot64 pairs).toInt = dotZ pairs ∧
++    (dotZ pairs).natAbs ≤ pairs.length * (a*b) := by
++  induction pairs with
++  | nil => simp [dot64, dotZ]
++  | cons p rest ih =>
++    rcases p with ⟨x,y⟩
++    obtain ⟨hx, hy⟩ := inputs (x,y) (by simp)
++    have prod : (x*y).natAbs ≤ a*b := by
++      rw [Int.natAbs_mul]
++      exact Nat.mul_le_mul hx hy
++    rw [List.length_cons, Nat.succ_mul] at safe ⊢
++    obtain ⟨eq, tail⟩ := ih (fun p h => inputs p (by simp [h])) (by omega)
++    have bound := Int.natAbs_add_le (x*y) (dotZ rest)
++    change (dot64 ((x,y) :: rest)).toInt = x*y + dotZ rest ∧
++      (x*y + dotZ rest).natAbs ≤ rest.length * (a*b) + a*b
++    rw [dot64, Int64.toInt_add, Int64.toInt_mul, exact64 x (Nat.le_trans hx ha),
++      exact64 y (Nat.le_trans hy hb), nowrap (x*y) (by omega), eq,
++      nowrap (x*y + dotZ rest) (by omega)]
++    exact ⟨rfl, by omega⟩
++
++/-- A common rational unit can be applied twice after the integer dot. -/
++theorem restore_scale (pairs : List (Int × Int)) (u : Rat) :
++    (pairs.map (fun p => ((p.1 : Rat) * u) * ((p.2 : Rat) * u))).sum =
++      (dotZ pairs : Rat) * (u*u) := by
++  induction pairs with
++  | nil => simp [dotZ]
++  | cons p rest ih =>
++    simp only [List.map_cons, List.sum_cons]
++    rw [ih]
++    simp only [dotZ, List.map_cons, List.sum_cons, Rat.intCast_add, Rat.intCast_mul]
++    grind
++
++end Portable.Certification.Prepared
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index 1bd67016ef14da99fd9234452df93ac6cdde9f05..21e8e230a1cc09f71390f9decd73d97c3e692aa7 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Prepared
+ import Portable.Certification.Cost
+ import Portable.Certification.Bilinear
+ import Portable.Certification.Reductions
+@@ -35,6 +36,9 @@ run_cmd do
+     ``Portable.Certification.Planning.factor_right_correct,
+     ``Portable.Certification.Planning.first_error,
+     ``Portable.Certification.Planning.scaled_correct,
++    ``Portable.Certification.Prepared.sub_exact,
++    ``Portable.Certification.Prepared.dot_exact,
++    ``Portable.Certification.Prepared.restore_scale,
+     ``Portable.Certification.Planning.first_minimum,
+     ``Portable.Certification.Planning.selection_preserves,
+     ``Portable.Certification.Rational.power_iff,
+diff --git a/src/viper/_portable_prepared.py b/src/viper/_portable_prepared.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..89c0ca8e9f6284c0534349f183c4b1f35d3a458a
+--- /dev/null
++++ b/src/viper/_portable_prepared.py
+@@ -0,0 +1,139 @@
++"""Prepare one authenticated v1 scalar for repeated exact CPU arithmetic."""
++
++from collections.abc import Callable
++from dataclasses import dataclass
++from fractions import Fraction
++from math import gcd, lcm
++
++import numpy as np
++from numpy.typing import NDArray
++
++from . import _portable_sharing as cs
++from ._portable_planning import Decision, Guard, Prices, Program, choose
++from .evidence import VerificationError
++
++_LIMIT = (1 << 63) - 1
++_Row = tuple[int, ...]
++_Value = _Row | NDArray[np.int64] | Fraction
++
++
++@dataclass(frozen=True, slots=True)
++class Prepared:
++    """Keep one decision and its closed evaluator local to the admitted request."""
++
++    decision: Decision
++    denominator: int
++    int64: bool
++    evaluate: Callable[[], Fraction]
++
++
++def _sources(program: Program) -> tuple[dict[int, _Row], int]:
++    """Express each input or mean in a common unit, preserving repeated members."""
++    sources = {
++        i: step.op.source.members
++        for i, step in enumerate(program.nodes)
++        if isinstance(step, cs.Node) and step.op.source is not None
++    }
++    count = lcm(*(len(rows) for rows in sources.values()))
++    if not count:
++        raise VerificationError("VR-MAP empty source")
++    denominator = count << 149
++    common = denominator
++    packed = {}
++    for i, rows in sources.items():
++        factor = count // len(rows)
++        columns = zip(*(row.words for row in rows), strict=True)
++        nums = tuple(sum(map(cs.units, col)) * factor for col in columns)
++        common = gcd(common, *nums)
++        packed[i] = nums
++    # Cancel only a divisor shared by every numerator and the denominator.
++    reduced = {i: tuple(x // common for x in v) for i, v in packed.items()}
++    return reduced, denominator // common
++
++
++def _fits(program: Program, rows: dict[int, _Row]) -> bool:
++    """Bound every intermediate in Python integers before any narrow operation."""
++    bounds = {i: max(map(abs, v), default=0) for i, v in rows.items()}
++    if any(b > _LIMIT for b in bounds.values()):
++        return False
++    for i, step in enumerate(program.nodes):
++        if isinstance(step, Guard) or step.op.tag not in ("vsub", "dot"):
++            continue
++        a, b = (bounds[k] for k in step.children)
++        if step.op.tag == "vsub":
++            bounds[i] = a + b
++            if bounds[i] > _LIMIT:
++                return False
++        elif len(step.op.axis or ()) * a * b > _LIMIT:
++            return False
++    return True
++
++
++def _freeze(row: _Row) -> NDArray[np.int64]:
++    """Back a native vector with immutable bytes so writes cannot be re-enabled."""
++    return np.frombuffer(np.asarray(row, dtype=np.int64).tobytes(), dtype=np.int64)
++
++
++def prepare(request: cs.Request) -> Prepared:
++    """Authenticate and select once. Each call computes the scalar from scratch."""
++    graph = cs.discover(request)
++    if len(graph.roots) != 1:
++        raise VerificationError("VR-PLAN expected a single scalar")
++    decision = choose(graph, Prices())
++    program = decision.options[decision.winner].program
++    for step in program.nodes:
++        if isinstance(step, Guard):
++            continue
++        op = step.op
++        if (
++            op.schema != 1
++            or op.policy != "exact/binary64-nearest-even"
++            or op.tag not in ("input", "mean", "dot", "vsub", "scale", "add", "sub")
++        ):
++            raise VerificationError("VR-PLAN unsupported prepared operation")
++    rows, denominator = _sources(program)
++    narrow = _fits(program, rows)
++    scale = denominator * denominator
++    root = program.roots[0][1]
++    # Each guard follows its checked dependencies in topological order.
++    initial: list[_Value] = [()] * len(program.nodes)
++    for i, row in rows.items():
++        initial[i] = _freeze(row) if narrow else row
++    frozen = tuple(initial)
++    steps = tuple((i, s) for i, s in enumerate(program.nodes) if i not in rows)
++
++    def evaluate() -> Fraction:
++        """Use private scratch space. Share no intermediate or output across runs."""
++        values = list(frozen)
++        for i, step in steps:
++            if isinstance(step, Guard):
++                values[i] = values[step.children[-1]]
++                continue
++            tag = step.op.tag
++            a = values[step.children[0]]
++            if (
++                tag == "scale"
++                and isinstance(a, Fraction)
++                and step.op.factor is not None
++            ):
++                values[i] = a * step.op.factor
++                continue
++            b = values[step.children[1]]
++            if isinstance(a, Fraction) and isinstance(b, Fraction):
++                values[i] = a + b if tag == "add" else a - b
++            elif isinstance(a, np.ndarray) and isinstance(b, np.ndarray):
++                values[i] = a - b if tag == "vsub" else Fraction(int(a @ b), scale)
++            elif isinstance(a, tuple) and isinstance(b, tuple):
++                pairs = zip(a, b, strict=True)
++                if tag == "vsub":
++                    values[i] = tuple(x - y for x, y in pairs)
++                else:
++                    values[i] = Fraction(sum(x * y for x, y in pairs), scale)
++            else:
++                raise VerificationError("VR-PLAN incompatible prepared operands")
++        answer = values[root]
++        if not isinstance(answer, Fraction):
++            raise VerificationError("VR-PLAN expected an exact scalar")
++        return answer
++
++    return Prepared(decision, denominator, narrow, evaluate)
+diff --git a/src/viper/_portable_sharing.py b/src/viper/_portable_sharing.py
+index 4c5bda49b38be966b5a1ba2752d5e1d37d4d5c07..c6e6e76ebc874e6e2104a8be8d0ccddaef0f67f2 100644
+--- a/src/viper/_portable_sharing.py
++++ b/src/viper/_portable_sharing.py
+@@ -528,12 +528,17 @@ def _reconstruct(
+     return tuple(output)
+ 
+ 
+-def _word(w: int) -> Fraction:
++def units(w: int) -> int:
++    """Decode a finite binary32 word in exact units of 2**-149."""
+     if type(w) is not int or not 0 <= w < 2**32 or (w >> 23) & 255 == 255:
+         raise VerificationError("VR-MAP invalid binary32")
+     e = (w >> 23) & 255
+     m = (w & 0x7FFFFF) + (1 << 23 if e else 0)
+-    return Fraction((-m if w >> 31 else m) << max(e - 1, 0), 1 << 149)
++    return (-m if w >> 31 else m) << max(e - 1, 0)
++
++
++def _word(w: int) -> Fraction:
++    return Fraction(units(w), 1 << 149)
+ 
+ 
+ def compute(op: Op, args: tuple[Value, ...]) -> Value:
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 9ddb1641f005de73ba41dea5b71d60bf56a1bada..a1467ed926cec7a02398fa25271a7a2522acd03c 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -40,6 +40,7 @@ TIER_BY_MODULE = {
+     "test_portable_batch": "integration",
+     "test_portable_sharing": "integration",
+     "test_portable_planning": "integration",
++    "test_portable_prepared": "integration",
+     "test_portable_scheduling": "integration",
+     "test_portable_sharing_replay": "integration",
+     "test_portable_retention": "integration",
+@@ -146,6 +147,7 @@ DOMAIN_BY_MODULE = {
+     "test_portable_batch": "domain_artifacts",
+     "test_portable_sharing": "domain_artifacts",
+     "test_portable_planning": "domain_artifacts",
++    "test_portable_prepared": "domain_artifacts",
+     "test_portable_scheduling": "domain_artifacts",
+     "test_portable_sharing_replay": "domain_artifacts",
+     "test_portable_retention": "domain_artifacts",
+diff --git a/tests/test_portable_prepared.py b/tests/test_portable_prepared.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..872d66e832ed582bb1de38fd85a01b64e3025622
+--- /dev/null
++++ b/tests/test_portable_prepared.py
+@@ -0,0 +1,95 @@
++"""Compare prepared arithmetic with the original exact v1 evaluator."""
++
++from dataclasses import replace
++from fractions import Fraction
++
++import pytest
++
++from tests import _sharing_cases
++from tests._sharing_cases import AX, ROWS, SCOPE, call
++from tests.test_portable_planning import _contrast
++from viper import _portable_prepared as fast
++from viper import _portable_sharing as cs
++from viper import portable as p
++from viper.evidence import VerificationError
++
++_setup = _sharing_cases.sharing_environment
++
++
++def _compare(request, narrow):
++    """Check repeated calls against the unoptimized authenticated interpreter."""
++    expected = cs.evaluate(request, cs.discover(request))
++    ready = fast.prepare(request)
++    assert ready.int64 is narrow
++    assert ready.evaluate() == ready.evaluate() == expected[0][1]
++    return ready
++
++
++def test_prepared_scalar(monkeypatch):
++    """Prepare once, then execute the selected one-dot graph without decoding."""
++    ready = _compare(_contrast(), True)
++    assert ready.decision.winner == 1
++
++    def unexpected(_):
++        raise AssertionError("decoded a prepared member again")
++
++    monkeypatch.setattr(cs, "units", unexpected)
++    assert ready.evaluate() == 16
++    with pytest.raises(ValueError):
++        fast._freeze((1, 2)).setflags(write=True)
++
++
++@pytest.mark.parametrize(
++    ("x", "y", "narrow"),
++    [
++        ((2**30, 2**30), (2**30, 2**30), True),
++        # Both products fit, but their sum would wrap to a negative value.
++        ((2**31, 2**31), (2**31, 2**31), False),
++        # A zero result alone cannot justify a narrow accumulator.
++        ((2**32, 2**32), (2**32, -(2**32)), False),
++        ((2**-149, -(2**-149)), (2**-149, 0), True),
++        ((2**-149, 2**127), (2**-149, -(2**127)), False),
++    ],
++)
++def test_integer_range(x, y, narrow):
++    """Cross the signed accumulator boundary and the binary32 exponent range."""
++    field = p.dot(p.input("x", AX), p.input("y", AX))
++    item = call(3, [("z", field)], [("x", (4,)), ("y", (7,))], rows=(x, y, *ROWS[2:]))
++    ready = _compare(cs.Request(SCOPE, (item,), ("B",)), narrow)
++    assert ready.evaluate() == sum(Fraction(a) * Fraction(b) for a, b in zip(x, y))
++
++
++def test_mixed_means():
++    """Use unequal group sizes and a negative scale with an odd denominator."""
++    u, v = p.mean("u", AX, (0, 1, 2)), p.mean("v", AX, (0, 1))
++    delta = p.vsub(u, v)
++    score = p.scale(p.Rational(numerator=-3, denominator=7), p.dot(delta, delta))
++    item = call(3, [("z", score)], [("u", (4, 7, 9)), ("v", (16, 17))])
++    ready = _compare(cs.Request(SCOPE, (item,), ("B",)), True)
++    assert ready.denominator == 6
++
++
++def test_guarded_subtraction():
++    """Route an oversized difference to Python even when the dot is zero."""
++    x, y, z = (p.input(n, AX) for n in "xyz")
++    rows = ((2**62, 0), (-(2**62), 0), (0, 0), *ROWS[3:])
++    item = call(
++        4,
++        [("z", p.dot(p.vsub(x, y), z))],
++        [("x", (4,)), ("y", (7,)), ("z", (9,))],
++        rows=rows,
++    )
++    assert _compare(cs.Request(SCOPE, (item,), ("B",)), False).evaluate() == 0
++
++
++def test_admission():
++    """Reject changed evidence, multiple outputs and invalid binary32 words."""
++    request = _contrast()
++    (item,) = request.calls
++    with pytest.raises(VerificationError):
++        fast.prepare(replace(request, calls=(replace(item, projection=b"{}"),)))
++    with pytest.raises(VerificationError, match="VR-PLAN"):
++        fast.prepare(_contrast(5))
++    for word in (0x7F800000, 0xFFC00000, -1, 2**32):
++        with pytest.raises(VerificationError, match="VR-MAP"):
++            cs.units(word)

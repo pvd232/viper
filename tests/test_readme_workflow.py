@@ -12,6 +12,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -20,22 +21,22 @@ import viper.artifacts as artifact_access
 from examples.cpu_quickstart import training as quickstart_training
 from tests._documentation import ROOT, code_blocks, python_blocks
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
+from viper import Artifact, api, artifact, execution
 from viper import _subprocess as subprocess
-from viper import api, execution
+from viper import metrics as public_metrics
+from viper import runs as saved_runs
 from viper._cloud import GcsRepository
 from viper._offload import load_operation
 from viper._source import RunFetcher
 from viper._workers.objects import LiveOutputObjects
-from viper.artifact_values import ArtifactPointer, FileObject, StageArtifactRef
+from viper.artifact_values import ArtifactPointer, StageArtifactRef
 from viper.authoring import (
     InputBinding,
-    RunArtifactDraft,
     freeze_stage_plan,
     input,
     plan,
-    run_artifact,
 )
-from viper.benchmark import BenchmarkResult
+from viper.benchmark import BenchmarkResult, _SavedInput
 from viper.catalog import ArtifactQuery, catalog
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationPolicy
@@ -44,13 +45,21 @@ from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import RunExecutionResult
 from viper.inputs import StoredInputRef
 from viper.journals import JournalSettings
-from viper.metrics import MeasurementSink, MetricContext, MetricHandle
+from viper.metrics import (
+    MeasurementSink,
+    MetricHandle,
+    RecordedMetric,
+    _MetricInputs,
+    recorded_value,
+)
 from viper.references import (
     GitFileRef,
     GitSource,
-    LocalFileRef,
-    ResolvedArtifactPointerRef,
-    RunResultRef,
+    LocalStageResultSnapshotRef,
+    PointerFile,
+    RunFile,
+    StoredFile,
+    is_local_file,
     snapshot_for,
 )
 from viper.repository import (
@@ -95,7 +104,7 @@ def _run(root: Path, *command: str) -> subprocess.CompletedProcess[str]:
 def _artifact(root: Path, run: Path, stage: str, name: str) -> Path:
     """Resolve a declared file while the test holds its native workflow."""
     return artifact_access.artifact_path(
-        execution.resolve_run_reference(run, root=root),
+        saved_runs.resolve(run, root=root),
         StageArtifactRef(stage_id=stage, artifact_name=name),
         root=root,
     )
@@ -104,24 +113,13 @@ def _artifact(root: Path, run: Path, stage: str, name: str) -> Path:
 def _successful_attempt(root: Path, run: Path) -> RunAttempt:
     """Read the selected successful attempt through its immutable reference."""
     store = ArtifactStore(root)
-    reference = execution.resolve_run_reference(run, root=root)
+    reference = saved_runs.resolve(run, root=root)
     result = RunResult.model_validate(parse_yaml_bytes(store.read(reference)))
     for saved in result.attempts:
         attempt = RunAttempt.model_validate(parse_yaml_bytes(store.read(saved)))
         if attempt.attempt_id == result.successful_attempt_id:
             return attempt
     raise AssertionError("the run has no recorded successful attempt")
-
-
-def _lineage(root: Path, run: Path) -> api.LineageSuccess:
-    """Read the verified reuse graph for one saved run."""
-    return api.lineage(
-        api.LineageRequest(
-            root=root,
-            path=run,
-            trusted_source_repositories=frozenset({str(read_source(root).repository)}),
-        )
-    )
 
 
 def _independent_stage(
@@ -165,10 +163,10 @@ def _independent_stage(
         assert isinstance(spec, ComputationApplication)
         for binding in inputs:
             draft = binding.source
-            assert isinstance(draft, RunArtifactDraft)
+            assert isinstance(draft, _SavedInput)
             selected = spec.inputs[binding.name]
             assert isinstance(selected, StoredInputRef)
-            assert isinstance(selected.pointer, ResolvedArtifactPointerRef)
+            assert isinstance(selected.pointer, PointerFile)
             pointer = ArtifactPointer.model_validate(
                 parse_yaml_bytes(store.read(selected.pointer))
             )
@@ -323,6 +321,7 @@ def test_extended_examples_execute_complete_workflows(
     independent = None
     proof_ref = None
     proof = None
+    losses: list[RecordedMetric] = []
     if example == "evaluation.py":
         provider = InMemoryViperCloudProvider(root)
         cloud = install_in_memory_cloud(monkeypatch, root, provider)
@@ -402,8 +401,18 @@ def test_extended_examples_execute_complete_workflows(
             assert [pair[1] for pair in pairs] == [8.0, 12.0]
             assert [pair[0] for pair in pairs] == pytest.approx([8.0, 12.0], abs=0.001)
             candidate = predictions[0]
-            model = run_artifact(candidate)
-            proof_ref = model.benchmark_result
+            # Keep the producer's original citations before taking it offline.
+            history = next(
+                ref
+                for ref in _successful_attempt(root, candidate).measurement_files
+                if ref.stored_at.path.endswith("/train.training_mse.jsonl")
+            )
+            losses = [
+                RecordedMetric.model_validate_json(line)
+                for line in ArtifactStore(root).read(history).splitlines()
+            ]
+            model = artifact(candidate)
+            proof_ref = model._input.benchmark_result
             assert proof_ref is not None
             independent = _independent_stage(
                 root, candidate, "eval", inputs=(input("model", source=model),)
@@ -431,7 +440,7 @@ def test_extended_examples_execute_complete_workflows(
             assert any(
                 node.reuse_key_sha256 is not None
                 for path in runs
-                for node in _lineage(root, path).nodes
+                for node in api.lineage(run=path, root=root).nodes
                 if node.kind == "stage"
             )
         elif example == "download_training.py":
@@ -453,7 +462,7 @@ def test_extended_examples_execute_complete_workflows(
                 root,
                 models[0],
                 "train",
-                inputs=(input("dataset", source=run_artifact(retrieved.path)),),
+                inputs=(input("dataset", source=retrieved.output),),
             )
             assert json.loads(
                 _artifact(root, trained.path, "train", "model").read_text()
@@ -486,7 +495,7 @@ def test_extended_examples_execute_complete_workflows(
                 "report",
                 inputs=(
                     input(
-                        "dataset", source=run_artifact(runs[0], "prepare", "dataset")
+                        "dataset", source=artifact(runs[0], "dataset", stage="prepare")
                     ),
                 ),
             )
@@ -508,7 +517,7 @@ def test_extended_examples_execute_complete_workflows(
             nodes = [
                 node
                 for path in runs
-                for node in _lineage(root, path).nodes
+                for node in api.lineage(run=path, root=root).nodes
                 if node.kind == "stage"
             ]
             assert len(nodes) == 2
@@ -546,7 +555,7 @@ def test_extended_examples_execute_complete_workflows(
             assert len(runs) == 2
             store = ArtifactStore(root)
             reference = artifact_access.artifact_reference(
-                execution.resolve_run_reference(runs[0], root=root),
+                saved_runs.resolve(runs[0], root=root),
                 StageArtifactRef(stage_id="train", artifact_name="model"),
                 root=root,
             )
@@ -585,7 +594,7 @@ def test_extended_examples_execute_complete_workflows(
         store = ArtifactStore(fresh, targets=targets, allow_foreign_local=False)
         relative = independent.reference.stored_at.path
         with RunFetcher(fresh, store, str(read_source(fresh).repository)) as fetcher:
-            recovered = store.discover_terminal(relative, RunResultRef)
+            recovered = store.discover_terminal(relative, RunFile)
             assert recovered == independent.reference
             assert recovered is not None
             result = RunResult.model_validate(parse_yaml_bytes(store.read(recovered)))
@@ -600,6 +609,17 @@ def test_extended_examples_execute_complete_workflows(
             )
             assert tuple(verified.resolved_stages) == ("eval",)
             assert store.read(proof_ref) == serialize_document(proof)
+        # The new registry must serve every original occurrence independently.
+        monkeypatch.chdir(fresh)
+        assert len(losses) == 20
+        for epoch, row in enumerate(losses, start=1):
+            entry = public_metrics.stage_recording(row)
+            assert entry is not None and entry.position == epoch - 1
+            loss = public_metrics.load(entry.ref)
+            assert loss.ref == entry.ref
+            assert loss.metric_id == "training_mse"
+            assert loss.epoch == loss.step == epoch
+            assert loss.bits == row.fields[0][1]
 
 
 @pytest.mark.documentation(
@@ -752,14 +772,15 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
         local_result = execution.run(plan(experiment=module.study))
     finally:
         (root / "viper.toml").write_text(configuration)
-    assert isinstance(local_result.reference.stored_at, LocalFileRef)
+    assert is_local_file(local_result.reference.stored_at)
     monkeypatch.setattr("builtins.input", lambda prompt: str(local_result.path))
     promotion: dict[str, Any] = {}
     exec(compile(programs[6], "promote_run.py", "exec"), promotion)
-    assert promotion["promoted"].stored_at.kind == "gcs"
+    assert isinstance(promotion["promoted"].stored_at, StoredFile)
+    assert promotion["promoted"].stored_at.snapshot.kind == "gcs"
     assert promotion["stream"].closed
-    promoted_model = artifact_access.artifact(promotion["promoted"])
-    assert isinstance(promoted_model, FileObject)
+    promoted_model = artifact(promotion["promoted"])
+    assert isinstance(promoted_model, Artifact)
     assert json.loads(promoted_model.read_text())["weight"] == pytest.approx(
         2, abs=1e-5
     )
@@ -848,9 +869,10 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
     )
     result_path = root / result_line.removeprefix("result: ")
     assert result_path.is_file()
-    model = artifact_access.artifact(result_path)
-    assert isinstance(model, FileObject)
-    weight = json.loads(model.read_text())["weight"]
+    model = artifact(result_path)
+    assert isinstance(model, Artifact)
+    assert not hasattr(model, "identity")
+    weight = json.loads(model.read_text(encoding="utf-8"))["weight"]
     assert weight == pytest.approx(2, abs=1e-5)
     rows = (
         catalog(root=root)
@@ -860,32 +882,32 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
         .items
     )
     assert len(rows) == 1
-    selected = artifact_access.artifact(rows[0], root=root)
-    assert isinstance(selected, FileObject)
-    assert selected.identity == model.identity
+    selected = artifact(rows[0], root=root)
+    assert isinstance(selected, Artifact)
+    assert not hasattr(selected, "identity")
     assert selected.read_text() == model.read_text()
     with workflow(root):
         attempt = _successful_attempt(root, result_path)
         measurement_file = next(
             reference
             for reference in attempt.measurement_files
-            if reference.stored_at.path.endswith("/train.mean_squared_error.jsonl")
+            if reference.stored_at.path.endswith("/train.training_mse.jsonl")
         )
         measurements = [
-            json.loads(line)
+            RecordedMetric.model_validate_json(line)
             for line in ArtifactStore(root).read(measurement_file).splitlines()
         ]
-        assert [item["epoch"] for item in measurements] == list(range(1, 21))
-        assert [item["step"] for item in measurements] == list(range(1, 21))
+        assert [item.producer.epoch for item in measurements] == list(range(1, 21))
+        assert [item.producer.step for item in measurements] == list(range(1, 21))
         # For x=(1,2,3), y=2x, each update scales the residual by 8/15.
-        expected_losses = [(56 / 3) * (8 / 15) ** (2 * epoch) for epoch in range(20)]
-        assert [item["value"] for item in measurements] == pytest.approx(
+        expected_losses = [(56 / 3) * (8 / 15) ** (2 * epoch) for epoch in range(1, 21)]
+        assert [recorded_value(item) for item in measurements] == pytest.approx(
             expected_losses, rel=1e-8, abs=1e-14
         )
         checkpoint = load_resume_state(
             _artifact(root, result_path, "train", "resume_state")
         )
-        assert checkpoint.optimizer_state["loss"] == measurements[-1]["value"]
+        assert checkpoint.optimizer_state["loss"] == recorded_value(measurements[-1])
         repeated = subprocess.run(
             (sys.executable, "examples/cpu_quickstart.py"),
             cwd=root,
@@ -905,9 +927,9 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
             for line in repeated.stdout.splitlines()
             if line.startswith("result: ")
         )
-        repeated_model = artifact_access.artifact(repeated_path)
-        assert isinstance(repeated_model, FileObject)
-        assert repeated_model.identity == model.identity
+        repeated_model = artifact(repeated_path)
+        assert isinstance(repeated_model, Artifact)
+        assert not hasattr(repeated_model, "identity")
         assert repeated_model.read_bytes() == model.read_bytes()
 
 
@@ -979,22 +1001,26 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
     blocks = python_blocks(Path("docs/how-to/stages.md").read_text())
     exec(blocks[3], namespace)
     # Constructor inputs stand in for the earlier run; this check executes evaluation.
-    reference = RunResultRef(
+    reference = RunFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="b" * 64
+            ),
             path="runs/data/resolved.yaml",
         ),
     )
     saved_inputs = {}
     for name in ("test_data", "test_split"):
-        saved_inputs[name] = RunArtifactDraft(
+        binding = _SavedInput(
             run=reference,
             artifact=StageArtifactRef(stage_id="build", artifact_name=name),
             path=f"inputs/{name}.json",
             data_role=DataRole.BENCHMARK,
+        )
+        saved_inputs[name] = Artifact(
+            binding, "01ARZ3NDEKTSV4RRFFQ69G5FAV", MappingProxyType({})
         )
     evaluation = namespace["evaluation_stage"](
         quickstart_training, saved_inputs["test_data"], saved_inputs["test_split"]
@@ -1017,11 +1043,8 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
         )
     )
     assert json.loads(predictions.read_text()) == [[2.0, 3.0], [6.0, 7.0]]
-    metric_context = MetricContext(
-        config=namespace["MetricConfig"](),
-        artifacts=LiveOutputObjects({"predictions": predictions}),
-    )
-    assert namespace["rmse"].implementation(metric_context) == 1.0
+    outputs = LiveOutputObjects({"predictions": predictions})
+    assert namespace["rmse"].implementation(outputs["predictions"]) == 1.0
 
     # The metric guide must consume the evaluation output without relying on
     # imports or objects from another snippet.
@@ -1033,10 +1056,10 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
         block for block in metric_blocks if "def root_mean_squared_error(" in block
     )
     exec(rmse_block, metric_namespace)
-    assert metric_namespace["rmse"].implementation(metric_context) == 1.0
+    assert metric_namespace["rmse"].implementation(outputs["predictions"]) == 1.0
     predictions.write_text("[]")
     with pytest.raises(ValueError, match="at least one prediction"):
-        metric_namespace["rmse"].implementation(metric_context)
+        metric_namespace["rmse"].implementation(outputs["predictions"])
 
 
 @pytest.mark.documentation(("docs/how-to/stages.md", "python", (1, 2, 4)))
@@ -1117,7 +1140,7 @@ model = stage.artifacts["model"].file
 model_path = store.resolve(resolve_snapshot_file_ref(reference.snapshot, model))
 print(json.dumps({
     "run_id": run.run_id,
-    "policy": run.execution_policy.mode,
+    "policy": run.execution_policy,
     "controls": completion.startup.observed_controls.model_dump(),
     "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
     "model_path": str(model_path),
@@ -1184,7 +1207,7 @@ def test_standalone_download_infers_local_environment(
     )
     assert frozen.source == read_source(root)
     assert frozen.env.kind == "local"
-    assert frozen.env.compute.kind == "cpu"
+    assert frozen.env.compute == "cpu"
     assert frozen.env.lockfile.path == "uv.lock"
     assert frozen.env.lockfile.commit == frozen.source.commit
     with workflow(root):
@@ -1367,13 +1390,14 @@ def test_read_source_discovers_from_nested_directory(
 @pytest.mark.documentation(
     ("docs/how-to/metrics-and-benchmarks.md", "python", (0, 1, 6, 7)),
 )
+@pytest.mark.usefixtures("metric_workspace")
 def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
     """Run the printed metric implementations through their recording handles."""
     blocks = python_blocks(Path("docs/how-to/metrics-and-benchmarks.md").read_text())
     namespace = {}
     for block in blocks:
         if (
-            "def mean_squared_error(" in block
+            "def training_mse(" in block
             or "class MeanAbsoluteError(" in block
             or "class DistanceConfig(" in block
         ):
@@ -1385,25 +1409,26 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
         attempt_id=1,
         stage_id="train",
-        metric_id="mean_squared_error",
+        metric_id="training_mse",
     )
-    mse = MetricHandle(
-        namespace["mean_squared_error"], sink, MetricContext(config=config)
-    )
+    mse = MetricHandle(namespace["training_mse"], sink, _MetricInputs(config=config))
     namespace["context"] = StageContext(
         config=config,
         inputs={},
         outputs={},
-        metrics={"mean_squared_error": mse},
+        metrics={namespace["training_mse"]: mse},
         numpy_generators={},
     )
-    exec(compile(blocks[1], "documented_record_call", "exec"), namespace)
-    assert namespace["measurement"].value == 2.5
+    exec(compile(blocks[1], "documented_evaluate_call", "exec"), namespace)
+    result = namespace["result"]
+    assert result.ref == namespace["ref"]
+    assert result.value == public_metrics.load(result.ref).value == 2.5
     saved = json.loads(path.read_text())
-    assert (saved["value"], saved["epoch"], saved["step"]) == (2.5, 1, 1)
+    assert saved["fields"] == [["value", 0x4004000000000000]]
+    assert (saved["producer"]["epoch"], saved["producer"]["step"]) == (1, 1)
     for predictions, targets in [((), ()), ((1.0,), (1.0, 2.0))]:
         with pytest.raises(ValueError):
-            mse.record(predictions, targets)
+            mse.evaluate(predictions, targets)
     assert len(path.read_text().splitlines()) == 1
 
     mae_sink = MeasurementSink(
@@ -1414,21 +1439,24 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         metric_id="mean_absolute_error",
     )
     mae = MetricHandle(
-        namespace["MeanAbsoluteError"], mae_sink, MetricContext(config=config)
+        namespace["MeanAbsoluteError"], mae_sink, _MetricInputs(config=config)
     )
     with pytest.raises(ValueError, match="at least one observation"):
-        mae.record()
+        mae.evaluate()
     mae.update(1.0, 2.0)
     mae.update(3.0, 5.0)
-    assert mae.record(step=2).value == 1.5
+    assert mae.evaluate(step=2).value == 1.5
     mae.update(5.0, 5.0)
-    assert mae.record(step=3).value == 1.0
+    assert mae.evaluate(step=3).value == 1.0
     assert len(mae_sink.path.read_text().splitlines()) == 2
 
     for order, expected in [(1, 7.0), (2, 5.0)]:
-        context = MetricContext(config=namespace["DistanceConfig"](order=order))
-        assert namespace["vector_distance"](context, (0.0, 0.0), (3.0, 4.0)) == expected
+        settings = namespace["DistanceConfig"](order=order)
+        assert (
+            namespace["vector_distance"]((0.0, 0.0), (3.0, 4.0), config=settings)
+            == expected
+        )
         with pytest.raises(ValueError):
-            namespace["vector_distance"](context, (0.0,), (3.0, 4.0))
+            namespace["vector_distance"]((0.0,), (3.0, 4.0), config=settings)
     with pytest.raises(ValueError):
         namespace["DistanceConfig"](order=0)

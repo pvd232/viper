@@ -26,39 +26,77 @@ Confirm that Python resolves from `.venv` before running project commands:
 python -c 'import sys; print(sys.executable)'
 ```
 
-### Entity resolution tests
+### Keeping the architecture current
+
+The [architecture guide](docs/explanation/architecture.md) follows one
+cosine score from a saved file to a chart. If you change how information
+passes between Python and Lean, update the example and diagram that show
+the change. The [component index](docs/reference/component-index.md)
+lists each tracked Python and Lean file once. Add or revise its row when
+a file moves or takes on a different job.
+
+### Lean and entity resolution tests
+
+**Entity resolution** means finding the saved data that a caller asked
+for. In the [cosine test](tests/test_portable_cosine.py), program 9 sits
+at row 5. The metric needs the gene names and weights from that row.
+The [lookup tests](tests/test_entity_resolution.py) check what happens
+if the loader supplies the wrong row or changes one of its values.
+
+Install GNU Make for the repository targets. On Ubuntu use
+`apt-get install make` as an administrator after refreshing the package index.
 
 Install [Elan](https://lean-lang.org/install/) for the compiled checker tests.
 The [toolchain file](lean/lean-toolchain) selects the Lean release.
-The [entity resolution suite](tests/test_entity_resolution.py) builds the
-executable once before the first lookup. Run it with
-`python -m pytest -q tests/test_entity_resolution.py`. To replay the proofs,
-run `lake env leanchecker -v Resolution Artifact Profiles.ControlFit Wire WireProof Probe`
-from the [Lean project directory](lean/).
+Run these checks from the repository root with the environment active.
 
-Outputs can opt into a single-file interpretation with
-[`EntitySpec`](src/viper/outputs.py). The worker checks the requested keys,
-row positions, shared labels and exact binary32 words against the original
-file through a fresh checker process. Index reuse applies to the same
-immutable materialization within a worker. Each request still verifies its
-own observations. The worker accepts an independently supplied checker
-identity. The test fixture trusts its local build.
+| When | Command | What it does |
+| --- | --- | --- |
+| After changing how VIPER reads a row | `python -m pytest -q tests/test_entity_resolution.py` | Builds the Lean checker before the first lookup and exercises it from Python. |
+| After changing a definition or proof | `make check-lean` | Builds the checkers, replays the proofs, audits their assumptions and compares generated files with the checked-in copies. |
+| After reviewing a change to the schema | `python tools/generate_lean_models.py --write` | Rewrites the generated files. Inspect the diff and rerun `make check-lean`. |
+
+[The verification script](tools/verify_lean.py) uses the same source-derived
+module list for the Lake build and [kernel replay](lean/VerifyModules.lean).
+The runner checks each compiled path under the local Lake build and calls
+Lean's `replayFromImports` once per target. It allows up to four concurrent
+module replays. For focused checks, pass all requested
+modules in one command, for example
+`make check-lean MODULES="Portable.Certification.Specification Portable.RationalDecoder"`.
+The same executor verifies project modules used by proof-bound metrics.
+The check fails if the completed module names differ from the build list,
+including multiplicity. Standalone entry points have separate build or
+execution steps.
+
+Add new theorems that justify a check to `claims` in the
+[axiom audit](lean/VerifyAxioms.lean). To run just the audit after a build,
+use `lake -q lean VerifyAxioms.lean` from the [Lean directory](lean/).
+Success is silent. The audit follows each proof's dependencies and permits
+only `propext`, `Classical.choice` and `Quot.sound` as axioms.
+
+For a saved table, [`EntitySpec`](src/viper/outputs.py) tells the worker
+where to find the program IDs, gene names and weights. Each worker asks
+its own Lean process to check that the selected rows match the original
+file, down to the bits of every weight. A worker can reuse its lookup
+table while the inputs remain unchanged. Each new call still needs its
+own record. Supply the expected checker identity independently. The tests
+use their local build.
+
+See [the Python and Lean reference](docs/reference/lean-python.md) for
+the changes required when adding an operation or changing a shared type.
 
 ## Make a change
 
-Keep each public type or operation in the module that owns its domain. Prefer
-one clear functional word for an operation; add another only to distinguish
-a role that its owner, arguments, or return value do not already express.
-For example, use `references.mismatch()` instead of repeating "byte identity"
-in the name. Add a docstring to every module, class, function, method, and test.
-Use inline comments to explain a non-obvious invariant, state transition,
-join, or safety boundary.
+Put each public type or operation in the module that defines it. Use a short
+name for an operation when the module and arguments already explain what
+it acts on. For example, `references.mismatch()` compares file identities.
+Give each module, class, function, method and test a docstring. Use comments
+to explain why a check matters, which fields link two records or when a
+value must remain unchanged.
 
-Retain guarantees that prevent a meaningful failure or support a useful
-capability. Remove redundant checks and parallel implementations when a
-single check establishes the same useful result. Record deliberately retired
-guarantees and test the remaining behavior; historical implementation details
-are not permanent requirements.
+Keep checks that prevent a specific failure or preserve a useful feature.
+If two implementations establish the same guarantee, consolidate them.
+Record any guarantee you retire and test the behavior you keep.
 
 VIPER is an independent library. Evaluate interfaces by their distinct library
 capability and maintenance cost. Treat downstream usage as migration evidence;

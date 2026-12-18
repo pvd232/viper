@@ -7,30 +7,30 @@ import json
 import platform
 import sys
 from importlib.metadata import version
+from importlib.util import find_spec
 from pathlib import Path
 
-try:
-    import torch
-    from huggingface_hub import snapshot_download
-    from transformers import AutoModel, AutoTokenizer
-except ModuleNotFoundError as error:
-    if error.name not in {"torch", "huggingface_hub", "transformers"}:
-        raise
-    raise RuntimeError("journal encoding requires viper-provenance[journal]") from error
+if any(find_spec(pkg) is None for pkg in ("torch", "huggingface_hub", "transformers")):
+    raise RuntimeError("journal encoding requires viper-provenance[journal]")
+
+import torch
+from huggingface_hub import snapshot_download
+from transformers import AutoModel, AutoTokenizer
 
 from .journals import JournalEncodingResult
-from .knowledge import JournalEncoderFile, JournalEncoderSpec, JournalEncoding
+from .knowledge import JournalEncoderSpec, JournalEncoding
+from .references import SnapshotFileRef
 from .serialization import document_digest
 
 MODEL_ID = "Qwen/Qwen3-Embedding-0.6B"
 REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
 
 
-def _file_identity(snapshot: Path, path: Path) -> JournalEncoderFile:
+def _file_identity(snapshot: Path, path: Path) -> SnapshotFileRef:
     """Hash one downloaded model file while closing its file descriptor."""
     with path.open("rb") as stream:
         sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
-    return JournalEncoderFile(
+    return SnapshotFileRef(
         path=path.relative_to(snapshot).as_posix(),
         sha256=sha256,
         bytes=path.stat().st_size,

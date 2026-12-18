@@ -12,7 +12,7 @@ from types import TracebackType
 from typing import Self
 
 from ._schema import RelPath, validate_repo_rel_path
-from .references import FileIdentity
+from .references import _FileIdentity
 from .repository import resolve_path
 
 
@@ -46,7 +46,7 @@ class PayloadLocks:
         self.repository_root = repository_root.resolve(strict=True)
         self.store = validate_repo_rel_path(store)
 
-    def _path(self, identity: FileIdentity) -> Path:
+    def _path(self, identity: _FileIdentity) -> Path:
         """Resolve the lock file for this file hash."""
         path = resolve_path(
             self.repository_root,
@@ -56,11 +56,11 @@ class PayloadLocks:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
 
-    def reader(self, identity: FileIdentity) -> AbstractContextManager[bool]:
+    def reader(self, identity: _FileIdentity) -> AbstractContextManager[bool]:
         """Keep a read lock until the caller exits this block."""
         return file_lock(self._path(identity), shared=True)
 
-    def exclusive(self, identity: FileIdentity) -> AbstractContextManager[bool]:
+    def exclusive(self, identity: _FileIdentity) -> AbstractContextManager[bool]:
         """Try an exclusive lock immediately and report whether it succeeded."""
         return file_lock(self._path(identity), blocking=False)
 
@@ -84,7 +84,7 @@ class WorkflowReaders:
         """Return this workflow lock holder."""
         return self
 
-    def hold(self, identity: FileIdentity) -> None:
+    def hold(self, identity: _FileIdentity) -> None:
         """Lock this file until the workflow closes, reusing an existing lock."""
         key = (identity.sha256, identity.bytes)
         with self._mutex:

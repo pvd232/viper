@@ -1,0 +1,3351 @@
+diff --git a/lean/Portable/Certification/Batch.lean b/lean/Portable/Certification/Batch.lean
+index 7244775c1aa5f787a40d5501dc356c90765b8099..b16af3e457175417a49d403bfe0a3aec83444aff 100644
+--- a/lean/Portable/Certification/Batch.lean
++++ b/lean/Portable/Certification/Batch.lean
+@@ -11,7 +11,7 @@ structure Call where
+   ordinal : Nat
+   job : Job
+ 
+-abbrev Replies := List (Nat × Report)
++abbrev Replies := List (Nat × MetricResult)
+ 
+ /-- Visit the leaves in first-use order, retaining every position within a mean. -/
+ def leaves : {s : Shape} → Expr s → List (InputRole × List String)
+@@ -108,7 +108,7 @@ theorem failed_call_rejected (cs : List Call) (rs : Replies) (c : Call)
+       · rw [h] at sep; simp at sep
+       · exact ih ps later sep.2.2
+ 
+-/-- Compute reports in caller order. A failed tail cannot return a prefix. -/
++/-- Compute results in caller order. A failed tail cannot return a prefix. -/
+ def evaluateEach : List Call → Option Replies
+   | [] => some []
+   | c :: cs => do
+@@ -143,12 +143,12 @@ def readCalls (obj : Lean.Json) : Except String (List Call) := do
+     let [id, job] := (← item.getArr?).toList | throw "invalid call"
+     return ⟨← id.getNat?, ← readJob job.compress 64⟩
+ 
+-/-- Decode each wire report independently of the caller's typed jobs. -/
++/-- Decode each wire result independently of the caller's typed jobs. -/
+ def readReplies (text : String) : Except String Replies := do
+   let items ← (← Lean.Json.parse text).getArr?
+   items.toList.mapM fun item => do
+     let [id, fields] := (← item.getArr?).toList | throw "invalid reply"
+-    return (← id.getNat?, ← readReport fields.compress)
++    return (← id.getNat?, ← readMetricResult fields.compress)
+ 
+ def replay (cs : List Call) (text : String) : Bool :=
+   match readReplies text with
+@@ -164,7 +164,7 @@ private def sample (i : Nat) (k : Rat) (w : Nat := 0) : Call :=
+   let x := Expr.input "x" ["a"]
+   ⟨i, ⟨[("s", .scale k (.dot x x))], [⟨.single "x", ["a"], #[w]⟩]⟩⟩
+ 
+-private def zero (i : Nat) : Nat × Report := (i, [("s", .binary64 0)])
++private def zero (i : Nat) : Nat × MetricResult := (i, [("s", .binary64 0)])
+ 
+ set_option maxRecDepth 4096 in
+ set_option maxHeartbeats 2000000 in
+diff --git a/lean/Portable/Certification/Replay.lean b/lean/Portable/Certification/Replay.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..6361d05be8e34899c51af546e27a8e3616657cf3
+--- /dev/null
++++ b/lean/Portable/Certification/Replay.lean
+@@ -0,0 +1,321 @@
++import Portable.Certification.Sharing
++import Portable.Output
++
++namespace Portable.Certification.Sharing
++
++open Portable.Exact Portable.Optimization Portable.Output
++
++/-- If both workers return the same metric result, the checker accepts it
++exactly when it matches the result computed from the original inputs. -/
++theorem matching_results_iff
++    (request : Request)
++    (inputs : List Binding)
++    (result : MetricResult) :
++
++    verifyPair request inputs result result = true ↔
++      canonical request inputs = some result := by
++
++  -- Both workers returned the same value, so one comparison suffices.
++  rw [verifyPair_iff, and_self]
++
++  -- Check that value against the original metric and inputs.
++  exact verify_iff request inputs result
++
++
++/-- Extend cosine reuse to every admitted portable request. Once a result
++passes verification, equality to it decides the numerical question. -/
++theorem metric_result_reuse_iff
++    (request : Request)
++    (inputs : List Binding)
++    (original candidate : MetricResult)
++    (accepted : verify request inputs original = true) :
++    verify request inputs candidate = true ↔ candidate = original := by
++
++  constructor
++  · intro candidateAccepted
++    exact accepted_unique request inputs candidate original candidateAccepted accepted
++  · intro sameResult
++    rw [sameResult]
++    exact accepted
++
++
++/-- The owning run identifies the formula, original sources and both execution IDs.
++The two traces include the worker roles and all ordered input occurrences. -/
++structure PublishedMetric (Authorization Trace : Type) where
++  authorization : Authorization
++  measurementTrace : Trace
++  verificationTrace : Trace
++  measurement : MetricResult
++  verification : MetricResult
++
++
++/-- Read the result only when the supplied evidence matches the identity retained
++at publication. The original input vectors are absent from this operation. -/
++def loadVerified
++    {Authorization Trace Identity : Type}
++    [DecidableEq Identity]
++    (identify : PublishedMetric Authorization Trace → Identity)
++    (expected : Identity)
++    (saved : PublishedMetric Authorization Trace) : Option MetricResult :=
++  if identify saved = expected then
++    some saved.measurement
++  else
++    none
++
++
++/-- An integrity-checked load preserves the entire publication and its exact answer.
++
++VIPER keeps the identity in a trusted run record. The binding premise applies
++to this publication and the supplied record. It does not assert that a finite
++digest is injective over all possible files. -/
++theorem load_preserves_verified_result
++    {Authorization Trace Identity : Type}
++    [DecidableEq Identity]
++    (request : Request)
++    (inputs : List Binding)
++    (identify : PublishedMetric Authorization Trace → Identity)
++    (published saved : PublishedMetric Authorization Trace)
++    (result : MetricResult)
++    (verified : verifyPair request inputs
++      published.measurement published.verification = true)
++    (binding : identify saved = identify published → saved = published)
++    (loaded : loadVerified identify (identify published) saved = some result) :
++    saved = published ∧
++    result = published.measurement ∧
++    result = published.verification ∧
++    canonical request inputs = some result := by
++
++  -- The load checks the saved evidence against the owning run's identity.
++  unfold loadVerified at loaded
++  split at loaded
++  next sameIdentity =>
++    have sameRecord := binding sameIdentity
++    subst saved
++    have readResult := Option.some.inj loaded
++    subst result
++
++    -- Only publication needed the two original numerical checks.
++    obtain ⟨first, second⟩ := (verifyPair_iff _ _ _ _).mp verified
++    have agree := (metric_result_reuse_iff request inputs
++      published.verification published.measurement second).mp first
++    exact ⟨rfl, rfl, agree, (verify_iff _ _ _).mp first⟩
++
++  next differentIdentity =>
++    -- A mismatched identity returns none, so it cannot yield any result.
++    contradiction
++
++
++/-- Model one output slot in the owning run. A successful insert returns its
++new identity. An occupied slot or a failed numerical check issues no identity. -/
++def retainVerified
++    {Authorization Trace Identity : Type}
++    (request : Request)
++    (inputs : List Binding)
++    (identify : PublishedMetric Authorization Trace → Identity)
++    (prior : Option Identity)
++    (published : PublishedMetric Authorization Trace) : Option Identity :=
++  match prior with
++  | some _ => none
++  | none =>
++    if verifyPair request inputs published.measurement published.verification then
++      some (identify published)
++    else
++      none
++
++
++/-- A result loaded with a newly issued identity belongs to the first verified
++publication for that output. Storage must preserve the run's lookup and bind
++the presented bytes to that identity. No new numerical check occurs at load. -/
++theorem retained_metric_reuse
++    {Authorization Trace Identity : Type}
++    [DecidableEq Identity]
++    (request : Request)
++    (inputs : List Binding)
++    (identify : PublishedMetric Authorization Trace → Identity)
++    (prior : Option Identity)
++    (published saved : PublishedMetric Authorization Trace)
++    (issued : Identity)
++    (result : MetricResult)
++    (retained : retainVerified request inputs identify prior published = some issued)
++    (binding : identify saved = identify published → saved = published)
++    (loaded : loadVerified identify issued saved = some result) :
++    prior = none ∧
++    issued = identify published ∧
++    saved = published ∧
++    result = published.measurement ∧
++    result = published.verification ∧
++    canonical request inputs = some result := by
++
++  -- An occupied slot cannot return a second identity.
++  cases prior with
++  | some previous =>
++    simp [retainVerified] at retained
++  | none =>
++    -- Recover the numerical check made at publication, then use its identity.
++    by_cases checked :
++        verifyPair request inputs published.measurement published.verification = true
++    · have issuedIdentity : identify published = issued := by
++        simpa [retainVerified, checked] using retained
++      subst issued
++      exact ⟨rfl, rfl, load_preserves_verified_result
++        request inputs identify published saved result checked binding loaded⟩
++    · simp [retainVerified, checked] at retained
++
++
++open P
++
++/-- VIPER assigns both identifiers before starting either calculation. -/
++structure ReplayGrant where
++  owner : String
++  plan : String
++  authorization : String
++  measurement : String
++  verification : String
++  deriving DecidableEq
++
++
++/-- Node numbers belong to one worker. The input to replay uses the worker's
++first-visit ordering after checking that its numbering is a bijection. -/
++structure WorkerGraph where
++  purpose : String
++  execution : String
++  code : List (Instr Key)
++  roots : Roots
++  uses : List Record
++  links : List Nat
++  visits : List Nat
++
++
++/-- Recover the vectors for numerical verification from the original role table.
++Each member keeps its local position and its original binary32 bits. -/
++def replayInputs (roles : Env) : List Binding :=
++  roles.flatMap fun (name, positions, _, source, selection) =>
++    (Projection.members source selection).zipIdx.map fun (member, index) =>
++      let role := match positions with
++        | none => InputRole.single name
++        | some _ => InputRole.member name index
++      ⟨role, source.axis, member.words⟩
++
++
++/-- Resolve a role in the same table used by replayInputs. The graph audit
++rejects every missing binding before its value can be consumed. -/
++def replayOrigin (roles : Env) (name : String) : Origin :=
++  match roles.lookup name with
++  | some (_, pin, source, selection) =>
++    ⟨pin, selection, Projection.members source selection⟩
++  | none => ⟨"", ⟨0, []⟩, []⟩
++
++
++/-- Reconstruct the expected fields from the authorized request. A worker
++cannot supply its own output names, purpose or execution identity. -/
++def replayFields
++    (grant : ReplayGrant)
++    (roles : Env)
++    (request : Request)
++    (purpose execution : String) : Fields :=
++  request.zipIdx.map fun ((name, expression), index) =>
++    let address : Address :=
++      ⟨grant.owner, grant.plan, grant.authorization, purpose, execution,
++        0, 0, "single", index, name⟩
++    (address, lower (replayOrigin roles) expression)
++
++
++/-- The resident CPU route computes each node once in dependency order. -/
++def checkWorker
++    (roles : Env)
++    (expected : Fields)
++    (purpose execution : String)
++    (worker : WorkerGraph) : Bool :=
++  decide (worker.purpose = purpose) &&
++  decide (worker.execution = execution) &&
++  decide (worker.visits = List.range worker.code.length) &&
++  audit (fun _ => roles) expected worker.code worker.roots worker.uses worker.links
++
++
++/-- A checked trace reconstructs each expression, preserves its ordered uses
++and executes the same exact operations as its original tree. -/
++def faithfulWorker
++    (expected : Fields)
++    (purpose execution : String)
++    (worker : WorkerGraph) : Prop :=
++  worker.purpose = purpose ∧
++  worker.execution = execution ∧
++  worker.visits = List.range worker.code.length ∧
++  worker.uses = records expected ∧
++  worker.roots.map Prod.fst = expected.map Prod.fst ∧
++  references worker.code worker.roots expected = worker.links.map some ∧
++  reconstruct worker.code worker.roots worker.uses = some (expected.map Prod.snd) ∧
++  execute exactOps worker.code (worker.roots.map Prod.snd) =
++    some (expected.map fun field => eval exactOps (erase field.2))
++
++
++theorem checked_worker_faithful
++    (roles : Env)
++    (expected : Fields)
++    (purpose execution : String)
++    (worker : WorkerGraph)
++    (checked : checkWorker roles expected purpose execution worker = true) :
++    faithfulWorker expected purpose execution worker := by
++
++  simp only [checkWorker, Bool.and_eq_true, decide_eq_true_eq] at checked
++  obtain ⟨⟨⟨role, identity⟩, visits⟩, graph⟩ := checked
++
++  -- Apply the existing reconstruction proof to this worker's own tables.
++  obtain ⟨_, _, _, _, _, _, _, _, uses, roots, links, _, _, _, recover, values⟩ :=
++    (expansion_preserves_request exactOps _ _ _ _ _ _).mp graph
++  exact ⟨role, identity, visits, uses, roots, links, recover, values⟩
++
++
++/-- Verify each account against the original grant, never against the other graph. -/
++def checkReplay
++    (grant : ReplayGrant)
++    (roles : Env)
++    (request : Request)
++    (record : PublishedMetric ReplayGrant WorkerGraph) : Bool :=
++  let first := replayFields grant roles request "measurement" grant.measurement
++  let second := replayFields grant roles request "verification" grant.verification
++  decide (record.authorization = grant) &&
++  decide (grant.measurement ≠ grant.verification) &&
++  checkWorker roles first "measurement" grant.measurement record.measurementTrace &&
++  checkWorker roles second "verification" grant.verification record.verificationTrace &&
++  verifyPair request (replayInputs roles) record.measurement record.verification
++
++
++/-- Accepted resident CPU replay requires two distinct authorized executions.
++Each reconstructs the requested fields and both give the canonical answer.
++Process isolation and authentic storage are checked at their runtime boundaries. -/
++theorem isolated_replay
++    (grant : ReplayGrant)
++    (roles : Env)
++    (request : Request)
++    (record : PublishedMetric ReplayGrant WorkerGraph)
++    (accepted : checkReplay grant roles request record = true) :
++    let first := replayFields grant roles request "measurement" grant.measurement
++    let second := replayFields grant roles request "verification" grant.verification
++
++    record.authorization = grant ∧
++    record.measurementTrace.execution ≠ record.verificationTrace.execution ∧
++    faithfulWorker first "measurement" grant.measurement record.measurementTrace ∧
++    faithfulWorker second "verification" grant.verification record.verificationTrace ∧
++    record.measurement = record.verification ∧
++    canonical request (replayInputs roles) = some record.measurement := by
++
++  intro first second
++  simp only [checkReplay, Bool.and_eq_true, decide_eq_true_eq] at accepted
++  obtain ⟨⟨⟨⟨owner, separate⟩, left⟩, right⟩, numerical⟩ := accepted
++
++  have measurement := checked_worker_faithful roles first _ _ _ left
++  have verification := checked_worker_faithful roles second _ _ _ right
++  have distinct :
++      record.measurementTrace.execution ≠ record.verificationTrace.execution := by
++    rw [measurement.2.1, verification.2.1]
++    exact separate
++
++  -- Equality follows from the original numerical specification.
++  obtain ⟨firstExact, secondExact⟩ := (verifyPair_iff _ _ _ _).mp numerical
++  have sameAnswer := accepted_unique _ _ _ _ firstExact secondExact
++  exact ⟨owner, distinct, measurement, verification, sameAnswer,
++    (verify_iff _ _ _).mp firstExact⟩
++
++
++end Portable.Certification.Sharing
+diff --git a/lean/Portable/Decoder.lean b/lean/Portable/Decoder.lean
+index fae1adc4ab0b2eb241a63d82abd3245c6f615f7c..656e178d5afefde20d4106b6fa054d0f6757d4c8 100644
+--- a/lean/Portable/Decoder.lean
++++ b/lean/Portable/Decoder.lean
+@@ -271,7 +271,7 @@ theorem readJob_correct (text : String) (maxDepth : Nat) (job : Job)
+     (success : readJob text maxDepth = .ok job) : DescribesRequest text job.request := by
+   exact projected (checkedJob text maxDepth) job success
+ 
+-/-- Read exactly two entries per answer, matching the original restart report. -/
++/-- Read exactly two entries per answer, matching the original restart result. -/
+ private def answer (obj : Json) : Except String (String × Output.Outcome) := do
+   let pair ← obj.getArr?
+   match pair.toList with
+@@ -283,28 +283,28 @@ private def answer (obj : Json) : Except String (String × Output.Outcome) := do
+   | _ => throw "expected a result name and its binary64 bits"
+ 
+ /-- Preserve field order. The verifier detects omitted, extra and swapped answers. -/
+-def readReport (text : String) : Except String Output.Report := do
++def readMetricResult (text : String) : Except String Output.MetricResult := do
+   let fields ← (← Json.parse text).getArr?
+   fields.toList.mapM answer
+ 
+-/-- A malformed file raises an error. A well-formed, incorrect report returns false. -/
+-def verify (request report : String) (maxDepth : Nat) : Except String Bool := do
++/-- A malformed file raises an error. A well-formed, incorrect result returns false. -/
++def verify (request result : String) (maxDepth : Nat) : Except String Bool := do
+   let job ← readJob request maxDepth
+-  let answers ← readReport report
++  let answers ← readMetricResult result
+   return Output.verify job.request job.inputs answers
+ 
+ /--
+-After decoding, the checker accepts exactly the ordered, correctly rounded report.
++After decoding, the checker accepts exactly the ordered, correctly rounded result.
+ This proof concerns the values Lean read. The caller must still supply the right files.
+ -/
+-theorem verify_iff (request report : String) (maxDepth : Nat)
+-    (job : Job) (answers : Output.Report)
++theorem verify_iff (request result : String) (maxDepth : Nat)
++    (job : Job) (answers : Output.MetricResult)
+     (hJob : readJob request maxDepth = .ok job)
+-    (hReport : readReport report = .ok answers) :
+-    verify request report maxDepth = .ok true ↔
++    (hResult : readMetricResult result = .ok answers) :
++    verify request result maxDepth = .ok true ↔
+       Output.canonical job.request job.inputs = some answers := by
+   unfold verify
+-  rw [hJob, hReport]
++  rw [hJob, hResult]
+   change (Except.ok (Output.verify job.request job.inputs answers) :
+     Except String Bool) = .ok true ↔ _
+   rw [Except.ok.injEq]
+diff --git a/lean/Portable/Output.lean b/lean/Portable/Output.lean
+index d1781c3f9e1ad192c361c4a5daf417343c0c35f1..ace935011bc6596cf49a448b7fe9aea7a03b3138 100644
+--- a/lean/Portable/Output.lean
++++ b/lean/Portable/Output.lean
+@@ -8,7 +8,7 @@ import Portable.Optimization
+ Convert exact mathematical results into portable numerical
+ representations and independently verify proposed results.
+ 
+-Every accepted report must preserve the requested names,
++Every accepted result must preserve the requested names,
+ ordering, numerical values and definedness policy.
+ -/
+ 
+@@ -36,22 +36,21 @@ inductive Outcome where
+ 
+ 
+ /--
+-An ordered collection of named numerical outcomes.
+-
+-The order and names are part of the report's identity.
++One metric call returns its named outcomes in the requested order.
++The checker compares field names, positions and values.
+ -/
+-abbrev Report := List (String × Outcome)
++abbrev MetricResult := List (String × Outcome)
+ 
+-/-! ## 2. Report encoding and verification -/
++/-! ## 2. Metric result encoding and verification -/
+ 
+ /--
+ Encode every requested exact scalar.
+ 
+-If any scalar overflows, reject the entire report.
++If any scalar overflows, reject the entire result.
+ -/
+-def encodeFields : Results → Option Report
++def encodeFields : Results → Option MetricResult
+ 
+-  -- An empty request produces an empty report.
++  -- An empty request produces an empty result.
+   | [] => some []
+ 
+   -- Encode the current value and recursively encode the rest.
+@@ -64,12 +63,12 @@ def encodeFields : Results → Option Report
+ 
+ 
+ /--
+-Independently verify a proposed report against exact results.
++Independently verify a proposed result against exact results.
+ 
+ Each field must have the expected name and numerical value.
+ Missing, additional or undefined fields are rejected.
+ -/
+-def checkFields : Results → Report → Bool
++def checkFields : Results → MetricResult → Bool
+ 
+   -- Both lists have been consumed successfully.
+   | [], [] => true
+@@ -85,12 +84,12 @@ def checkFields : Results → Report → Bool
+   | _, _ => false
+ 
+ /--
+-A proposed report passes independent verification if and
+-only if it equals the report constructed by the encoder.
++A proposed result passes independent verification if and
++only if it equals the result constructed by the encoder.
+ -/
+ theorem checkFields_iff
+     (values : Results)
+-    (proposal : Report) :
++    (proposal : MetricResult) :
+ 
+     checkFields values proposal = true ↔
+       encodeFields values = some proposal := by
+@@ -200,7 +199,7 @@ First evaluate exactly, then round each requested scalar.
+ -/
+ def canonical
+     (request : Request)
+-    (inputs : List Binding) : Option Report := do
++    (inputs : List Binding) : Option MetricResult := do
+ 
+   let values ← expectedResults request inputs
+ 
+@@ -208,12 +207,12 @@ def canonical
+ 
+ 
+ /--
+-Produce a numerical report using a certified execution plan.
++Produce a numerical result using a certified execution plan.
+ -/
+ def produce
+     {request : Request}
+     (plan : Plan request)
+-    (inputs : List Binding) : Option Report := do
++    (inputs : List Binding) : Option MetricResult := do
+ 
+   let values ← execute plan inputs
+ 
+@@ -221,12 +220,12 @@ def produce
+ 
+ 
+ /--
+-Verify a proposed report against the original expression.
++Verify a proposed result against the original expression.
+ -/
+ def verify
+     (request : Request)
+     (inputs : List Binding)
+-    (proposal : Report) : Bool :=
++    (proposal : MetricResult) : Bool :=
+ 
+   match expectedResults request inputs with
+ 
+@@ -236,7 +235,7 @@ def verify
+       checkFields values proposal
+ 
+ /--
+-Every certified execution plan produces the canonical report.
++Every certified execution plan produces the canonical result.
+ -/
+ theorem produce_correct
+     {request : Request}
+@@ -256,13 +255,13 @@ theorem produce_correct
+ /--
+ The portable metrics acceptance rule.
+ 
+-A proposed report is accepted exactly when it is the
++A proposed result is accepted exactly when it is the
+ canonical numerical representation of the original request.
+ -/
+ theorem verify_iff
+     (request : Request)
+     (inputs : List Binding)
+-    (proposal : Report) :
++    (proposal : MetricResult) :
+ 
+     verify request inputs proposal = true ↔
+       canonical request inputs = some proposal := by
+@@ -276,7 +275,7 @@ theorem verify_iff
+   | none =>
+       simp
+ 
+-  -- Apply our report-level encoding theorem.
++  -- Apply our result-level encoding theorem.
+   | some values =>
+       exact checkFields_iff values proposal
+ 
+@@ -284,7 +283,7 @@ theorem verify_iff
+ 
+ /--
+ Any two certified execution plans for the same request
+-produce identical numerical reports.
++produce identical numerical results.
+ -/
+ theorem plan_parity
+     {request : Request}
+@@ -293,58 +292,58 @@ theorem plan_parity
+ 
+     produce left inputs = produce right inputs := by
+ 
+-  -- Both reports equal the same canonical report.
++  -- Both results equal the same canonical result.
+   rw [produce_correct left inputs]
+   rw [produce_correct right inputs]
+ 
+ 
+ /--
+-Any two independently accepted reports are identical.
++Any two independently accepted results are identical.
+ 
+ This includes every output name and every numerical bit.
+ -/
+ theorem accepted_unique
+     (request : Request)
+     (inputs : List Binding)
+-    (first second : Report)
++    (first second : MetricResult)
+     (firstAccepted : verify request inputs first = true)
+     (secondAccepted : verify request inputs second = true) :
+ 
+     first = second := by
+ 
+-  -- Both accepted reports equal the canonical result.
++  -- Both accepted results equal the canonical result.
+   have firstCanonical :=
+     (verify_iff request inputs first).mp firstAccepted
+ 
+   have secondCanonical :=
+     (verify_iff request inputs second).mp secondAccepted
+ 
+-  -- Substitute the first report into the second equality.
++  -- Substitute the first result into the second equality.
+   rw [firstCanonical] at secondCanonical
+ 
+   -- Remove the surrounding Option.some constructors.
+   exact Option.some.inj secondCanonical
+ 
+ /--
+-Numerically verify the first report and compare the second
+-report against it using exact equality.
++Numerically verify the first result and compare the second
++result against it using exact equality.
+ -/
+ def verifyPair
+     (request : Request)
+     (inputs : List Binding)
+-    (first second : Report) : Bool :=
++    (first second : MetricResult) : Bool :=
+ 
+   verify request inputs first && decide (first = second)
+ 
+ 
+ /--
+ Reusing an accepted numerical result is equivalent to
+-independently verifying both numerical reports.
++independently verifying both numerical results.
+ -/
+ theorem verifyPair_iff
+     (request : Request)
+     (inputs : List Binding)
+-    (first second : Report) :
++    (first second : MetricResult) :
+ 
+     verifyPair request inputs first second = true ↔
+       verify request inputs first = true ∧
+@@ -357,7 +356,7 @@ theorem verifyPair_iff
+   apply Iff.intro
+ 
+   -- Forward direction.
+-  -- Equal reports inherit the same verification result.
++  -- Equal results inherit the same verification result.
+   · intro checked
+ 
+     have same := checked.right
+@@ -367,7 +366,7 @@ theorem verifyPair_iff
+     exact And.intro checked.left checked.left
+ 
+   -- Reverse direction.
+-  -- Independently accepted reports must be identical.
++  -- Independently accepted results must be identical.
+   · intro both
+ 
+     have same :=
+@@ -376,7 +375,7 @@ theorem verifyPair_iff
+ 
+     exact And.intro both.left same
+ 
+-/-! ## 6. Existence of accepted reports -/
++/-! ## 6. Existence of accepted results -/
+ 
+ /--
+ Every requested value lies below the binary64 overflow
+@@ -391,13 +390,13 @@ def Fits (values : Results) : Prop :=
+ 
+ /--
+ Every finite collection of representable exact values
+-has an encoded report.
++has an encoded result.
+ -/
+ private theorem encodeFields_exists
+     (values : Results)
+     (fits : Fits values) :
+ 
+-    ∃ report, encodeFields values = some report := by
++    ∃ result, encodeFields values = some result := by
+ 
+   induction values with
+ 
+@@ -442,14 +441,14 @@ private theorem encodeFields_exists
+ 
+       | some bits =>
+ 
+-          -- Construct the complete encoded report.
++          -- Construct the complete encoded result.
+           apply Exists.intro ((name, Outcome.binary64 bits) :: tail)
+ 
+           simp [encodeFields, headResult, tailResult]
+ 
+ 
+ /--
+-Every certified plan produces an accepted report whenever
++Every certified plan produces an accepted result whenever
+ evaluation succeeds and all requested results are representable.
+ -/
+ theorem accepted_exists
+@@ -460,32 +459,32 @@ theorem accepted_exists
+     (valid : expectedResults request inputs = some values)
+     (fits : Fits values) :
+ 
+-    ∃ report,
+-      produce plan inputs = some report ∧
+-      verify request inputs report = true := by
++    ∃ result,
++      produce plan inputs = some result ∧
++      verify request inputs result = true := by
+ 
+   -- Obtain the encoded representation.
+-  obtain ⟨report, encoded⟩ :=
++  obtain ⟨result, encoded⟩ :=
+     encodeFields_exists values fits
+ 
+-  -- Establish that it is the canonical report.
+-  have result : canonical request inputs = some report := by
++  -- Establish that it is the canonical result.
++  have canonicalValue : canonical request inputs = some result := by
+ 
+     unfold canonical
+     rw [valid]
+ 
+     exact encoded
+ 
+-  -- Supply the report as our existence witness.
+-  apply Exists.intro report
++  -- Supply the result as our existence witness.
++  apply Exists.intro result
+ 
+   -- Prove both production and acceptance.
+   apply And.intro
+ 
+   · rw [produce_correct plan inputs]
+-    exact result
++    exact canonicalValue
+ 
+-  · exact (verify_iff request inputs report).mpr result
++  · exact (verify_iff request inputs result).mpr canonicalValue
+ 
+ /-! ## 7. Restart separation regression tests -/
+ 
+@@ -520,8 +519,8 @@ def request := detailedRequest a b c d
+ def plan := detailedPlan a b c d
+ 
+ 
+--- Construct a proposed report with a configurable score.
+-def reportWith (score : Nat) : Report :=
++-- Construct a proposed result with a configurable score.
++def resultWith (score : Nat) : MetricResult :=
+   [
+     ("separation", Outcome.binary64 score),
+     ("ac", Outcome.binary64 0x3fe5555555555555),
+@@ -532,22 +531,22 @@ def reportWith (score : Nat) : Report :=
+ 
+ 
+ -- Correctly rounded binary64 representation of 1/3.
+-def expected := reportWith 0x3fd5555555555555
++def expected := resultWith 0x3fd5555555555555
+ 
+ -- Exactly one representable step above the correct answer.
+-def adjacent := reportWith 0x3fd5555555555556
++def adjacent := resultWith 0x3fd5555555555556
+ 
+ 
+ -- The certified plan produces every expected binary64.
+ #guard produce plan inputs == some expected
+ 
+--- Two correct reports pass.
++-- Two correct results pass.
+ #guard verifyPair request inputs expected expected
+ 
+--- Two identical but incorrect reports fail.
++-- Two identical but incorrect results fail.
+ #guard verifyPair request inputs adjacent adjacent == false
+ 
+--- Incorrect ordering and incomplete reports fail.
++-- Incorrect ordering and incomplete results fail.
+ #guard verify request inputs expected.reverse == false
+ 
+ #guard verify request inputs expected.dropLast == false
+@@ -557,7 +556,7 @@ def adjacent := reportWith 0x3fd5555555555556
+ 
+ #guard (produce plan inputs.dropLast).isNone
+ 
+--- A single overflow invalidates the entire report.
++-- A single overflow invalidates the entire result.
+ #guard (encodeFields [
+   ("ok", 1),
+   ("huge", Rat.ofInt (2 ^ 1024))
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index 2dbd7d014525e34c53d2ff24bb0e9672f15bafd9..89f7af73cd14f0d60b2487178f83bb5da343055b 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Replay
+ import Portable.Certification.Scheduling
+ import Portable.Certification.Sharing
+ import Portable.Certification.Projection
+@@ -16,6 +17,12 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Sharing.matching_results_iff,
++    ``Portable.Certification.Sharing.metric_result_reuse_iff,
++    ``Portable.Certification.Sharing.load_preserves_verified_result,
++    ``Portable.Certification.Sharing.retained_metric_reuse,
++    ``Portable.Certification.Sharing.checked_worker_faithful,
++    ``Portable.Certification.Sharing.isolated_replay,
+     ``Portable.Certification.Sharing.resident_mem,
+     ``Portable.Certification.Sharing.resident_unique,
+     ``Portable.Certification.Sharing.discovery_precedes_partition,
+@@ -139,7 +146,7 @@ run_cmd do
+     ``Portable.Binary64.roundedMagnitude_correct,
+     ``Portable.Binary64.encode_correct,
+     ``Portable.Binary64.encode_overflow_iff,
+-    -- Exact interpretation, plan equivalence and complete reports.
++    -- Exact interpretation, plan equivalence and complete metric results.
+     ``Portable.Collection.mean_accepts_iff,
+     ``Portable.Collection.mean_correct,
+     ``Portable.Exact.resolveMembers_correct,
+diff --git a/lean/VerifyPortableOutput.lean b/lean/VerifyPortableOutput.lean
+index 42164bd287e3a0e3c6525b3332665f1a272c8d75..565b23a5fcd0f55cc5fbd8765c438199bfeb9f5e 100644
+--- a/lean/VerifyPortableOutput.lean
++++ b/lean/VerifyPortableOutput.lean
+@@ -4,7 +4,7 @@ import Lean.Data.Json
+ import Portable.Decoder
+ 
+ /-!
+-# Check numerical reports
++# Check numerical results
+ 
+ The default run reproduces the built-in restart example. Each worker uses
+ --evaluate to compute answers from its own inputs. The parent uses --verify
+@@ -31,12 +31,12 @@ private def describeField (field : String × Outcome) : IO Lean.Json := do
+   | Outcome.zeroNorm => throw (IO.userError s!"Unexpected zeroNorm for {name}")
+ 
+ /-- Execute the certified plan and check it against the original request. -/
+-private def exampleReport : IO Unit := do
+-  let some report := produce plan inputs
++private def exampleResult : IO Unit := do
++  let some result := produce plan inputs
+     | throw (IO.userError "Restart report production failed")
+-  unless verify request inputs report do
++  unless verify request inputs result do
+     throw (IO.userError "Restart report verification failed")
+-  let results ← report.mapM describeField
++  let results ← result.mapM describeField
+   let evidence := Lean.Json.mkObj [
+     ("inputs", Lean.toJson (inputs.map describeInput)),
+     ("results", Lean.toJson results)
+@@ -63,9 +63,9 @@ def main (args : List String) : IO UInt32 := do
+     let text ← (← IO.getStdin).readToEnd
+     let .ok calls := (Lean.Json.parse text).bind Portable.Certification.Batch.readCalls
+       | return 2
+-    let some reports := Portable.Certification.Batch.evaluateBatch calls
++    let some results := Portable.Certification.Batch.evaluateBatch calls
+       | IO.println "false"; return 1
+-    let items ← reports.mapM fun (i, fields) => do
++    let items ← results.mapM fun (i, fields) => do
+       let values ← fields.mapM describeField
+       return Lean.toJson (i, values)
+     IO.println (Lean.toJson items).compress
+@@ -76,7 +76,7 @@ def main (args : List String) : IO UInt32 := do
+     | .error reason => IO.eprintln reason; return 2
+     | .ok result => IO.println result; return if result then 0 else 1
+   | [] =>
+-    exampleReport
++    exampleResult
+     return 0
+   | ["--evaluate", requestPath] =>
+     let request ← IO.FS.readFile requestPath
+@@ -86,16 +86,16 @@ def main (args : List String) : IO UInt32 := do
+       return 2
+     | .ok job =>
+       -- Use exact fractions until the final rounding of each requested field.
+-      let some report := canonical job.request job.inputs
++      let some result := canonical job.request job.inputs
+         | throw (IO.userError "Cannot evaluate the complete portable request")
+-      let results ← report.mapM describeField
++      let results ← result.mapM describeField
+       IO.println (Lean.toJson results).compress
+       return 0
+-  | ["--verify", requestPath, reportPath] =>
++  | ["--verify", requestPath, resultPath] =>
+     let request ← IO.FS.readFile requestPath
+-    let report ← IO.FS.readFile reportPath
++    let result ← IO.FS.readFile resultPath
+     -- Limit nesting to 64 operations along any path through a formula.
+-    match Portable.Decoder.verify request report 64 with
++    match Portable.Decoder.verify request result 64 with
+     | .ok true =>
+       IO.println "true"
+       return 0
+diff --git a/src/viper/_graph.py b/src/viper/_graph.py
+index d30d9b0e41ea3a742992bd6ddd046f258cdb0b5f..1361fc4fba2ebf6d2fb43918cc1860cb4b38de23 100644
+--- a/src/viper/_graph.py
++++ b/src/viper/_graph.py
+@@ -212,9 +212,15 @@ class RunGraphReader:
+                 self.discover_reference(document.application, load_stage_document)
+             if isinstance(document, RunAttempt):
+                 for metric in document.metric_verification_files:
+-                    self.discover_reference(
+-                        metric, MetricVerificationReceipt.model_validate
+-                    )
++                    if metric.stored_at.path.endswith(".portable.json"):
++                        from ._portable_run import decode_result  # noqa: PLC0415
++
++                        # Visit both immutable audit dependencies during export.
++                        self.discover_reference(metric, decode_result)
++                    else:
++                        self.discover_reference(
++                            metric, MetricVerificationReceipt.model_validate
++                        )
+             if isinstance(document, BenchmarkResult):
+                 for metric in document.metrics:
+                     self.discover_reference(
+diff --git a/src/viper/_portable_batch.py b/src/viper/_portable_batch.py
+index 7321298260b1ee5efd0f9e34050020fedc53dd66..625620f1580f2c6128213e16228e1805cb3a7653 100644
+--- a/src/viper/_portable_batch.py
++++ b/src/viper/_portable_batch.py
+@@ -10,14 +10,14 @@ from typing import Annotated
+ from pydantic import Field, TypeAdapter
+ 
+ from ._portable_checker import evaluate, replay
+-from ._portable_execution import Report
+ from ._portable_plan import Formula, Plan, _request, _requirements
+ from ._portable_projection import BoundPin, Selection, verify_projection
++from ._portable_types import FieldBits
+ from .evidence import VerificationError
+ from .references import FileIdentity
+ 
+ Ordinal = Annotated[int, Field(strict=True, ge=0)]
+-Replies = tuple[tuple[Ordinal, Report], ...]
++Replies = tuple[tuple[Ordinal, FieldBits], ...]
+ _replies = TypeAdapter(Replies)
+ 
+ 
+diff --git a/src/viper/_portable_execution.py b/src/viper/_portable_execution.py
+index 69e0dab757faf45aafaf0f8b190720162158ccd0..fedd22b323c4e62acd4338eb9aaaf0fc7bd98483 100644
+--- a/src/viper/_portable_execution.py
++++ b/src/viper/_portable_execution.py
+@@ -1,59 +1,78 @@
+-"""Run one portable request under VIPER's two independent diagnostic workers."""
++"""Verify a metric, load its saved bytes or audit the original computation."""
+ 
+ from __future__ import annotations
+ 
+ from pathlib import Path
+-from typing import Annotated
+ 
+-from pydantic import Field, TypeAdapter
++from pydantic import Field
+ 
++from . import _portable_trace as tracing
+ from . import diagnostics
+ from ._cloud import canonical_json_bytes
+ from ._diagnostic import Authorization, DiagnosticRef, Origin, Purpose, Token
+-from ._portable_plan import InputUse, Plan, _request, _run_checker, verify
+-from ._schema import SHA256, NonEmptyStr, ProtocolModel
++from ._portable_plan import InputUse, Plan, _run_checker, resolve
++from ._portable_types import FieldBits
++from ._schema import SHA256, ProtocolModel
+ from .evidence import VerificationError
+ from .metrics import MeasurementAddress
+ from .references import FileIdentity
+ 
+-# Keep integer bits throughout transport, including the sign bit of negative zero.
+-Binary64 = Annotated[int, Field(strict=True, ge=0, lt=2**64)]
+-Report = tuple[tuple[NonEmptyStr, Binary64], ...]
+-_reports = TypeAdapter(Report)
+-
+ 
+ class _Job(ProtocolModel):
+     """Only send the plan and file locations. Each worker must find its own rows."""
+ 
+-    plan: Plan
+-    artifact: Path
+-    checker: Path
+-    authorization: Authorization
+-    purpose: Purpose
++    plan: Plan = Field(description="Original metric definition and input identities.")
++    artifact: Path = Field(
++        description="Location of the original source for this worker."
++    )
++    checker: Path = Field(description="Location of the pinned Lean executable.")
++    authorization: Authorization = Field(
++        description="Owner and distinct execution IDs assigned before dispatch."
++    )
++    purpose: Purpose = Field(description="Calculation assigned to this worker.")
+ 
+ 
+ class _Execution(ProtocolModel):
+     """Record every input use and every result in the order the user requested."""
+ 
+-    execution: Token
+-    purpose: Purpose
+-    origin: Origin
+-    plan: SHA256
+-    uses: tuple[InputUse, ...] = Field(min_length=1)
+-    report: Report = Field(min_length=1)
++    execution: Token = Field(description="Invocation ID reserved for this worker.")
++    purpose: Purpose = Field(description="Calculation assigned to this worker.")
++    origin: Origin = Field(
++        description="Run, attempt, stage and output file that own this calculation."
++    )
++    plan: SHA256 = Field(
++        description="Identity of the authorized formula, inputs and checker."
++    )
++    uses: tuple[InputUse, ...] = Field(
++        min_length=1, description="Each input occurrence in formula order."
++    )
++    result: FieldBits = Field(
++        min_length=1, description="Binary64 bits for each requested field in order."
++    )
++
++    trace: tracing.Trace = Field(
++        description="This worker's executed graph and ordered visits."
++    )
++    trace_sha256: SHA256 = Field(
++        description="Identity of the trace and its ordered result."
++    )
+ 
+ 
+ class Record(ProtocolModel):
+     """Keep the original formulas and both independent accounts of the calculation."""
+ 
+-    plan: Plan
+-    measurement: _Execution
+-    verification: _Execution
++    plan: Plan = Field(description="Original metric definition and input identities.")
++    measurement: _Execution = Field(
++        description="Ordered uses and result from the measurement calculation."
++    )
++    verification: _Execution = Field(
++        description="Ordered uses and result from the independent calculation."
++    )
+ 
+     def address(self, field: str) -> MeasurementAddress:
+-        """Locate the original result by its position in the unsorted report."""
++        """Locate the original result by its position in the ordered metric result."""
+         owner = self.measurement.origin
+-        for ordinal, (name, _) in enumerate(self.measurement.report):
++        for ordinal, (name, _) in enumerate(self.measurement.result):
+             if name == field:
+                 return MeasurementAddress(
+                     owner.run, owner.attempt, owner.stage, owner.file, ordinal
+@@ -61,7 +80,7 @@ class Record(ProtocolModel):
+         raise KeyError(field)
+ 
+ 
+-def _fingerprint(plan: Plan) -> str:
++def fingerprint(plan: Plan) -> str:
+     """Use the same identity the caller retains for Plan.restore."""
+     return FileIdentity.from_bytes(plan.to_bytes()).sha256
+ 
+@@ -70,17 +89,21 @@ def run_worker(data: bytes) -> bytes:
+     """Resolve keys and compute all fields from scratch inside one child process."""
+     job = _Job.model_validate_json(data)
+     auth = job.authorization
+-    if auth.plan != _fingerprint(job.plan):
++    if auth.plan != fingerprint(job.plan):
+         raise VerificationError("worker received a different portable plan")
+-    request, uses = _request(job.plan, job.artifact)
+-    result = _run_checker(job.plan, job.checker, request)
++    request, uses, rows = resolve(job.plan, job.artifact)
++    result, trace = tracing.calculate(job.plan, rows, auth, job.purpose)
++    # Lean checks the graph's actual bits against the original unshared expression.
++    _run_checker(job.plan, job.checker, request, tracing.encode_result(result))
+     execution = _Execution(
+         execution=getattr(auth, job.purpose),
+         purpose=job.purpose,
+         origin=auth.origin,
+         plan=auth.plan,
+         uses=uses,
+-        report=_reports.validate_json(result),
++        result=result,
++        trace=trace,
++        trace_sha256=tracing.digest(trace, result),
+     )
+     return canonical_json_bytes(execution)
+ 
+@@ -94,11 +117,9 @@ def _dispatch(job: _Job) -> _Execution:
+         raise VerificationError("invalid portable worker response") from exc
+ 
+ 
+-def _check(
+-    plan: Plan, auth: Authorization, record: Record, artifact: Path, checker: Path
+-) -> None:
+-    """Bind both executions to the trusted owner, formula, rows and exact result."""
+-    if record.plan != plan or auth.plan != _fingerprint(plan):
++def check_bindings(plan: Plan, auth: Authorization, record: Record) -> None:
++    """Match the plan, owner and two worker replies without evaluating a metric."""
++    if record.plan != plan or auth.plan != fingerprint(plan):
+         raise VerificationError("different portable plan")
+     for purpose, child in (
+         ("measurement", record.measurement),
+@@ -113,22 +134,43 @@ def _check(
+             raise VerificationError("wrong portable execution or owner")
+ 
+     left, right = record.measurement, record.verification
+-    if left.report != right.report or left.uses != right.uses:
++    if left.result != right.result or left.uses != right.uses:
+         raise VerificationError("portable workers disagree")
+ 
+-    # The reports are now identical. Rebuild the request in the parent and check
+-    # their common answer once. Two matching mistakes must still fail.
+-    report = _reports.dump_json(left.report)
+-    expected = verify(plan, report, artifact=artifact, checker=checker)
++
++def check_original(
++    plan: Plan, auth: Authorization, record: Record, artifact: Path, checker: Path
++) -> None:
++    """Rebuild every source use and let Lean verify the agreed result against it."""
++    left = record.measurement
++    request, expected, rows = resolve(plan, artifact)
++    _run_checker(plan, checker, request, tracing.encode_result(left.result))
+     if left.uses != expected:
+         raise VerificationError("portable input uses differ from the original rows")
+ 
++    for worker in (record.measurement, record.verification):
++        if worker.trace_sha256 != tracing.digest(worker.trace, worker.result):
++            raise VerificationError("VR-REPLAY detached trace or result")
++        tracing.check(plan, rows, auth, worker.purpose, worker.trace)
++
+ 
+ def execute(
+     plan: Plan, *, artifact: Path, checker: Path, origin: Origin, store: Path
+ ) -> DiagnosticRef:
+-    """Record a verified calculation. Keep this reference with its owning run."""
+-    auth = diagnostics._authorize(origin, _fingerprint(plan))
++    """Publish only after both computations agree and Lean verifies their result.
++
++    Retain receipt_identity(returned_reference) with the trusted run at publication.
++    """
++    auth = diagnostics._authorize(origin, fingerprint(plan))
++    diagnostics._reserve(store, auth)
++    record = compute_verified(plan, auth, artifact, checker)
++    return diagnostics._publish(store, auth, canonical_json_bytes(record))
++
++
++def compute_verified(
++    plan: Plan, auth: Authorization, artifact: Path, checker: Path
++) -> Record:
++    """Verify both worker accounts in memory before any publication."""
+     job = _Job(
+         plan=plan,
+         artifact=artifact.absolute(),
+@@ -136,14 +178,60 @@ def execute(
+         authorization=auth,
+         purpose="measurement",
+     )
+-    diagnostics._reserve(store, auth)
+     left, right = diagnostics._run_pair(job, _dispatch)
+     record = Record(plan=plan, measurement=left, verification=right)
+-    _check(plan, auth, record, artifact, checker)
+-    return diagnostics._publish(store, auth, canonical_json_bytes(record))
++    check_bindings(plan, auth, record)
++    check_original(plan, auth, record, artifact, checker)
++    return record
++
+ 
++def receipt_identity(reference: DiagnosticRef) -> FileIdentity:
++    """Pin the reference returned by execute before it leaves the owning run.
+ 
+-def reload(
++    The authorization identifies the owner, both executions and the exact plan.
++    The plan in turn fixes the input bytes, formula, row selections and checker.
++    The other half of the reference identifies every byte of the published record.
++    """
++    return FileIdentity.from_bytes(
++        b"viper.portable.verified.v1\x00" + canonical_json_bytes(reference)
++    )
++
++
++def _read_record(plan: Plan, reference: DiagnosticRef, store: Path) -> Record:
++    """Decode exactly the bytes that passed the authorization and identity checks."""
++    if reference.bitwise_anchor is not None:
++        raise VerificationError("unexpected session anchor for portable record")
++    try:
++        data = diagnostics._read_bytes(store, reference)
++    except OSError as exc:
++        raise VerificationError("cannot read portable evidence") from exc
++    try:
++        record = Record.model_validate_json(data)
++    except ValueError as exc:
++        raise VerificationError("invalid portable record") from exc
++    check_bindings(plan, reference.authorization, record)
++    return record
++
++
++def load(
++    plan: Plan,
++    reference: DiagnosticRef,
++    *,
++    expected: FileIdentity,
++    store: Path,
++) -> Record:
++    """Read a verified result without the input artifact or the Lean executable.
++
++    Use the identity saved independently by the owning run at publication.
++    Recomputing expected from a reference in the editable store defeats this check.
++    """
++    # Check the owner's pin before using the supplied reference to locate any file.
++    if receipt_identity(reference) != expected:
++        raise VerificationError("portable receipt differs from the owning run")
++    return _read_record(plan, reference, store)
++
++
++def audit(
+     plan: Plan,
+     reference: DiagnosticRef,
+     *,
+@@ -151,13 +239,7 @@ def reload(
+     checker: Path,
+     store: Path,
+ ) -> Record:
+-    """Recheck the saved executions against the caller's plan and original file."""
+-    if reference.bitwise_anchor is not None:
+-        raise VerificationError("unexpected session anchor for portable record")
+-    data = diagnostics._read_bytes(store, reference)
+-    try:
+-        record = Record.model_validate_json(data)
+-    except ValueError as exc:
+-        raise VerificationError("invalid portable record") from exc
+-    _check(plan, reference.authorization, record, artifact, checker)
++    """Reopen the pinned source and independently verify every use and result bit."""
++    record = _read_record(plan, reference, store)
++    check_original(plan, reference.authorization, record, artifact, checker)
+     return record
+diff --git a/src/viper/_portable_plan.py b/src/viper/_portable_plan.py
+index 8e5843f56e103c29835db465e8960f33b077347e..bc5fc08a6da2f8f9de3bdbf064d23f55f3be770e 100644
+--- a/src/viper/_portable_plan.py
++++ b/src/viper/_portable_plan.py
+@@ -24,7 +24,7 @@ from .references import FileIdentity
+ class Formula(ProtocolModel):
+     """One named scalar in the order requested by the caller."""
+ 
+-    name: NonEmptyStr = Field(description="Unique name in the Lean report.")
++    name: NonEmptyStr = Field(description="Unique name in the Lean metric result.")
+     expression: expr.ScalarExpr = Field(description="Full formula before optimization.")
+ 
+ 
+@@ -169,7 +169,16 @@ def plan(
+ 
+ 
+ def _request(original: Plan, artifact: Path) -> tuple[bytes, tuple[InputUse, ...]]:
+-    """Build the Lean request from the original file. A report supplies only answers."""
++    """Rebuild the Lean request from the original file and trusted plan."""
++    data, uses, _ = resolve(original, artifact)
++    return data, uses
++
++
++Rows = tuple[tuple[int, list[int]], ...]
++
++
++def resolve(original: Plan, artifact: Path) -> tuple[bytes, tuple[InputUse, ...], Rows]:
++    """Produce the Lean request and graph inputs from the same authenticated bytes."""
+     with open_file(artifact, expected=original.source.identity) as stream:
+         raw = stream.read()
+     columns, rows = selected_rows(
+@@ -204,20 +213,20 @@ def _request(original: Plan, artifact: Path) -> tuple[bytes, tuple[InputUse, ...
+         fields=[f.model_dump(mode="json") for f in original.fields],
+     )
+     data = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
+-    return data, tuple(uses)
++    return data, tuple(uses), rows
+ 
+ 
+ def verify(
+-    original: Plan, report: bytes, *, artifact: Path, checker: Path
++    original: Plan, result: bytes, *, artifact: Path, checker: Path
+ ) -> tuple[InputUse, ...]:
+     """Verify against a trusted plan or one recovered with Plan.restore."""
+     request, uses = _request(original, artifact)
+-    _run_checker(original, checker, request, report)
++    _run_checker(original, checker, request, result)
+     return uses
+ 
+ 
+ def _run_checker(
+-    original: Plan, checker: Path, request: bytes, report: bytes | None = None
++    original: Plan, checker: Path, request: bytes, result: bytes | None = None
+ ) -> bytes:
+     """Evaluate a request or check supplied answers with the same pinned binary."""
+     binary = checker.absolute()
+@@ -226,16 +235,16 @@ def _run_checker(
+         source = Path(folder) / "request.json"
+         source.write_bytes(request)
+         command: list[str | Path] = [binary, "--evaluate", source]
+-        if report is not None:
+-            answers = Path(folder) / "report.json"
+-            answers.write_bytes(report)
++        if result is not None:
++            answers = Path(folder) / "result.json"
++            answers.write_bytes(result)
+             command = [binary, "--verify", source, answers]
+-        result = subprocess.run(command, capture_output=True, timeout=30)
++        verdict = subprocess.run(command, capture_output=True, timeout=30)
+     if file_observation(binary.lstat()) != before:
+         raise VerificationError("portable checker changed while running")
+-    if report is None:
+-        if result.returncode:
++    if result is None:
++        if verdict.returncode:
+             raise VerificationError("portable evaluation failed")
+-    elif result.returncode or result.stdout != b"true\n":
+-        raise VerificationError("portable report verification failed")
+-    return result.stdout
++    elif verdict.returncode or verdict.stdout != b"true\n":
++        raise VerificationError("portable result verification failed")
++    return verdict.stdout
+diff --git a/src/viper/_portable_run.py b/src/viper/_portable_run.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff25e38b334743e4bfcc7db5ee40660b8c76d2a7
+--- /dev/null
++++ b/src/viper/_portable_run.py
+@@ -0,0 +1,300 @@
++"""Publish portable metric results through VIPER's ordinary artifact store."""
++
++from __future__ import annotations
++
++import json
++import os
++import struct
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from typing import Literal, Self
++
++from pydantic import Field, model_validator
++
++from . import _portable_execution as execution
++from . import _portable_trace as tracing
++from . import diagnostics
++from ._cloud import canonical_json_bytes
++from ._diagnostic import Authorization, Origin
++from ._file_identity import identify_path, open_file
++from ._portable_plan import Plan
++from ._schema import ProtocolModel, RelPath
++from ._storage_registry import StorageRegistryError
++from ._verification.paths import run_root
++from .artifact_values import ArtifactPointer
++from .evidence import VerificationError
++from .metrics import MeasurementAddress
++from .references import FileIdentity, ResolvedFileRef
++from .repository import resolve_path
++from .runs import RunAttempt, RunPlan
++from .storage import ArtifactStore, LocalStoreError
++from .workspace import RunWorkspaceLock
++
++
++def result_path(owner: Origin, run: RunPlan | None = None) -> str:
++    """Use one deterministic verification path per authorized output."""
++    if run is not None and run.run_id != owner.run:
++        raise VerificationError("different producing run")
++    root = owner.run if run is None else run_root(run)
++    return (
++        f"{root}/attempts/{owner.attempt}/metric_verification/"
++        f"{owner.stage}.portable.json"
++    )
++
++
++def _matches(reference: ResolvedFileRef, identity: FileIdentity) -> bool:
++    """Compare content independently of the current storage location."""
++    return (reference.sha256, reference.bytes) == (identity.sha256, identity.bytes)
++
++
++class MetricResult(ProtocolModel):
++    """One multi-field artifact with both worker traces and all audit dependencies."""
++
++    schema_version: Literal[2] = Field(description="Portable verification format.")
++    path: RelPath = Field(description="Owning attempt's registered verification file.")
++    authorization: Authorization = Field(
++        description="Producing run, approved formula and two execution IDs."
++    )
++    calculation: execution.Record = Field(
++        description="Plan, ordered field bits, input uses and execution traces."
++    )
++    source: ResolvedFileRef = Field(description="Exact original input for an audit.")
++    checker: ResolvedFileRef = Field(description="Pinned Lean checker for an audit.")
++
++    @model_validator(mode="after")
++    def check_evidence(self) -> Self:
++        """Check internal bindings without opening the input file or invoking Lean."""
++        owner = self.authorization.origin
++        if not (
++            self.path == result_path(owner)
++            or self.path.endswith("/" + result_path(owner))
++        ):
++            raise VerificationError("result path differs from its producing run")
++        record = self.calculation
++        plan = record.plan
++        execution.check_bindings(plan, self.authorization, record)
++        if not _matches(self.source, plan.source.identity) or not _matches(
++            self.checker, plan.checker
++        ):
++            raise VerificationError("different portable audit dependencies")
++        if tuple(name for name, _ in record.measurement.result) != tuple(
++            f.name for f in plan.fields
++        ):
++            raise VerificationError("different portable result fields")
++        for worker in (record.measurement, record.verification):
++            scope = tracing.scope(self.authorization, worker.purpose)
++            if (
++                worker.trace.authorization != scope.authorization
++                or worker.trace.execution != worker.execution
++                or worker.trace.purpose != worker.purpose
++                or worker.trace_sha256 != tracing.digest(worker.trace, worker.result)
++            ):
++                raise VerificationError("detached portable worker evidence")
++        return self
++
++    @property
++    def fields(self) -> dict[str, float]:
++        """Read the original binary64 values in the order requested."""
++        return {
++            name: struct.unpack(">d", bits.to_bytes(8, "big"))[0]
++            for name, bits in self.calculation.measurement.result
++        }
++
++    def __getitem__(self, field: str) -> float:
++        """Select one named output for downstream use."""
++        return self.fields[field]
++
++    def address(self, field: str) -> MeasurementAddress:
++        """Retain the producing run and field ordinal in the verification file."""
++        return self.calculation.address(field)._replace(file=self.path)
++
++
++def decode_result(document: object) -> MetricResult:
++    """Decode JSON arrays through the strict wire schema after document resolution."""
++    return MetricResult.model_validate_json(json.dumps(document))
++
++
++def _read_dependency(path: Path, identity: FileIdentity) -> bytes:
++    """Capture the verified bytes even if the original path later disappears."""
++    with open_file(path, expected=identity) as stream:
++        return stream.read()
++
++
++def execute(
++    plan: Plan,
++    *,
++    artifact: Path,
++    checker: Path,
++    origin: Origin | None = None,
++    run: RunPlan | None = None,
++) -> ResolvedFileRef:
++    """Publish a verified result last. Its resolved reference is the result ID."""
++    store = ArtifactStore()
++    owner = origin if origin is not None else diagnostics.new_origin("portable")
++    key = result_path(owner, run)
++    lock_root = resolve_path(
++        store.repository_root, ".viper/locks/metrics", operation="write"
++    )
++    with RunWorkspaceLock.for_run(lock_root, owner.run):
++        if store.registry.references_at(key):
++            raise VerificationError("metric output already published")
++        auth = diagnostics._authorize(owner, execution.fingerprint(plan))
++        record = execution.compute_verified(plan, auth, artifact, checker)
++
++        # Archive verified dependencies before making a result discoverable.
++        # Identical file bytes reuse the store's existing content-addressed cache.
++        source_name = f"portable/inputs/{plan.source.identity.sha256}.npz"
++        checker_name = f"portable/checkers/{plan.checker.sha256}"
++        deps = store.write(
++            {
++                source_name: _read_dependency(artifact, plan.source.identity),
++                checker_name: _read_dependency(checker, plan.checker),
++            }
++        )
++        result = MetricResult(
++            schema_version=2,
++            path=key,
++            authorization=auth,
++            calculation=record,
++            source=deps[source_name],
++            checker=deps[checker_name],
++        )
++        return store.write({key: canonical_json_bytes(result)})[key]
++
++
++def for_origin(origin: Origin) -> ResolvedFileRef:
++    """Find an unambiguous standalone output in the trusted workspace inventory."""
++    try:
++        matches = ArtifactStore().registry.references_at(result_path(origin))
++    except (StorageRegistryError, ValueError, OSError) as exc:
++        raise VerificationError("missing metric publication") from exc
++    if len(matches) != 1:
++        raise VerificationError("missing or ambiguous metric publication")
++    return matches.pop()
++
++
++def for_attempt(
++    origin: Origin, attempt: RunAttempt, run: RunPlan | None = None
++) -> ResolvedFileRef:
++    """Select the exact reference retained by a verified producing run attempt."""
++    matches = [
++        ref
++        for ref in attempt.metric_verification_files
++        if ref.stored_at.path == result_path(origin, run)
++    ]
++    if (
++        attempt.status != "succeeded"
++        or attempt.attempt_id != origin.attempt
++        or not any(stage.stage_id == origin.stage for stage in attempt.resolved_stages)
++        or len(matches) != 1
++    ):
++        raise VerificationError("metric is not bound to the producing attempt")
++    return matches[0]
++
++
++def _match_output(
++    run: RunPlan, attempt: RunAttempt, stage: str, selected: ResolvedFileRef
++) -> ResolvedFileRef:
++    """Require the exact path, size and digest even across storage locations."""
++    owner = Origin(
++        run=run.run_id,
++        attempt=attempt.attempt_id,
++        stage=stage,
++        file=f"{run.run_id}/attempts/{attempt.attempt_id}/{stage}/observations.json",
++    )
++    recorded = for_attempt(owner, attempt, run)
++    if recorded.snapshot_member() != selected.snapshot_member():
++        raise VerificationError("stage result differs from the attempt's metric")
++    return selected
++
++
++def _from_pointer(pointer: ArtifactPointer) -> ResolvedFileRef:
++    """Use the same verified producer and snapshot inventory as artifact reads."""
++    from ._artifact_selection import artifact_producer  # noqa: PLC0415
++    from .execution._materialization import _bound_members  # noqa: PLC0415
++    from .storage import workflow  # noqa: PLC0415
++    from .verification import select_artifact_in_run  # noqa: PLC0415
++
++    root = ArtifactStore().repository_root
++    with workflow(root):
++        fetcher, policy, selection, producer = artifact_producer(
++            root, pointer.run, pointer.artifact, pointer.benchmark_result, frozenset()
++        )
++        if producer.result.status != "succeeded":
++            raise VerificationError("no successful metric attempt")
++        with fetcher:
++            attempt, stage, _, _, output = select_artifact_in_run(
++                selection, verified_run=producer, policy=policy, fetcher=fetcher
++            )
++            if output.kind != "file":
++                raise VerificationError("metric result must be one artifact file")
++            selected = _bound_members(stage, output, fetcher)[None]
++            return _match_output(producer.plan.run, attempt, stage.stage_id, selected)
++
++
++def load(result_id: ResolvedFileRef | ArtifactPointer) -> MetricResult:
++    """Load an exact verified output without opening any audit dependencies."""
++    managed = isinstance(result_id, ArtifactPointer)
++    if isinstance(result_id, ArtifactPointer):
++        ref = _from_pointer(result_id)
++    elif isinstance(result_id, ResolvedFileRef):
++        ref = result_id
++    else:
++        raise VerificationError("expected a trusted metric result reference")
++    try:
++        store = ArtifactStore()
++        # A file identity tells us which bytes to fetch. The producing attempt
++        # or standalone workspace must independently authorize that identity.
++        if not managed:
++            if ref.stored_at.path.startswith("experiments/"):
++                raise VerificationError(
++                    "managed metrics require a producing run pointer"
++                )
++            if store.registry.references_at(ref.stored_at.path) != {ref}:
++                raise VerificationError(
++                    "unregistered or ambiguous metric result artifact"
++                )
++        raw = store.read(ref)
++        result = MetricResult.model_validate_json(raw)
++        if not managed and result.path != result_path(result.authorization.origin):
++            raise VerificationError("invalid standalone metric path")
++        if ref.stored_at.path != result.path:
++            raise VerificationError("different producing run or metric path")
++        return result
++    except VerificationError:
++        raise
++    except (ValueError, StorageRegistryError, LocalStoreError, OSError) as exc:
++        raise VerificationError("invalid or missing metric result artifact") from exc
++
++
++def _trusted_checker(identity: FileIdentity) -> None:
++    """Require independent approval before executing any stored program bytes."""
++    approved = os.environ.get("VIPER_CHECKER_SHA256")
++    if approved is None:
++        binary = (
++            Path(__file__).resolve().parents[2]
++            / "lean/.lake/build/bin/verifyPortableOutput"
++        )
++        if binary.is_file():
++            approved = identify_path(binary)[0].sha256
++    if identity.sha256 != approved:
++        raise VerificationError("audit checker differs from the trusted installation")
++
++
++def audit(result_id: ResolvedFileRef | ArtifactPointer) -> MetricResult:
++    """Recover both dependencies and reproduce the calculation from original bytes."""
++    saved = load(result_id)
++    plan = saved.calculation.plan
++    _trusted_checker(plan.checker)
++    store = ArtifactStore()
++    source = store.resolve(saved.source)
++    with TemporaryDirectory() as folder:
++        # Execute only a private copy. Leave the shared artifact cache immutable.
++        binary = Path(folder) / "verifyPortableOutput"
++        binary.write_bytes(store.read(saved.checker))
++        identify_path(binary, expected=plan.checker)
++        binary.chmod(0o700)
++        execution.check_original(
++            plan, saved.authorization, saved.calculation, source, binary
++        )
++    return saved
+diff --git a/src/viper/_portable_scheduling.py b/src/viper/_portable_scheduling.py
+index 26c94b2a812bea09e59d2fcab82ac2f8892aaba4..300ca9cd10aad12ed211e0e7cdd06adc9f9b3338 100644
+--- a/src/viper/_portable_scheduling.py
++++ b/src/viper/_portable_scheduling.py
+@@ -144,6 +144,18 @@ def execute(
+     Failure of a node invalidates every consuming batch, even a prior tile.
+     """
+     _check(request, plan, sharing)
++    return _execute_checked(plan, request.batches, flush_after)
++
++
++def execute_single(graph: cs.Graph) -> Result:
++    """Give a reconstructed single-call graph the same scheduler and fresh cache."""
++    return _execute_checked(Schedule(graph, ((Slot(0, 0),),)), ("single",), ())
++
++
++def _execute_checked(
++    plan: Schedule, batches: tuple[str, ...], flush_after: tuple[int, ...]
++) -> Result:
++    """Resolve checked roots and record actual visits, including every cache miss."""
+     if (
+         type(flush_after) is not tuple
+         or any(type(t) is not int or not 0 <= t < len(plan.tiles) for t in flush_after)
+@@ -154,7 +166,7 @@ def execute(
+     consumers: list[set[str]] = [set() for _ in graph.nodes]
+     for use, node in zip(graph.uses, graph.links, strict=True):
+         consumers[node].add(use.address.batch)
+-    roots: list[list[tuple[cs.Address, int]]] = [[] for _ in request.calls]
++    roots: list[list[tuple[cs.Address, int]]] = [[] for _ in batches]
+     for address, node in graph.roots:
+         roots[address.call].append((address, node))
+     failed: set[str] = set()
+@@ -208,7 +220,7 @@ def execute(
+             evictions.append((t, tuple(sorted(cache))))
+             cache.clear()
+     fields = tuple((a, staged[a]) for a, _ in graph.roots if a.batch not in failed)
+-    rejected = tuple(b for b in dict.fromkeys(request.batches) if b in failed)
++    rejected = tuple(b for b in dict.fromkeys(batches) if b in failed)
+     return Result(fields, rejected, tuple(attempts), tuple(evictions))
+ 
+ 
+diff --git a/src/viper/_portable_sharing.py b/src/viper/_portable_sharing.py
+index b1c92313c62d40c79c1245c5e2cd64a1b187b56b..4c5bda49b38be966b5a1ba2752d5e1d37d4d5c07 100644
+--- a/src/viper/_portable_sharing.py
++++ b/src/viper/_portable_sharing.py
+@@ -2,7 +2,7 @@
+ 
+ from __future__ import annotations
+ 
+-from collections.abc import Callable
++from collections.abc import Callable, Mapping
+ from dataclasses import dataclass, fields, is_dataclass
+ from fractions import Fraction
+ from pathlib import Path
+@@ -12,7 +12,7 @@ from pydantic import BaseModel, TypeAdapter
+ 
+ from . import _portable_expression as ex
+ from ._portable_batch import ProjectedCall
+-from ._portable_plan import Formula
++from ._portable_plan import Formula, Plan, Rows
+ from ._portable_projection import (
+     BoundPin,
+     Member,
+@@ -57,13 +57,21 @@ class Source:
+     members: tuple[Member, ...]
+ 
+ 
++@dataclass(frozen=True)
++class KeyedSource:
++    """Rows from one authenticated plan, including equal values at distinct keys."""
++
++    plan: str
++    members: tuple[Member, ...]
++
++
+ @dataclass(frozen=True)
+ class Op:
+     """A frontend-independent resolved operator with ordered vector labels."""
+ 
+     tag: str
+     axis: tuple[str, ...] | None
+-    source: Source | None = None
++    source: Source | KeyedSource | None = None
+     factor: Fraction | None = None
+     positions: tuple[int, ...] = ()
+     schema: int = 1
+@@ -255,7 +263,6 @@ def authenticate(request: Request) -> tuple[Use, ...]:
+ 
+     uses: list[Use] = []
+     for i, (c, p) in enumerate(zip(request.calls, projections, strict=True)):
+-        names = tuple(n for n, _ in c.bindings)
+         if (
+             type(c.fields) is not tuple
+             or not c.fields
+@@ -265,54 +272,10 @@ def authenticate(request: Request) -> tuple[Use, ...]:
+         ):
+             raise VerificationError("VR-USE missing or duplicate field")
+ 
+-        def visit(x: Expr, path: tuple[int, ...], address: Address) -> None:
+-            if len(path) >= 64 or type(x) not in (
+-                ex.Input,
+-                ex.Mean,
+-                ex.VectorSub,
+-                ex.Dot,
+-                ex.Add,
+-                ex.Sub,
+-                ex.Scale,
+-            ):
+-                raise VerificationError("VR-USE unsupported expression")
+-            role = None
+-            reads: tuple[tuple[int, Member], ...] = ()
+-            source = None
+-            positions: tuple[int, ...] = ()
+-            if isinstance(x, (ex.Input, ex.Mean)):
+-                role = x.role if isinstance(x, ex.Input) else x.collection_name
+-                declared = None if isinstance(x, ex.Input) else x.expected_positions
+-                if x.axis != p.axis:
+-                    raise VerificationError("VR-USE unresolved axis")
+-                j = names.index(role)
+-                positions = declared if declared is not None else (0,)
+-                reads = tuple((k, p.read(j, k)) for k in positions)
+-                source = Source(c.pin.pin, c.bindings[j][1], tuple(m for _, m in reads))
+-            axis = (
+-                x.left.axis
+-                if isinstance(x, ex.Dot)
+-                else x.axis
+-                if isinstance(x, (ex.Input, ex.Mean, ex.VectorSub))
+-                else None
+-            )
+-            weight = (
+-                Fraction(x.factor.numerator, x.factor.denominator)
+-                if isinstance(x, ex.Scale)
+-                else None
+-            )
+-            uses.append(
+-                Use(
+-                    address,
+-                    path,
+-                    role,
+-                    Op(x.op, axis, source, weight, positions),
+-                    reads,
+-                )
+-            )
+-            for k, y in enumerate(_children(x)):
+-                visit(y, (*path, k), address)
+-
++        sources = {
++            role: Source(c.pin.pin, selection, p.groups[j])
++            for j, (role, selection) in enumerate(c.bindings)
++        }
+         for j, f in enumerate(c.fields):
+             try:
+                 checked = Formula.model_validate(_data(f), strict=True)
+@@ -320,19 +283,106 @@ def authenticate(request: Request) -> tuple[Use, ...]:
+                 raise VerificationError("VR-USE invalid typed field") from exc
+             if not same(checked, f):
+                 raise VerificationError("VR-USE noncanonical field")
+-            visit(
+-                f.expression,
+-                (),
+-                Address(request.scope, i, c.ordinal, request.batches[i], j, f.name),
++            address = Address(
++                request.scope, i, c.ordinal, request.batches[i], j, f.name
++            )
++            uses.extend(_field_uses(f.expression, address, p.axis, sources))
++    return tuple(uses)
++
++
++def _field_uses(
++    expression: Expr,
++    field: Address,
++    axis_labels: tuple[str, ...] | None,
++    sources: Mapping[str, Source | KeyedSource],
++) -> tuple[Use, ...]:
++    """Preserve each path and role before sharing any arithmetic."""
++    uses: list[Use] = []
++
++    def visit(x: Expr, path: tuple[int, ...], address: Address) -> None:
++        if len(path) >= 64 or type(x) not in (
++            ex.Input,
++            ex.Mean,
++            ex.VectorSub,
++            ex.Dot,
++            ex.Add,
++            ex.Sub,
++            ex.Scale,
++        ):
++            raise VerificationError("VR-USE unsupported expression")
++        role = None
++        reads: tuple[tuple[int, Member], ...] = ()
++        source: Source | KeyedSource | None = None
++        positions: tuple[int, ...] = ()
++        if isinstance(x, (ex.Input, ex.Mean)):
++            role = x.role if isinstance(x, ex.Input) else x.collection_name
++            positions = (0,) if isinstance(x, ex.Input) else x.expected_positions
++            if axis_labels is not None and x.axis != axis_labels:
++                raise VerificationError("VR-USE unresolved axis")
++            source = sources[role]
++            reads = tuple(zip(positions, source.members, strict=True))
++        axis = (
++            x.left.axis
++            if isinstance(x, ex.Dot)
++            else x.axis
++            if isinstance(x, (ex.Input, ex.Mean, ex.VectorSub))
++            else None
++        )
++        weight = (
++            Fraction(x.factor.numerator, x.factor.denominator)
++            if isinstance(x, ex.Scale)
++            else None
++        )
++        uses.append(
++            Use(
++                address,
++                path,
++                role,
++                Op(x.op, axis, source, weight, positions),
++                reads,
+             )
++        )
++        for k, y in enumerate(_children(x)):
++            visit(y, (*path, k), address)
++
++    visit(expression, (), field)
+     return tuple(uses)
+ 
+ 
++def keyed_graph(scope: Scope, plan: Plan, rows: Rows) -> Graph:
++    """Build and reconstruct a single plan using original NPZ row positions."""
++    members: dict[str, list[Member]] = {}
++    for arg, (row, words) in zip(plan.arguments, rows, strict=True):
++        item = Member(restart=0, column=row, label=arg.key, words=tuple(words))
++        members.setdefault(arg.role, []).append(item)
++
++    sources = {
++        role: KeyedSource(scope.workload, tuple(group))
++        for role, group in members.items()
++    }
++    uses: list[Use] = []
++    for index, field in enumerate(plan.fields):
++        address = Address(scope, 0, 0, "single", index, field.name)
++        # resolve has checked each leaf against the original source columns.
++        uses.extend(_field_uses(field.expression, address, None, sources))
++
++    expected = tuple(uses)
++    graph = _intern(expected, True, hash)
++    _reconstruct(scope, ((0, "single", plan.fields),), expected, graph, True)
++    return graph
++
++
+ def discover(
+     request: Request, *, sharing: bool = True, digest: Callable[[Node], int] = hash
+ ) -> Graph:
+     """Intern only after all reads succeed. A digest selects a candidate list."""
+-    uses = authenticate(request)
++    return _intern(authenticate(request), sharing, digest)
++
++
++def _intern(
++    uses: tuple[Use, ...], sharing: bool, digest: Callable[[Node], int]
++) -> Graph:
++    """Use a local table for the complete set of authenticated occurrences."""
+     if type(sharing) is not bool:
+         raise VerificationError("VR-KEY unknown sharing mode")
+     nodes: list[Node] = []
+@@ -373,6 +423,21 @@ def expand(
+ ) -> tuple[tuple[Formula, ...], ...]:
+     """Rebuild original expressions along checked paths, allowing renumbering."""
+     uses = authenticate(request)
++    calls = tuple(
++        (c.ordinal, batch, c.fields)
++        for c, batch in zip(request.calls, request.batches, strict=True)
++    )
++    return _reconstruct(request.scope, calls, uses, g, sharing)
++
++
++def _reconstruct(
++    scope: Scope,
++    calls: tuple[tuple[int, str, tuple[Formula, ...]], ...],
++    uses: tuple[Use, ...],
++    g: Graph,
++    sharing: bool,
++) -> tuple[tuple[Formula, ...], ...]:
++    """Check every edge and recover each authorized formula from the graph."""
+     if type(g) is not Graph:
+         raise VerificationError("VR-GRAPH malformed graph")
+     if (
+@@ -439,10 +504,10 @@ def expand(
+ 
+     output = []
+     root = 0
+-    for i, c in enumerate(request.calls):
++    for i, (ordinal, batch, formulas) in enumerate(calls):
+         rebuilt = []
+-        for j, f in enumerate(c.fields):
+-            a = Address(request.scope, i, c.ordinal, request.batches[i], j, f.name)
++        for j, f in enumerate(formulas):
++            a = Address(scope, i, ordinal, batch, j, f.name)
+             if (
+                 root >= len(g.roots)
+                 or type(g.roots[root]) is not tuple
+@@ -455,7 +520,7 @@ def expand(
+                 raise VerificationError("VR-GRAPH wrong result type")
+             rebuilt.append(Formula(name=a.name, expression=x))
+             root += 1
+-        if not same(tuple(rebuilt), c.fields):
++        if not same(tuple(rebuilt), formulas):
+             raise VerificationError("VR-GRAPH reconstruction mismatch")
+         output.append(tuple(rebuilt))
+     if root != len(g.roots) or cursor != len(uses) or len(touched) != len(g.nodes):
+diff --git a/src/viper/_portable_trace.py b/src/viper/_portable_trace.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..27d39ef65bba2855a89a33b419208a8ac28e8e6a
+--- /dev/null
++++ b/src/viper/_portable_trace.py
+@@ -0,0 +1,155 @@
++"""Record and check the exact single-call CPU schedule of a portable worker."""
++
++from __future__ import annotations
++
++import hashlib
++import struct
++from typing import Annotated, Literal
++
++from pydantic import ConfigDict, Field, TypeAdapter
++
++from . import _portable_scheduling as scheduling
++from . import _portable_sharing as sharing
++from ._cloud import canonical_json_bytes
++from ._diagnostic import Authorization, Purpose, Token
++from ._portable_plan import Plan, Rows
++from ._portable_types import FieldBits
++from ._schema import SHA256, NonEmptyStr, ProtocolModel
++from .evidence import VerificationError
++
++Index = Annotated[int, Field(strict=True, ge=0)]
++_axis = TypeAdapter(tuple[str, ...])
++_results = TypeAdapter(FieldBits)
++
++
++class Operation(ProtocolModel):
++    """One typed node, identified locally by its position in the node table."""
++
++    model_config = ConfigDict(strict=True)
++    tag: NonEmptyStr = Field(description="Original v1 operator before optimization.")
++    children: tuple[Index, ...] = Field(description="Ordered operand node IDs.")
++    axis: SHA256 | None = Field(description="Identity of the original ordered axis.")
++    rows: tuple[tuple[Index, Index], ...] = Field(
++        description="Ordered source keys and physical rows for this operand."
++    )
++    factor: tuple[int, int] | None = Field(description="Exact reduced scale, if any.")
++
++
++class Trace(ProtocolModel):
++    """A single resident call with one tile, one slot and no rewrites or evictions."""
++
++    model_config = ConfigDict(strict=True)
++    route: Literal["exact-cpu-v1"] = Field(description="Checked execution policy.")
++    authorization: SHA256 = Field(
++        description="Owner, complete plan identity and both authorized executions."
++    )
++    purpose: Purpose = Field(description="Worker responsible for these events.")
++    execution: Token = Field(description="Invocation that owns this graph and cache.")
++    nodes: tuple[Operation, ...] = Field(
++        min_length=1, description="Operations used by this calculation."
++    )
++    uses: tuple[tuple[Index, tuple[Index, ...], str | None, Index], ...] = Field(
++        min_length=1,
++        description="Field index, operand path, role and node for each use.",
++    )
++    roots: tuple[tuple[str, Index], ...] = Field(
++        min_length=1, description="Requested field names and their producing nodes."
++    )
++    visits: tuple[tuple[Index, Index, Index], ...] = Field(
++        min_length=1, description="Actual tile, slot and node for every computation."
++    )
++
++
++def scope(auth: Authorization, purpose: Purpose) -> sharing.Scope:
++    """Authorize one worker with identities derived before either process starts."""
++    grant = hashlib.sha256(canonical_json_bytes(auth)).hexdigest()
++    return sharing.Scope(
++        auth.origin.file, auth.plan, grant, purpose, getattr(auth, purpose)
++    )
++
++
++def _operation(node: sharing.Node, ids: tuple[int, ...]) -> Operation:
++    """Describe an operator without duplicating the input vectors on disk."""
++    op = node.op
++    members = op.source.members if op.source is not None else ()
++    return Operation(
++        tag=op.tag,
++        children=tuple(ids[k] for k in node.children),
++        axis=None
++        if op.axis is None
++        else hashlib.sha256(_axis.dump_json(op.axis)).hexdigest(),
++        rows=tuple((m.label, m.column) for m in members),
++        factor=None if op.factor is None else op.factor.as_integer_ratio(),
++    )
++
++
++def _describe(
++    graph: sharing.Graph,
++    owner: sharing.Scope,
++    purpose: Purpose,
++    ids: tuple[int, ...],
++    visits: tuple[tuple[int, int, int], ...],
++) -> Trace:
++    """Translate graph references into the worker's local numbering."""
++    table = tuple(_operation(node, ids) for node in graph.nodes)
++    ordered = tuple(table[i] for i in sorted(range(len(ids)), key=ids.__getitem__))
++    return Trace(
++        route="exact-cpu-v1",
++        authorization=owner.authorization,
++        purpose=purpose,
++        execution=owner.execution,
++        nodes=ordered,
++        uses=tuple(
++            (u.address.field, u.path, u.role, ids[k])
++            for u, k in zip(graph.uses, graph.links, strict=True)
++        ),
++        roots=tuple((a.name, ids[k]) for a, k in graph.roots),
++        visits=visits,
++    )
++
++
++def calculate(
++    plan: Plan, rows: Rows, auth: Authorization, purpose: Purpose
++) -> tuple[FieldBits, Trace]:
++    """Use the scheduler's actual fields and cache misses for this worker's reply."""
++    owner = scope(auth, purpose)
++    graph = sharing.keyed_graph(owner, plan, rows)
++    run = scheduling.execute_single(graph)
++    if run.failed or run.evictions or any(a.error is not None for a in run.attempts):
++        raise VerificationError("VR-REPLAY incomplete resident computation")
++    visits = tuple((a.tile, a.slot, a.node) for a in run.attempts)
++    ids = tuple(range(len(graph.nodes)))
++    trace = _describe(graph, owner, purpose, ids, visits)
++    result = tuple(
++        (address.name, int.from_bytes(struct.pack(">d", float(value)), "big"))
++        for address, value in run.fields
++    )
++    return result, trace
++
++
++def encode_result(result: FieldBits) -> bytes:
++    """Encode the exact bit patterns passed to the independent Lean checker."""
++    return _results.dump_json(result)
++
++
++def digest(trace: Trace, result: FieldBits) -> str:
++    """Bind this ordered answer to the complete trace of the authorized worker."""
++    return hashlib.sha256(
++        canonical_json_bytes(trace) + encode_result(result)
++    ).hexdigest()
++
++
++def check(
++    plan: Plan, rows: Rows, auth: Authorization, purpose: Purpose, trace: Trace
++) -> None:
++    """Rebuild the graph from the original rows and check the execution sequence."""
++    owner = scope(auth, purpose)
++    graph = sharing.keyed_graph(owner, plan, rows)
++    # The resident scheduler visits each dependency before its first consumer.
++    # A worker may label those visits differently. The labels must form a bijection.
++    ids = tuple(k for _, _, k in trace.visits)
++    if sorted(ids) != list(range(len(graph.nodes))):
++        raise VerificationError("VR-REPLAY missing or repeated node execution")
++    expected = _describe(graph, owner, purpose, ids, tuple((0, 0, k) for k in ids))
++    if trace != expected:
++        raise VerificationError("VR-REPLAY trace differs from the authorized graph")
+diff --git a/src/viper/_portable_types.py b/src/viper/_portable_types.py
+index a72649c2706a770eda7c8ef1729f39a710e049a0..919fccaabf309a27c74601357e440b3da755c1bf 100644
+--- a/src/viper/_portable_types.py
++++ b/src/viper/_portable_types.py
+@@ -7,7 +7,11 @@ from typing import Annotated, Self
+ 
+ from pydantic import AfterValidator, ConfigDict, Field, model_validator
+ 
+-from ._schema import ProtocolModel
++from ._schema import NonEmptyStr, ProtocolModel
++
++# Keep every bit in transit, including the sign of a rounded zero.
++Binary64 = Annotated[int, Field(strict=True, ge=0, lt=2**64)]
++FieldBits = tuple[tuple[NonEmptyStr, Binary64], ...]
+ 
+ 
+ def _unique(positions: tuple[int, ...]) -> tuple[int, ...]:
+diff --git a/src/viper/_verification/metrics.py b/src/viper/_verification/metrics.py
+index c708903a9049b102f5e5f5ea94698ca39bddfc24..506c42bea9606cb04e03cc0a21eefc2c148107e7 100644
+--- a/src/viper/_verification/metrics.py
++++ b/src/viper/_verification/metrics.py
+@@ -52,6 +52,39 @@ def resolve_metric_dependencies(
+     )
+ 
+ 
++def _portable_evidence(
++    reference: ResolvedFileRef,
++    attempt: RunAttempt,
++    records: storage.RecordResolver,
++    run: RunPlan | None = None,
++    stages: Mapping[StageId, StageResult] | None = None,
++) -> bool:
++    """Require multi-field evidence to match its declared stage output exactly."""
++    if not reference.stored_at.path.endswith(".portable.json"):
++        return False
++
++    from .._portable_run import decode_result, result_path  # noqa: PLC0415
++
++    result = records.resolve(reference, decode_result, "invalid portable result")
++    owner = result.authorization.origin
++    if (
++        owner.attempt != attempt.attempt_id
++        or not any(s.stage_id == owner.stage for s in attempt.resolved_stages)
++        or result.path != reference.stored_at.path
++        or (run is not None and result.path != result_path(owner, run))
++    ):
++        raise VerificationError("portable result belongs to a different attempt")
++
++    if stages is not None:
++        stage = stages.get(owner.stage)
++        if stage is None or not any(
++            item.kind == "file" and item.file == reference.snapshot_member()
++            for item in stage.artifacts.values()
++        ):
++            raise VerificationError("portable result differs from the stage output")
++    return True
++
++
+ def eval_metric_receipts(
+     attempt: RunAttempt,
+     stage_id: str,
+@@ -70,6 +103,11 @@ def eval_metric_receipts(
+             references.append(evidence.verification)
+     receipts: dict[str, tuple[ResolvedFileRef, MetricVerificationReceipt]] = {}
+     for reference in references:
++        if reference in attempt.metric_verification_files and _portable_evidence(
++            reference, attempt, records
++        ):
++            # Scalar comparators still require their own measurement receipts.
++            continue
+         receipt = records.resolve(
+             reference,
+             MetricVerificationReceipt.model_validate,
+@@ -148,6 +186,8 @@ def verify_recomputed_metrics(
+             raise VerificationError(
+                 "metric verification files must use immutable artifact storage"
+             )
++        if _portable_evidence(reference, attempt, records, plan.run, resolved_stages):
++            continue
+         receipt = records.resolve(
+             reference,
+             MetricVerificationReceipt.model_validate,
+diff --git a/src/viper/portable.py b/src/viper/portable.py
+index cec206fb95927fcfa5ab2683b8866edf1c630acc..73611ff2265c75fe9082c9cc5fa787b96ca2efa7 100644
+--- a/src/viper/portable.py
++++ b/src/viper/portable.py
+@@ -1,24 +1,24 @@
+-"""Build formulas for Lean to evaluate once the input rows are available."""
++"""Build portable formulas and retrieve or audit a previously verified metric."""
+ 
+ from __future__ import annotations
+ 
+ from . import _portable_expression as _expr
+-from ._portable_execution import Record, execute, reload
+ from ._portable_plan import InputUse, Plan, plan, verify
++from ._portable_run import MetricResult, audit, load
+ from ._portable_types import Axis, Positions, Rational
+ 
+ __all__ = [
+     "InputUse",
++    "MetricResult",
+     "Plan",
+     "Rational",
+-    "Record",
+     "add",
++    "audit",
+     "dot",
+-    "execute",
+     "input",
++    "load",
+     "mean",
+     "plan",
+-    "reload",
+     "scale",
+     "sub",
+     "verify",
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 153cca9bd022eace37a5e35b318f491f5e24e8a7..f5617d224c264c34a85a68e35e19a8963baa4960 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -40,6 +40,11 @@ TIER_BY_MODULE = {
+     "test_portable_batch": "integration",
+     "test_portable_sharing": "integration",
+     "test_portable_scheduling": "integration",
++    "test_portable_sharing_replay": "integration",
++    "test_portable_retention": "integration",
++    "test_portable_graph_trace": "integration",
++    "test_portable_result_artifact": "integration",
++    "test_portable_metric_reuse": "integration",
+     "test_portable_sharing_reference": "integration",
+     "test_portable_uses": "integration",
+     "test_portable_projection": "integration",
+@@ -134,6 +139,11 @@ DOMAIN_BY_MODULE = {
+     "test_portable_batch": "domain_artifacts",
+     "test_portable_sharing": "domain_artifacts",
+     "test_portable_scheduling": "domain_artifacts",
++    "test_portable_sharing_replay": "domain_artifacts",
++    "test_portable_retention": "domain_artifacts",
++    "test_portable_graph_trace": "domain_artifacts",
++    "test_portable_result_artifact": "domain_artifacts",
++    "test_portable_metric_reuse": "domain_artifacts",
+     "test_portable_sharing_reference": "domain_artifacts",
+     "test_portable_uses": "domain_artifacts",
+     "test_portable_projection": "domain_artifacts",
+diff --git a/tests/test_portable_graph_trace.py b/tests/test_portable_graph_trace.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..72ccf7cd1a63eda2abc1c0c4093abd8a7a68ca78
+--- /dev/null
++++ b/tests/test_portable_graph_trace.py
+@@ -0,0 +1,158 @@
++"""Exercise actual worker node visits and independently checked execution traces."""
++
++import json
++from pathlib import Path
++
++import pytest
++
++from tests import test_portable_sharing_replay as replay
++from viper import _portable_execution as execution
++from viper import _portable_sharing as sharing
++from viper import _portable_trace as tracing
++from viper import diagnostics
++from viper.evidence import VerificationError
++
++checker = replay.checker
++publication = replay.publication
++saved = replay.saved
++
++
++def test_actual_worker_visits(saved, tmp_path: Path, checker: Path, monkeypatch):
++    """Compare physical calls to the two verified traces of a real publication."""
++    plan, reference, expected = saved
++    record = execution.load(plan, reference, expected=expected, store=tmp_path)
++    left, right = record.measurement.trace, record.verification.trace
++    assert left.execution != right.execution
++    assert left.nodes == right.nodes
++    assert left.uses == right.uses
++    assert left.visits == right.visits
++    assert len(left.visits) == len(left.nodes) < len(left.uses)
++    means = [i for i, node in enumerate(left.nodes) if node.tag == "mean"]
++    assert len(means) == 1
++    assert [k for _, _, role, k in left.uses if role == "A"] == means * 2
++
++    observed = []
++    compute = sharing.compute
++
++    def count(op, args):
++        """Record arithmetic operations performed by the actual scheduler."""
++        observed.append(op.tag)
++        return compute(op, args)
++
++    monkeypatch.setattr(sharing, "compute", count)
++    job = execution._Job(
++        plan=plan,
++        artifact=tmp_path / "bank.npz",
++        checker=checker,
++        authorization=diagnostics._authorize(
++            diagnostics.new_origin("observed"), reference.authorization.plan
++        ),
++        purpose="measurement",
++    )
++    execution.run_worker(job.model_dump_json().encode())
++    assert observed == [left.nodes[k].tag for _, _, k in left.visits]
++    assert observed.count("mean") == 1
++
++
++def _reseal(worker) -> None:
++    """Recalculate the digest to force structural replay to catch the change."""
++    parsed = execution._Execution.model_validate_json(json.dumps(worker))
++    worker["trace_sha256"] = tracing.digest(parsed.trace, parsed.result)
++
++
++@pytest.mark.parametrize(
++    "change",
++    [
++        "other_worker",
++        "missing_visit",
++        "swapped_use",
++        "wrong_root",
++        "wrong_row",
++        "edge",
++        "extra_visit",
++        "wrong_tile",
++        "stale_digest",
++    ],
++)
++def test_forged_graph(saved, tmp_path: Path, checker: Path, change: str):
++    """Reject a modified execution trace even when the exact answers still agree."""
++    plan, reference, _ = saved
++    path = tmp_path / reference.authorization.origin.file
++    record = json.loads(path.read_bytes())
++    worker = record["verification"]
++    trace = worker["trace"]
++    if change == "other_worker":
++        worker["trace"] = record["measurement"]["trace"]
++    elif change == "missing_visit":
++        trace["visits"].pop()
++    elif change == "swapped_use":
++        uses = trace["uses"]
++        uses[0], uses[1] = uses[1], uses[0]
++    elif change == "wrong_root":
++        trace["roots"].reverse()
++    elif change == "wrong_row":
++        next(n for n in trace["nodes"] if n["rows"])["rows"][0][1] += 1
++    elif change == "edge":
++        next(n for n in trace["nodes"] if n["children"])["children"][0] += 1
++    elif change == "extra_visit":
++        trace["visits"].append(trace["visits"][0])
++    elif change == "wrong_tile":
++        trace["visits"][0][0] = 1
++    else:
++        worker["trace_sha256"] = "0" * 64
++
++    if change != "stale_digest":
++        _reseal(worker)
++    forged = replay._replace_record(tmp_path, reference, record)
++    with pytest.raises(VerificationError, match="VR-REPLAY"):
++        execution.audit(
++            plan,
++            forged,
++            artifact=tmp_path / "bank.npz",
++            checker=checker,
++            store=tmp_path,
++        )
++
++
++def test_renumbered_graph(saved, tmp_path: Path, checker: Path):
++    """Graph-local IDs may change when all operations and links move together."""
++    plan, reference, _ = saved
++    path = tmp_path / reference.authorization.origin.file
++    record = json.loads(path.read_bytes())
++    worker = record["verification"]
++    trace = worker["trace"]
++    last = len(trace["nodes"]) - 1
++    trace["nodes"].reverse()
++    for node in trace["nodes"]:
++        node["children"] = [last - k for k in node["children"]]
++    for table in ("roots", "visits", "uses"):
++        for entry in trace[table]:
++            entry[-1] = last - entry[-1]
++    _reseal(worker)
++    relabeled = replay._replace_record(tmp_path, reference, record)
++    checked = execution.audit(
++        plan, relabeled, artifact=tmp_path / "bank.npz", checker=checker, store=tmp_path
++    )
++    assert checked.measurement.result == checked.verification.result
++
++
++def test_wrong_graph_before_publication(tmp_path: Path, checker: Path, monkeypatch):
++    """Both workers omit the same operation. The publisher must reject both."""
++    artifact = tmp_path / "bank.npz"
++    plan = replay.examples._example(checker, artifact)
++    owner = diagnostics.new_origin("portable")
++    original = diagnostics._worker_bytes
++
++    def truncate(job, *options):
++        """Leave answers intact and remove one recorded arithmetic operation."""
++        reply = json.loads(original(job, *options))
++        reply["trace"]["visits"].pop()
++        _reseal(reply)
++        return json.dumps(reply).encode()
++
++    monkeypatch.setattr(diagnostics, "_worker_bytes", truncate)
++    with pytest.raises(VerificationError, match="VR-REPLAY"):
++        execution.execute(
++            plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
++        )
++    assert not (tmp_path / owner.file).exists()
+diff --git a/tests/test_portable_metric_reuse.py b/tests/test_portable_metric_reuse.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..98ab9a6b93989738855789a61afa7f04b357a6e9
+--- /dev/null
++++ b/tests/test_portable_metric_reuse.py
+@@ -0,0 +1,112 @@
++"""Reuse one verified seven-field observation across two research questions."""
++
++from pathlib import Path
++
++import numpy as np
++import pytest
++
++from tests import test_portable_plan as examples
++from tests.test_entity_resolution import _fit, _source
++from viper import _portable_execution, _portable_run, diagnostics, portable
++from viper._file_identity import identify_path
++from viper.references import FileIdentity
++from viper.storage import ArtifactStore
++
++checker = examples.checker
++
++
++def _comparison(checker: Path, path: Path) -> portable.Plan:
++    """Build the four exact products from two basis vectors and two group means."""
++    axis = ("x", "y")
++    # All source entries are exact binary32 integers. Ten rows make each
++    # decimal tenth exact until the seven final binary64 conversions.
++    rows = [[1, 0], [0, 1], [8, 6], *([[0, 0]] * 9), [5, 9], *([[0, 0]] * 9)]
++    keys = tuple(range(100, 100 + len(rows)))
++    bank = _fit(keys=keys, words=np.array(rows, dtype="<f4").view("<u4"), genes=axis)
++    path.write_bytes(bank.read_bytes())
++    a = portable.input("a", axis)
++    b = portable.input("b", axis)
++    c = portable.mean("c", axis, tuple(range(2, 12)))
++    d = portable.mean("d", axis, tuple(range(12, 22)))
++
++    ac, bd = portable.dot(a, c), portable.dot(b, d)
++    ad, bc = portable.dot(a, d), portable.dot(b, c)
++    half = portable.Rational(numerator=1, denominator=2)
++    same = portable.scale(half, portable.add(ac, bd))
++    swapped = portable.scale(half, portable.add(ad, bc))
++    return portable.plan(
++        source=_source(bank),
++        inventory=FileIdentity.from_bytes(b"seven-field example"),
++        checker=identify_path(checker)[0],
++        fields={
++            "a_r_a_s": ac,
++            "b_r_b_s": bd,
++            "a_r_b_s": ad,
++            "b_r_a_s": bc,
++            "same": same,
++            "swapped": swapped,
++            "same_minus_swapped": portable.sub(same, swapped),
++        },
++        keys={"a": keys[0], "b": keys[1], "c": keys[2:12], "d": keys[12:]},
++    )
++
++
++def test_one_result_two_questions(
++    tmp_path: Path, checker: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Resolve two field selections from one artifact with all arithmetic disabled."""
++    monkeypatch.chdir(tmp_path)
++    (tmp_path / "viper.toml").touch()
++    path = tmp_path / "bank.npz"
++    plan = _comparison(checker, path)
++    result_id = _portable_run.execute(plan, artifact=path, checker=checker)
++    path.unlink()
++
++    def forbidden(*args, **kwargs):
++        """Fail if either consumer starts a worker, an audit or an input lookup."""
++        raise AssertionError("reading a verified field started another calculation")
++
++    read = ArtifactStore.read
++    opened = []
++
++    def observe(store, reference, **options):
++        """Record each artifact retrieved after publication."""
++        opened.append(reference)
++        return read(store, reference, **options)
++
++    monkeypatch.setattr(ArtifactStore, "read", observe)
++    monkeypatch.setattr(ArtifactStore, "resolve", forbidden)
++    monkeypatch.setattr(diagnostics, "_worker_bytes", forbidden)
++    monkeypatch.setattr(_portable_execution, "check_original", forbidden)
++    monkeypatch.setattr(_portable_execution, "compute_verified", forbidden)
++
++    # The separation question and the within-program similarity question
++    # select different fields of the same observation.
++    separation = portable.load(result_id)
++    similarity = portable.load(result_id)
++    assert isinstance(separation, portable.MetricResult)
++    assert opened == [result_id, result_id]
++    assert separation == similarity
++    expected = [
++        ("a_r_a_s", 0.80),
++        ("b_r_b_s", 0.90),
++        ("a_r_b_s", 0.50),
++        ("b_r_a_s", 0.60),
++        ("same", 0.85),
++        ("swapped", 0.55),
++        ("same_minus_swapped", 0.30),
++    ]
++    assert list(separation.fields.items()) == expected
++    assert separation["same_minus_swapped"] == 0.30
++    # Subtracting the two already rounded binary64 averages would give
++    # 0.29999999999999993. The gap is itself an independently rounded field.
++    assert (
++        separation["same"] - separation["swapped"] != separation["same_minus_swapped"]
++    )
++    assert similarity["a_r_a_s"] == 0.80
++    assert similarity["b_r_b_s"] == 0.90
++    for index, (name, _) in enumerate(expected):
++        address = separation.address(name)
++        assert address == similarity.address(name)
++        assert address.file == result_id.stored_at.path
++        assert address.ordinal == index
+diff --git a/tests/test_portable_plan.py b/tests/test_portable_plan.py
+index 52e1f262e00ed7e433af470becd11db7fcc90744..b58ef35a7ba4ee0e90b2c98eff25599d78a30303 100644
+--- a/tests/test_portable_plan.py
++++ b/tests/test_portable_plan.py
+@@ -1,4 +1,4 @@
+-"""Verify portable reports with the original producer, formula and row identities."""
++"""Verify metric results with the original producer, formula and row identities."""
+ 
+ from __future__ import annotations
+ 
+@@ -151,7 +151,7 @@ def test_verify_rejects_changes(tmp_path: Path, checker: Path) -> None:
+     """Catch a one-bit error, a substitute executable and a changed artifact."""
+     artifact = tmp_path / "bank.npz"
+     plan = _example(checker, artifact)
+-    with pytest.raises(VerificationError, match="report verification failed"):
++    with pytest.raises(VerificationError, match="result verification failed"):
+         portable.verify(plan, _answers(THIRD ^ 1), artifact=artifact, checker=checker)
+     with pytest.raises(ValueError, match="byte-count mismatch"):
+         portable.verify(plan, _answers(), artifact=artifact, checker=artifact)
+@@ -212,14 +212,14 @@ def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> N
+     artifact = tmp_path / "bank.npz"
+     plan = _example(checker, artifact)
+     owner = diagnostics.new_origin("portable")
+-    ref = portable.execute(
++    ref = _portable_execution.execute(
+         plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
+     )
+     with ProcessPoolExecutor(
+         max_workers=1, mp_context=multiprocessing.get_context("spawn")
+     ) as pool:
+         record = pool.submit(
+-            portable.reload,
++            _portable_execution.audit,
+             plan,
+             ref,
+             artifact=artifact,
+@@ -232,8 +232,8 @@ def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> N
+     assert left.execution != right.execution
+     assert left.origin == right.origin == owner
+     assert (
+-        left.report
+-        == right.report
++        left.result
++        == right.result
+         == (
+             ("separation", THIRD),
+             ("distance", 0x3FF0000000000000),
+@@ -257,30 +257,40 @@ def test_execute_and_reload_in_fresh_process(tmp_path: Path, checker: Path) -> N
+         record.address("unknown")
+ 
+     with pytest.raises(VerificationError, match="duplicate invocation"):
+-        portable.execute(
++        _portable_execution.execute(
+             plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
+         )
+     # Reversing the difference preserves the numeric answer.
+     other = _example(checker, artifact, reverse=True)
+     with pytest.raises(VerificationError, match="different portable plan"):
+-        portable.reload(other, ref, artifact=artifact, checker=checker, store=tmp_path)
++        _portable_execution.audit(
++            other, ref, artifact=artifact, checker=checker, store=tmp_path
++        )
+     with pytest.raises(ValueError, match="byte-count mismatch"):
+-        portable.reload(plan, ref, artifact=artifact, checker=artifact, store=tmp_path)
++        _portable_execution.audit(
++            plan, ref, artifact=artifact, checker=artifact, store=tmp_path
++        )
+     raw = artifact.read_bytes()
+     artifact.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+     with pytest.raises(ValueError, match="SHA-256 mismatch"):
+-        portable.reload(plan, ref, artifact=artifact, checker=checker, store=tmp_path)
++        _portable_execution.audit(
++            plan, ref, artifact=artifact, checker=checker, store=tmp_path
++        )
+     artifact.write_bytes(raw)
+ 
+     path = tmp_path / owner.file
+     data = path.read_bytes()
+     path.write_bytes(data + b" ")
+     with pytest.raises(VerificationError, match="file changed"):
+-        portable.reload(plan, ref, artifact=artifact, checker=checker, store=tmp_path)
++        _portable_execution.audit(
++            plan, ref, artifact=artifact, checker=checker, store=tmp_path
++        )
+     path.write_bytes(data)
+     path.with_name("authorization.json").write_bytes(b"{}")
+     with pytest.raises(VerificationError, match="authorization"):
+-        portable.reload(plan, ref, artifact=artifact, checker=checker, store=tmp_path)
++        _portable_execution.audit(
++            plan, ref, artifact=artifact, checker=checker, store=tmp_path
++        )
+ 
+ 
+ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> None:
+@@ -288,7 +298,7 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
+     artifact = tmp_path / "bank.npz"
+     plan = _example(checker, artifact)
+     owner = diagnostics.new_origin("portable")
+-    ref = portable.execute(
++    ref = _portable_execution.execute(
+         plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
+     )
+     path = tmp_path / owner.file
+@@ -298,7 +308,7 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
+         for purpose in ("measurement", "verification"):
+             child = obj[purpose]
+             if change == "answers":
+-                child["report"][0][1] ^= 1
++                child["result"][0][1] ^= 1
+             elif change == "rows":
+                 first, second = child["uses"][:2]
+                 assert first["key"] == 13 and second["key"] == 15
+@@ -315,7 +325,7 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
+         with pytest.raises(
+             VerificationError, match="verification failed|uses|execution"
+         ):
+-            portable.reload(
++            _portable_execution.audit(
+                 plan, forged, artifact=artifact, checker=checker, store=tmp_path
+             )
+ 
+@@ -323,7 +333,7 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
+ @pytest.mark.parametrize(
+     "change, message",
+     [
+-        ("both_wrong", "report verification failed"),
++        ("both_wrong", "result verification failed"),
+         ("one_wrong", "workers disagree"),
+         ("omitted_use", "input uses"),
+         ("prior_execution", "wrong portable execution"),
+@@ -355,7 +365,7 @@ def test_bad_worker_never_publishes(
+         if change == "both_wrong" or (
+             change == "one_wrong" and job.purpose == "measurement"
+         ):
+-            obj["report"][0][1] ^= 1
++            obj["result"][0][1] ^= 1
+         elif change == "omitted_use":
+             obj["uses"].pop()
+         elif change == "prior_execution":
+@@ -364,11 +374,11 @@ def test_bad_worker_never_publishes(
+ 
+     monkeypatch.setattr(diagnostics, "_worker_bytes", response)
+     with pytest.raises(VerificationError, match=message):
+-        portable.execute(
++        _portable_execution.execute(
+             plan, artifact=artifact, checker=checker, origin=origin, store=tmp_path
+         )
+     assert not (tmp_path / origin.file).exists()
+     with pytest.raises(VerificationError, match="duplicate invocation"):
+-        portable.execute(
++        _portable_execution.execute(
+             plan, artifact=artifact, checker=checker, origin=origin, store=tmp_path
+         )
+diff --git a/tests/test_portable_result_artifact.py b/tests/test_portable_result_artifact.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e5cf410e04e6dd535f39383a93991cddfe4216c
+--- /dev/null
++++ b/tests/test_portable_result_artifact.py
+@@ -0,0 +1,122 @@
++"""Bind portable result artifacts to native verification and dependency traversal."""
++
++import json
++from pathlib import Path
++
++import pytest
++
++from tests import test_portable_plan as examples
++from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
++from viper import _portable_run, diagnostics, portable
++from viper._graph import RunGraphReader
++from viper._source import RunFetcher
++from viper._verification import metrics
++from viper._verification.storage import RecordResolver
++from viper.artifact_values import ResolvedSingleFileArtifact
++from viper.evidence import VerificationError
++from viper.runs import RunPlan
++from viper.serialization import load_stage_result_document, parse_yaml_bytes
++from viper.storage import ArtifactStore
++
++checker = examples.checker
++
++
++def test_attempt_binds_result(tmp_path: Path, checker: Path, monkeypatch):
++    """Use an existing run fixture to require both the attempt and stage output."""
++    resolved, documents, _ = build_complete_fixture()
++    run = RunPlan.model_validate(
++        parse_yaml_bytes(documents.fetch(resolved.spec.stored_at))
++    )
++    attempt = fetch_attempt(documents, resolved.attempts[0])
++    stage_ref = attempt.resolved_stages[-1]
++    stage = stage_ref.stage_id
++    owner = diagnostics.Origin(
++        run=run.run_id,
++        attempt=attempt.attempt_id,
++        stage=stage,
++        file=f"{run.run_id}/attempts/{attempt.attempt_id}/{stage}/observations.json",
++    )
++    monkeypatch.chdir(tmp_path)
++    (tmp_path / "viper.toml").touch()
++    source = tmp_path / "inputs.npz"
++    plan = examples._example(checker, source)
++    result_id = _portable_run.execute(
++        plan, artifact=source, checker=checker, origin=owner, run=run
++    )
++    with pytest.raises(VerificationError, match="producing attempt"):
++        _portable_run.for_attempt(owner, attempt, run)
++
++    bound = attempt.model_copy(
++        update={
++            "metric_verification_files": (*attempt.metric_verification_files, result_id)
++        }
++    )
++    assert _portable_run.for_attempt(owner, bound, run) == result_id
++    assert _portable_run._match_output(run, bound, stage, result_id) == result_id
++    substituted = result_id.model_copy(update={"sha256": "0" * 64})
++    with pytest.raises(VerificationError, match="stage result differs"):
++        _portable_run._match_output(run, bound, stage, substituted)
++
++    # A stage file alone cannot establish that its attempt succeeded.
++    with pytest.raises(VerificationError, match="producing run pointer"):
++        portable.load(result_id)
++    result = portable.MetricResult.model_validate_json(ArtifactStore().read(result_id))
++    assert result.address("distance").file == result_id.stored_at.path
++    assert result.address("distance").run_id == run.run_id
++    assert result.address("distance").ordinal == 1
++
++    original = RecordResolver(documents.fetch).resolve(
++        stage_ref, load_stage_result_document, "missing stage"
++    )
++    records = RecordResolver(None)
++    with pytest.raises(VerificationError, match="stage output"):
++        metrics._portable_evidence(result_id, bound, records, run, {stage: original})
++
++    artifact = ResolvedSingleFileArtifact(
++        relative_path=result_id.stored_at.path, file=result_id.snapshot_member()
++    )
++    declared = original.model_copy(
++        update={"artifacts": {**original.artifacts, "metric_result": artifact}}
++    )
++    assert metrics._portable_evidence(result_id, bound, records, run, {stage: declared})
++    wrong = bound.model_copy(update={"attempt_id": attempt.attempt_id + 1})
++    with pytest.raises(VerificationError, match="different attempt"):
++        metrics._portable_evidence(result_id, wrong, records, run, {stage: declared})
++
++    # Native graph traversal must find both immutable dependencies without
++    # having to know private artifact paths or a portable-only catalog.
++    reader = RunGraphReader(
++        fetcher=RunFetcher(tmp_path, ArtifactStore(), str(run.source.repository))
++    )
++    reader.discover_reference(result_id, _portable_run.decode_result)
++    for dependency in (result.source, result.checker):
++        assert reader.source_files[dependency.stored_at] == (
++            dependency.bytes,
++            dependency.sha256,
++        )
++
++
++def test_failed_numerical_check_writes_nothing(
++    tmp_path: Path, checker: Path, monkeypatch
++):
++    """Require verified answers before storing even the audit dependencies."""
++    monkeypatch.chdir(tmp_path)
++    (tmp_path / "viper.toml").touch()
++    path = tmp_path / "input.npz"
++    plan = examples._example(checker, path)
++    launch = diagnostics._worker_bytes
++
++    def corrupt(job, *options):
++        """Change both worker responses by one binary64 step."""
++        result = json.loads(launch(job, *options))
++        result["result"][0][1] += 1
++        return json.dumps(result).encode()
++
++    def reject_write(*args, **kwargs):
++        """Observe any premature artifact publication."""
++        raise AssertionError("published before numerical verification")
++
++    monkeypatch.setattr(diagnostics, "_worker_bytes", corrupt)
++    monkeypatch.setattr(ArtifactStore, "write", reject_write)
++    with pytest.raises(VerificationError, match="result verification failed"):
++        _portable_run.execute(plan, artifact=path, checker=checker)
+diff --git a/tests/test_portable_retention.py b/tests/test_portable_retention.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a15a8efa5d4da39119571f8586eae4978615dc6c
+--- /dev/null
++++ b/tests/test_portable_retention.py
+@@ -0,0 +1,186 @@
++"""Exercise native artifact publication, trusted result lookup and independent audit."""
++
++import inspect
++import multiprocessing
++from concurrent.futures import ProcessPoolExecutor
++from contextlib import chdir
++from pathlib import Path
++
++import pytest
++
++from tests import test_portable_plan as examples
++from viper import _portable_execution, _portable_run, diagnostics, portable
++from viper.evidence import VerificationError
++from viper.references import ResolvedFileRef
++from viper.storage import ArtifactStore
++
++checker = examples.checker
++
++
++def _publish(root: Path, binary: Path, owner: diagnostics.Origin) -> ResolvedFileRef:
++    """Run in a separate interpreter and remove the original NPZ before returning."""
++    with chdir(root):
++        artifact = root / "bank.npz"
++        plan = examples._example(binary, artifact)
++        result_id = _portable_run.execute(
++            plan, artifact=artifact, checker=binary, origin=owner
++        )
++        artifact.unlink()
++        return result_id
++
++
++@pytest.fixture(scope="module")
++def published(tmp_path_factory: pytest.TempPathFactory, checker: Path):
++    """Keep a single real publication for the read-only tests."""
++    root = tmp_path_factory.mktemp("published")
++    (root / "viper.toml").touch()
++    owner = diagnostics.new_origin("portable")
++    with ProcessPoolExecutor(
++        max_workers=1, mp_context=multiprocessing.get_context("spawn")
++    ) as pool:
++        result_id = pool.submit(_publish, root, checker, owner).result(timeout=90)
++    return root, owner, result_id
++
++
++@pytest.fixture
++def local(published, monkeypatch: pytest.MonkeyPatch):
++    """Use the workspace containing the original artifact references."""
++    root, owner, result_id = published
++    monkeypatch.chdir(root)
++    return root, owner, result_id
++
++
++def test_automatic_recovery(local) -> None:
++    """Recover two ordered fields and both traces after the publishing process exits."""
++    root, owner, original = local
++    result_id = _portable_run.for_origin(owner)
++    assert result_id == original
++    assert not (root / "bank.npz").exists()
++    result = portable.load(result_id)
++    assert list(result.fields.items()) == [("separation", 1 / 3), ("distance", 1.0)]
++    assert result.address("distance") == (
++        owner.run,
++        owner.attempt,
++        owner.stage,
++        result_id.stored_at.path,
++        1,
++    )
++    assert result.calculation.measurement.trace != result.calculation.verification.trace
++    assert portable.audit(result_id) == result
++    with pytest.raises(VerificationError):
++        _portable_run.for_origin(diagnostics.new_origin("portable"))
++
++
++def test_public_metric_reads(local, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Ten loads access only the result. Only audit can resolve dependencies."""
++    _, _, result_id = local
++    for operation in (portable.load, portable.audit):
++        assert len(inspect.signature(operation).parameters) == 1
++    for private in ("receipt_identity", "execute", "Record"):
++        assert not hasattr(portable, private)
++
++    original = _portable_execution.check_original
++    checks = []
++    read = ArtifactStore.read
++    resolve = ArtifactStore.resolve
++    opened = []
++
++    def observe(*args, **kwargs):
++        """Count full numerical checks."""
++        checks.append(1)
++        return original(*args, **kwargs)
++
++    def fetch(store, reference, **kwargs):
++        """Track reads of the result or checker file."""
++        opened.append(reference)
++        return read(store, reference, **kwargs)
++
++    def locate(store, reference, **kwargs):
++        """Track resolution of the original source file."""
++        opened.append(reference)
++        return resolve(store, reference, **kwargs)
++
++    monkeypatch.setattr(_portable_execution, "check_original", observe)
++    monkeypatch.setattr(ArtifactStore, "read", fetch)
++    monkeypatch.setattr(ArtifactStore, "resolve", locate)
++    for _ in range(10):
++        assert portable.load(result_id)["separation"] == 1 / 3
++    assert opened == [result_id] * 10
++    assert not checks
++    result = portable.audit(result_id)
++    assert result["distance"] == 1.0
++    assert opened[10:] == [result_id, result.source, result.checker]
++    assert checks == [1]
++
++
++def test_missing_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    """Unregistered observations cannot restore their own authority."""
++    monkeypatch.chdir(tmp_path)
++    (tmp_path / "viper.toml").touch()
++    owner = diagnostics.new_origin("portable")
++    path = tmp_path / owner.file
++    path.parent.mkdir(parents=True)
++    path.write_bytes(b"{}")
++    with pytest.raises(VerificationError, match="missing or ambiguous"):
++        _portable_run.for_origin(owner)
++    assert not ArtifactStore().registry.path.exists()
++
++
++def test_substituted_publication(local) -> None:
++    """Reject even a syntactically valid result under a substituted file identity."""
++    _, _, result_id = local
++    changed = result_id.model_copy(update={"sha256": "0" * 64})
++    for operation in (portable.load, portable.audit):
++        with pytest.raises(VerificationError, match="metric result artifact"):
++            operation(changed)
++
++
++def test_first_publication_wins(local, checker: Path, tmp_path: Path) -> None:
++    """Retrying the same owner cannot overwrite the verified artifact."""
++    _, owner, result_id = local
++    source = tmp_path / "another.npz"
++    plan = examples._example(checker, source)
++    with pytest.raises(VerificationError, match="already published"):
++        _portable_run.execute(plan, artifact=source, checker=checker, origin=owner)
++    assert _portable_run.for_origin(owner) == result_id
++    assert portable.load(result_id)["separation"] == 1 / 3
++
++
++def test_registry_commit_required(
++    tmp_path: Path, checker: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """A dependency publication failure must leave no retrievable metric."""
++    (tmp_path / "viper.toml").touch()
++    owner = diagnostics.new_origin("portable")
++
++    def refuse(*args, **kwargs):
++        """Simulate interruption before the dependency snapshot commits."""
++        raise VerificationError("commit failed")
++
++    monkeypatch.setattr(ArtifactStore, "write", refuse)
++    with pytest.raises(VerificationError, match="commit failed"):
++        _publish(tmp_path, checker, owner)
++    with (
++        chdir(tmp_path),
++        pytest.raises(VerificationError, match="missing or ambiguous"),
++    ):
++        _portable_run.for_origin(owner)
++
++
++def test_checker_requires_independent_trust(local, monkeypatch: pytest.MonkeyPatch):
++    """A saved result can never authorize an arbitrary executable for audit."""
++    _, _, result_id = local
++    monkeypatch.setenv("VIPER_CHECKER_SHA256", "0" * 64)
++    assert portable.load(result_id)["distance"] == 1.0
++    with pytest.raises(VerificationError, match="trusted installation"):
++        portable.audit(result_id)
++
++
++def test_valid_bytes_without_publication(local, monkeypatch: pytest.MonkeyPatch):
++    """A genuine file and its exact hash cannot replace the publication record."""
++    _, _, result_id = local
++    registry = type(ArtifactStore().registry)
++    monkeypatch.setattr(registry, "references_at", lambda self, path: set())
++    for operation in (portable.load, portable.audit):
++        with pytest.raises(VerificationError, match="metric result artifact"):
++            operation(result_id)
+diff --git a/tests/test_portable_sharing_replay.py b/tests/test_portable_sharing_replay.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..aae4b0f01af983178bc75ffd0dae8b58d824a90d
+--- /dev/null
++++ b/tests/test_portable_sharing_replay.py
+@@ -0,0 +1,346 @@
++"""Check what portable execution, authenticated loading and independent audits trust."""
++
++import json
++import multiprocessing
++import os
++import secrets
++import shutil
++from concurrent.futures import ProcessPoolExecutor
++from dataclasses import replace
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from tests import _sharing_cases
++from tests import test_portable_plan as examples
++from viper import _portable_execution, _portable_plan, diagnostics
++from viper import _portable_scheduling as sc
++from viper import _portable_sharing as cs
++from viper.evidence import VerificationError
++from viper.references import FileIdentity
++
++checker = examples.checker
++
++
++def test_both_workers_wrong(
++    tmp_path: Path, checker: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """Both workers agree on the next binary64 value above one third."""
++    artifact = tmp_path / "bank.npz"
++    plan = examples._example(checker, artifact)
++    owner = diagnostics.new_origin("portable")
++    run_worker = diagnostics._worker_bytes
++    observed = []
++
++    def corrupt_reply(job, *options: str) -> bytes:
++        """Change only the result returned by each real child process."""
++        reply = json.loads(run_worker(job, *options))
++        assert reply["result"][0] == ["separation", examples.THIRD]
++        reply["result"][0][1] += 1
++        observed.append(reply["purpose"])
++        return json.dumps(reply).encode()
++
++    # Both replies must fail verification before a record is published.
++    with monkeypatch.context() as patch:
++        patch.setattr(diagnostics, "_worker_bytes", corrupt_reply)
++        with pytest.raises(VerificationError, match="result verification failed"):
++            _portable_execution.execute(
++                plan, artifact=artifact, checker=checker, origin=owner, store=tmp_path
++            )
++
++    assert sorted(observed) == ["measurement", "verification"]
++    assert not (tmp_path / owner.file).exists()
++
++    # Start from a valid publication under a fresh authorization.
++    clean = diagnostics.new_origin("portable")
++    ref = _portable_execution.execute(
++        plan, artifact=artifact, checker=checker, origin=clean, store=tmp_path
++    )
++    path = tmp_path / clean.file
++    record = json.loads(path.read_bytes())
++    for purpose in ("measurement", "verification"):
++        field = record[purpose]["result"][0]
++        assert field == ["separation", examples.THIRD]
++        field[1] += 1
++
++    # Update the digest so the numerical check must detect the forgery.
++    data = json.dumps(record).encode()
++    path.write_bytes(data)
++    forged = ref.model_copy(update={"identity": FileIdentity.from_bytes(data)})
++
++    with ProcessPoolExecutor(
++        max_workers=1, mp_context=multiprocessing.get_context("spawn")
++    ) as pool:
++        result = pool.submit(
++            _portable_execution.audit,
++            plan,
++            forged,
++            artifact=artifact,
++            checker=checker,
++            store=tmp_path,
++        )
++        with pytest.raises(VerificationError, match="result verification failed"):
++            result.result(timeout=60)
++
++
++def _publish(store: Path, checker: Path, trusted: Path):
++    """Store the identity with the owning run while the verified reply is trusted."""
++    artifact = store / "bank.npz"
++    plan = examples._example(checker, artifact)
++    reference = _portable_execution.execute(
++        plan,
++        artifact=artifact,
++        checker=checker,
++        origin=diagnostics.new_origin("portable"),
++        store=store,
++    )
++    expected = _portable_execution.receipt_identity(reference)
++    trusted.write_text(expected.model_dump_json())
++    return plan, reference
++
++
++@pytest.fixture(scope="module")
++def publication(tmp_path_factory: pytest.TempPathFactory, checker: Path):
++    """Terminate the publishing process before opening any of its results."""
++    store = tmp_path_factory.mktemp("verified")
++    trusted = tmp_path_factory.mktemp("owning-run") / "identity.json"
++    with ProcessPoolExecutor(
++        max_workers=1, mp_context=multiprocessing.get_context("spawn")
++    ) as pool:
++        plan, reference = pool.submit(_publish, store, checker, trusted).result(
++            timeout=90
++        )
++
++    # The editable result directory never supplies the expected identity.
++    expected = FileIdentity.model_validate_json(trusted.read_bytes())
++    return store, plan, reference, expected
++
++
++@pytest.fixture
++def saved(publication, tmp_path: Path):
++    """Give each tampering test its own copy of the published files."""
++    original, plan, reference, expected = publication
++    shutil.copytree(original, tmp_path, dirs_exist_ok=True)
++    return plan, reference, expected
++
++
++def _ten_loads(plan, reference, expected, store: Path):
++    """Prevent access to the original evidence and count all ten successful reads."""
++
++    def forbidden(*args, **kwargs):
++        """Fail on worker launch, source access or numerical replay."""
++        raise AssertionError("ordinary load attempted to reproduce the metric")
++
++    with pytest.MonkeyPatch.context() as guard:
++        guard.setattr(diagnostics, "_worker_bytes", forbidden)
++        guard.setattr(_portable_execution, "check_original", forbidden)
++        guard.setattr(_portable_plan, "open_file", forbidden)
++        guard.setattr(_portable_plan, "_run_checker", forbidden)
++        guard.setattr(cs, "compute", forbidden)
++        return [
++            _portable_execution.load(
++                plan, reference, expected=expected, store=store
++            ).measurement.result
++            for _ in range(10)
++        ]
++
++
++def test_rebuild_in_fresh_process(saved, tmp_path: Path, checker: Path) -> None:
++    """Audit from the original artifact in a new interpreter and match a fast load."""
++    plan, reference, expected = saved
++    loaded = _portable_execution.load(
++        plan, reference, expected=expected, store=tmp_path
++    )
++    with ProcessPoolExecutor(
++        max_workers=1, mp_context=multiprocessing.get_context("spawn")
++    ) as pool:
++        audited = pool.submit(
++            _portable_execution.audit,
++            plan,
++            reference,
++            artifact=tmp_path / "bank.npz",
++            checker=checker,
++            store=tmp_path,
++        ).result(timeout=60)
++
++    assert audited == loaded
++    assert audited.measurement.result == (
++        ("separation", examples.THIRD),
++        ("distance", 0x3FF0000000000000),
++    )
++    assert audited.measurement.uses == audited.verification.uses
++    assert len(audited.measurement.uses) == 16
++
++
++def test_load_without_recomputation(saved, tmp_path: Path) -> None:
++    """Ten charts reuse the same ordered bits after the producer file goes offline."""
++    plan, reference, expected = saved
++    (tmp_path / "bank.npz").unlink()
++    with ProcessPoolExecutor(
++        max_workers=1, mp_context=multiprocessing.get_context("spawn")
++    ) as pool:
++        results = pool.submit(_ten_loads, plan, reference, expected, tmp_path).result(
++            timeout=60
++        )
++    assert (
++        results
++        == [(("separation", examples.THIRD), ("distance", 0x3FF0000000000000))] * 10
++    )
++
++
++def _replace_record(store, reference, record):
++    """Let the attacker replace the file and update its editable digest."""
++    data = json.dumps(record).encode()
++    (store / reference.authorization.origin.file).write_bytes(data)
++    return reference.model_copy(update={"identity": FileIdentity.from_bytes(data)})
++
++
++def test_untrusted_receipt(saved, tmp_path: Path) -> None:
++    """Reject changed bits even if both replies and a replacement digest agree."""
++    plan, reference, expected = saved
++    # Omitting the independently retained identity must fail even on valid data.
++    load_without_identity: Any = _portable_execution.load
++    with pytest.raises(TypeError, match="expected"):
++        load_without_identity(plan, reference, store=tmp_path)
++
++    path = tmp_path / reference.authorization.origin.file
++    record = json.loads(path.read_bytes())
++    for purpose in ("measurement", "verification"):
++        record[purpose]["result"][0][1] += 1
++    forged = _replace_record(tmp_path, reference, record)
++    with pytest.raises(VerificationError, match="file changed"):
++        _portable_execution.load(plan, reference, expected=expected, store=tmp_path)
++    with pytest.raises(VerificationError, match="owning run"):
++        _portable_execution.load(plan, forged, expected=expected, store=tmp_path)
++    with pytest.raises(VerificationError, match="owning run"):
++        _portable_execution.load(
++            plan, forged, expected=FileIdentity.from_bytes(b""), store=tmp_path
++        )
++
++
++def test_changed_inputs_require_audit(saved, tmp_path: Path, checker: Path) -> None:
++    """A saved result describes its original input. An audit detects replacement."""
++    plan, reference, expected = saved
++    artifact = tmp_path / "bank.npz"
++    data = artifact.read_bytes()
++    artifact.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
++    result = _portable_execution.load(
++        plan, reference, expected=expected, store=tmp_path
++    )
++    assert result.plan.source.identity == FileIdentity.from_bytes(data)
++    with pytest.raises(ValueError, match="SHA-256 mismatch"):
++        _portable_execution.audit(
++            plan, reference, artifact=artifact, checker=checker, store=tmp_path
++        )
++
++
++def test_stale_scope(saved, tmp_path: Path, checker: Path) -> None:
++    """A different formula or execution cannot borrow the original publication."""
++    plan, reference, expected = saved
++    other = examples._example(checker, tmp_path / "other.npz", reverse=True)
++    with pytest.raises(VerificationError, match="different portable plan"):
++        _portable_execution.load(other, reference, expected=expected, store=tmp_path)
++    authorization = reference.authorization
++    path = tmp_path / authorization.origin.file
++    original = path.read_bytes()
++    for change in (
++        {"execution": "0" * 32},
++        {"purpose": "measurement"},
++        {"origin": diagnostics.new_origin("other").model_dump(mode="json")},
++    ):
++        record = json.loads(original)
++        record["verification"].update(change)
++        forged = _replace_record(tmp_path, reference, record)
++        with pytest.raises(VerificationError, match="owning run"):
++            _portable_execution.load(plan, forged, expected=expected, store=tmp_path)
++        with pytest.raises(VerificationError, match="execution or owner"):
++            _portable_execution.audit(
++                plan,
++                forged,
++                artifact=tmp_path / "bank.npz",
++                checker=checker,
++                store=tmp_path,
++            )
++
++    path.write_bytes(original)
++    path.with_name("authorization.json").write_bytes(b"{}")
++    with pytest.raises(VerificationError, match="authorization"):
++        _portable_execution.load(plan, reference, expected=expected, store=tmp_path)
++
++
++def test_swapped_occurrences(saved, tmp_path: Path, checker: Path) -> None:
++    """Rows 13 and 15 contain equal values but are distinct original occurrences."""
++    plan, reference, expected = saved
++    record = json.loads((tmp_path / reference.authorization.origin.file).read_bytes())
++    for purpose in ("measurement", "verification"):
++        uses = record[purpose]["uses"]
++        assert [u["key"] for u in uses[:2]] == [13, 15]
++        uses[0], uses[1] = uses[1], uses[0]
++    forged = _replace_record(tmp_path, reference, record)
++    with pytest.raises(VerificationError, match="owning run"):
++        _portable_execution.load(plan, forged, expected=expected, store=tmp_path)
++    with pytest.raises(VerificationError, match="original rows"):
++        _portable_execution.audit(
++            plan,
++            forged,
++            artifact=tmp_path / "bank.npz",
++            checker=checker,
++            store=tmp_path,
++        )
++
++
++def _run_graph(request: cs.Request):
++    """Build the graph in this process and observe both warm and evicted tiles."""
++    schedule = sc.schedule(request)
++    normal = sc.execute(request, schedule)
++    evicted = sc.execute(request, schedule, flush_after=(0,))
++    return os.getpid(), schedule, normal, evicted
++
++
++def test_shared_worker_buffer(checker: Path) -> None:
++    """Reject a measurement calculation returned as the verification calculation."""
++    request = _sharing_cases.pair()
++    assert request.calls[0].pin.checker == checker
++    jobs = [
++        replace(
++            request,
++            scope=cs.Scope(
++                request.scope.owner,
++                request.scope.workload,
++                request.scope.authorization,
++                purpose,
++                secrets.token_hex(16),
++            ),
++        )
++        for purpose in ("measurement", "verification")
++    ]
++    # A dedicated interpreter for each role prevents reuse of Python objects.
++    context = multiprocessing.get_context("spawn")
++    with (
++        ProcessPoolExecutor(max_workers=1, mp_context=context) as measurement,
++        ProcessPoolExecutor(max_workers=1, mp_context=context) as verification,
++    ):
++        first = measurement.submit(_run_graph, jobs[0])
++        second = verification.submit(_run_graph, jobs[1])
++        replies = [first.result(timeout=90), second.result(timeout=90)]
++    assert len({os.getpid(), replies[0][0], replies[1][0]}) == 3
++
++    for job, (_, schedule, normal, evicted) in zip(jobs, replies, strict=True):
++        rebuilt = sc.schedule(job)
++        assert cs.same(rebuilt, schedule)
++        sc.check_replies(job, rebuilt, normal)
++        sc.check_replies(job, rebuilt, evicted, flush_after=(0,))
++        assert normal.fields == evicted.fields
++        assert [value for _, value in normal.fields] == [3, 6]
++        means = [
++            i for i, node in enumerate(schedule.graph.nodes) if node.op.tag == "mean"
++        ]
++        assert len(means) == 1
++        assert [a.tile for a in normal.attempts if a.node == means[0]] == [0]
++        assert [a.tile for a in evicted.attempts if a.node == means[0]] == [0, 1]
++        assert means[0] in evicted.evictions[0][1]
++
++    # Both computations have the same numbers. Their field addresses differ.
++    with pytest.raises(VerificationError, match="VR-TILE"):
++        sc.check_replies(jobs[1], replies[1][1], replies[0][2])

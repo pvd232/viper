@@ -1,0 +1,190 @@
+diff --git a/src/viper/_portable_planning.py b/src/viper/_portable_planning.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..58720386a50ea6f6f7205ce2399839104f7fef7f
+--- /dev/null
++++ b/src/viper/_portable_planning.py
+@@ -0,0 +1,72 @@
++"""Discover one-dot alternatives inside an authenticated, shared v1 graph."""
++
++from dataclasses import dataclass
++from fractions import Fraction
++
++from ._portable_sharing import Graph, Node
++
++# Each term retains the original ordered pair of vector node IDs and its weight.
++Terms = tuple[tuple[int, int, Fraction], ...]
++
++
++@dataclass(frozen=True, slots=True)
++class Factor:
++    """Propose a scaled dot at one node. A two-ID operand denotes a difference."""
++
++    node: int  # Original scalar node, including internal nodes.
++    left: tuple[int, ...]
++    right: tuple[int, ...]
++    multiplier: Fraction
++    checks: tuple[int, ...]  # Original vector visits, including repeated uses.
++
++
++def _terms(node: Node, known: list[Terms]) -> Terms:
++    """Collect signed dot products without expanding an unbounded shared subtree."""
++    tag = node.op.tag
++    if tag == "dot":
++        x, y = node.children
++        return ((x, y, Fraction(1)),)
++    if tag == "scale" and node.op.factor is not None:
++        (child,) = node.children
++        return tuple((x, y, k * node.op.factor) for x, y, k in known[child])
++    if tag not in ("add", "sub"):
++        return ()
++    a, b = (known[i] for i in node.children)
++    # Two vector differences expand to at most four products. An empty
++    # child means unsupported, so neither side may disappear from the sum.
++    if not a or not b or len(a) + len(b) > 4:
++        return ()
++    return a + (b if tag == "add" else tuple((x, y, -k) for x, y, k in b))
++
++
++def _factor(node: int, terms: Terms) -> Factor | None:
++    """Require every coefficient of the proposed product to match exactly."""
++    if len(terms) < 2:
++        return None
++    left = tuple(dict.fromkeys(x for x, _, _ in terms))
++    right = tuple(dict.fromkeys(y for _, y, _ in terms))
++    if len(left) > 2 or len(right) > 2:
++        return None
++    weights = {(x, y): k for x, y, k in terms}
++    # Decline repeated cells and incomplete products. Never cancel a use.
++    if len(weights) != len(terms) or len(weights) != len(left) * len(right):
++        return None
++    k = terms[0][2]
++    for i, x in enumerate(left):
++        for j, y in enumerate(right):
++            if weights[x, y] != (k if i == j else -k):
++                return None
++    checks = tuple(v for x, y, _ in terms for v in (x, y))
++    return Factor(node, left, right, k, checks)
++
++
++def discover_factors(graph: Graph) -> tuple[Factor, ...]:
++    """Scan every checked node once. Keep the original graph for every output."""
++    known: list[Terms] = []
++    found = []
++    for index, node in enumerate(graph.nodes):
++        terms = _terms(node, known)
++        known.append(terms)
++        if candidate := _factor(index, terms):
++            found.append(candidate)
++    return tuple(found)
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 5196c3f7809865bdd81ba48642db01e748abe1d6..9ddb1641f005de73ba41dea5b71d60bf56a1bada 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -39,6 +39,7 @@ TIER_BY_MODULE = {
+     "test_bound_verification": "integration",
+     "test_portable_batch": "integration",
+     "test_portable_sharing": "integration",
++    "test_portable_planning": "integration",
+     "test_portable_scheduling": "integration",
+     "test_portable_sharing_replay": "integration",
+     "test_portable_retention": "integration",
+@@ -144,6 +145,7 @@ DOMAIN_BY_MODULE = {
+     "test_bound_verification": "domain_artifacts",
+     "test_portable_batch": "domain_artifacts",
+     "test_portable_sharing": "domain_artifacts",
++    "test_portable_planning": "domain_artifacts",
+     "test_portable_scheduling": "domain_artifacts",
+     "test_portable_sharing_replay": "domain_artifacts",
+     "test_portable_retention": "domain_artifacts",
+diff --git a/tests/test_portable_planning.py b/tests/test_portable_planning.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..766f52be2d5691c8b3c4a6e4113c5d93bce517ad
+--- /dev/null
++++ b/tests/test_portable_planning.py
+@@ -0,0 +1,86 @@
++"""Check exact factor discovery on resolved graph nodes before cost selection."""
++
++from fractions import Fraction
++
++import pytest
++
++from tests import _sharing_cases
++from tests._sharing_cases import AX, SCOPE, call
++from viper import _portable_sharing as sharing
++from viper import portable as p
++from viper._portable_planning import discover_factors
++
++_setup = _sharing_cases.sharing_environment
++
++
++def _graph(names, fields, keys) -> sharing.Graph:
++    """Bind distinct source keys in first-use order and authenticate the graph."""
++    bindings = [(name, (key,)) for name, key in zip(names, keys, strict=True)]
++    request = sharing.Request(SCOPE, (call(0, fields, bindings),), ("batch",))
++    return sharing.discover(request)
++
++
++@pytest.mark.parametrize("shared_left", [False, True])
++def test_nested_difference(shared_left: bool):
++    """Find the inner subtraction while preserving a separate requested product."""
++    a, c, b = (p.input(name, AX) for name in "acb")
++    first = p.dot(a, c)
++    other = p.dot(a, b) if shared_left else p.dot(b, c)
++    inner = p.sub(first, other)
++    g = _graph("acb", [("total", p.add(inner, first)), ("part", first)], [4, 9, 7])
++    (factor,) = discover_factors(g)
++    total, part = (root for _, root in g.roots)
++    assert g.nodes[total].children == (factor.node, part)
++    x, y = g.nodes[part].children
++    u, v = g.nodes[g.nodes[factor.node].children[1]].children
++    assert factor.checks == (x, y, u, v)
++    if shared_left:
++        assert factor.left == (x,) and factor.right == (y, v)
++    else:
++        assert factor.left == (x, u) and factor.right == (y,)
++
++
++@pytest.mark.parametrize("names", ["acbd", "wxyz"])
++def test_scaled_contrast(names: str):
++    """Find the same exact factor under new labels and different grouping."""
++    a, c, b, d = (p.input(name, AX) for name in names)
++    ac, bd, ad, bc = p.dot(a, c), p.dot(b, d), p.dot(a, d), p.dot(b, c)
++    k = p.Rational(numerator=-3, denominator=7)
++    direct = p.sub(p.scale(k, p.add(ac, bd)), p.scale(k, p.add(ad, bc)))
++    grouped = p.scale(k, p.add(p.sub(ac, ad), p.sub(bd, bc)))
++    g = _graph(names, [(names, direct), (names[::-1], grouped)], [4, 9, 7, 16])
++    proposals = {f.node: f for f in discover_factors(g)}
++    first, second = (proposals[root] for _, root in g.roots)
++    assert first.multiplier == second.multiplier == Fraction(-3, 7)
++    assert first.left == second.left and first.right == second.right
++    x, y = first.left
++    z, w = first.right
++    assert first.checks == (x, z, y, w, x, w, y, z)
++    assert second.checks == (x, z, x, w, y, w, y, z)
++
++    # Compare both original roots with one dot on the proposed differences.
++    values: list[sharing.Value] = []
++    for node in g.nodes:
++        values.append(sharing.compute(node.op, tuple(values[i] for i in node.children)))
++    sub = sharing.Op("vsub", AX)
++    left = sharing.compute(sub, (values[x], values[y]))
++    right = sharing.compute(sub, (values[z], values[w]))
++    dot = sharing.compute(sharing.Op("dot", AX), (left, right))
++    assert isinstance(dot, Fraction)
++    assert values[first.node] == values[second.node] == first.multiplier * dot
++    assert values[first.node] == Fraction(-96, 7)
++
++
++def test_keep_reference():
++    """Reject false matches from unequal weights, duplicate uses or equal rows."""
++    a, c, b, d = (p.input(name, AX) for name in "acbd")
++    x, y = p.dot(a, c), p.dot(b, c)
++    two = p.Rational(numerator=2, denominator=1)
++    fields = [
++        ("weight", p.sub(x, p.scale(two, y))),
++        ("repeat", p.sub(x, x)),
++        ("key", p.sub(x, p.dot(b, d))),
++        ("sign", p.sub(p.add(x, p.dot(b, d)), p.sub(p.dot(a, d), y))),
++    ]
++    # Rows 9 and 12 have equal bits but distinct authenticated identities.
++    assert not discover_factors(_graph("acbd", fields, [4, 9, 7, 12]))

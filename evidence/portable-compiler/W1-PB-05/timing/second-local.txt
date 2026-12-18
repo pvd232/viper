@@ -1,0 +1,7 @@
+timed 0.0339 BRIDGE
+timed 0.411 LAKE
+timed 1.5356 ENTER
+timed 1.5385 WORK 81083 2890417
+timed total 1.5479
+original 0.0338 BRIDGE
+original total 0.3404

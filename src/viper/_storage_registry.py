@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, TypeAdapter
+from pydantic import TypeAdapter
 from yaml import YAMLError
 
 from ._cloud import (
@@ -23,25 +23,26 @@ from ._cloud import (
     validate_snapshot_copy,
 )
 from ._git_proof import GitFileProof, verify_git_file_proof
-from ._schema import SHA256, ProtocolModel, RelPath
+from ._projections import PUBLICATION, RETENTION, STORAGE
+from ._schema import SHA256, RelPath
 from .artifact_values import (
     FileObservation,
     ResolvedArtifact,
     StageArtifactRef,
     artifact_members,
 )
+from .evidence import VerificationError
 from .references import (
-    FileIdentity,
-    GcsFileRef,
     GitFileRef,
     GitSource,
-    HuggingFaceFileRef,
-    LocalFileRef,
     LocalStageResultSnapshotRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
     SnapshotFileRef,
     StageResultSnapshotRef,
+    _FileIdentity,
+    is_cloud_file,
+    is_local_file,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -49,102 +50,9 @@ from .repository import resolve_path
 from .serialization import (
     document_digest,
     ensure_directory_synchronized,
+    mapping_digest,
     parse_yaml_bytes,
     write_synchronized,
-)
-
-_SCHEMA = (
-    """CREATE TABLE payloads (
-        sha256 TEXT NOT NULL,
-        bytes INTEGER NOT NULL CHECK (bytes >= 0),
-        PRIMARY KEY (sha256, bytes)
-    )""",
-    """CREATE TABLE snapshots (
-        key TEXT PRIMARY KEY NOT NULL,
-        inventory BLOB NOT NULL
-    )""",
-    """CREATE TABLE snapshot_members (
-        snapshot_key TEXT NOT NULL REFERENCES snapshots(key),
-        path TEXT NOT NULL,
-        sha256 TEXT NOT NULL,
-        bytes INTEGER NOT NULL,
-        PRIMARY KEY (snapshot_key, path),
-        FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes)
-    )""",
-    """CREATE TABLE local_bindings (
-        path TEXT NOT NULL,
-        sha256 TEXT NOT NULL,
-        bytes INTEGER NOT NULL,
-        device INTEGER NOT NULL,
-        inode INTEGER NOT NULL,
-        mtime_ns INTEGER NOT NULL,
-        ctime_ns INTEGER NOT NULL,
-        custody TEXT NOT NULL CHECK (custody IN ('output', 'cache', 'external')),
-        retired INTEGER NOT NULL CHECK (retired IN (0, 1)),
-        PRIMARY KEY (path, sha256, bytes),
-        FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes)
-    )""",
-    "CREATE INDEX members_by_payload ON snapshot_members(sha256, bytes)",
-    "CREATE INDEX bindings_by_payload ON local_bindings(sha256, bytes)",
-    "CREATE UNIQUE INDEX active_binding_by_path "
-    "ON local_bindings(path) WHERE retired = 0",
-)
-
-_RETENTION_SCHEMA = (
-    """
-    CREATE TABLE IF NOT EXISTS artifact_versions (
-        key TEXT PRIMARY KEY,
-        snapshot_key TEXT NOT NULL,
-        preference TEXT NOT NULL DEFAULT 'inherit'
-            CHECK (preference IN ('inherit', 'keep', 'offload')),
-        UNIQUE (key, snapshot_key),
-        FOREIGN KEY (snapshot_key) REFERENCES snapshots(key)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS artifact_members (
-        artifact_key TEXT NOT NULL,
-        snapshot_key TEXT NOT NULL,
-        path TEXT NOT NULL,
-        PRIMARY KEY (artifact_key, path),
-        FOREIGN KEY (artifact_key, snapshot_key)
-            REFERENCES artifact_versions(key, snapshot_key),
-        FOREIGN KEY (snapshot_key, path)
-            REFERENCES snapshot_members(snapshot_key, path)
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS subscribers_by_member "
-    "ON artifact_members(snapshot_key, path)",
-)
-
-_PUBLICATION_SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS cloud_backings (
-        snapshot_key TEXT NOT NULL REFERENCES snapshots(key),
-        copy_key TEXT NOT NULL,
-        proof_path TEXT NOT NULL,
-        proof_sha256 TEXT NOT NULL,
-        PRIMARY KEY (snapshot_key, copy_key)
-    )""",
-    """CREATE TABLE IF NOT EXISTS verified_files (
-        key TEXT PRIMARY KEY,
-        sha256 TEXT NOT NULL,
-        bytes INTEGER NOT NULL,
-        proof_path TEXT NOT NULL,
-        proof_sha256 TEXT NOT NULL,
-        FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes)
-    )""",
-    "CREATE INDEX IF NOT EXISTS verified_files_by_payload "
-    "ON verified_files(sha256, bytes)",
-    """CREATE TABLE IF NOT EXISTS publication_sources (
-        key TEXT PRIMARY KEY,
-        snapshot_key TEXT NOT NULL REFERENCES snapshots(key)
-    )""",
-    """CREATE TABLE IF NOT EXISTS frozen_plans (
-        path TEXT PRIMARY KEY NOT NULL,
-        snapshot_key TEXT NOT NULL,
-        FOREIGN KEY (snapshot_key, path)
-            REFERENCES snapshot_members(snapshot_key, path)
-    )""",
 )
 
 RetentionPreference = Literal["inherit", "keep", "offload"]
@@ -153,23 +61,23 @@ _ArtifactSelection = StageArtifactRef | RelPath
 _RETENTION_ADAPTER = TypeAdapter(RetentionPreference)
 
 
-class _ArtifactVersion(ProtocolModel):
-    """Identify an artifact by its snapshot and selected output or input."""
-
-    source: StageResultSnapshotRef = Field(
-        description="Snapshot containing the artifact"
-    )
-    selection: _ArtifactSelection = Field(
-        description="Stage and artifact name, or the path of one input file."
-    )
-
-
 def _artifact_key(
     source: StageResultSnapshotRef,
     selection: _ArtifactSelection,
 ) -> SHA256:
-    """Compute the key for an artifact within its snapshot."""
-    return document_digest(_ArtifactVersion(source=source, selection=selection))
+    """Scope retention to a physical snapshot and its original member.
+
+    Independent copies have independent retention policies. The input path
+    and stage output alternatives occupy disjoint JSON types.
+    """
+    return mapping_digest(
+        {
+            "source": source.model_dump(mode="json"),
+            "selection": selection
+            if isinstance(selection, str)
+            else selection.model_dump(mode="json"),
+        }
+    )
 
 
 class StorageRegistryError(RuntimeError):
@@ -251,17 +159,20 @@ class StorageRegistry:
                 ).fetchall()
                 if tables:
                     raise StorageRegistryError("unrecognized storage registry")
-                for statement in _SCHEMA:
+                for statement in STORAGE:
                     cnx.execute(statement)
                 cnx.execute("PRAGMA user_version = 1")
             elif version != 1:
                 raise StorageRegistryError("unsupported storage registry version")
 
             if write:
-                for stmt in (*_RETENTION_SCHEMA, *_PUBLICATION_SCHEMA):
+                for stmt in (*RETENTION, *PUBLICATION):
                     cnx.execute(stmt)
             yield cnx
             cnx.commit()
+        except VerificationError:
+            # A rejected claim leaves the registry intact. Preserve its precise cause.
+            raise
         except (OSError, ValueError, TypeError, sqlite3.Error, YAMLError) as error:
             raise StorageRegistryError("storage registry is invalid") from error
         finally:
@@ -381,10 +292,10 @@ class StorageRegistry:
                         refs.add(resolve_snapshot_file_ref(source, member))
             return refs
 
-    def register_frozen_plan(self, plan: RunPlanRef) -> None:
+    def register_frozen_plan(self, plan: PlanFile) -> None:
         """Record the original snapshot selected by successful plan freezing."""
         location = plan.stored_at
-        if not isinstance(location, LocalFileRef):
+        if not is_local_file(location):
             raise StorageRegistryError(
                 "frozen plan must have an original local snapshot"
             )
@@ -410,7 +321,7 @@ class StorageRegistry:
                 (location.path, key),
             )
 
-    def frozen_plan(self, path: RelPath) -> RunPlanRef | None:
+    def frozen_plan(self, path: RelPath) -> PlanFile | None:
         """Read the explicitly registered original plan, never a backup copy."""
         if not self.path.exists():
             return None
@@ -445,7 +356,7 @@ class StorageRegistry:
                 raise StorageRegistryError("registered frozen plan is unavailable")
             for member in checked.source_files:
                 if member.path == path:
-                    return RunPlanRef.model_validate(
+                    return PlanFile.model_validate(
                         resolve_snapshot_file_ref(source, member).model_dump()
                     )
             raise StorageRegistryError(
@@ -454,7 +365,7 @@ class StorageRegistry:
 
     def _prepare(
         self,
-        member: FileIdentity,
+        member: _FileIdentity,
         location: LocalSource,
     ) -> LocalSource:
         """Check that the verified file still matches its recorded file details."""
@@ -492,7 +403,7 @@ class StorageRegistry:
     def _bind(
         self,
         cnx: sqlite3.Connection,
-        member: FileIdentity,
+        member: _FileIdentity,
         location: LocalSource,
     ) -> None:
         """Register a checked local copy and reject conflicting file records."""
@@ -574,7 +485,7 @@ class StorageRegistry:
 
     def record_materialization(
         self,
-        member: FileIdentity,
+        member: _FileIdentity,
         path: Path,
         *,
         custody: Literal["output", "cache", "external"] = "cache",
@@ -782,7 +693,7 @@ class StorageRegistry:
     @staticmethod
     def offload_permitted(
         connection: sqlite3.Connection,
-        identity: FileIdentity,
+        identity: _FileIdentity,
         *,
         default_offload: bool,
     ) -> bool:
@@ -864,7 +775,7 @@ class StorageRegistry:
     def backings(
         self,
         source: StageResultSnapshotRef | GitSource,
-        identity: FileIdentity | None = None,
+        identity: _FileIdentity | None = None,
     ) -> tuple[SnapshotCopy, ...]:
         """Read verified proofs for a snapshot or for identical shared bytes."""
         if not self.path.exists():
@@ -933,7 +844,7 @@ class StorageRegistry:
 
     @staticmethod
     def source_is_pending(
-        identity: FileIdentity, connection: sqlite3.Connection
+        identity: _FileIdentity, connection: sqlite3.Connection
     ) -> bool:
         """Check pending publication of any snapshot sharing these bytes."""
         if (
@@ -953,7 +864,7 @@ class StorageRegistry:
             is not None
         )
 
-    def binding(self, identity: FileIdentity, path: RelPath) -> LocalSource | None:
+    def binding(self, identity: _FileIdentity, path: RelPath) -> LocalSource | None:
         """Read the current record for this exact local copy."""
         if not self.path.exists():
             return None
@@ -971,7 +882,7 @@ class StorageRegistry:
         The proof establishes availability for the selected file only. Verify the
         other snapshot members separately.
         """
-        if not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef)):
+        if not is_cloud_file(reference.stored_at):
             raise StorageRegistryError(
                 "verified file needs a self-describing cloud address"
             )
@@ -1064,7 +975,7 @@ class StorageRegistry:
             )
         return proof
 
-    def file_backings(self, identity: FileIdentity) -> tuple[ResolvedFileRef, ...]:
+    def file_backings(self, identity: _FileIdentity) -> tuple[ResolvedFileRef, ...]:
         """Read unchanged proofs of individually verified cloud files."""
         if not self.path.exists():
             return ()
@@ -1088,7 +999,7 @@ class StorageRegistry:
             if (
                 reference.sha256 != identity.sha256
                 or reference.bytes != identity.bytes
-                or not isinstance(reference.stored_at, (GcsFileRef, HuggingFaceFileRef))
+                or not is_cloud_file(reference.stored_at)
             ):
                 raise StorageRegistryError(
                     "saved cloud file proof has another identity"
@@ -1096,7 +1007,7 @@ class StorageRegistry:
             result.append(reference)
         return tuple(result)
 
-    def locations(self, identity: FileIdentity) -> tuple[LocalSource, ...]:
+    def locations(self, identity: _FileIdentity) -> tuple[LocalSource, ...]:
         """List registered local copies of these exact bytes."""
         if not self.path.exists():
             return ()

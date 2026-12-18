@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import (
@@ -14,20 +16,21 @@ from pydantic import (
 )
 
 from ._schema import SHA256, BenchmarkId, ProtocolModel, RelPath
-from .artifact_values import StageArtifactRef
+from .artifact_values import Artifact, StageArtifactRef
 from .ids import EvalId, InputName, MetricId
 from .inputs import validate_stored_input_path
 from .metrics import MetricCriterionDraft, MetricDraft, metric_definition
 from .references import (
-    ResolvedArtifactPointerRef,
-    ResolvedBenchmarkResultRef,
-    ResolvedBenchmarkSpecRef,
+    ArtifactRef,
+    BenchmarkFile,
+    BenchmarkSpecFile,
+    PointerFile,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     StageResultRef,
 )
 from .roles import DataRole
-from .runs import ResolvedAttemptRef
+from .runs import AttemptFile
 
 
 class MetricCriterion(ProtocolModel):
@@ -38,18 +41,39 @@ class MetricCriterion(ProtocolModel):
     threshold: float = Field(allow_inf_nan=False)
 
 
-class RunArtifactDraft(BaseModel):
-    """Select one artifact from a completed run."""
+class _SavedInput(BaseModel):
+    """Bind a verified saved output to a path in the consuming workspace."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    run: RunResultRef
+    run: RunFile
     artifact: StageArtifactRef
-    benchmark_result: ResolvedBenchmarkResultRef | None = None
+    benchmark_result: BenchmarkFile | None = None
     path: RelPath
     data_role: DataRole
 
     _validate_input_root = field_validator("path")(validate_stored_input_path)
+
+
+def _check_metric_bindings(
+    requested: tuple[MetricDraft[Any], ...],
+    available: tuple[MetricDraft[Any], ...],
+    message: str,
+) -> None:
+    """Check declarations before reducing callable selections to persisted IDs."""
+    by_id = {metric_definition(m.implementation).metric_id: m for m in available}
+    for metric in requested:
+        reference = by_id.get(metric_definition(metric.implementation).metric_id)
+        if (
+            reference is None
+            or metric.implementation is not reference.implementation
+            or type(metric.config) is not type(reference.config)
+            or json.dumps(metric.config.model_dump(mode="json"), sort_keys=True)
+            != json.dumps(reference.config.model_dump(mode="json"), sort_keys=True)
+            or metric.dependencies != reference.dependencies
+            or metric.comparator != reference.comparator
+        ):
+            raise ValueError(message)
 
 
 class BenchmarkDraft(BaseModel):
@@ -63,14 +87,19 @@ class BenchmarkDraft(BaseModel):
 
     benchmark_id: BenchmarkId
     eval_id: EvalId
-    test: RunArtifactDraft
-    splits: dict[InputName, RunArtifactDraft] = Field(min_length=1)
+    test: _SavedInput
+    splits: dict[InputName, _SavedInput] = Field(min_length=1)
     metrics: tuple[MetricDraft[Any], ...] = Field(min_length=1)
     criteria: tuple[MetricCriterionDraft, ...] = ()
     execution_count: Literal[2] = 2
 
     @model_validator(mode="after")
     def validate_metrics(self) -> BenchmarkDraft:
+        """Validate the initial draft as well as any later freeze."""
+        self.check_selections()
+        return self
+
+    def check_selections(self) -> None:
         """Require unique metrics and criteria selected from those metrics."""
         metric_ids = tuple(
             metric_definition(metric.implementation).metric_id
@@ -84,9 +113,11 @@ class BenchmarkDraft(BaseModel):
             raise ValueError("benchmark metric IDs must be unique")
         if len(set(criterion_ids)) != len(criterion_ids):
             raise ValueError("benchmark criterion metric IDs must be unique")
-        if not set(criterion_ids) <= set(metric_ids):
-            raise ValueError("benchmark criteria must select benchmark metrics")
-        return self
+        _check_metric_bindings(
+            tuple(criterion.metric for criterion in self.criteria),
+            self.metrics,
+            "benchmark criteria must select benchmark metrics with the same definition",
+        )
 
 
 class BenchmarkSpec(ProtocolModel):
@@ -95,8 +126,8 @@ class BenchmarkSpec(ProtocolModel):
     schema_version: Literal[1] = 1
     benchmark_id: BenchmarkId
     eval_id: EvalId
-    test: ResolvedArtifactPointerRef
-    splits: dict[InputName, ResolvedArtifactPointerRef] = Field(min_length=1)
+    test: PointerFile
+    splits: dict[InputName, PointerFile] = Field(min_length=1)
     metric_ids: tuple[MetricId, ...] = Field(min_length=1)
     criteria: tuple[MetricCriterion, ...] = ()
     execution_count: Literal[2] = 2
@@ -123,51 +154,54 @@ class ArtifactComparisonReceipt(ProtocolModel):
     confirmation_stage: StageResultRef
     candidate_digest: SHA256
     confirmation_digest: SHA256
-    passed: bool
 
-    @model_validator(mode="after")
-    def validate_result(self) -> ArtifactComparisonReceipt:
-        """Derive the comparison outcome from the two canonical digests."""
-        if self.passed != (self.candidate_digest == self.confirmation_digest):
-            raise ValueError("artifact comparison outcome differs from its digests")
-        return self
-
-
-class MetricCriterionResult(ProtocolModel):
-    """Record one threshold result for both benchmark executions."""
-
-    criterion: MetricCriterion
-    candidate_passed: bool
-    confirmation_passed: bool
-    passed: bool
-
-    @model_validator(mode="after")
-    def validate_passed(self) -> MetricCriterionResult:
-        """Require the combined result to equal both execution results."""
-        if self.passed != (self.candidate_passed and self.confirmation_passed):
-            raise ValueError("criterion result differs from its execution results")
-        return self
+    @property
+    def passed(self) -> bool:
+        """Compare the two authenticated payload digests."""
+        return self.candidate_digest == self.confirmation_digest
 
 
 class BenchmarkMetricResult(ProtocolModel):
     """Record one metric across candidate and confirmation executions."""
 
     metric_id: MetricId
+    candidate_citation: ArtifactRef
+    confirmation_citation: ArtifactRef
     candidate_verification: ResolvedFileRef
     confirmation_verification: ResolvedFileRef
     candidate_value: float = Field(allow_inf_nan=False)
     confirmation_value: float = Field(allow_inf_nan=False)
     matched: bool
-    criterion: MetricCriterionResult | None = None
+    criterion: MetricCriterion | None = None
+
+    @model_validator(mode="after")
+    def validate_subject(self) -> BenchmarkMetricResult:
+        """Reject a criterion attached to another metric."""
+        if self.criterion is not None and self.criterion.metric_id != self.metric_id:
+            raise ValueError("criterion selects a different metric")
+        return self
+
+    @property
+    def meets_criterion(self) -> bool:
+        """Both independent executions must satisfy the declared threshold."""
+        criterion = self.criterion
+        if criterion is None:
+            return True
+        if criterion.comparison == "ge":
+            return (
+                min(self.candidate_value, self.confirmation_value)
+                >= criterion.threshold
+            )
+        return max(self.candidate_value, self.confirmation_value) <= criterion.threshold
 
 
 class BenchmarkResult(ProtocolModel):
     """Record the independent confirmation and outcome of a benchmark."""
 
     schema_version: Literal[1] = 1
-    benchmark: ResolvedBenchmarkSpecRef
-    run: RunResultRef
-    confirmation: ResolvedAttemptRef
+    benchmark: BenchmarkSpecFile
+    run: RunFile
+    confirmation: AttemptFile
     artifacts: tuple[ArtifactComparisonReceipt, ...] = Field(min_length=2)
     metrics: tuple[BenchmarkMetricResult, ...] = Field(min_length=1)
     status: Literal["verified", "passed", "failed"]
@@ -202,8 +236,8 @@ def benchmark(
     *,
     benchmark_id: BenchmarkId,
     eval_id: EvalId,
-    test: RunArtifactDraft,
-    splits: dict[InputName, RunArtifactDraft],
+    test: Artifact,
+    splits: Mapping[InputName, Artifact],
     metrics: tuple[MetricDraft[Any], ...],
     criteria: tuple[MetricCriterionDraft, ...] = (),
 ) -> BenchmarkDraft:
@@ -211,8 +245,8 @@ def benchmark(
     return BenchmarkDraft(
         benchmark_id=benchmark_id,
         eval_id=eval_id,
-        test=test,
-        splits=splits,
+        test=test._input,
+        splits={key: value._input for key, value in splits.items()},
         metrics=metrics,
         criteria=criteria,
     )

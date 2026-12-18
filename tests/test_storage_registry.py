@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+from pydantic import ValidationError
 
 from viper._cloud import (
     LocalSource,
@@ -17,10 +18,21 @@ from viper._cloud import (
     manifest_revision,
 )
 from viper._storage_registry import StorageRegistry, StorageRegistryError
+from viper._verification.storage import read_resolved_file
+from viper.artifact_values import (
+    ArtifactPointer,
+    ResolvedSingleFileArtifact,
+    StageArtifactRef,
+)
+from viper.evidence import VerificationError
 from viper.references import (
     GcsStageResultSnapshotRef,
+    HuggingFaceStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
+    RunFile,
     SnapshotFileRef,
+    StoredFile,
+    snapshot_location,
 )
 
 
@@ -328,6 +340,7 @@ def test_pending_publication_protects_shared_bytes_after_restart(
     second = _inventory(tmp_path, {"second.pt": b"weights"})
     registry = StorageRegistry(tmp_path)
     for inventory in (first, second):
+        assert isinstance(inventory.source, LocalStageResultSnapshotRef)
         registry.register_snapshot(SnapshotSources(inventory=inventory))
     registry.pin_source(first.source, "operation:first")
     reopened = StorageRegistry(tmp_path)
@@ -402,3 +415,70 @@ def test_wal_registry_still_accepts_explicit_writes(tmp_path: Path) -> None:
     with sqlite3.connect(registry.path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 2
         assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_pinned_occurrence_survives_relocation_only_after_verification(
+    tmp_path: Path,
+) -> None:
+    """Resolve one pin through all three providers and reject changed evidence."""
+    raw = b"sealed run"
+    member = _inventory(tmp_path, {"runs/one/resolved.yaml": raw}).source_files[0]
+    local = LocalStageResultSnapshotRef(
+        workspace=tmp_path, commit=manifest_revision((member,))
+    )
+    gcs = GcsStageResultSnapshotRef(
+        bucket="archive", owner="owner", workspace="models", revision="c" * 64
+    )
+    hub = HuggingFaceStageResultSnapshotRef(
+        repository="owner/models", repo_type="dataset", commit="b" * 40
+    )
+    selector = StageArtifactRef(stage_id="fit", artifact_name="model")
+    occurrences = []
+    for snapshot in (local, gcs, hub):
+        location = snapshot_location(snapshot, member.path)
+        run = RunFile.at(stored_at=location, sha256=member.sha256, bytes=member.bytes)
+        copy = RunFile.model_validate_json(run.model_dump_json())
+        assert copy.stored_at == location
+        assert copy.snapshot_member() == member
+        assert read_resolved_file(copy, fetcher=lambda _: raw) == raw
+        for corrupt in (b"sealed rum", raw + b"!"):
+            with pytest.raises(VerificationError):
+                read_resolved_file(copy, fetcher=lambda _: corrupt)
+        occurrences.append(ArtifactPointer(run=copy, artifact=selector).occurrence())
+        with pytest.raises(ValidationError):
+            StoredFile.model_validate({**snapshot.model_dump(), "path": member.path})
+    assert len(set(occurrences)) == 1
+    with pytest.raises(ValidationError):
+        StoredFile[LocalStageResultSnapshotRef].model_validate(
+            {"snapshot": hub, "path": member.path}
+        )
+    with pytest.raises(ValidationError):
+        StoredFile(snapshot=local, path="../escape")
+
+
+def test_retention_is_scoped_to_copy_and_original_selection(tmp_path: Path) -> None:
+    """Identical bytes may be kept in one store and offloaded from another."""
+    registry = StorageRegistry(tmp_path)
+    first, second = (
+        _inventory(root, {"model": b"same", "state": b"same"})
+        for root in (tmp_path, tmp_path / "replica")
+    )
+    selection = StageArtifactRef(stage_id="fit", artifact_name="model")
+    sibling = StageArtifactRef(stage_id="fit", artifact_name="state")
+    for inventory in (first, second):
+        assert isinstance(inventory.source, LocalStageResultSnapshotRef)
+        registry.register_snapshot(SnapshotSources(inventory=inventory))
+        for name, file in zip(
+            (selection, sibling), inventory.source_files, strict=True
+        ):
+            artifact = ResolvedSingleFileArtifact(relative_path=file.path, file=file)
+            registry.register_artifact(inventory.source, name, artifact)
+            with pytest.raises(StorageRegistryError, match="selected path"):
+                registry.register_artifact(inventory.source, "other", artifact)
+    assert isinstance(first.source, LocalStageResultSnapshotRef)
+    assert isinstance(second.source, LocalStageResultSnapshotRef)
+    registry.set_retention(first.source, selection, "keep")
+    registry.set_retention(second.source, selection, "offload")
+    assert registry.retention(first.source, selection) == "keep"
+    assert registry.retention(first.source, sibling) == "inherit"
+    assert registry.retention(second.source, selection) == "offload"

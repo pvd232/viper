@@ -1,0 +1,6 @@
+tree=4825367cc0aa9423bcf2bef355697feb40f4addd
+Python 3.14.10
+Lean (version 4.37.0, arm64-apple-darwin24.6.0, commit 8ace68f13a4e75a6379035dc8cb6366221ca8c1d, Release)
+python -m pytest -q -p no:cacheprovider --rootdir=. -o junit_family=xunit1 --junitxml=../one.xml tests/test_portable_coordinates.py::test_named_coordinates
+.                                                                        [100%]
+1 passed in 4.39s

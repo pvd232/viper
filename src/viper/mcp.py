@@ -24,9 +24,7 @@ from .api import (
     HANDLER_REGISTRY,
     OPERATION_EFFECTS,
     REQUEST_REGISTRY,
-    APIModel,
     CapabilitiesSuccess,
-    FreezeStagePlanRequest,
     LocalRunPath,
     OperationName,
     ViperFailure,
@@ -35,7 +33,7 @@ from .api import (
     requires_git_root,
     result_json_bytes,
 )
-from .references import LocalFileRef, LocalStageResultSnapshotRef, snapshot_for
+from .references import LocalStageResultSnapshotRef, is_local_file
 from .repository import RootError, resolve_path, resolve_root
 from .storage import ArtifactStore
 
@@ -96,7 +94,7 @@ def tool_registry(access: AccessMode = "read") -> tuple[types.Tool, ...]:
         request = REQUEST_REGISTRY[operation]
         success = operation_success_model(operation)
         read_only = OPERATION_EFFECTS[operation] == "observe"
-        schema = request.model_json_schema()
+        schema = request.json_schema()
         for field in _ROOT_FIELDS:
             schema.get("properties", {}).pop(field, None)
         if "required" in schema:
@@ -127,7 +125,7 @@ def tool_registry(access: AccessMode = "read") -> tuple[types.Tool, ...]:
                 " Requires a populated catalog; "
                 "preserve filters when using next_cursor."
             )
-        if "trusted_source_repositories" in request.model_fields:
+        if "trusted_source_repositories" in schema["properties"]:
             description += (
                 " Source trust permits loading code; "
                 "use repositories approved by the user."
@@ -163,11 +161,13 @@ def _workspace_path(root: Path, path: Path) -> Path:
 
 def _check_references(root: Path, value: object, *, discover: bool) -> None:
     """Check original references within the startup workspace's storage scope."""
-    if isinstance(value, (LocalFileRef, LocalStageResultSnapshotRef)):
-        if value.workspace == root:
-            _workspace_path(root, root / value.store)
+    if is_local_file(value) or isinstance(value, LocalStageResultSnapshotRef):
+        source = (
+            value if isinstance(value, LocalStageResultSnapshotRef) else value.snapshot
+        )
+        if source.workspace == root:
+            _workspace_path(root, root / source.store)
             return
-        source = snapshot_for(value) if isinstance(value, LocalFileRef) else value
         try:
             record = StorageRegistry(root).snapshot(source)
             if record is None and discover:
@@ -175,7 +175,7 @@ def _check_references(root: Path, value: object, *, discover: bool) -> None:
         except (StorageRegistryError, ViperCloudError, OSError, ValueError) as exc:
             raise ValueError("local reference inventory is unavailable") from exc
         if record is None or (
-            isinstance(value, LocalFileRef)
+            is_local_file(value)
             and value.path
             not in {member.path for member in record.inventory.source_files}
         ):
@@ -194,12 +194,15 @@ def _check_references(root: Path, value: object, *, discover: bool) -> None:
 
 
 def _bind_request(
-    root: Path, request: APIModel, operation: OperationName, *, discover: bool = False
-) -> APIModel:
+    root: Path,
+    request: dict[str, Any],
+    operation: OperationName,
+    *,
+    discover: bool = False,
+) -> dict[str, Any]:
     """Bind genuine request paths and preserve exact immutable references."""
     updates: dict[str, Any] = {}
-    for field in type(request).model_fields:
-        value = getattr(request, field)
+    for field, value in request.items():
         if field in _ROOT_FIELDS:
             if value is not None:
                 try:
@@ -223,14 +226,14 @@ def _bind_request(
             )
         else:
             _check_references(root, value, discover=discover)
-    if isinstance(request, FreezeStagePlanRequest):
+    if operation == "freeze_stage_plan":
         updates["inputs"] = tuple(
             item.model_copy(update={"run_path": _workspace_path(root, item.run_path)})
-            for item in request.inputs
+            for item in request["inputs"]
         )
     if resolve_root(root, require_git=requires_git_root(operation)) != root:
         raise RootError("MCP startup root must be the exact workspace root")
-    return request.model_copy(update=updates)
+    return {**request, **updates}
 
 
 def call_tool(
@@ -246,9 +249,6 @@ def call_tool(
     operation = name
     root = root.resolve()
     payload = dict(arguments or {})
-    for field in _ROOT_FIELDS & REQUEST_REGISTRY[operation].model_fields.keys():
-        if payload.get(field) is None:
-            payload[field] = root
     with scoped_local_resolution(root):
         result = dispatch(
             operation,

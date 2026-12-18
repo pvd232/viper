@@ -9,34 +9,29 @@ For installation and the full program, see the [tutorial](../tutorials/getting-s
 The quickstart's training function is `fit(context: StageContext[TrainConfig])`.
 VIPER creates this `StageContext` for the running stage and passes it to `fit`.
 Its `config` contains the stage's validated training settings. Its `inputs`
-and `outputs` map the names you declare to local file paths. Its `metrics`
-maps the IDs of attached stage-recorded metrics to objects that compute and
-save measurements. The [stage context reference](../how-to/stages.md#use-the-stage-context)
+map names to read-only values. Its `outputs` map names to write paths.
+Use `context.metrics` to select a metric by its decorated function or class.
+The [stage context reference](../how-to/stages.md#use-the-stage-context)
 describes every attribute.
 
 The declarations below select a `dataset` input, `model` and `resume_state`
-outputs, and the `mean_squared_error` metric. Those names become the keys
-used inside `fit`: `context.inputs["dataset"]`, `context.outputs["model"]`,
-`context.outputs["resume_state"]`, and `context.metrics["mean_squared_error"]`.
+outputs, and the `training_mse` metric. Inside `fit`, use names for the
+files and the function itself for `context.metrics[training_mse]`.
 
 ## Define a metric
 
-A metric function computes a measured quantity. Every metric function must
-accept a `MetricContext` first; VIPER supplies it with settings and file paths
-for calculations that need them. The training code supplies this function's
-predictions and targets through `.record()`. MSE needs only those numbers,
-so `_context` marks the required context argument as unused:
+A metric accepts the values its calculation needs. The training stage
+passes predictions and targets to `evaluate()`.
 
 ```python
-@metric(metric_id="mean_squared_error", mode="stateless")
-def mean_squared_error(
-    _context: MetricContext[MetricConfig],
+@observation
+def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
     """Compute mean squared error over matching predictions and targets."""
     if not targets:
-        raise ValueError("mean_squared_error requires at least one target")
+        raise ValueError("training_mse requires at least one target")
     return sum(
         (prediction - target) ** 2
         for prediction, target in zip(predictions, targets, strict=True)
@@ -44,31 +39,29 @@ def mean_squared_error(
 ```
 
 The two tuples must have the same length, and `targets` must contain at least
-one value. `metric_id` is the name used to access the metric during execution.
-`mode="stateless"` means each call computes its value from the supplied arguments.
+one value. VIPER uses the function name as the default saved metric ID and
+infers that this function computes a fresh value for each call.
 
 Create a configured metric with `measure()`:
 
 ```python
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 ```
 
-Attaching `mse` through `stage(metrics=(mse,))`, as shown below, makes a
-`MetricHandle` available as `context.metrics["mean_squared_error"]` inside
-`fit()`. The key comes from `metric_id` in the decorator. Its `record()` method
-computes and saves the measurement:
+Attach `mse` through `stage(computations=(mse,))`. Inside `fit()`, select the
+metric by its decorated function and pass the predictions and targets.
 
 ```python
-measurement = context.metrics["mean_squared_error"].record(
-    predictions, targets, epoch=epoch, step=epoch
+result = context.evaluate(
+    training_mse, predictions, targets, epoch=epoch, step=epoch
 )
-loss = measurement.value
+loss = result.value
 ```
 
-`record()` supplies the metric context and calls `mean_squared_error` with
-the predictions and targets. It
-returns a `Measurement` containing the computed value and records its epoch
-and step. See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for
+`evaluate()` computes and saves the mean squared error. The returned
+`Result` exposes the scalar immediately. Use `result.ref` to retrieve
+the same measurement later. The catalog retains its original position,
+epoch and step. See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for
 stateful metrics and recomputation from saved files.
 
 ## Declare a stage
@@ -95,7 +88,7 @@ training = stage(
             data_role=DataRole.TRAIN,
         ),
     },
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
 )
 ```
@@ -149,7 +142,6 @@ from its entry point:
 
 ```python
 from viper import execution
-from viper.artifacts import artifact
 from viper.authoring import plan
 
 
@@ -157,8 +149,7 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
-        print(f"model: {stream.read().decode('utf-8').strip()}")
+    print(f"model: {resolved_run.output.read_text().strip()}")
     print(f"result: {resolved_run.path}")
 ```
 
@@ -167,9 +158,10 @@ if __name__ == "__main__":
 Python environment. Commit the lockfile and source changes before creating a
 new plan so the saved commit identifies the code and dependencies you intend to use.
 
-`plan()` returns a `RunPlanDraft` with a new run ID. The default execution
-policy is `reproducible`. Use `reproducibility="relaxed"` to permit
-nondeterministic algorithms, or supply a `ReproducibilitySpec` for custom
+`plan()` returns a `RunPlanDraft` with a new run ID. It defaults to PyTorch
+with reproducible execution. Select another framework with `framework="numpy"`
+or `framework="jax"`. For PyTorch and JAX, `reproducibility="relaxed"` permits
+nondeterministic algorithms. Pass a complete `runtime=` specification for custom
 settings. The [policy example](../../examples/execution_policies.py) runs each
 selection with the same training experiment.
 

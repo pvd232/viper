@@ -19,18 +19,20 @@ import httpx
 
 from .._artifact_selection import artifact_producer
 from .._offload import current_session
-from .._schema import RelPath
+from .._schema import ArtifactName, RelPath
 from .._source import RunFetcher
 from .._verification.storage import snapshot_artifact_files
 from ..artifact_values import (
-    ArtifactObject,
+    Artifact,
     ArtifactPointer,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
+    _artifact_value,
     artifact_members,
-    artifact_value,
+    readable,
 )
+from ..benchmark import _SavedInput
 from ..evidence import (
     VerificationError,
     VerificationPolicy,
@@ -42,7 +44,7 @@ from ..http import (
     BuiltinHttpImplementationSpec,
     HttpRetrievalError,
     ResolvedHttpRetrieval,
-    invoke_http,
+    _invoke_http,
     resolve_http,
 )
 from ..ids import InputName, RunId, StageId
@@ -53,11 +55,10 @@ from ..inputs import (
     ResolvedProducerInputRef,
 )
 from ..references import (
+    BenchmarkFile,
     GitFileRef,
-    ResolvedArtifactPointerRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
     StageResultRef,
     resolve_snapshot_file_ref,
@@ -231,24 +232,24 @@ def resolve_inputs(
     captured: dict[InputName, SnapshotFileRef] = {}
     produced: dict[InputName, tuple[ResolvedFileRef, ...]] = {}
     identities: list[ReuseInputIdentity] = []
-    verified_runs: dict[RunResultRef, VerifiedProducerRun] = {}
+    verified_runs: dict[RunFile, VerifiedProducerRun] = {}
     eager = stage.file_access == "declared"
     for name, input_ref in stage.inputs.items():
-        if input_ref.kind == "future":
-            producer = completed.get(input_ref.producer_stage_id)
+        if isinstance(input_ref, StageArtifactRef):
+            producer = completed.get(input_ref.stage_id)
             if producer is None:
                 raise RunError("future input producer has not completed")
-            producer_result = completed_results.get(input_ref.producer_stage_id)
+            producer_result = completed_results.get(input_ref.stage_id)
             if producer_result is None:
                 raise RunError("future input producer result is unavailable")
             resolved[name] = ResolvedProducerInputRef(
-                producer=producer, name=input_ref.name
+                producer=producer, name=input_ref.artifact_name
             )
             output_spec, artifact = bind_producer(
                 producer,
-                stage_specs[input_ref.producer_stage_id],
+                stage_specs[input_ref.stage_id],
                 producer_result,
-                input_ref.name,
+                input_ref.artifact_name,
             )
             materialized_path = output_spec.path
             data_role = output_spec.data_role
@@ -259,7 +260,7 @@ def resolve_inputs(
                 if eager
                 else None
             )
-        elif input_ref.kind == "external":
+        elif isinstance(input_ref, ExternalInputRef):
             resolved_input, captured_path = capture_external_input(
                 root,
                 workspace,
@@ -279,16 +280,8 @@ def resolve_inputs(
             )
             continue
         else:
-            if isinstance(input_ref.pointer, ResolvedArtifactPointerRef):
-                pointer_raw = fetcher.read(input_ref.pointer)
-                resolved_pointer = input_ref.pointer
-            else:
-                pointer_raw = fetcher(input_ref.pointer)
-                resolved_pointer = ResolvedArtifactPointerRef(
-                    sha256=hashlib.sha256(pointer_raw).hexdigest(),
-                    bytes=len(pointer_raw),
-                    stored_at=input_ref.pointer,
-                )
+            resolved_pointer = input_ref.pointer
+            pointer_raw = fetcher.read(resolved_pointer)
             pointer = ArtifactPointer.model_validate(parse_yaml_bytes(pointer_raw))
             verified_run = verified_runs.get(pointer.run)
             if verified_run is None:
@@ -386,14 +379,14 @@ def retrieve_download_inputs(
         destination = retrieval_workspace / "body"
         started_at = datetime.now(UTC)
         try:
-            result = invoke_http(
+            result, identity = _invoke_http(
                 root,
                 implementation,
                 request,
                 stage.policy,
                 retrieval_workspace,
                 destination,
-                _transport=transport,
+                transport=transport,
             )
         except (HttpRetrievalError, OSError) as exc:
             raise RunError(f"HTTP input {input_name!r} failed retrieval") from exc
@@ -401,11 +394,10 @@ def retrieve_download_inputs(
         declaration = stage.outputs[input_name]
         if declaration.kind != "file":
             raise RunError("download artifact must be a single file")
-        assert result.identity is not None
         body = SnapshotFileRef(
             path=declaration.path,
-            sha256=result.identity.sha256,
-            bytes=result.identity.bytes,
+            sha256=identity.sha256,
+            bytes=identity.bytes,
         )
         if established is not None and body != established.retrievals[input_name].body:
             raise RunError(f"HTTP input {input_name!r} differs from sealed acquisition")
@@ -464,7 +456,7 @@ def capture_external_input(
     input_ref: ExternalInputRef,
 ) -> tuple[ResolvedExternalInputRef, Path]:
     """Copy one validated local source into attempt-owned custody."""
-    declared_source = root / input_ref.source.path
+    declared_source = root / input_ref.source
     if declared_source.is_symlink():
         raise RunError("input.local.capture: source must not be a symbolic link")
     try:
@@ -479,7 +471,7 @@ def capture_external_input(
         attempt_id=attempt_id,
         stage_id=stage_id,
         input_name=input_name,
-        source_path=input_ref.source.path,
+        source_path=input_ref.source,
     )
     target = root / captured_path
     if not target.resolve().is_relative_to(workspace.inputs.resolve()):
@@ -490,7 +482,7 @@ def capture_external_input(
     snapshot_path = captured_input_snapshot_path(
         stage_id=stage_id,
         input_name=input_name,
-        source_path=input_ref.source.path,
+        source_path=input_ref.source,
     )
     reference = snapshot_file(snapshot_path, raw)
     return (
@@ -505,11 +497,11 @@ def capture_external_input(
 
 def bind_members(
     repository_root: Path | None,
-    reference: RunResultRef,
-    selection: StageArtifactRef | None,
-    benchmark_result: ResolvedBenchmarkResultRef | None,
+    reference: RunFile,
+    selection: StageArtifactRef | ArtifactName | None,
+    benchmark_result: BenchmarkFile | None,
     trusted_source_repositories: frozenset[str],
-) -> tuple[Path, str, dict[RelPath | None, ResolvedFileRef]]:
+) -> tuple[Path, str, dict[RelPath | None, ResolvedFileRef], _SavedInput, RunId]:
     """Bind the exact producer and inventory before opening selected files."""
     owner = current_session()
     root = (
@@ -524,13 +516,21 @@ def bind_members(
             root, reference, selection, benchmark_result, trusted_source_repositories
         )
         with fetcher:
-            _, stage, _, _, artifact = select_artifact_in_run(
+            _, stage, _, declaration, artifact = select_artifact_in_run(
                 pointer, verified_run=producer, policy=policy, fetcher=fetcher
             )
             return (
                 root,
                 fetcher.source_repository,
                 _bound_members(stage, artifact, fetcher),
+                _SavedInput(
+                    run=pointer.run,
+                    artifact=pointer.artifact,
+                    benchmark_result=pointer.benchmark_result,
+                    path=f"inputs/{pointer.artifact.artifact_name}/{declaration.relative_path}",
+                    data_role=declaration.data_role,
+                ),
+                producer.plan.run.run_id,
             )
 
 
@@ -549,18 +549,19 @@ def _open_object(
 
 def bind_artifact(
     repository_root: Path | None,
-    reference: RunResultRef,
-    selection: StageArtifactRef | None,
+    reference: RunFile,
+    selection: StageArtifactRef | ArtifactName | None,
     *,
-    benchmark_result: ResolvedBenchmarkResultRef | None = None,
+    benchmark_result: BenchmarkFile | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> ArtifactObject:
+) -> Artifact:
     """Bind one immutable file or bundle to lazy, path-free access."""
-    root, repository, members = bind_members(
+    root, repository, members, binding, run_id = bind_members(
         repository_root,
         reference,
         selection,
         benchmark_result,
         trusted_source_repositories,
     )
-    return artifact_value(members, partial(_open_object, root, repository))
+    value = readable(_artifact_value(members, partial(_open_object, root, repository)))
+    return Artifact(binding, run_id, value)

@@ -5,20 +5,32 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
-from ._schema import RelPath, RNGSeed
+from pydantic import AwareDatetime, Field, model_validator
+
+from ._ontology import ArtifactRef
+from ._schema import ProtocolModel, RNGSeed
 from .artifact_values import ResolvedArtifact
 from .benchmark import BenchmarkResult, BenchmarkSpec
+from .config import ConfigTypeRef, MetricConfig
 from .experiments import ExperimentSpec, VariantSpec
-from .ids import InputName, MetricId, StageId
-from .metrics import Measurement, MetricSpec, is_recomputed_metric
+from .ids import InputName, MetricId, RunId, StageId
+from .metrics import (
+    FloatComparator,
+    MetricSpec,
+    RecordedMetric,
+    ResolvedMetricDependency,
+    is_recomputed_metric,
+)
 from .references import (
-    FileIdentity,
+    CallableRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
-    RunResultRef,
+    RunFile,
     SnapshotFileRef,
-    StorageModel,
+    StorageRef,
+    _FileIdentity,
     same_git_repository,
 )
 from .reuse import (
@@ -32,7 +44,13 @@ from .reuse import (
 )
 from .roles import DataRole
 from .runs import RunAttempt, RunPlan, RunResult
-from .runtime import EnvSpec, RuntimeSpec
+from .runtime import (
+    EnvSpec,
+    ExecutionContext,
+    ProcessStartupReceipt,
+    PythonEnvSpec,
+    RuntimeSpec,
+)
 from .stages import (
     ComputationApplication,
     ComputationResult,
@@ -57,6 +75,70 @@ class VerificationPolicy:
             same_git_repository(repository, trusted)
             for trusted in self.trusted_source_repositories
         )
+
+
+class MetricExecutionReceipt(ProtocolModel):
+    """Record one controlled metric worker execution and its scalar result."""
+
+    schema_version: Literal[1] = 1
+    run_id: RunId
+    attempt_id: int = Field(ge=1)
+    metric_id: MetricId
+    stage_id: StageId
+    purpose: Literal["measurement", "verification"]
+    implementation: CallableRef
+    config_type: ConfigTypeRef
+    config: MetricConfig
+    dependencies: tuple[ResolvedMetricDependency, ...] = Field(min_length=1)
+    startup: ProcessStartupReceipt
+    execution_context: ExecutionContext
+    python_env: PythonEnvSpec
+    value: float = Field(allow_inf_nan=False)
+    started_at: AwareDatetime
+    completed_at: AwareDatetime
+    outcome: Literal["succeeded"] = "succeeded"
+
+
+class MetricVerificationReceipt(ProtocolModel):
+    """Bind one measurement to independent recomputation evidence."""
+
+    schema_version: Literal[1] = 1
+    citation: ArtifactRef
+    production: MetricExecutionReceipt
+    recomputation: MetricExecutionReceipt
+    comparator: FloatComparator
+    passed: bool
+    completed_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def validate_execution_ownership(self) -> MetricVerificationReceipt:
+        """Require both workers to select one frozen metric invocation."""
+        if any(
+            getattr(self.production, key) != getattr(self.recomputation, key)
+            for key in ("run_id", "attempt_id", "stage_id", "metric_id")
+        ):
+            raise ValueError("metric worker identity differs from its measurement")
+        if self.production.purpose != "measurement":
+            raise ValueError("production receipt must use measurement purpose")
+        if self.recomputation.purpose != "verification":
+            raise ValueError("recomputation receipt must use verification purpose")
+        bindings = (
+            "implementation",
+            "config_type",
+            "config",
+            "dependencies",
+        )
+        if any(
+            getattr(self.production, field) != getattr(self.recomputation, field)
+            for field in bindings
+        ):
+            raise ValueError("metric worker invocation bindings differ")
+        latest = self.production.completed_at
+        if self.recomputation.completed_at > latest:
+            latest = self.recomputation.completed_at
+        if self.completed_at < latest:
+            raise ValueError("verification completion precedes a worker receipt")
+        return self
 
 
 @dataclass(frozen=True)
@@ -86,48 +168,15 @@ class VerifiedArtifact:
 
 
 @dataclass(frozen=True)
-class VerifiedInput:
-    """A verified input artifact with its logical invocation path."""
-
-    path: RelPath
-    data_role: DataRole
-    artifact: ResolvedArtifact
-    files: tuple[VerifiedSnapshotFile, ...]
-    references: tuple[ResolvedFileRef, ...] = ()
-
-
-@dataclass(frozen=True)
 class VerifiedRunPlan:
     """The connected records constituting one verified run plan."""
 
     run: RunPlan
-    reference: RunPlanRef
+    reference: PlanFile
     experiment: ExperimentSpec
     variant: VariantSpec
     benchmark: BenchmarkSpec | None
     stages: dict[StageId, StageApplication]
-
-
-@dataclass(frozen=True)
-class VerifiedRunResult:
-    """A verified terminal run and its connected records."""
-
-    result: RunResult
-    plan: VerifiedRunPlan
-    attempts: tuple[RunAttempt, ...]
-    resolved_stages: dict[StageId, StageResult]
-    measurements: tuple[Measurement, ...]
-    # Each entry identifies the JSONL file containing the same-position measurement.
-    measurement_references: tuple[ResolvedFileRef, ...] = ()
-    inputs: dict[StageId, dict[InputName, VerifiedInput]] = field(default_factory=dict)
-    reuse: dict[StageId, StageReuseReceipt] = field(default_factory=dict)
-    attempt_stages: dict[int, dict[StageId, StageResult]] = field(default_factory=dict)
-    attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedInput]]] = field(
-        default_factory=dict
-    )
-    attempt_reuse: dict[int, dict[StageId, StageReuseReceipt]] = field(
-        default_factory=dict
-    )
 
 
 @dataclass(frozen=True)
@@ -141,6 +190,26 @@ class VerifiedProducerRun:
 
 
 @dataclass(frozen=True)
+class VerifiedRunResult(VerifiedProducerRun):
+    """Extend verified run structure with payload and measurement evidence."""
+
+    measurements: tuple[RecordedMetric, ...]
+    # Each entry identifies the JSONL file containing the same-position measurement.
+    measurement_references: tuple[ResolvedFileRef, ...] = ()
+    inputs: dict[StageId, dict[InputName, VerifiedArtifact]] = field(
+        default_factory=dict
+    )
+    reuse: dict[StageId, StageReuseReceipt] = field(default_factory=dict)
+    attempt_stages: dict[int, dict[StageId, StageResult]] = field(default_factory=dict)
+    attempt_inputs: dict[int, dict[StageId, dict[InputName, VerifiedArtifact]]] = field(
+        default_factory=dict
+    )
+    attempt_reuse: dict[int, dict[StageId, StageReuseReceipt]] = field(
+        default_factory=dict
+    )
+
+
+@dataclass(frozen=True)
 class VerifiedBenchmarkResult:
     """A benchmark result and its verified run and confirmation execution."""
 
@@ -148,10 +217,10 @@ class VerifiedBenchmarkResult:
     run: VerifiedRunResult
     confirmation: RunAttempt
     confirmation_stages: dict[StageId, StageResult]
-    confirmation_measurements: tuple[Measurement, ...]
+    confirmation_measurements: tuple[RecordedMetric, ...]
 
 
-StorageFetcher = Callable[[StorageModel], bytes]
+StorageFetcher = Callable[[StorageRef], bytes]
 
 
 def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
@@ -179,7 +248,7 @@ def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
 
 def _normalized_environment(
     env: EnvSpec,
-    lockfile: FileIdentity | None,
+    lockfile: _FileIdentity | None,
 ) -> dict[str, object]:
     """Separate immutable lockfile content from its Git storage address."""
     if lockfile is None:
@@ -191,7 +260,7 @@ def _normalized_environment(
 
 def verified_input_identity(
     input_name: InputName,
-    value: VerifiedInput,
+    value: VerifiedArtifact,
 ) -> ReuseInputIdentity:
     """Identify the same immutable input values used at execution."""
     return artifact_input_identity(
@@ -209,9 +278,8 @@ def build_stage_reuse_key(
     seed: RNGSeed,
     env: EnvSpec,
     reproducibility: RuntimeSpec,
-    policy_version: int = 1,
     metrics: Mapping[MetricId, MetricSpec],
-    lockfile: FileIdentity | None,
+    lockfile: _FileIdentity | None,
 ) -> StageReuseKey:
     """Build a reuse key from stage settings, inputs, seed, environment and metrics."""
     names = tuple(item.input_name for item in inputs)
@@ -225,7 +293,6 @@ def build_stage_reuse_key(
         seed=seed,
         env_sha256=reuse_digest(_normalized_environment(env, lockfile)),
         reproducibility_sha256=reuse_digest(reproducibility),
-        policy_version=policy_version,
         metric_sha256s=tuple(reuse_digest(metric) for metric in selected_metrics),
     )
 
@@ -245,7 +312,7 @@ def interrupted_recomputed_stage(
 
 
 def attempt_reuse_candidates(
-    source_run: RunResultRef,
+    source_run: RunFile,
     verified: VerifiedRunResult,
     attempt_id: int,
 ) -> tuple[StageReuseCandidate, ...]:
@@ -300,7 +367,6 @@ def attempt_reuse_candidates(
                 seed=verified.plan.run.seed,
                 env=stage.env or verified.plan.run.env,
                 reproducibility=verified.plan.run.reproducibility,
-                policy_version=verified.plan.run.execution_policy.version,
                 metrics=metrics,
                 lockfile=completion.env.lockfile,
             )
@@ -318,7 +384,7 @@ def attempt_reuse_candidates(
 
 
 def catalog_reuse_candidates(
-    source_run: RunResultRef,
+    source_run: RunFile,
     verified: VerifiedRunResult,
 ) -> tuple[StageReuseCandidate, ...]:
     """Build catalog candidates from one fully verified successful run."""
@@ -329,12 +395,13 @@ def catalog_reuse_candidates(
 
 
 __all__ = [
+    "MetricExecutionReceipt",
+    "MetricVerificationReceipt",
     "StorageFetcher",
     "VerificationError",
     "VerificationPolicy",
     "VerifiedArtifact",
     "VerifiedBenchmarkResult",
-    "VerifiedInput",
     "VerifiedRunPlan",
     "VerifiedRunResult",
     "VerifiedSnapshotFile",

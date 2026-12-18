@@ -1,0 +1,263 @@
+{
+  "operations": [
+    {
+      "fields": [
+        [
+          "value",
+          "Rat"
+        ]
+      ],
+      "op": "literal"
+    },
+    {
+      "fields": [
+        [
+          "binding",
+          "String"
+        ]
+      ],
+      "op": "scalarInput"
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "Node"
+        ],
+        [
+          "right",
+          "Node"
+        ]
+      ],
+      "op": "add"
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "Node"
+        ],
+        [
+          "right",
+          "Node"
+        ]
+      ],
+      "op": "sub"
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "Node"
+        ],
+        [
+          "right",
+          "Node"
+        ]
+      ],
+      "op": "mul"
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "Node"
+        ],
+        [
+          "right",
+          "Node"
+        ]
+      ],
+      "op": "div"
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "Node"
+        ],
+        [
+          "right",
+          "Node"
+        ]
+      ],
+      "op": "dot"
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "Node"
+        ],
+        [
+          "right",
+          "Node"
+        ]
+      ],
+      "op": "squaredDistance"
+    },
+    {
+      "fields": [
+        [
+          "base",
+          "Node"
+        ],
+        [
+          "exponent",
+          "Int"
+        ]
+      ],
+      "op": "power"
+    },
+    {
+      "fields": [
+        [
+          "binding",
+          "String"
+        ],
+        [
+          "positions",
+          "List Nat"
+        ]
+      ],
+      "op": "select"
+    },
+    {
+      "fields": [
+        [
+          "source",
+          "Node"
+        ],
+        [
+          "index",
+          "Nat"
+        ]
+      ],
+      "op": "index"
+    },
+    {
+      "fields": [
+        [
+          "axis",
+          "List String"
+        ],
+        [
+          "binding",
+          "String"
+        ]
+      ],
+      "op": "vectorInput"
+    },
+    {
+      "fields": [
+        [
+          "axis",
+          "List String"
+        ],
+        [
+          "cells",
+          "List Node"
+        ]
+      ],
+      "op": "tabulate"
+    },
+    {
+      "fields": [
+        [
+          "vector",
+          "Node"
+        ],
+        [
+          "name",
+          "String"
+        ]
+      ],
+      "op": "coordinate"
+    },
+    {
+      "fields": [
+        [
+          "vector",
+          "Node"
+        ]
+      ],
+      "op": "coordinates"
+    },
+    {
+      "fields": [
+        [
+          "source",
+          "Node"
+        ],
+        [
+          "body",
+          "Node"
+        ]
+      ],
+      "op": "map"
+    },
+    {
+      "fields": [
+        [
+          "left",
+          "Node"
+        ],
+        [
+          "right",
+          "Node"
+        ],
+        [
+          "body",
+          "Node"
+        ]
+      ],
+      "op": "zipWith"
+    },
+    {
+      "fields": [
+        [
+          "source",
+          "Node"
+        ]
+      ],
+      "op": "sum"
+    },
+    {
+      "fields": [
+        [
+          "source",
+          "Node"
+        ]
+      ],
+      "op": "product"
+    },
+    {
+      "fields": [
+        [
+          "source",
+          "Node"
+        ]
+      ],
+      "op": "count"
+    },
+    {
+      "fields": [
+        [
+          "source",
+          "Node"
+        ]
+      ],
+      "op": "mean"
+    },
+    {
+      "fields": [
+        [
+          "source",
+          "Node"
+        ]
+      ],
+      "op": "populationVariance"
+    }
+  ],
+  "version": 2
+}

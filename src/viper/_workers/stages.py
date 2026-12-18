@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType, ModuleType
@@ -14,19 +14,26 @@ from typing import cast
 import viper._subprocess as subprocess
 
 from .._config.validation import config_type_path, instantiate_config
+from .._metric_numpy import check_registered_evaluator, stage_service
+from .._metric_records import stage_results
+from .._metric_signature import ArraySignature
+from .._registered import RegisteredPlan
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
+from .._verification.attempt import require_stage_measurements
 from .._verification.paths import experiment_spec_path, run_root
-from ..artifact_values import ArtifactObject
+from ..artifact_values import StageArtifactRef, _ArtifactObject
 from ..config import MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
 from ..experiments import ExperimentSpec
 from ..metrics import (
+    DecoratedMetric,
     MeasurementSink,
-    MetricContext,
     MetricHandle,
-    bind_stage_metric,
+    _MetricInputs,
+    bind_stage_metrics,
     is_recomputed_metric,
+    validate_metric_definitions,
 )
 from ..references import mismatch, same_git_repository
 from ..repository import read_source, resolve_path
@@ -35,6 +42,7 @@ from ..runtime import (
     ProcessStartupReceipt,
     apply_reproducibility,
     autocast_context,
+    backend_kind,
     observe_execution,
     observe_process_startup,
     observe_python_env,
@@ -139,16 +147,18 @@ def _stage_metric_handles(
     experiment: ExperimentSpec,
     stage: ComputationApplication,
     binding: StageContextBinding,
-    inputs: Mapping[str, ArtifactObject],
+    inputs: Mapping[str, _ArtifactObject],
     artifact_paths: Mapping[str, Path],
-) -> dict[str, MetricHandle]:
+    function: Callable[..., None],
+) -> dict[DecoratedMetric, MetricHandle]:
     """Bind every stage-recorded metric to frozen config and stage paths."""
     if not stage.metric_ids:
         return {}
 
     metrics = {metric.metric_id: metric for metric in experiment.metrics}
     outputs = LiveOutputObjects(artifact_paths)
-    handles: dict[str, MetricHandle] = {}
+    handles: dict[DecoratedMetric, MetricHandle] = {}
+    jobs = []
     for metric_id in stage.metric_ids:
         spec = metrics.get(metric_id)
         if spec is None:
@@ -167,20 +177,25 @@ def _stage_metric_handles(
             / f"attempts/{binding.attempt_id}/measurements"
             / f"{binding.stage_id}.{metric_id}.jsonl"
         )
-        handles[metric_id] = bind_stage_metric(
-            root,
-            spec,
-            MeasurementSink(
-                path,
-                run_id=run.run_id,
-                attempt_id=binding.attempt_id,
-                stage_id=binding.stage_id,
-                metric_id=metric_id,
-            ),
-            MetricContext(
-                inputs=inputs, artifacts=outputs, config=cast(MetricConfig, values)
-            ),
+        jobs.append(
+            (
+                spec,
+                MeasurementSink(
+                    path,
+                    run_id=run.run_id,
+                    attempt_id=binding.attempt_id,
+                    stage_id=binding.stage_id,
+                    metric_id=metric_id,
+                ),
+                _MetricInputs(
+                    inputs=inputs, artifacts=outputs, config=cast(MetricConfig, values)
+                ),
+            )
         )
+    for handle in bind_stage_metrics(root, *jobs, stage_function=function):
+        if handle._implementation in handles:
+            raise ValueError("startup.plan: duplicate metric declaration")
+        handles[handle._implementation] = handle
     return handles
 
 
@@ -344,7 +359,14 @@ def main(argv: list[str] | None = None) -> int:
             outputs=MappingProxyType(output_paths),
             metrics=MappingProxyType(
                 _stage_metric_handles(
-                    root, run, experiment, stage, binding, input_objects, output_paths
+                    root,
+                    run,
+                    experiment,
+                    stage,
+                    binding,
+                    input_objects,
+                    output_paths,
+                    function,
                 )
             ),
             numpy_generators=MappingProxyType(initialization.numpy_generators),
@@ -356,15 +378,18 @@ def main(argv: list[str] | None = None) -> int:
         with (
             _activate_workspace_modules(function),
             autocast_context(
-                run.reproducibility, backend=effective_environment.compute.kind
+                run.reproducibility, backend=backend_kind(effective_environment.compute)
             ),
         ):
             startup = observe_process_startup(
                 initialization,
                 run.reproducibility,
-                effective_environment.compute.kind,
-                policy_version=run.execution_policy.version,
+                backend_kind(effective_environment.compute),
             )
+
+            sinks = {h._sink.metric_id: h._sink for h in context.metrics.values()}
+            observer = None
+            service = nullcontext()
             if stage.file_access == "declared":
                 measurement_paths = tuple(
                     root / f"experiments/{run.experiment_id}/runs/{run.variant_id}/"
@@ -382,13 +407,69 @@ def main(argv: list[str] | None = None) -> int:
                     logical_inputs=binding.inputs,
                     logical_outputs=binding.outputs,
                 )
-                try:
-                    with observer:
-                        function(context)
-                finally:
+                # A stage cannot launch child processes. Prepare only the typed
+                # metric service before entering the existing file boundary.
+                if any(
+                    m.metric_id in binding.metric_ids
+                    and not is_recomputed_metric(m)
+                    and isinstance(m.signature, ArraySignature)
+                    for m in experiment.metrics
+                ):
+                    service = stage_service()
+            pinned = {
+                h._proof.checker
+                for h in context.metrics.values()
+                if isinstance(h._proof, RegisteredPlan)
+            }
+            ids = {
+                key
+                for streams in worker_context.result_streams.values()
+                for key in streams
+            }
+            specs = [spec for spec in experiment.metrics if spec.metric_id in ids]
+            declarations = validate_metric_definitions(
+                root, *specs, stage_function=function
+            )
+            functions = {
+                spec.metric_id: fn for spec, fn in zip(specs, declarations, strict=True)
+            }
+            upstream = {
+                name: (
+                    source.stage_id,
+                    {
+                        functions[key]: refs
+                        for key, refs in worker_context.result_streams[
+                            source.stage_id
+                        ].items()
+                    },
+                )
+                for name, source in stage.inputs.items()
+                if isinstance(source, StageArtifactRef)
+                and source.stage_id in worker_context.result_streams
+            }
+            try:
+                with stage_results(
+                    root,
+                    scope=(run.run_id, binding.attempt_id, binding.stage_id),
+                    upstream=upstream,
+                ):
+                    with service:
+                        if pinned:
+                            for expected in pinned:
+                                check_registered_evaluator(expected)
+                        with observer if observer is not None else nullcontext():
+                            function(context)
+                    require_stage_measurements(
+                        binding.stage_id,
+                        stage,
+                        {
+                            name: sink._position if sink.path.is_file() else 0
+                            for name, sink in sinks.items()
+                        },
+                    )
+            finally:
+                if observer is not None:
                     file_access = observer.receipt()
-            else:
-                function(context)
     except Exception as exc:
         return finish(f"{type(exc).__name__}: {exc}")
     else:

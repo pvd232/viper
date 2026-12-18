@@ -1,0 +1,205 @@
+"""Timed paths use the exact same 144 ordered outputs across eight requests."""
+
+import hashlib, json, sys, platform
+from dataclasses import replace
+from fractions import Fraction
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns as clock
+import numpy as np
+from tests.test_portable_gram import _bank
+from viper import _portable_gram as gram, _portable_bank as auth
+from viper._portable_projection import verify_projection
+
+x = np.random.default_rng(241717).standard_normal((19, 2000)).astype("f4")
+# Each round connects every new vertex to an earlier one. The selectors,
+# archive, checker and first-use order stay fixed, while the edges change.
+edges = [[(max(0, i - k), i) for i in range(1, len(x))] for k in range(1, 9)]
+bank = _bank(x, [edge for group in edges for edge in group])
+c = bank.calls[0]
+width = len(edges[0])
+requests = [
+    replace(bank, calls=(replace(c, fields=c.fields[j * width : (j + 1) * width]),))
+    for j in range(8)
+]
+scale = max(float(v).as_integer_ratio()[1] for v in x.flat)
+z = [[int(float(v) * scale) for v in row] for row in x]
+expected = tuple(
+    Fraction(sum(a * b for a, b in zip(z[i], z[j], strict=True)), scale**2)
+    for group in edges
+    for i, j in group
+)
+assert (
+    len(set(tuple(expected[i : i + width]) for i in range(0, len(expected), width)))
+    == 8
+)
+
+
+def evaluate(request):
+    return tuple(value for _, value in gram.prepare(request).evaluate())
+
+
+def separate():
+    return tuple(v for r in requests for v in evaluate(r))
+
+
+def grouped():
+    return evaluate(bank)
+
+
+def samples(fn, trials=5, inner=1):
+    out = []
+    for _ in range(trials):
+        start = clock()
+        for _ in range(inner):
+            fn()
+        out.append(round((clock() - start) / inner))
+    return out
+
+
+def issue():
+    return auth.issue(c.pin, c.artifact)
+
+
+root, disclose = issue()
+qs = tuple(q for _, q in c.bindings)
+packet = disclose(qs)
+
+
+def authorize(call):
+    return auth.Demand(call.ordinal, call.pin.pin, root, call.fields, call.bindings)
+
+
+def checked(r):
+    plan = gram.prepare_bank(r.scope, (authorize(r.calls[0]),), r.batches, (packet,))
+    return tuple(v for _, v in plan.evaluate())
+
+
+def open_one():
+    return auth.verify(c.pin.pin, root, qs, packet)
+
+
+def verify_one():
+    return verify_projection(c.pin, c.artifact, qs, c.projection)
+
+
+assert verify_one().to_bytes() == open_one().to_bytes()
+proof = {
+    "issue": samples(issue),
+    "disclose": samples(lambda: disclose(qs), 7, 25),
+    "open": samples(open_one, 7, 3),
+    "verify": samples(verify_one),
+}
+print(
+    "source ms",
+    {name: round(median(t) / 1e6, 4) for name, t in proof.items()},
+    flush=True,
+)
+arms = {
+    "separate": separate,
+    "grouped": grouped,
+    "detached": lambda: tuple(v for r in requests for v in checked(r)),
+    "combined": lambda: checked(bank),
+}
+times = {name: [] for name in arms}
+for i in range(3):
+    keys = list(arms)
+    for name in keys[i:] + keys[:i]:
+        start = clock()
+        answer = arms[name]()
+        elapsed = clock() - start
+        assert answer == expected
+        times[name].append(elapsed)
+    print(i, {k: round(t[-1] / 1e6, 2) for k, t in times.items()}, flush=True)
+
+# Only the numerical layer. All implementations receive a ready representation.
+ready = gram.prepare_bank(bank.scope, (authorize(c),), bank.batches, (packet,))
+ij = np.asarray([e for es in edges for e in es], dtype=np.intp).T.copy()
+xx = x.astype("f8")
+
+
+def numpy64():
+    return (xx @ xx.T)[ij[0], ij[1]]
+
+
+def numpy32():
+    return (x @ x.T)[ij[0], ij[1]]
+
+
+def numpy_scalar():
+    return [np.dot(xx[i], xx[j]) for es in edges for i, j in es]
+
+
+def exact():
+    return tuple(v for _, v in ready.evaluate())
+
+
+assert exact() == expected
+fp = {}
+for name, fn in (
+    ("numpy64", numpy64),
+    ("numpy32", numpy32),
+    ("scalar64", numpy_scalar),
+):
+    answer = fn()
+    fp[name] = sum(
+        Fraction(float(a)) != b for a, b in zip(answer, expected, strict=True)
+    )
+numerical = {k: [] for k in ("exact", "numpy64", "numpy32", "scalar64")}
+for i in range(9):
+    methods = [exact, numpy64, numpy32, numpy_scalar]
+    for j in range(4):
+        idx = (i + j) % 4
+        numerical[list(numerical)[idx]].extend(samples(methods[idx], 1, 40))
+print(
+    "hot us",
+    {k: round(median(t) / 1e3, 3) for k, t in numerical.items()},
+    fp,
+    flush=True,
+)
+
+
+def probe(c, rt, give, widths):
+    allq = tuple(q for _, q in c.bindings)
+    sweep = {}
+    for k in widths:
+        fixed = allq[:k]
+        pkt = give(fixed)
+
+        def read():
+            return auth.verify(c.pin.pin, rt, fixed, pkt)
+
+        p = read()
+        assert [g[0].column for g in p.groups] == list(range(k))
+        sweep[k] = [len(pkt), int(median(samples(read, 7, 2)))]
+    return sweep
+
+
+sweep = {19: probe(c, root, disclose, [1, 2, 4, 8, 16, 19])}
+large = np.random.default_rng(241717).standard_normal((128, 2000)).astype("f4")
+extra = _bank(large, [(j, j + 1) for j in range(0, 128, 2)]).calls[0]
+rt, give = auth.issue(extra.pin, extra.artifact)
+sweep[128] = probe(extra, rt, give, [1, 2, 4, 8, 16, 19, 32, 64, 128])
+print(sweep, flush=True)
+Path(sys.argv[1]).write_text(
+    json.dumps(
+        dict(
+            machine=platform.machine(),
+            python=platform.python_version(),
+            numpy=np.__version__,
+            times=times,
+            source=proof,
+            kernels=numerical,
+            fp=fp,
+            sweep=sweep,
+            digest=hashlib.sha256(str(expected).encode()).hexdigest(),
+            answers=len(expected),
+            unique_edges=len(set(e for group in edges for e in group)),
+            projection=len(c.projection),
+            packet=len(packet),
+            archive=len(c.artifact),
+        ),
+        separators=(",", ":"),
+    )
+    + "\n"
+)

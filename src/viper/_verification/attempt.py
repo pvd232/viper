@@ -4,15 +4,30 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+import sqlite3
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, closing, contextmanager
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-from ..artifact_values import ResolvedSingleFileArtifact, artifact_members
+from .._measurement import (
+    citations,
+    metric_evidence,
+    metric_evidence_path,
+    metric_snapshot,
+)
+from .._metric_call import SpecificationObservation
+from .._storage_registry import StorageRegistryError
+from ..artifact_values import (
+    ResolvedSingleFileArtifact,
+    StageArtifactRef,
+    artifact_members,
+)
 from ..evidence import (
     StorageFetcher,
     VerificationError,
     VerificationPolicy,
-    VerifiedInput,
+    VerifiedArtifact,
     VerifiedSnapshotFile,
 )
 from ..experiments import ExperimentSpec
@@ -20,27 +35,30 @@ from ..http import (
     HttpRetrievalError,
     validate_request_policy,
 )
-from ..ids import InputName, OutputName, StageId
+from ..ids import InputName, MetricId, OutputName, StageId
 from ..inputs import (
     ExternalInputRef,
-    FutureInputRef,
     InputRef,
     ResolvedExternalInputRef,
     ResolvedInputRef,
     ResolvedProducerInputRef,
-    pointer_location_matches,
 )
 from ..journal import JournalEntry, parse_journal_bytes
-from ..metrics import Measurement, is_recomputed_metric
+from ..metrics import (
+    MetricSpec,
+    RecordedMetric,
+    is_recomputed_metric,
+    recorded_id,
+    stage_recording,
+)
+from ..ontology import ArtifactRef, PublicationError, Records
 from ..references import (
-    GcsFileRef,
-    HuggingFaceFileRef,
-    LocalFileRef,
-    ResolvedArtifactPointerRef,
+    PlanFile,
     ResolvedFileRef,
-    RunPlanRef,
     StageResultRef,
     StageResultSnapshotRef,
+    StoredFile,
+    is_local_file,
     mismatch,
     resolve_snapshot_file_ref,
     same_git_repository,
@@ -70,8 +88,13 @@ from ..stages import (
     StageInvocationReceipt,
     StageResult,
 )
+from ..storage import (
+    ArtifactStore,
+    LocalStoreError,
+    local_artifact_store,
+    snapshot_file,
+)
 from ..workspace import (
-    captured_input_path,
     captured_input_snapshot_path,
     stage_context_binding,
 )
@@ -242,7 +265,6 @@ def _verify_invocations(
             run.reproducibility,
             (stage.env or run.env).compute,
             completion.startup,
-            policy_version=run.execution_policy.version,
         )
         if stage.file_access == "declared":
             _verify_declared_file_access(
@@ -296,9 +318,11 @@ def verify_download_retrieval(
     http = retrieval.http
     bundle_reader = getattr(fetcher, "read_external_executable", None)
     if bundle_reader is not None:
-        for executable in http.external_executables:
-            executable_raw = bundle_reader(executable)
-            if mismatch(executable_raw, executable.spec.bytes, executable.spec.sha256):
+        for executable, path in zip(
+            http.spec.executables, http.executable_paths, strict=True
+        ):
+            executable_raw = bundle_reader(executable, path)
+            if mismatch(executable_raw, executable.bytes, executable.sha256):
                 raise VerificationError(
                     f"HTTP retrieval {input_name!r} executable identity differs"
                 )
@@ -333,28 +357,23 @@ def verify_input_application(
         raise VerificationError(
             f"resolved input {name!r} kind must match the stage spec input"
         )
-    if isinstance(declared, FutureInputRef):
+    if isinstance(declared, StageArtifactRef):
         if resolved.pointer is not None:
             raise VerificationError(
                 f"future input {name!r} cannot retain a stored pointer"
             )
-        if resolved.name != declared.name:
+        if resolved.name != declared.artifact_name:
             raise VerificationError(
                 f"future input {name!r} selects a different producer output"
             )
         return
     pointer = resolved.pointer
-    if pointer is None or not pointer_location_matches(
-        declared.pointer, pointer.stored_at
-    ):
+    if pointer is None or declared.pointer.stored_at != pointer.stored_at:
         raise VerificationError(
             f"resolved input {name!r} pointer location must match "
             "the stage spec pointer location"
         )
-    if (
-        isinstance(declared.pointer, ResolvedArtifactPointerRef)
-        and pointer != declared.pointer
-    ):
+    if pointer != declared.pointer:
         raise VerificationError(
             f"resolved input {name!r} pointer identity differs from the stage spec"
         )
@@ -454,7 +473,7 @@ def verify_attempt_stages(
     stage_specs: Mapping[StageId, StageApplication],
     *,
     require_complete: bool,
-    plan_reference: RunPlanRef,
+    plan_reference: PlanFile,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
     verify_payloads: bool = True,
@@ -497,15 +516,15 @@ def verify_attempt_stages(
         if isinstance(stage, ComputationApplication):
             assert isinstance(result, ComputationResult)
             for name, declared in stage.inputs.items():
-                if isinstance(declared, FutureInputRef):
+                if isinstance(declared, StageArtifactRef):
                     binding = result.inputs[name]
                     assert isinstance(binding, ResolvedProducerInputRef)
-                    producer = completed_refs.get(declared.producer_stage_id)
+                    producer = completed_refs.get(declared.stage_id)
                     if producer is None:
                         raise VerificationError(
                             "future input producer must name an earlier completed stage"
                         )
-                    verify_producer_binding(binding, producer, declared.name)
+                    verify_producer_binding(binding, producer, declared.artifact_name)
             if (
                 result.completion.kind == "reused"
                 and attempt.purpose == "benchmark_confirmation"
@@ -617,15 +636,176 @@ def interrupted_metric_stage(
     return failure.stage_id
 
 
+@contextmanager
+def stage_metric_records(
+    refs: tuple[ArtifactRef, ...],
+    location: StoredFile,
+    fetcher: StorageFetcher | None,
+) -> Iterator[Records]:
+    """Verify one sealed stream before retaining its original owners locally."""
+    root = getattr(fetcher, "repository_root", None)
+    store = getattr(fetcher, "store", None)
+    if store is None:
+        store = (
+            local_artifact_store(location)
+            if root is None and is_local_file(location)
+            else ArtifactStore(root)
+        )
+    path = metric_evidence_path(location.path)
+    inventory = getattr(fetcher, "snapshot_files", store.snapshot_files)
+    members = inventory(location.snapshot)
+    member = next((item for item in members if item.path == path), None)
+    if member is None:
+        raise VerificationError("missing stage metric evidence in attempt snapshot")
+
+    # A warm registry can supply the exact sealed bytes without another transfer.
+    with ExitStack() as stack:
+        try:
+            current = stack.enter_context(store.transaction())
+            candidate = metric_evidence(current, refs)
+        except (StorageRegistryError, PublicationError, sqlite3.OperationalError):
+            # A new workspace may have only the storage inventory so far.
+            pass
+        else:
+            if snapshot_file(path, candidate) == member:
+                yield current
+                return
+
+    raw = storage.read_snapshot_file(location.snapshot, member, fetcher=fetcher)
+    with closing(sqlite3.connect(":memory:")) as db:
+        recovered = metric_snapshot(db, raw)
+        if metric_evidence(recovered, refs) != raw:
+            raise PublicationError("different metric evidence or publication order")
+        # The caller checks every occurrence against the original stream. Any
+        # exception here discards the scratch database without publishing it.
+        yield recovered
+        with store.transaction(write=True) as destination:
+            destination.retain(db)
+
+
+def _verify_measurement_stream(
+    stream: tuple[RecordedMetric, ...],
+    metric: MetricSpec,
+    location: StoredFile,
+    fetcher: StorageFetcher | None,
+) -> None:
+    """Authenticate each recorded occurrence in its original file order."""
+    if is_recomputed_metric(metric):
+        # Independent file computations have a separate production/replay receipt.
+        if len(stream) != 1 or stage_recording(stream[0]) is not None:
+            raise VerificationError("expected one independent metric measurement")
+        return
+    if stage_recording(stream[0]) is None:
+        raise VerificationError("missing stage metric receipt")
+    try:
+        refs = citations(stream, metric)
+        # Bundle verification must never fall through to the ambient registry.
+        reader = getattr(fetcher, "metric_records", None)
+        source = (
+            reader(refs, location)
+            if reader is not None
+            else stage_metric_records(refs, location, fetcher)
+        )
+        with source as records:
+            citations(stream, metric, records)
+    except VerificationError:
+        raise
+    except PublicationError as exc:
+        raise VerificationError(f"invalid stage metric occurrence: {exc}") from exc
+    except (StorageRegistryError, LocalStoreError, OSError, ValueError) as exc:
+        raise VerificationError("stage metric registry unavailable or invalid") from exc
+
+
+def require_stage_measurements(
+    stage_id: StageId,
+    stage: StageApplication,
+    counts: Mapping[MetricId, int],
+) -> None:
+    """Require a completed measurement for each declared stream, exactly one at eval."""
+    for metric_id, count in counts.items():
+        if isinstance(stage, EvalApplication) and count != 1:
+            raise VerificationError(
+                f"evaluation stage {stage_id!r} must record exactly one measurement "
+                f"for metric {metric_id!r}"
+            )
+        if count < 1:
+            raise VerificationError(
+                f"stage {stage_id!r} must record at least one measurement "
+                f"for metric {metric_id!r}"
+            )
+
+
+def _verify_stage_dependencies(
+    rows: list[RecordedMetric],
+    links: frozenset[tuple[StageId, StageId]] = frozenset(),
+) -> None:
+    """Require one feasible ordering of the sealed streams and cited results."""
+    parents = {}
+    positions = {}
+    for row in rows:
+        entry = stage_recording(row)
+        if entry is None or not isinstance(entry.observation, SpecificationObservation):
+            continue
+        if entry.ref.digest in parents:
+            raise VerificationError("repeated stage result citation")
+        stream = (
+            row.producer.run_id,
+            row.producer.attempt_id,
+            row.producer.stage_id,
+            entry.metric_id,
+        )
+        if (stream, entry.position) in positions:
+            raise VerificationError("repeated stage stream position")
+        positions[stream, entry.position] = entry.ref.digest
+        parents[entry.ref.digest] = (
+            stream,
+            entry.position,
+            entry.observation.dependencies,
+        )
+    # Each verified stream is dense. Add its adjacent pairs only to the
+    # schedule, keeping these constraints out of scientific lineage.
+    graph: TopologicalSorter[str] = TopologicalSorter()
+    for digest, (stream, position, dependencies) in parents.items():
+        arguments: set[str] = set()
+        sources: set[str] = set()
+        if position:
+            predecessor = positions.get((stream, position - 1))
+            if predecessor is None:
+                raise VerificationError("missing stage stream predecessor")
+            sources.add(predecessor)
+        for argument, parent, field in dependencies:
+            if not argument or not field or argument in arguments:
+                raise VerificationError("invalid or repeated stage dependency argument")
+            arguments.add(argument)
+            previous = parents.get(parent)
+            if (
+                previous is None
+                or previous[0][:2] != stream[:2]
+                or (
+                    previous[0][2] != stream[2]
+                    and (previous[0][2], stream[2]) not in links
+                )
+            ):
+                raise VerificationError("missing or detached stage dependency")
+            # Separate arguments may select different fields of one parent.
+            sources.add(parent)
+        graph.add(digest, *sources)
+    try:
+        graph.prepare()
+    except CycleError as exc:
+        raise VerificationError("cyclic stage result dependencies") from exc
+
+
 def verify_attempt_files(
     attempt: RunAttempt,
     run: RunPlan,
     stage_specs: Mapping[StageId, StageApplication],
     *,
     resolved_stages: Mapping[StageId, StageResult],
+    metric_specs: tuple[MetricSpec, ...],
     fetcher: StorageFetcher | None = None,
     measurement_references: list[ResolvedFileRef] | None = None,
-) -> tuple[Measurement, ...]:
+) -> tuple[RecordedMetric, ...]:
     """Verify an attempt's measurements and logs against their file identities."""
     completed_stage_ids = {stage.stage_id for stage in attempt.resolved_stages}
     planned_stage_ids = tuple(stage.stage_id for stage in run.stages)
@@ -634,13 +814,12 @@ def verify_attempt_files(
         planned_stage_ids
     ):
         permitted_log_stage_ids.add(planned_stage_ids[len(completed_stage_ids)])
-    measurements: list[Measurement] = []
+    measurements: list[RecordedMetric] = []
+    counts: dict[tuple[StageId, MetricId], int] = {}
+    metrics = {metric.metric_id: metric for metric in metric_specs}
     root = run_root(run)
     for reference in attempt.measurement_files:
-        if not isinstance(
-            reference.stored_at,
-            (HuggingFaceFileRef, LocalFileRef, GcsFileRef),
-        ):
+        if not isinstance(reference.stored_at, StoredFile):
             raise VerificationError(
                 "measurement files must use immutable artifact storage"
             )
@@ -656,81 +835,121 @@ def verify_attempt_files(
         except UnicodeDecodeError as exc:
             raise VerificationError("measurement file is not valid UTF-8") from exc
 
+        stream: list[RecordedMetric] = []
         for line in lines:
             if not line.strip():
                 continue
             try:
-                measurement = Measurement.model_validate(
+                measurement = RecordedMetric.model_validate(
                     json.loads(line, object_pairs_hook=unique_json_object)
                 )
             except ValueError as exc:
                 raise VerificationError(
-                    "measurement file contains an invalid Measurement row"
+                    "measurement file contains an invalid RecordedMetric row"
                 ) from exc
 
-            if measurement.run_id != run.run_id:
+            if measurement.producer.run_id != run.run_id:
                 raise VerificationError("measurement run ID does not match the run")
-            if measurement.attempt_id != attempt.attempt_id:
+            if measurement.producer.attempt_id != attempt.attempt_id:
                 raise VerificationError(
                     "measurement attempt ID does not match its containing attempt"
                 )
-            if measurement.stage_id not in completed_stage_ids:
+            if measurement.producer.stage_id not in completed_stage_ids:
                 raise VerificationError(
                     "measurement stage is absent from its containing attempt"
                 )
-            stage_spec = stage_specs[measurement.stage_id]
-            if measurement.metric_id not in stage_spec.metric_ids:
+            stage_spec = stage_specs[measurement.producer.stage_id]
+            metric_id = recorded_id(measurement)
+            if metric_id not in stage_spec.metric_ids:
                 raise VerificationError(
                     "measurement metric is absent from its stage spec"
                 )
             expected_path = (
-                f"{measurement_root}/{measurement.stage_id}."
-                f"{measurement.metric_id}.jsonl"
+                f"{measurement_root}/{measurement.producer.stage_id}.{metric_id}.jsonl"
             )
             if reference.stored_at.path != expected_path:
                 raise VerificationError(
                     "measurement file path does not match its stage and metric"
                 )
             if not (
-                attempt.started_at <= measurement.measured_at <= attempt.completed_at
+                attempt.started_at
+                <= measurement.producer.measured_at
+                <= attempt.completed_at
             ):
                 raise VerificationError(
                     "measurement timestamp falls outside its containing attempt"
                 )
-            measurements.append(measurement)
-            # A JSONL file may contain many rows. Retain each row's source
-            # while reading it, so cataloging never guesses file ownership.
-            if measurement_references is not None:
-                measurement_references.append(reference)
+            stream.append(measurement)
 
-    if attempt.status == "succeeded":
-        for stage_id in completed_stage_ids:
-            stage_spec = stage_specs[stage_id]
-            if not isinstance(stage_spec, EvalApplication):
-                continue
-            if isinstance(
-                getattr(resolved_stages[stage_id], "completion", None),
-                ReusedStageCompletion,
+        if not stream:
+            raise VerificationError("empty measurement file")
+        metric = metrics.get(recorded_id(stream[0]))
+        if metric is None:
+            raise VerificationError("measurement metric has no definition")
+        stage_id = stream[0].producer.stage_id
+        if isinstance(
+            getattr(resolved_stages.get(stage_id), "completion", None),
+            ReusedStageCompletion,
+        ):
+            raise VerificationError("reused stage cannot record fresh measurements")
+        key = (stage_id, metric.metric_id)
+        if key in counts:
+            raise VerificationError("duplicate stage measurement stream")
+        _verify_measurement_stream(tuple(stream), metric, reference.stored_at, fetcher)
+        counts[key] = len(stream)
+        measurements.extend(stream)
+        # Keep a source per row, only after authenticating the complete stream.
+        if measurement_references is not None:
+            measurement_references.extend([reference] * len(stream))
+
+    # Rebuild permissions from the frozen plan and completed prefix. Never
+    # take a claim about the producing stage from a consumer's evidence.
+    earlier: set[StageId] = set()
+    links = set()
+    for child in planned_stage_ids:
+        # A failed attempt may include the final worker's partial stream.
+        if child not in permitted_log_stage_ids:
+            break
+        application = stage_specs[child]
+        if not isinstance(application, ComputationApplication):
+            continue
+        links.update(
+            (source.stage_id, child)
+            for source in application.inputs.values()
+            if isinstance(source, StageArtifactRef) and source.stage_id in earlier
+        )
+        if child in completed_stage_ids and not isinstance(
+            getattr(resolved_stages.get(child), "completion", None),
+            ReusedStageCompletion,
+        ):
+            earlier.add(child)
+    _verify_stage_dependencies(measurements, frozenset(links))
+
+    # Completed stages can supply reuse evidence even when a later stage failed.
+    # Reuse receipts and independent recomputation have their own verifiers.
+    for completed in attempt.resolved_stages:
+        stage_id = completed.stage_id
+        stage_spec = stage_specs[stage_id]
+        if isinstance(
+            getattr(resolved_stages.get(stage_id), "completion", None),
+            ReusedStageCompletion,
+        ):
+            continue
+        required = {}
+        for metric_id in stage_spec.metric_ids:
+            metric = metrics.get(metric_id)
+            if metric is None:
+                raise VerificationError("stage metric has no definition")
+            if is_recomputed_metric(metric) and not (
+                isinstance(stage_spec, EvalApplication)
+                and attempt.status == "succeeded"
             ):
                 continue
-            for metric_id in stage_spec.metric_ids:
-                matches = [
-                    measurement
-                    for measurement in measurements
-                    if measurement.stage_id == stage_id
-                    and measurement.metric_id == metric_id
-                ]
-                if len(matches) != 1:
-                    raise VerificationError(
-                        f"successful evaluation stage {stage_id!r} must record "
-                        f"exactly one measurement for metric {metric_id!r}"
-                    )
+            required[metric_id] = counts.get((stage_id, metric_id), 0)
+        require_stage_measurements(stage_id, stage_spec, required)
 
     for reference in attempt.log_files:
-        if not isinstance(
-            reference.stored_at,
-            (HuggingFaceFileRef, LocalFileRef, GcsFileRef),
-        ):
+        if not isinstance(reference.stored_at, StoredFile):
             raise VerificationError("log files must use immutable artifact storage")
         log_pattern = re.compile(
             rf"^{re.escape(root)}/attempts/{attempt.attempt_id}/logs/"
@@ -748,26 +967,26 @@ def verify_attempt_files(
 
 def verify_measurement_stage_times(
     resolved_stages: Mapping[StageId, StageResult],
-    measurements: tuple[Measurement, ...],
+    measurements: tuple[RecordedMetric, ...],
     experiment: ExperimentSpec,
 ) -> None:
     """Place stage-recorded and recomputed measurements correctly in time."""
     metrics = {metric.metric_id: metric for metric in experiment.metrics}
     for measurement in measurements:
-        resolved_stage = resolved_stages.get(measurement.stage_id)
+        resolved_stage = resolved_stages.get(measurement.producer.stage_id)
         if resolved_stage is None:
             raise VerificationError("measurement stage has no resolved stage result")
-        metric = metrics[measurement.metric_id]
+        metric = metrics[recorded_id(measurement)]
         if (
             not is_recomputed_metric(metric)
-            and measurement.measured_at > resolved_stage.completed_at
+            and measurement.producer.measured_at > resolved_stage.completed_at
         ):
             raise VerificationError(
                 "stage-recorded measurement follows its named stage completion"
             )
         if (
             is_recomputed_metric(metric)
-            and measurement.measured_at < resolved_stage.completed_at
+            and measurement.producer.measured_at < resolved_stage.completed_at
         ):
             raise VerificationError(
                 "recomputed measurement timestamp precedes stage completion"
@@ -783,9 +1002,9 @@ def verify_external_inputs(
     snapshot: StageResultSnapshotRef,
     *,
     fetcher: StorageFetcher | None,
-) -> dict[InputName, VerifiedInput]:
+) -> dict[InputName, VerifiedArtifact]:
     """Verify and return each local input captured by one completed stage."""
-    verified: dict[InputName, VerifiedInput] = {}
+    verified: dict[InputName, VerifiedArtifact] = {}
     for input_name, resolved_input in resolved.inputs.items():
         if not isinstance(resolved_input, ResolvedExternalInputRef):
             continue
@@ -804,7 +1023,7 @@ def verify_external_inputs(
         expected_path = captured_input_snapshot_path(
             stage_id=stage_id,
             input_name=input_name,
-            source_path=planned_input.source.path,
+            source_path=planned_input.source,
         )
         if resolved_input.file.path != expected_path:
             raise VerificationError("input.local.identity: path differs")
@@ -816,17 +1035,10 @@ def verify_external_inputs(
             raise VerificationError(
                 f"input.local.identity: captured input {input_name!r} differs"
             ) from exc
-        verified[input_name] = VerifiedInput(
-            path=captured_input_path(
-                run_id=run.run_id,
-                attempt_id=attempt.attempt_id,
-                stage_id=stage_id,
-                input_name=input_name,
-                source_path=planned_input.source.path,
-            ),
+        verified[input_name] = VerifiedArtifact(
             data_role=planned_input.data_role,
             artifact=ResolvedSingleFileArtifact(
-                relative_path=planned_input.source.path,
+                relative_path=planned_input.source,
                 file=resolved_input.file,
             ),
             files=(

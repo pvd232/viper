@@ -115,7 +115,7 @@ def test_documented_inputs_train_from_local_and_verified_http_bytes(
         (
             "import json\nfrom examples.cpu_quickstart import fit, "
             "load_json, load_state, mse",
-            "from viper import execution\nfrom viper.artifacts import artifact",
+            "from viper import artifact, execution",
             "from viper.authoring import experiment, plan, replicate, variant",
             blocks[0],
             blocks[1],
@@ -148,7 +148,7 @@ def test_documented_inputs_train_from_local_and_verified_http_bytes(
         assert all(abs(weight - 2) < 1e-5 for weight in weights)
         assert weights[0] == weights[1]
         with artifact(
-            result.reference, "download", "dataset"
+            result.reference, "dataset", stage="download"
         ).open() as stream:
             assert stream.read() == b"x,y\n1,2\n2,4\n3,6\n"
         print("Documented local and HTTP inputs produced the same model.")
@@ -188,7 +188,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
         )
         from examples.evaluation import data_study, evaluation_stage, rmse
         from viper import execution
-        from viper.artifacts import artifact
+        from viper import artifact
         from viper.authoring import (
             experiment,
             input,
@@ -215,10 +215,10 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
                     stage_id="train",
                     file_access="declared",
                     inputs={
-                        "dataset": run_artifact(data_run.path, "prepare", "dataset")
+                        "dataset": data_run.outputs["dataset"]
                     },
                     outputs=training.spec.outputs,
-                    metrics=(mse,),
+                    computations=(mse,),
                     objective=min(mse),
                 )
                 evaluation = evaluation_stage(training, test_data, test_split)
@@ -255,7 +255,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
                     config=TrainConfig(),
                     inputs={
                         "resume_state": artifact(
-                            resolved_run.reference, "train", "resume_state"
+                            resolved_run.reference, "resume_state", stage="train"
                         )
                     },
                     outputs={},
@@ -283,7 +283,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
                 }
             """).strip(),
             f"exec({catalog[0]!r}, scope)",
-            "assert scope['refresh'].result.accepted == 3",
+            "assert scope['refresh'].accepted == 3",
             f"exec({catalog[2]!r}, scope)",
             "assert scope['query'].cursor is not None",
             "assert scope['page'].next_cursor is None",
@@ -301,7 +301,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
                         ),
                     ),
                     outputs=training.spec.outputs,
-                    metrics=(mse,),
+                    computations=(mse,),
                     objective=min(mse),
                     reuse="never",
                 )
@@ -363,7 +363,7 @@ def test_documented_independent_stage_python_cli_and_mcp(tmp_path: Path) -> None
 
         from examples.workflow_functions import load_text
         from viper import _subprocess as subprocess, execution
-        from viper.artifacts import artifact
+        from viper import artifact
         from viper.authoring import (
             experiment,
             freeze_run_plan,
@@ -534,8 +534,8 @@ def test_documented_journal_publication_and_similarity(tmp_path: Path) -> None:
         (
             "resolved = execution.run(plan(experiment=study))",
             blocks[0],
-            "assert result.result.source is not None\nassert "
-            "result.result.assertions\nassert result.result.vectors",
+            "assert result.source is not None\nassert "
+            "result.assertions\nassert result.vectors",
             blocks[1],
             "assert matches.items\nassert "
             "all(match.source.record.value.source is not None for "
@@ -554,7 +554,7 @@ def test_documented_journal_publication_and_similarity(tmp_path: Path) -> None:
                 cli_result = json.loads(completed.stdout)
                 assert cli_result["result"][
                     "source"
-                ] == result.result.source.model_dump(mode="json")
+                ] == result.source.model_dump(mode="json")
             """).strip(),
             f"request = {request!r}",
             dedent(r"""

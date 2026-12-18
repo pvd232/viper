@@ -18,11 +18,12 @@ from viper.artifacts import (
 )
 from viper.catalog import CatalogPage
 from viper.references import (
-    GcsFileRef,
+    GcsStageResultSnapshotRef,
     GitFileRef,
-    HuggingFaceFileRef,
-    LocalFileRef,
+    HuggingFaceStageResultSnapshotRef,
+    LocalStageResultSnapshotRef,
     ResolvedFileRef,
+    StoredFile,
 )
 
 
@@ -71,19 +72,26 @@ def _backings(status: ArtifactStorageStatus, *locations) -> ArtifactStorageStatu
     )
 
 
-def test_status_shows_absolute_local_and_distinct_physical_gcs_locations(
+def test_status_shows_absolute_local_and_shared_physical_gcs_location(
     observed_status: ArtifactStorageStatus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Use the observing workspace and each backing's own physical object path."""
-    first = GcsFileRef(
-        bucket="bucket",
-        prefix="archive/viper",
-        owner="owner",
-        workspace="workspace",
-        revision="a" * 64,
+    first = StoredFile(
+        snapshot=GcsStageResultSnapshotRef(
+            bucket="bucket",
+            prefix="archive/viper",
+            owner="owner",
+            workspace="workspace",
+            revision="a" * 64,
+        ),
         path="copies/shared.bin",
     )
-    second = first.model_copy(update={"revision": "b" * 64, "path": "mirrors/same.bin"})
+    second = first.model_copy(
+        update={
+            "snapshot": first.snapshot.model_copy(update={"revision": "b" * 64}),
+            "path": "mirrors/same.bin",
+        }
+    )
     status = _backings(observed_status, first, second)
 
     def forbidden(*args: object, **kwargs: object) -> NoReturn:
@@ -95,13 +103,9 @@ def test_status_shows_absolute_local_and_distinct_physical_gcs_locations(
     rendered = render_artifact_status(status, show_paths=True)
     assert f"Workspace: {status.workspace}" in rendered
     assert f"Local file (unchanged): {status.workspace}/cache/payload.bin" in rendered
+    digest = status.members[0].file.file.sha256
     assert (
-        f"gs://bucket/archive/viper/owner/workspace/{'a' * 64}/files/copies/shared.bin"
-        in rendered
-    )
-    assert (
-        f"gs://bucket/archive/viper/owner/workspace/{'b' * 64}/files/mirrors/same.bin"
-        in rendered
+        rendered.count(f"gs://bucket/archive/viper/owner/workspace/blobs/{digest}") == 1
     )
     assert "Recorded remote: gs://bucket 1/1" in rendered
     compact = render_artifact_status(status)
@@ -130,10 +134,10 @@ def test_status_shows_pinned_huggingface_file_urls(
     observed_status, repo_type, prefix
 ) -> None:
     """Include the Hub category, commit, sealed files directory, and URL escaping."""
-    reference = HuggingFaceFileRef(
-        repository="owner/repository",
-        repo_type=repo_type,
-        commit="c" * 40,
+    reference = StoredFile(
+        snapshot=HuggingFaceStageResultSnapshotRef(
+            repository="owner/repository", repo_type=repo_type, commit="c" * 40
+        ),
         path="data/my atlas.h5ad",
     )
     rendered = render_artifact_status(
@@ -152,10 +156,12 @@ def test_status_preserves_git_and_local_snapshot_coordinates(observed_status) ->
         commit="d" * 40,
         path="data/payload.bin",
     )
-    local = LocalFileRef(
-        workspace=observed_status.workspace / "origin",
-        store="store",
-        commit="e" * 64,
+    local = StoredFile(
+        snapshot=LocalStageResultSnapshotRef(
+            workspace=observed_status.workspace / "origin",
+            store="store",
+            commit="e" * 64,
+        ),
         path="logical/member.bin",
     )
     rendered = render_artifact_status(
@@ -166,7 +172,7 @@ def test_status_preserves_git_and_local_snapshot_coordinates(observed_status) ->
         in rendered
     )
     assert (
-        f"local store: {local.workspace}/store (snapshot {'e' * 64}; "
+        f"local store: {local.snapshot.workspace}/store (snapshot {'e' * 64}; "
         "member logical/member.bin)" in rendered
     )
 
@@ -229,12 +235,14 @@ def test_status_preserves_literal_paths_and_dollar_signs(
             )
         }
     )
-    remote = GcsFileRef(
-        bucket="bucket",
-        prefix="archive/viper",
-        owner="owner",
-        workspace="workspace",
-        revision="a" * 64,
+    remote = StoredFile(
+        snapshot=GcsStageResultSnapshotRef(
+            bucket="bucket",
+            prefix="archive/viper",
+            owner="owner",
+            workspace="workspace",
+            revision="a" * 64,
+        ),
         path=path,
     )
     status = _backings(status, remote)
@@ -244,9 +252,8 @@ def test_status_preserves_literal_paths_and_dollar_signs(
     assert f"Artifact: {status.artifact.artifact_name}" in rendered
     assert f"Declared member: {path} " in rendered
     assert f"Local file (unchanged): {status.workspace / path}" in rendered
-    assert (
-        f"gs://bucket/archive/viper/owner/workspace/{'a' * 64}/files/{path}" in rendered
-    )
+    digest = status.members[0].file.file.sha256
+    assert f"gs://bucket/archive/viper/owner/workspace/blobs/{digest}" in rendered
     assert not any(
         line.startswith(("WORKSPACE =", "RUN_DIR =", "RUN_ID ="))
         for line in rendered.splitlines()
@@ -343,8 +350,12 @@ def test_status_identifies_partial_shared_retention_in_a_mixed_bundle(
     assert "offload: blocked)" in detailed
 
 
-def test_progress_renders_transitions_rate_and_quiet_heartbeat(capsys) -> None:
+def test_progress_renders_transitions_rate_and_quiet_heartbeat(
+    monkeypatch, capsys
+) -> None:
     """Throttle transfers, keep silent phases visible, and leave stdout clean."""
+    # Keep the exact 10 s and 25 s boundaries independent of host uptime.
+    monkeypatch.setattr("viper._progress.time.monotonic", lambda: 0.0)
     reporter = Reporter()
     reporter.stage("1/2  atlas", "Downloading")
     first = reporter.last
@@ -358,6 +369,7 @@ def test_progress_renders_transitions_rate_and_quiet_heartbeat(capsys) -> None:
     assert not captured.out
     lines = captured.err.splitlines()
     assert len(lines) == 4 and lines[1].startswith("[00:10]")
+    assert lines[2].startswith("[00:35]")
     assert "25.0%" in lines[1] and "ETA 00:03" in lines[1]
     assert "train" in lines[-1] and "ETA" not in lines[-1]
     assert "ETA" not in transfer(12, None, 0)
@@ -384,16 +396,19 @@ def test_human_receipt_contains_stage_and_observed_time(tmp_path: Path) -> None:
     """Identify the recorded transition without claiming current liveness."""
     status = StatusSuccess.model_validate(
         dict(
-            path=tmp_path / "journal",
-            entry_count=3,
-            state="running_stage",
-            event="stage execution started",
-            recorded_at="2026-12-14T11:36:41Z",
-            details={"stage_id": "load"},
-            next_states=("publishing_stage",),
-            terminal=False,
+            operation="status",
+            result=dict(
+                path=tmp_path / "journal",
+                entry_count=3,
+                state="running_stage",
+                event="stage execution started",
+                recorded_at="2026-12-14T11:36:41Z",
+                details={"stage_id": "load"},
+            ),
         )
     )
+    assert status.result.next_states == ("publishing_stage", "terminal")
+    assert not status.result.terminal
     shown = render_execution(status)
     assert (
         "11:36:41 UTC" in shown

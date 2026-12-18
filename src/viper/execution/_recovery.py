@@ -10,8 +10,8 @@ from pathlib import Path
 from .._offload import current_session
 from .._source import RunFetcher
 from ..journal import DurableJournal, JournalEntry, parse_journal_bytes
-from ..references import RunPlanRef
-from ..runs import AttemptFailure, AttemptPurpose, ResolvedAttemptRef, RunAttempt
+from ..references import PlanFile
+from ..runs import AttemptFailure, AttemptFile, AttemptPurpose, RunAttempt
 from ..serialization import parse_yaml_bytes
 from ..storage import ArtifactStore, StorageDestination
 from ..workspace import WorkspaceError
@@ -20,14 +20,14 @@ from ._publication import publish_attempt_files, write_attempt_document
 
 def _allocation(
     entries: tuple[JournalEntry, ...], path: Path
-) -> tuple[AttemptPurpose, RunPlanRef]:
+) -> tuple[AttemptPurpose, PlanFile]:
     """Recover the original purpose and plan from the allocated transition."""
     try:
         details = entries[0].details
         purpose = details["purpose"]
         if purpose not in ("run", "benchmark_confirmation"):
             raise ValueError("invalid attempt purpose")
-        plan = RunPlanRef.model_validate(details["plan"])
+        plan = PlanFile.model_validate(details["plan"])
     except (IndexError, KeyError, ValueError) as exc:
         raise WorkspaceError(
             f"ambiguous attempt allocation at {path}; inspect its original evidence"
@@ -44,7 +44,7 @@ class AbandonedAttempt:
     raw: bytes
     entries: tuple[JournalEntry, ...]
     purpose: AttemptPurpose
-    plan: RunPlanRef
+    plan: PlanFile
     attempt: RunAttempt | None
 
 
@@ -90,14 +90,14 @@ def reconcile_abandoned_attempts(
     root: Path,
     run_root: str,
     destination: StorageDestination,
-    plan: RunPlanRef,
+    plan: PlanFile,
     abandoned: tuple[AbandonedAttempt, ...],
-) -> tuple[tuple[RunAttempt, ResolvedAttemptRef], ...]:
+) -> tuple[tuple[RunAttempt, AttemptFile], ...]:
     """Close unlisted allocations and retain only ordinary failed history."""
     for item in abandoned:
         if item.plan != plan:
             raise WorkspaceError(f"attempt plan differs from {item.path}")
-    recovered: list[tuple[RunAttempt, ResolvedAttemptRef]] = []
+    recovered: list[tuple[RunAttempt, AttemptFile]] = []
     for item in abandoned:
         attempt_id, path, attempt = item.attempt_id, item.path, item.attempt
         if path.read_bytes() != item.raw:
@@ -114,7 +114,7 @@ def reconcile_abandoned_attempts(
                 {relative: item.raw},
                 destination=destination if current_session() is None else None,
             )[relative]
-            reference = ResolvedAttemptRef(
+            reference = AttemptFile.at(
                 sha256=stored.sha256, bytes=stored.bytes, stored_at=stored.stored_at
             )
         else:

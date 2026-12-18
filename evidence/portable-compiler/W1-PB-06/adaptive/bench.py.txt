@@ -1,0 +1,145 @@
+"""Measure one all-pairs mean on a prepared bank, then extraction separately."""
+
+import hashlib, importlib.util, json, platform, random, sys
+from fractions import Fraction
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns as clock
+import numpy as np
+from viper import _portable_gram as gram
+
+spec = importlib.util.spec_from_file_location("viper._before_adaptive", "previous.py")
+old = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = old
+spec.loader.exec_module(old)
+
+
+def measure(methods):
+    # Warm each route twice and shuffle order within every measured round.
+    samples = {name: [] for name in methods}
+    order = list(methods)
+    rng = random.Random(241717)
+    for t in range(-2, 15):
+        rng.shuffle(order)
+        for name in order:
+            f = methods[name]
+            start = clock()
+            answer = f()
+            elapsed = clock() - start
+            if t >= 0:
+                samples[name].append(elapsed)
+            del answer
+    return samples
+
+
+def sweep(n):
+    a = np.random.default_rng(241717).standard_normal((n, 2000)).astype("<f4")
+    x = a.astype("f8")
+    d = max(float(t).as_integer_ratio()[1] for t in a.flat)
+    rows = tuple(map(tuple, (x * d).astype("i8").tolist()))
+    pairs = tuple((i, j) for i in range(n) for j in range(i + 1, n))
+    count = len(pairs)
+    divisor = count * d * d
+
+    # Record new/old compilation separately. Each input is already scaled.
+    start = clock()
+    _, _, prior = old._compile(rows, pairs)
+    before = clock() - start
+    start = clock()
+    _, _, run = gram._compile(rows, pairs)
+    after = clock() - start
+    choice = run.decision
+    names = [name for name, _ in choice.layouts]
+    winner = names[choice.winner]
+    assert choice.costs[choice.winner] == min(choice.costs)
+    # The reference works in arbitrary precision, without NumPy arithmetic.
+    target = prior.total()
+    values = run()
+    assert len(values) == count and target == run.total() == sum(values)
+    check = (
+        range(count)
+        if n in (19, 128)
+        else random.Random(241717).sample(range(count), 64)
+    )
+    for idx in check:
+        i, j = pairs[idx]
+        assert values[idx] == sum(u * v for u, v in zip(rows[i], rows[j], strict=True))
+    exact = Fraction(target, divisor)
+
+    # Give both prepared algorithms the column sum, never a cached product.
+    sums = x.sum(axis=0)
+    flat = x.reshape(-1)
+    indices = np.array([i * n + j for i, j in pairs], dtype=np.intp)
+    methods = {
+        "old": lambda: Fraction(prior.total(), divisor),
+        "adaptive": lambda: Fraction(run.total(), divisor),
+        "numpyPairs": lambda: np.mean([x[i] @ x[j] for i, j in pairs]),
+        "numpyGram": lambda: (x @ x.T).take(indices).mean(),
+        "numpyPrepared": lambda: (sums @ sums - flat @ flat) / (2 * count),
+    }
+    if n == 128:
+        for name, p in [
+            ("columns", gram.Prices(regroup=0)),
+            ("radix", gram.Prices(launch=10**12)),
+        ]:
+            _, _, other = gram._compile(rows, pairs, p)
+            assert (
+                other.decision.layouts == choice.layouts
+                and names[other.decision.winner] == name
+            )
+            assert other.total() == target and other() == values
+            methods[name] = lambda f=other: Fraction(f.total(), divisor)
+    estimates = {
+        name: float(fn()).hex()
+        for name, fn in methods.items()
+        if name.startswith("numpy")
+    }
+    raw = measure(methods)
+    if n in (19, 128):
+        # Individual ordered numerators are distinct from the fused mean.
+        raw.update(
+            measure({"panelExact": run, "panelNumpy": lambda: (x @ x.T).take(indices)})
+        )
+    med = {name: round(median(times) / 1000, 3) for name, times in raw.items()}
+    print(n, winner, med, flush=True)
+    return dict(
+        n=n,
+        count=count,
+        scale=d,
+        answer=str(exact),
+        rounded=float(exact).hex(),
+        numpy=estimates,
+        checked=len(check),
+        values_sha256=hashlib.sha256(str(values).encode()).hexdigest(),
+        choice=winner,
+        layouts=[
+            [
+                name,
+                [
+                    [b.width, b.removed, b.shift, b.planes, b.bound, b.wide_total]
+                    for b in bs
+                ],
+            ]
+            for name, bs in choice.layouts
+        ],
+        costs=choice.costs,
+        prep_ns=[before, after],
+        median_us=med,
+        samples_ns=raw,
+    )
+
+
+res = [sweep(n) for n in (19, 64, 96, 112, 113, 128, 160, 192, 256)]
+Path(sys.argv[1]).write_text(
+    json.dumps(
+        dict(
+            machine=platform.machine(),
+            python=platform.python_version(),
+            numpy=np.__version__,
+            previous=hashlib.sha256(Path("previous.py").read_bytes()).hexdigest(),
+            results=res,
+        ),
+        separators=(",", ":"),
+    )
+    + "\n"
+)

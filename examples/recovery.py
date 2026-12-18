@@ -21,7 +21,7 @@ training = stage(
             relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     },
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
     reuse="never",
 )
@@ -55,7 +55,7 @@ if __name__ == "__main__":
             input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),
         ),
         outputs=training.spec.outputs,
-        metrics=(mse,),
+        computations=(mse,),
         objective=min(mse),
     )
     reuse_study = experiment(

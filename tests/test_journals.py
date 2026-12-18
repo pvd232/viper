@@ -20,19 +20,15 @@ from viper.journals import (
 )
 from viper.knowledge import (
     JournalAssertion,
-    JournalEncoderFile,
     JournalEncoderSpec,
     JournalEncoding,
     JournalEvidence,
     JournalSource,
     knowledge,
 )
-from viper.references import RunResultRef
+from viper.references import RunFile, SnapshotFileRef
 from viper.serialization import document_digest
-from viper.storage import (
-    ArtifactStore,
-    LocalStorageDestination,
-)
+from viper.storage import ArtifactStore
 
 
 def test_parser_preserves_unicode_crlf_fields_and_claim_kinds() -> None:
@@ -111,7 +107,7 @@ def test_encoder_budget_covers_slow_startup_and_preserves_explicit_limits(
     """Allow a simulated 180-second worker only with the new default budget."""
     text = "Exact journal text.\r\n"
     encoder = JournalEncoderSpec(
-        files=(JournalEncoderFile(path="model.safetensors", sha256="0" * 64, bytes=1),),
+        files=(SnapshotFileRef(path="model.safetensors", sha256="0" * 64, bytes=1),),
         transformers_version="test",
         torch_version="test",
         python_version="test",
@@ -152,7 +148,7 @@ def test_optout_does_not_read_journal_or_invoke_encoder(tmp_path: Path) -> None:
     """Disable the entire capture path before resolving experiment files."""
     (tmp_path / "viper.toml").write_text("[journals]\nenabled = false\n")
     result = journals.publish_completed_journal(
-        tmp_path, cast(RunResultRef, None), cast(VerifiedRunResult, None)
+        tmp_path, cast(RunFile, None), cast(VerifiedRunResult, None)
     )
     assert result == JournalPublicationResult(skipped=True)
     assert not (tmp_path / ".viper").exists()
@@ -167,9 +163,7 @@ def test_absent_journal_does_not_invoke_encoder(tmp_path: Path) -> None:
             plan=SimpleNamespace(run=SimpleNamespace(experiment_id="no-notes"))
         ),
     )
-    result = journals.publish_completed_journal(
-        tmp_path, cast(RunResultRef, None), verified
-    )
+    result = journals.publish_completed_journal(tmp_path, cast(RunFile, None), verified)
     assert result.skipped
     assert not (tmp_path / ".viper").exists()
 
@@ -188,7 +182,7 @@ def test_capture_failure_warns_without_changing_saved_run(
         VerifiedRunResult,
         SimpleNamespace(plan=SimpleNamespace(run=SimpleNamespace(run_id="saved-run"))),
     )
-    journals.capture_completed_journal(Path.cwd(), cast(RunResultRef, None), verified)
+    journals.capture_completed_journal(Path.cwd(), cast(RunFile, None), verified)
     assert "saved-run is saved; journal publication failed" in caplog.text
     assert "without repeating model inference" in caplog.text
 
@@ -199,7 +193,7 @@ def test_publication_rejects_assertion_not_matching_retained_span(
     """Reject a forged offset even when the assertion's own digest is correct."""
     raw = b"First passage.\nSecond passage.\n"
     source = ArtifactStore(tmp_path).write(
-        {"knowledge/journal.md": raw}, destination=LocalStorageDestination()
+        {"knowledge/journal.md": raw}, destination="local"
     )["knowledge/journal.md"]
     run_ref = ArtifactStore(tmp_path).resolved_files({"run.yaml": b"run"})[0]
     assertion = JournalAssertion(
@@ -219,6 +213,17 @@ def test_publication_rejects_assertion_not_matching_retained_span(
         ),
     )
     with pytest.raises(ValueError, match="source passage differs"):
-        knowledge(root=tmp_path, destination=LocalStorageDestination()).publish(
-            assertion
-        )
+        knowledge(root=tmp_path, destination="local").publish(assertion)
+
+
+def test_repeated_unicode_passages_keep_byte_offsets() -> None:
+    """Compute UTF-8 boundaries separately for repeated paragraphs."""
+    paragraph = "Hypothesis: αβ 🧬\r\n".encode()
+    raw = paragraph + b"\r\n" + paragraph
+    first, second = parse_journal(raw)
+    assert first.kind == second.kind == "hypothesis"
+    assert first.byte_end == len(paragraph)
+    assert second.byte_start == len(paragraph) + 2
+    assert second.byte_end == len(raw)
+    assert "byte_end" not in first.model_dump()
+    assert "kind" not in first.model_dump()

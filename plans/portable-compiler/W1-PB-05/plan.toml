@@ -1,0 +1,81 @@
+schema_version = 1
+contract_id = "portable-compiler"
+package_sha256 = "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd"
+pair_block_id = "W1-PB-05"
+baseline_commit = "a4252f8566c70682c2839feb6822430af5114933"
+change_summary = ["Preserve v1 interpretation and saved results while adding exact v2 arithmetic and authenticated scalar inputs.", "Decode typed collections and prove correspondence with strict mathematical expansions including empty and invalid inputs."]
+deviation_summary = "Keep controller declarations and generated views in the coordination branch. The implementation contains the 56 program, test and documentation files from the CPU preview."
+
+[[actions]]
+operation = "patch"
+patch_path = "patches/change.patch"
+target_paths = ["docs/explanation/automatic-derivation/baseline.svg", "docs/explanation/automatic-derivation/combined.svg", "docs/explanation/automatic-derivation/proposed.svg", "docs/explanation/portable-rational-language.md", "lean/CheckCoordinates.lean", "lean/CheckExpansions.lean", "lean/CheckGeometry.lean", "lean/CheckMapping.lean", "lean/CheckReductions.lean", "lean/CheckSelection.lean", "lean/CheckSeries.lean", "lean/CheckTreeSchema.lean", "lean/GenerateSchema.lean", "lean/Portable/Certification/Coordinates.lean", "lean/Portable/Certification/Expansions.lean", "lean/Portable/Certification/Geometry.lean", "lean/Portable/Certification/GeometryDecoder.lean", "lean/Portable/Certification/Mapping.lean", "lean/Portable/Certification/Rational.lean", "lean/Portable/Certification/Reductions.lean", "lean/Portable/Certification/ScalarInputs.lean", "lean/Portable/Certification/Selection.lean", "lean/Portable/Certification/SeriesDecoder.lean", "lean/Portable/Certification/Statistics.lean", "lean/Portable/Certification/Versioned.lean", "lean/Portable/Coordinates.lean", "lean/Portable/ExpressionTree.lean", "lean/Portable/Geometry.lean", "lean/Portable/GeometryDecoder.lean", "lean/Portable/Mapping.lean", "lean/Portable/Rational.lean", "lean/Portable/RationalDecoder.lean", "lean/Portable/Reductions.lean", "lean/Portable/Selection.lean", "lean/Portable/SeriesDecoder.lean", "lean/Portable/Statistics.lean", "lean/VerifyAxioms.lean", "lean/VerifyPortableOutput.lean", "lean/lakefile.toml", "src/viper/_portable_checker.py", "src/viper/_portable_scalar.py", "src/viper/_portable_scalar_inputs.py", "src/viper/_portable_tree.py", "src/viper/_portable_types.py", "tests/conftest.py", "tests/golden/portable_scalar_v2.json", "tests/golden/portable_tree_v2.json", "tests/test_portable_coordinates.py", "tests/test_portable_rational.py", "tests/test_portable_reductions.py", "tests/test_portable_scalar_inputs.py", "tests/test_portable_selection.py", "tests/test_portable_tree.py", "tools/generate_lean_models.py"]
+
+[[actions]]
+operation = "add"
+source_path = "add/portable-compiler-decisions.md"
+target_path = "docs/explanation/portable-compiler-decisions.md"
+
+[[actions]]
+operation = "add"
+source_path = "add/CheckRational.lean"
+target_path = "lean/CheckRational.lean"
+
+[[handoff_targets]]
+label = "Review change.patch"
+source = "plan"
+path = "patches/change.patch"
+
+[[handoff_targets]]
+label = "Review portable-compiler-decisions.md"
+source = "plan"
+path = "add/portable-compiler-decisions.md"
+
+[[handoff_targets]]
+label = "Review CheckRational.lean"
+source = "plan"
+path = "add/CheckRational.lean"
+
+[gate]
+source_roots = ["src", "lean", "pyproject.toml", "uv.lock", "README.md", "setup.py", "tools", "Makefile", "docs", "examples"]
+test_roots = ["tests"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["lean", "--version"]
+
+[[gate.steps]]
+role = "build"
+working_directory = "."
+argv = ["env", "LEAN_NUM_THREADS=6", "make", "check-lean"]
+
+[[gate.steps]]
+role = "typecheck"
+working_directory = "."
+argv = ["pyrefly", "check", "--python-interpreter-path", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "src/viper/_portable_checker.py", "src/viper/_portable_scalar.py", "src/viper/_portable_scalar_inputs.py", "src/viper/_portable_tree.py", "src/viper/_portable_types.py", "tests/conftest.py", "tests/test_portable_coordinates.py", "tests/test_portable_rational.py", "tests/test_portable_reductions.py", "tests/test_portable_scalar_inputs.py", "tests/test_portable_selection.py", "tests/test_portable_tree.py", "tools/generate_lean_models.py"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_portable_rational.py::test_read_v1_and_v2", "tests/test_portable_rational.py::test_wrong_version", "tests/test_portable_rational.py::test_invalid_fraction", "tests/test_portable_rational.py::test_zero_divisor", "tests/test_portable_reductions.py::test_agreement_with_expansions", "tests/test_portable_reductions.py::test_bad_member", "tests/test_portable_reductions.py::test_bad_domain", "tests/test_portable_reductions.py::test_unsafe_simplification", "tests/test_portable_reductions.py::test_ambiguous_literal_coordinate", "tests/test_portable_reductions.py::test_empty_map_invented_failure", "tests/test_portable_reductions.py::test_empty_map_unbound_capture", "tests/test_portable_reductions.py::test_ignored_applied_failure"]
+
+[[gate.steps]]
+role = "test"
+working_directory = "."
+argv = ["env", "PYTHONPATH=src", "/Users/machina/Documents/ChatGPT/Bami/overnight-4425aefe7f88/viper-w1/.venv/bin/python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_portable_coordinates.py", "tests/test_portable_rational.py", "tests/test_portable_reductions.py", "tests/test_portable_scalar_inputs.py", "tests/test_portable_selection.py", "tests/test_portable_tree.py", "tests/test_portable_expression.py", "tests/test_portable_projection.py", "tests/test_portable_verification.py", "tests/test_process_startup.py::test_repository_launch_sites_use_spawn_safe_subprocess"]
+
+[[gate.steps]]
+role = "documentation"
+working_directory = "."
+argv = ["ruff", "check", "--select", "D100,D101,D102,D103,D104,D105,D106,D107", "src/viper/_portable_checker.py", "src/viper/_portable_scalar.py", "src/viper/_portable_scalar_inputs.py", "src/viper/_portable_tree.py", "src/viper/_portable_types.py", "tests/conftest.py", "tests/test_portable_coordinates.py", "tests/test_portable_rational.py", "tests/test_portable_reductions.py", "tests/test_portable_scalar_inputs.py", "tests/test_portable_selection.py", "tests/test_portable_tree.py", "tools/generate_lean_models.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "check", "src/viper/_portable_checker.py", "src/viper/_portable_scalar.py", "src/viper/_portable_scalar_inputs.py", "src/viper/_portable_tree.py", "src/viper/_portable_types.py", "tests/conftest.py", "tests/test_portable_coordinates.py", "tests/test_portable_rational.py", "tests/test_portable_reductions.py", "tests/test_portable_scalar_inputs.py", "tests/test_portable_selection.py", "tests/test_portable_tree.py", "tools/generate_lean_models.py"]
+
+[[gate.steps]]
+role = "lint"
+working_directory = "."
+argv = ["ruff", "format", "--check", "src/viper/_portable_checker.py", "src/viper/_portable_scalar.py", "src/viper/_portable_scalar_inputs.py", "src/viper/_portable_tree.py", "src/viper/_portable_types.py", "tests/conftest.py", "tests/test_portable_coordinates.py", "tests/test_portable_rational.py", "tests/test_portable_reductions.py", "tests/test_portable_scalar_inputs.py", "tests/test_portable_selection.py", "tests/test_portable_tree.py", "tools/generate_lean_models.py"]

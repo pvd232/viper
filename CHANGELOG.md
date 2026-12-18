@@ -1,6 +1,38 @@
 # Changelog
 
-## Unreleased
+## 0.7.6b5 — December 18, 2026
+
+- Select NumPy, JAX or PyTorch with `framework=` in `plan()` and `expand()`.
+  Choose a preset with `reproducibility=` or pass custom settings to `runtime=`.
+- Choose a shared CPU execution plan by estimated cost. The reference worker
+  evaluates independently. Replay checks the candidates, prices and selection.
+- Install both Lean verifiers and the exact CPU kernels in the Linux x86-64
+  and macOS Apple silicon wheels.
+- Recover stage measurements, their original references and their checks from
+  newly published attempt snapshots in a fresh workspace.
+- Use `artifact(run, name)` for reading and stage inputs. Use
+  `context.metrics[fn].log(value)` for observations and `.evaluate(...)`
+  to compute and record a metric. Python API calls return domain objects.
+- The metric trace and authoring interfaces have changed. Read earlier
+  measurement evidence with its writing version and rebuild derived indexes.
+- Generate document and result specializations from Lean. Check the
+  [full class reduction](docs/reference/ontology-reduction.csv) at build time.
+- Add independent CPU certification of cosine results and shared exact
+  calculations across named outputs.
+
+## 0.7.6b4 — Development candidate
+
+- Keep two workers alive for one stateless plan with
+  `diagnostics.session(reuse_workers=True)`. New diagnostic references
+  retain the first bitwise measurement identity and outcome digest for replay
+  when workers persist. Use the writing version to read earlier records.
+
+## 0.7.6b3 — Development candidate
+
+- Share diagnostic initialization across a finite
+  group, derive fields from the original measurement, and expose a common
+  measurement address. Rebuild existing local catalogs with `catalog-refresh`.
+  Use the original library release to replay earlier diagnostics.
 
 ## 0.7.6b2 — Development preview
 

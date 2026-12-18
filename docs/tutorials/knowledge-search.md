@@ -14,16 +14,16 @@ actual measurement values and references from the catalog.
 
 ## Bind the vector to measurements
 
-The program selects the last measurement of each metric, creates sorted
-`DiagnosticComponent` records, and publishes a `DiagnosticSignature`. Each
-component retains the immutable measurement-file reference and its observed value.
-`diagnostic_component_sha256()` hashes that ordered tuple.
+The program selects the last measurement of each metric and publishes
+a `DiagnosticSignature`. Each component selects a field on a verified
+occurrence. Its path preserves the original observation index for training
+measurements. The published vector stores the numerical coordinates.
 
 The two coordinates have these meanings:
 
 | Coordinate | Source |
 | --- | --- |
-| `mean_squared_error` | Last training measurement before the final gradient update. |
+| `training_mse` | Last training measurement before the final gradient update. |
 | `slope_error` | Absolute difference between the saved model's slope and the simulated true slope, 2. |
 
 `DiagnosticVectorView` fixes the coordinate order, dimension, cosine distance,
@@ -82,42 +82,36 @@ from datetime import UTC, datetime
 
 from examples.cpu_quickstart import fit, load_json, load_state, mse
 from viper import execution
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.catalog import MeasurementQuery, RunQuery, catalog
-from viper.config import MetricConfig
 from viper.knowledge import (
     AssertionQuery,
-    DiagnosticComponent,
     DiagnosticSignature,
     DiagnosticVectorView,
     JournalAssertion,
     JournalEvidence,
     KnowledgeVector,
     SimilarityQuery,
-    diagnostic_component_sha256,
     knowledge,
 )
 from viper.metrics import (
     FloatComparator,
-    MetricContext,
     MetricDependency,
     measure,
-    metric,
     min,
+    observation,
 )
 from viper.outputs import output
 from viper.repository import resolve_root
 from viper.roles import DataRole
 
 
-@metric(metric_id="slope_error", mode="stateless")
-def slope_error(context: MetricContext[MetricConfig]) -> float:
+@observation
+def slope_error(model: Readable) -> float:
     """Compare the saved model's slope with the simulated data's true slope."""
-    artifact = context.artifacts["model"]
-    assert isinstance(artifact, FileObject)
-    model = json.loads(artifact.read_text(encoding="utf-8"))
-    return abs(model["weight"] - 2.0)
+    fitted = json.loads(model.read_text(encoding="utf-8"))
+    return abs(fitted["weight"] - 2.0)
 
 
 slope = measure(
@@ -137,7 +131,7 @@ training = stage(
             relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     },
-    metrics=(mse, slope),
+    computations=(mse, slope),
     objective=min(mse),
     reuse="never",
 )
@@ -157,18 +151,12 @@ if __name__ == "__main__":
     index = catalog(root=root)
     rows = index.measurements(MeasurementQuery(run_ids=(draft.run_id,))).items
     components = []
-    for metric_id in ("mean_squared_error", "slope_error"):
+    for metric_id in ("training_mse", "slope_error"):
         selected = max(
             (row for row in rows if row.metric_id == metric_id),
             key=lambda row: (row.step or 0, row.measured_at),
         )
-        components.append(
-            DiagnosticComponent(
-                metric_id=selected.metric_id,
-                measurement=selected.measurement,
-                value=selected.value,
-            )
-        )
+        components.append(selected)
     ordered = tuple(components)
     now = datetime.now(UTC)
     store = knowledge(root=root)
@@ -176,8 +164,7 @@ if __name__ == "__main__":
         DiagnosticSignature(
             run=result.reference,
             stage_id="train",
-            components=ordered,
-            component_sha256=diagnostic_component_sha256(ordered),
+            components=tuple(part.citation.select(part.metric_id) for part in ordered),
             created_at=now,
         )
     )
@@ -205,8 +192,8 @@ if __name__ == "__main__":
         )
     )
     index.refresh_knowledge()
-    observations = index.knowledge.assertions(AssertionQuery(statuses=("proposed",)))
-    matches = index.knowledge.similar(
+    observations = index.assertions(AssertionQuery(statuses=("proposed",)))
+    matches = index.similar(
         SimilarityQuery(view_id=view.view_id, view_version=view.version, values=values)
     )
     print(f"observations: {len(observations.items)}")

@@ -1,0 +1,4 @@
+width=2000 pairs=10 gap=102485/32768
+reference milliseconds 23.381 24.365 23.699 23.51 24.678 24.772 24.147 23.584 25.989 23.46
+auto milliseconds 21.76 20.348 20.32 23.28 46.761 20.559 21.701 20.956 21.131 22.913
+median ms reference=23.923 automatic=21.416 ratio=1.117

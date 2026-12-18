@@ -1,0 +1,10 @@
+✔ [119/136] Built Portable.RationalDecoder (2.4s)
+✔ [121/136] Built Portable.Certification.Versioned (391ms)
+✔ [123/136] Built Portable.GeometryDecoder (610ms)
+✔ [125/136] Built Portable.Certification.GeometryDecoder (705ms)
+✔ [127/136] Built Portable.SeriesDecoder (1.1s)
+✔ [129/136] Built Portable.Certification.SeriesDecoder (961ms)
+✔ [131/136] Built Portable.ExpressionTree (2.5s)
+✔ [133/136] Built Portable.Certification.ScalarInputs (1.2s)
+✔ [135/136] Built Portable.Certification.Expansions (879ms)
+Build completed successfully (136 jobs).

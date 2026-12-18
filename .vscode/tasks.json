@@ -1,0 +1,17 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Format Lean File",
+      "type": "shell",
+      "command": "export PATH=\"$HOME/.elan/bin:$PATH\" && lean-fmt format ${file}",
+      "options": {
+        "cwd": "${workspaceFolder}/lean"
+      },
+      "presentation": {
+        "reveal": "never",
+        "panel": "shared"
+      }
+    }
+  ]
+}

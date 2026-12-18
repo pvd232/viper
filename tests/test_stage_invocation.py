@@ -14,7 +14,7 @@ from viper import config
 from viper._workers.file_access import StageFileAccessObserver
 from viper._workers.objects import local_object
 from viper._workers.stages import _activate_workspace_modules
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable, _FileObject
 from viper.reuse import ReuseFileIdentity
 from viper.stages import (
     StageContext,
@@ -85,13 +85,16 @@ def test_stage_context_keeps_live_values_outside_pydantic() -> None:
     )
 
 
-def test_stage_context_typed_input_accessors() -> None:
-    """Return the original immutable values and reject the wrong input kind."""
-    file = local_object(
-        Path("inputs/data.bin"),
-        (ReuseFileIdentity(sha256="a" * 64, bytes=0),),
+def test_stage_context_typed_input_accessors(tmp_path: Path) -> None:
+    """Expose read operations for files and members without storage identities."""
+    payload = b"stage input"
+    path = tmp_path / "data.bin"
+    path.write_bytes(payload)
+    identity = ReuseFileIdentity(
+        sha256=hashlib.sha256(payload).hexdigest(), bytes=len(payload)
     )
-    assert isinstance(file, FileObject)
+    file = local_object(path, (identity,), live=True)
+    assert isinstance(file, _FileObject)
     members = MappingProxyType({"nested/data.bin": file})
     context = StageContext(
         config=ExampleTrainConfig(epochs=3),
@@ -101,9 +104,17 @@ def test_stage_context_typed_input_accessors() -> None:
         numpy_generators={},
     )
 
-    assert context.input_file("file") is file
-    assert context.input_dir("directory") is members
-    assert context.input_dir("directory")["nested/data.bin"] is file
+    for reader in (
+        context.input_file("file"),
+        context.input_dir("directory")["nested/data.bin"],
+    ):
+        assert isinstance(reader, Readable)
+        assert not isinstance(reader, _FileObject)
+        assert not hasattr(reader, "identity")
+        assert reader.read_bytes() == payload
+        assert reader.read_text() == payload.decode()
+        with reader.open() as stream:
+            assert stream.read() == payload
     with pytest.raises(TypeError, match="directory.*not a file"):
         context.input_file("directory")
     with pytest.raises(TypeError, match="file.*not a directory"):

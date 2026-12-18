@@ -1,0 +1,162 @@
+"""Prepared 19 x 2000 synthetic binary32 bank. No output caching."""
+import ctypes as C
+import sys, json, random
+from pathlib import Path
+from time import perf_counter_ns as clock
+from statistics import median
+import numpy as np
+from viper._portable_wide import plan_dot
+
+m,n=19,2000
+x=np.random.default_rng(241717).standard_normal((m,n)).astype("<f4").astype("f8")
+D=max(float(v).as_integer_ratio()[1] for v in x.flat)
+z=(x*D).astype(np.int64)
+assert np.array_equal(z/D,x) and z.flags.c_contiguous
+ij=np.triu_indices(m,k=1)
+pairs=list(zip(*[u.tolist() for u in ij]))
+A=int(abs(z).max())
+assert n*A*A < (1<<127) and sys.byteorder=="little"
+rows=z.tolist()
+oracle=[sum(a*b for a,b in zip(rows[i],rows[j])) for i,j in pairs]
+
+# Exact integer squared norms bound every partial product sum by Cauchy-Schwarz.
+def limbs(k):
+    h=(z+(1<<(k-1)))>>k
+    l=z-(h<<k)
+    return h,l,h+l
+
+def bound(t):
+    if n*int(abs(t).max())**2 < 1<<63:
+        return int(np.sum(t*t,axis=1).max())
+    return max(sum(v*v for v in row) for row in t.tolist())
+
+def select():
+    return min((max(map(bound,limbs(k))),k) for k in range(18,25))
+cost,k=select()
+assert cost <= 1<<53
+def build():
+    return tuple(t.astype("f8") for t in limbs(k))
+h,l,s=build()
+
+def grams():
+    return h@h.T,l@l.T,s@s.T
+
+def decode(result):
+    hh,ll,ss=(t[ij].astype("i8").tolist() for t in result)
+    return [(a<<(2*k))+((c-a-b)<<k)+b for a,b,c in zip(hh,ll,ss)]
+
+def three():
+    return decode(grams())
+
+# Compare a pre-bound C kernel passing both 64-bit words back to Python.
+out=np.empty((len(pairs),2),dtype=np.uint64)
+fn=C.CDLL(str(Path("bank.so").resolve())).gram
+fn.argtypes=[C.c_void_p,C.c_longlong,C.c_longlong,C.c_void_p]
+fn.restype=None
+args=(z.ctypes.data,n,m,out.ctypes.data)
+def raw():
+    fn(*args)
+    return out
+
+def native():
+    t=raw().tobytes()
+    return [int.from_bytes(t[i:i+16],"little",signed=True) for i in range(0,len(t),16)]
+
+def scalar():
+    return [np.dot(x[i],x[j]) for i,j in pairs]
+def matrix():
+    return (x@x.T)[ij].tolist()
+
+
+from fractions import Fraction
+from tests.test_portable_gram import _bank
+from viper import _portable_gram as gram
+from viper import _portable_sharing as cs
+import platform
+
+def timed(fn):
+    t=clock()
+    result=fn()
+    return result,clock()-t
+
+request,fixture_ns=timed(lambda:_bank(x,pairs))
+original=cs.discover
+def discover(r):
+    global discovery_ns
+    graph,discovery_ns=timed(lambda:original(r))
+    return graph
+cs.discover=discover
+try:
+    ready,total_ns=timed(lambda:gram.prepare(request))
+finally:
+    cs.discover=original
+assert ready is not None and ready.shift and 0 < ready.norm_bound <= 2**53
+assert ready.denominator==D**2
+assert [a.name for a in ready.addresses]==[f"s{i}" for i in range(171)]
+target=tuple(oracle)
+rational=tuple((a,Fraction(v,D*D)) for a,v in zip(ready.addresses,target,strict=True))
+assert tuple(three())==tuple(native())==ready.numerators()==target
+assert ready.evaluate()==rational
+for arr,integers in zip(grams(),limbs(k)):
+    assert np.array_equal(arr,integers@integers.T)
+
+# Isolate a packed kernel, verify every block and all 361 reconstructed cells.
+packed,shift,bound=gram._pack(tuple(map(tuple,rows)))
+assert shift==ready.shift and bound==ready.norm_bound
+panel=packed.astype('f8')
+xt=x.T.copy()
+pt=panel.T.copy()
+def packed_gram():
+    return panel@panel.T
+def packed_t():
+    return panel@pt
+def tuned_numpy():
+    return (x@xt)[ij].tolist()
+g=packed_gram().astype("i8")
+assert np.array_equal(g,packed@packed.T)
+assert np.array_equal(g,packed_t())
+for i in range(m):
+    for j in range(m):
+        r=(int(g[i,j])<<(2*shift))+((int(g[i+m,j])+int(g[i,j+m]))<<shift)+int(g[i+m,j+m])
+        assert r==sum(a*b for a,b in zip(rows[i],rows[j],strict=True))
+assert max(sum(int(a)**2 for a in row) for row in packed)<=bound
+assert g.shape==(38,38)
+# Timings include the same integer output boundary for all exact routes.
+# Explicitly charge the extra cost of addresses and Fraction in evaluate.
+def three_int():
+    return tuple(three())
+def native_int():
+    return tuple(native())
+routes=dict(numpy171=scalar,numpyGram=matrix,numpyTranspose=tuned_numpy,
+            threeKernel=grams,three=three_int,nativeKernel=raw,native=native_int,
+            stackedKernel=packed_gram,stackedTranspose=packed_t,
+            stacked=ready.numerators,addresses=ready.evaluate)
+rng=random.Random(241717)
+timings={key:[] for key in routes}
+keys=list(routes)
+for rep in range(-3,32):
+    rng.shuffle(keys)
+    for name in keys:
+        f=routes[name]
+        count=16
+        start=clock()
+        for _ in range(count):
+            ans=f()
+        dt=clock()-start
+        if name in ("three","native","stacked"):
+            assert ans==target
+        if name=="addresses":
+            assert ans==rational
+        if rep>=0:
+            timings[name].append(dt/count)
+
+# Input bank, result shape, exact oracles, medians and raw timings for paired analysis.
+result=dict(seed=241717,shape=x.shape,D=D,A=A,pairs=len(pairs),host=platform.platform(),
+    python=sys.version.split()[0],numpy=np.__version__,shift=shift,three_shift=k,
+    energy=bound,checked_blocks=g.size,checked_entries=m*m,oracle=[str(v) for v in oracle],
+    fixture_ns=fixture_ns,admission_ns=discovery_ns,preparation_ns=total_ns-discovery_ns,
+    round_mismatch={name:sum(bool(y!=o/(D*D)) for y,o in zip(f(),oracle))
+                    for name,f in (("numpy171",scalar),("numpyGram",matrix),("numpyTranspose",tuned_numpy))},
+    ns=timings,median_us={name:median(v)/1000 for name,v in timings.items()})
+print(result["median_us"],result["round_mismatch"],shift,bound,flush=True)
+Path(sys.argv[1]).write_text(json.dumps(result,separators=(",",":"))+"\n")

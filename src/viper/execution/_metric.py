@@ -14,10 +14,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import viper._subprocess as subprocess
 
+from .._measurement import citations
 from .._schema import RelPath
 from .._verification.metrics import resolve_metric_dependencies
 from ..artifact_values import artifact_members
 from ..cloud import PublicationTarget
+from ..evidence import MetricExecutionReceipt, MetricVerificationReceipt
 from ..experiments import ExperimentSpec
 from ..ids import InputName, StageId
 from ..inputs import ResolvedExternalInputRef
@@ -25,9 +27,7 @@ from ..metrics import (
     FloatComparator,
     MeasurementSink,
     MetricDependency,
-    MetricExecutionReceipt,
     MetricSpec,
-    MetricVerificationReceipt,
     ResolvedMetricDependency,
     compare_metric_values,
     is_recomputed_metric,
@@ -42,6 +42,7 @@ from ..runs import RunPlan
 from ..runtime import child_process_environment
 from ..serialization import serialize_document, write_synchronized
 from ..stages import ComputationApplication, ComputationResult, StageApplication
+from ..worker import WorkerOutcome
 from .errors import RunError
 
 
@@ -69,15 +70,6 @@ class MetricWorkerContext(BaseModel):
     reader_store: RelPath = ".viper/store"
 
 
-class MetricWorkerResult(BaseModel):
-    """Return one successful receipt or one bounded worker error."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    receipt: MetricExecutionReceipt | None = None
-    error: str | None = None
-
-
 def execute_metric_process(
     repository_root: Path,
     run: RunPlan,
@@ -99,7 +91,6 @@ def execute_metric_process(
         run.seed,
         run.reproducibility,
         (stage.env or run.env).compute,
-        policy_version=run.execution_policy.version,
     )
 
     runtime_root = root / ".viper" / "runtime"
@@ -138,7 +129,7 @@ def execute_metric_process(
             f"metric worker exited with status {completed.returncode} without a result"
         )
     try:
-        worker_result = MetricWorkerResult.model_validate_json(
+        worker_result = WorkerOutcome[MetricExecutionReceipt].model_validate_json(
             result_path.read_text(encoding="utf-8")
         )
     except (json.JSONDecodeError, ValueError) as exc:
@@ -148,9 +139,9 @@ def execute_metric_process(
         raise MetricExecutionError(
             f"metric worker exited with status {completed.returncode}: {detail.strip()}"
         )
-    if worker_result.receipt is None:
+    if worker_result.value is None:
         raise MetricExecutionError("successful metric worker omitted its receipt")
-    return worker_result.receipt
+    return worker_result.value
 
 
 def _resolve_metric_dependencies(
@@ -253,14 +244,12 @@ def run_after_stage_metrics(
             raise RunError(f"metric {metric_id!r} verification failed") from exc
         comparator = cast(FloatComparator, metric.comparator)
         passed = compare_metric_values(
-            measurement.value,
+            production.value,
             recomputation.value,
             comparator,
         )
         receipt = MetricVerificationReceipt(
-            metric_id=metric_id,
-            stage_id=stage_id,
-            measurement=measurement,
+            citation=citations((measurement,), metric)[0],
             production=production,
             recomputation=recomputation,
             comparator=comparator,

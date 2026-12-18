@@ -1,7 +1,14 @@
 import Artifact.Core
 
-/-! A non-table instance: a range selected from an ordered stream.
-The specification describes individual offsets. The executable uses slicing. -/
+/-!
+# Selecting an interval from a stream
+
+The key is (start, length). For a stream of length three, (3, 0)
+selects an empty list and (3, 1) is out of bounds. This distinction
+between some [] and none is why the checker tests bounds before slicing.
+The specification describes each offset independently.
+-/
+
 namespace Artifact.Window
 
 variable {T : Type}
@@ -39,7 +46,7 @@ theorem extract_correct (xs : List T) :
     refine ⟨h, ?_, ?_⟩
     · rw [List.length_take, List.length_drop]; omega
     · intro i hi
-      rw [List.getElem?_take, if_pos hi, List.getElem?_drop]
+      rw [List.getElem?_take, ite_eq_left hi, List.getElem?_drop]
   unfold extract
   split
   · rename_i h

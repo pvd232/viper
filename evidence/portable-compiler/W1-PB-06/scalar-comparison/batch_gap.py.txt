@@ -1,0 +1,96 @@
+"""Compare three NumPy routes to the same 171 dyadic scalar gaps.
+
+Inputs are ready float64 and shared across all routes. Every sweep recomputes
+its results and any differences. Keep the output order fixed across routes.
+"""
+
+import hashlib
+import json
+import multiprocessing as mp
+import os
+import random
+from itertools import combinations
+from time import perf_counter_ns
+
+import numpy as np
+
+N, WIDTH, SESSIONS = 19, 2000, 32
+pairs = tuple(combinations(range(N), 2))
+upper = np.triu_indices(N, 1)
+raw = np.random.default_rng(241717).integers(-63, 64, (2, N, WIDTH), dtype=np.int64)
+x, y = raw.astype(np.float64) / 128
+# All input words are exact. Even the largest integer dot is <= 2000 * 126**2.
+u = raw[0] - raw[1]
+oracle = (u @ u.T)[upper].astype(np.float64) / 32768
+
+
+def scalar_four():
+    """Compute each score directly from four scalar dot products."""
+    return np.array(
+        [
+            0.5
+            * (
+                (np.dot(x[i], x[j]) + np.dot(y[i], y[j]))
+                - (np.dot(x[i], y[j]) + np.dot(y[i], x[j]))
+            )
+            for i, j in pairs
+        ]
+    )
+
+
+def scalar_shared():
+    """Prepare differences once per sweep and issue one NumPy dot per pair."""
+    d = x - y
+    return np.array([0.5 * np.dot(d[i], d[j]) for i, j in pairs])
+
+
+def dense_four():
+    """Compare with a vectorized formulation retaining all four terms."""
+    xy = x @ y.T
+    return 0.5 * ((x @ x.T + y @ y.T) - (xy + xy.T))[upper]
+
+
+def dense_shared():
+    """Compute the full Gram matrix and gather the requested upper triangle."""
+    d = x - y
+    return 0.5 * (d @ d.T)[upper]
+
+
+def session(idx):
+    """Randomize paired route order in a fresh interpreter."""
+    routes = [scalar_four, scalar_shared, dense_four, dense_shared]
+    rng = random.Random(241718 + idx)
+    samples = {fn.__name__: [] for fn in routes}
+    orders = []
+    for rep in range(-2, 5):
+        rng.shuffle(routes)
+        orders.append([fn.__name__ for fn in routes])
+        for fn in routes:
+            start = perf_counter_ns()
+            got = fn()
+            dt = perf_counter_ns() - start
+            assert got.shape == (171,) and got.tobytes() == oracle.tobytes()
+            if rep >= 0:
+                samples[fn.__name__].append(dt)
+    return dict(session=idx, pid=os.getpid(), samples_ns=samples, orders=orders)
+
+
+if __name__ == "__main__":
+    print(
+        json.dumps(
+            dict(
+                sessions=SESSIONS,
+                warmups=2,
+                samples=5,
+                seed=241718,
+                input_sha256=hashlib.sha256(raw.tobytes()).hexdigest(),
+                numpy=np.__version__,
+                script_sha256=hashlib.sha256(open(__file__, "rb").read()).hexdigest(),
+                output_sha256=hashlib.sha256(oracle.tobytes()).hexdigest(),
+            )
+        ),
+        flush=True,
+    )
+    with mp.get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
+        for result in pool.imap(session, range(SESSIONS), chunksize=1):
+            print(json.dumps(result), flush=True)

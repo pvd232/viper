@@ -13,9 +13,11 @@ from typing import Literal
 from pydantic import Field
 
 from .._cloud import (
+    MissingGcsPayload,
     PublicationSource,
     SnapshotCopy,
     SnapshotInventory,
+    ViperCloudRepository,
     canonical_json_bytes,
     manifest_revision,
 )
@@ -30,15 +32,15 @@ from ..benchmark import BenchmarkResult
 from ..cloud import PublicationTarget, ViperCloud
 from ..evidence import VerificationPolicy
 from ..references import (
+    BenchmarkFile,
     GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
-    ResolvedBenchmarkResultRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
-    RunResultRef,
+    RunFile,
+    RunKey,
     SnapshotFileRef,
-    StorageModel,
+    StorageRef,
     resolve_snapshot_file_ref,
     snapshot_for,
 )
@@ -48,7 +50,6 @@ from ..serialization import (
 )
 from ..storage import (
     ArtifactStore,
-    RunPromotionPolicy,
     TransferLimits,
     ViperCloudDestination,
     load_storage_settings,
@@ -71,8 +72,8 @@ class CopyRequest(ProtocolModel):
     inventory: PromotionInventory = Field(
         description="Selected runs and required file identities."
     )
-    policy: RunPromotionPolicy = Field(
-        description="Cloud hosts receiving the additional graph."
+    hosts: tuple[ViperCloudRepository, ...] = Field(
+        min_length=1, description="Cloud hosts receiving the additional graph."
     )
     destination: ViperCloudDestination = Field(
         description="Owner and workspace used inside each target host."
@@ -93,7 +94,7 @@ def publish_exact_graph(
     journal: PublicationJournal,
     trusted_source_repositories: frozenset[str] = frozenset(),
     verify_only: bool = False,
-) -> tuple[tuple[SnapshotCopy, ...], tuple[RunResultRef, ...], int]:
+) -> tuple[tuple[SnapshotCopy, ...], tuple[RunFile, ...], int]:
     """Verify the source graph and every exact destination copy."""
     root = fetcher.repository_root
     store = fetcher.store
@@ -117,11 +118,6 @@ def publish_exact_graph(
         fetcher.source_repository = repository
     except RootError:
         pass
-    completed = {
-        key
-        for key, copy in journal.progress.copies.items()
-        if copy.published is not None
-    }
     try:
         order = reader.discover_inventory(inventory)
         policy = VerificationPolicy(trusted_source_repositories=frozenset(trusted))
@@ -133,7 +129,7 @@ def publish_exact_graph(
             }
             space.check(sum(unique.values()))
         for reference in (*inventory.roots, *inventory.supporting_roots):
-            if isinstance(reference, RunResultRef):
+            if isinstance(reference, RunFile):
                 audit.verify_run_reference(reference)
         benchmarks = tuple(
             (location, document)
@@ -161,7 +157,7 @@ def publish_exact_graph(
         space.release(fetcher)
 
     copies: dict[SourceSnapshot, SnapshotCopy] = {}
-    used: dict[StorageModel, ResolvedFileRef] = {}
+    used: dict[StorageRef, ResolvedFileRef] = {}
     git_groups: dict[GitSource, list[GitFileRef]] = {}
     for location, (size, digest) in sorted(
         reader.source_files.items(), key=lambda item: item[0].model_dump_json()
@@ -197,7 +193,7 @@ def publish_exact_graph(
         for location in locations:
             size, digest = reader.source_files[location]
             identity = SnapshotFileRef(path=location.path, bytes=size, sha256=digest)
-            reference = ResolvedGitFileRef(
+            reference = ResolvedFileRef[GitFileRef](
                 stored_at=location, sha256=identity.sha256, bytes=identity.bytes
             )
             path = fetcher.path(reference)
@@ -241,16 +237,13 @@ def publish_exact_graph(
     }:
         raise RunPromotionError("publication journal contains unexpected copies")
     # Exact copies preserve the already verified graph, including every edge.
-    # The journal has checked new destination bytes; recheck saved copies once.
+    # The journal checks both new and resumed copies before returning them.
     for reference in (*refs, *inventory.required_files.values()):
         _copied_file(reference, copies)
     for copy in verified:
-        if document_digest(copy.source) in completed:
-            cloud.verify_copy(copy)
-    for copy in verified:
         _register_verified_copy(store, copy)
     published = tuple(
-        RunResultRef.model_validate(_copied_file(reference, copies).model_dump())
+        RunFile.model_validate(_copied_file(reference, copies).model_dump())
         for reference in inventory.roots
     )
     terminals = (
@@ -258,10 +251,10 @@ def publish_exact_graph(
         *(
             reference
             for reference in inventory.supporting_roots
-            if isinstance(reference, (RunResultRef, ResolvedBenchmarkResultRef))
+            if isinstance(reference, (RunFile, BenchmarkFile))
         ),
         *(
-            ResolvedBenchmarkResultRef.model_validate(used[location].model_dump())
+            BenchmarkFile.model_validate(used[location].model_dump())
             for location, _ in benchmarks
         ),
     )
@@ -292,7 +285,11 @@ def _copy_snapshot(
     if verify_only and (saved is None or saved.published is None):
         raise RunPromotionError("publication is incomplete")
     if saved is not None and saved.published is not None:
-        return journal.publish(inventory, {})
+        try:
+            return journal.publish(inventory, {})
+        except MissingGcsPayload:
+            if verify_only:
+                raise
     staging_root = (
         space.root / "staging" if space is not None else journal.path.parent / "staging"
     )
@@ -337,9 +334,9 @@ def _copied_file(
 
 def promote_run_to_cloud(
     repository_root: Path,
-    source: Path | RunResultRef,
+    source: RunKey,
     destination: ViperCloudDestination,
-) -> RunResultRef:
+) -> RunFile:
     """Copy a completed run and preserve its original provenance bytes."""
     root = repository_root.resolve(strict=True)
     reference = resolve_run_reference(source, root=root)

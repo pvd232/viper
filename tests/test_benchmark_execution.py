@@ -34,12 +34,11 @@ from viper._verification.plan import (
 )
 from viper._verification.storage import verify_resolved_file_bytes
 from viper.api import (
-    CatalogRefreshRequest,
-    ExecuteBenchmarkRequest,
     ViperError,
     catalog_refresh,
 )
 from viper.api import execute_benchmark as execute_benchmark_application
+from viper.artifact_values import StageArtifactRef
 from viper.benchmark import (
     ArtifactComparisonReceipt,
     BenchmarkResult,
@@ -49,32 +48,36 @@ from viper.benchmark import (
 from viper.catalog import (
     ArtifactQuery,
     Catalog,
-    CatalogBenchmarkSource,
     CatalogRunSource,
 )
 from viper.cloud import PublicationTarget, ViperCloud
-from viper.evidence import VerificationError, VerificationPolicy
+from viper.evidence import (
+    MetricExecutionReceipt,
+    MetricVerificationReceipt,
+    VerificationError,
+    VerificationPolicy,
+)
 from viper.execution._benchmark import benchmark
 from viper.execution.errors import BenchmarkExecutionError
 from viper.execution.results import BenchmarkExecutionResult, ConfirmationRunResult
-from viper.inputs import FutureInputRef, StoredInputRef
-from viper.metrics import (
-    FloatComparator,
-    MetricExecutionReceipt,
-    MetricVerificationReceipt,
-)
+from viper.inputs import StoredInputRef
+from viper.metrics import FloatComparator
 from viper.outputs import OutputSpec
 from viper.references import (
-    LocalFileRef,
-    ResolvedArtifactPointerRef,
-    ResolvedBenchmarkResultRef,
-    ResolvedBenchmarkSpecRef,
+    ArtifactRef,
+    BenchmarkFile,
+    BenchmarkSpecFile,
+    LocalStageResultSnapshotRef,
+    PointerFile,
     ResolvedFileRef,
-    RunResultRef,
+    RunFile,
     StageResultSnapshotRef,
+    StoredFile,
+    is_local_file,
+    snapshot_for,
 )
 from viper.roles import DataRole
-from viper.runs import ResolvedAttemptRef, RunStageRef
+from viper.runs import AttemptFile, RunStageRef
 from viper.runtime import JaxReproducibilitySpec, NumPyReproducibilitySpec
 from viper.serialization import document_digest, serialize_document
 from viper.stages import DownloadApplication, EvalApplication
@@ -86,23 +89,25 @@ def _file(path: str) -> ResolvedFileRef:
     return ResolvedFileRef(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="b" * 64
+            ),
             path=path,
         ),
     )
 
 
-def _pointer(path: str) -> ResolvedArtifactPointerRef:
+def _pointer(path: str) -> PointerFile:
     """Build one resolved benchmark-input pointer."""
     output_name = Path(path).name.removesuffix(".pointer.yaml")
-    return ResolvedArtifactPointerRef(
+    return PointerFile.at(
         sha256="a" * 64,
         bytes=1,
-        stored_at=LocalFileRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(
+                workspace=Path("/workspace"), commit="b" * 64
+            ),
             path=f".viper/pointers/{'a' * 64}/benchmark/{output_name}.pointer.yaml",
         ),
     )
@@ -111,6 +116,7 @@ def _pointer(path: str) -> ResolvedArtifactPointerRef:
 def _metric(value: float) -> MetricVerificationReceipt:
     """Build the metric fields consumed by benchmark assembly."""
     return MetricVerificationReceipt.model_construct(
+        citation=ArtifactRef(digest="1" * 64),
         recomputation=MetricExecutionReceipt.model_construct(value=value),
         comparator=FloatComparator(),
         passed=True,
@@ -143,11 +149,15 @@ def test_benchmark_records_metrics_before_criteria() -> None:
     assert tuple(metric.metric_id for metric in metrics) == benchmark.metric_ids
     assert metrics[0].criterion is None
     assert metrics[1].criterion is not None
-    assert metrics[1].criterion.passed
+    assert metrics[1].meets_criterion
     assert (
         benchmark_status(
             benchmark,
-            (ArtifactComparisonReceipt.model_construct(passed=True),),
+            (
+                ArtifactComparisonReceipt.model_construct(
+                    candidate_digest="a" * 64, confirmation_digest="a" * 64
+                ),
+            ),
             metrics,
         )
         == "passed"
@@ -169,7 +179,11 @@ def test_benchmark_status_covers_verified_and_failed_results() -> None:
         "accuracy": (_file("accuracy.yaml"), _metric(0.95)),
     }
     metrics = benchmark_metric_results(verified, files, files)
-    artifacts = (ArtifactComparisonReceipt.model_construct(passed=True),)
+    artifacts = (
+        ArtifactComparisonReceipt.model_construct(
+            candidate_digest="a" * 64, confirmation_digest="a" * 64
+        ),
+    )
 
     assert benchmark_status(verified, artifacts, metrics) == "verified"
 
@@ -206,9 +220,15 @@ def test_api_returns_the_verified_benchmark_result(
     )
     run_git(tmp_path, "init")
     result = BenchmarkResult.model_construct(
-        benchmark=ResolvedBenchmarkSpecRef.model_construct(),
-        run=RunResultRef.model_construct(),
-        confirmation=ResolvedAttemptRef.model_construct(),
+        benchmark=BenchmarkSpecFile.model_construct(
+            kind="benchmark_spec",
+        ),
+        run=RunFile.model_construct(
+            kind="resolved_run",
+        ),
+        confirmation=AttemptFile.model_construct(
+            kind="resolved_attempt",
+        ),
         artifacts=(),
         metrics=(),
         status="verified",
@@ -217,7 +237,9 @@ def test_api_returns_the_verified_benchmark_result(
     result_path = tmp_path / "benchmark.result.yaml"
     execution_result = BenchmarkExecutionResult(
         record=result,
-        reference=ResolvedBenchmarkResultRef.model_construct(),
+        reference=BenchmarkFile.model_construct(
+            kind="benchmark_result",
+        ),
         path=result_path,
     )
     assert execution_result.status == result.status
@@ -228,10 +250,8 @@ def test_api_returns_the_verified_benchmark_result(
     )
 
     response = execute_benchmark_application(
-        ExecuteBenchmarkRequest(
-            resolved_run=tmp_path / "resolved.yaml",
-            root=tmp_path,
-        )
+        path=tmp_path / "resolved.yaml",
+        root=tmp_path,
     )
 
     assert response.result == result
@@ -248,9 +268,7 @@ def test_benchmark_alias_reaches_document_validation(tmp_path: Path) -> None:
     alias = tmp_path / "alias"
     alias.symlink_to(root, target_is_directory=True)
     with pytest.raises(ViperError) as rejected:
-        execute_benchmark_application(
-            ExecuteBenchmarkRequest(resolved_run=alias / "resolved.yaml")
-        )
+        execute_benchmark_application(path=alias / "resolved.yaml")
     assert isinstance(rejected.value.__cause__, ValidationError)
 
 
@@ -281,10 +299,12 @@ def test_benchmark_reuses_verified_execution(
 
     def fetch(location):
         """Read newly published local records and immutable fixture records."""
-        if isinstance(location, LocalFileRef):
+        if is_local_file(location):
             return ArtifactStore(tmp_path).read(location)
         return store.fetch(location)
 
+    store.registry_store = ArtifactStore(tmp_path)
+    monkeypatch.setattr(fetch, "metric_records", store.metric_records, raising=False)
     monkeypatch.setattr(
         fetch, "list_snapshot_files", store.list_snapshot_files, raising=False
     )
@@ -429,7 +449,11 @@ def test_benchmark_rejects_changed_metric_criterion() -> None:
     metric = result.metrics[0]
     assert metric.criterion is not None
     changed = metric.model_copy(
-        update={"criterion": metric.criterion.model_copy(update={"passed": False})}
+        update={
+            "criterion": metric.criterion.model_copy(
+                update={"threshold": metric.criterion.threshold + 1}
+            )
+        }
     )
     with pytest.raises(VerificationError, match="metric result differs"):
         verification.verify_benchmark_result(
@@ -501,8 +525,8 @@ def test_benchmark_rejects_live_download_even_when_pinned(
         "build": plan.stages["build"].model_copy(
             update={
                 "inputs": {
-                    "dataset": FutureInputRef(
-                        kind="future", producer_stage_id="acquire", name="dataset"
+                    "dataset": StageArtifactRef(
+                        stage_id="acquire", artifact_name="dataset"
                     )
                 }
             }
@@ -567,7 +591,7 @@ def test_benchmark_plan_requires_exact_resolved_pointer(name: str) -> None:
     assert isinstance(stage, EvalApplication)
     declared = stage.inputs[name]
     assert isinstance(declared, StoredInputRef)
-    assert isinstance(declared.pointer, ResolvedArtifactPointerRef)
+    assert isinstance(declared.pointer, PointerFile)
     changed = declared.model_copy(
         update={"pointer": declared.pointer.model_copy(update={"sha256": "0" * 64})}
     )
@@ -607,10 +631,10 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     location = ArtifactStore(root).resolved_files(
         {benchmark.relative_to(root).as_posix(): benchmark_raw}
     )[0]
-    reference = ResolvedBenchmarkResultRef(
+    reference = BenchmarkFile.at(
         stored_at=location.stored_at, sha256=location.sha256, bytes=location.bytes
     )
-    request = CatalogRefreshRequest(
+    request = dict(
         root=root,
         run_paths=(terminal,),
         benchmark_paths=(benchmark,),
@@ -619,7 +643,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     local = ArtifactStore(root)
     member = snapshot_file(terminal.relative_to(root).as_posix(), raw)
     source = TypeAdapter(StageResultSnapshotRef).validate_python(
-        original.stored_at.model_dump(exclude={"path"})
+        snapshot_for(original.stored_at)
     )
     local.registry.register_snapshot(
         SnapshotSources(
@@ -634,10 +658,14 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
 
     def fetch(location):
         """Read local registered bytes or the fixture's immutable remote bytes."""
-        if isinstance(location, LocalFileRef):
+        if is_local_file(location):
             return local.read(location)
         return store.fetch(location)
 
+    store.registry_store = local
+    monkeypatch.setattr(
+        RunFetcher, "metric_records", store.metric_records, raising=False
+    )
     monkeypatch.setattr(RunFetcher, "__call__", lambda self, location: fetch(location))
     monkeypatch.setattr(
         reader,
@@ -662,8 +690,8 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     )
     monkeypatch.setattr(reader, "path", materialize)
     monkeypatch.setattr(reader, "list_snapshot_files", store.list_snapshot_files)
-    refresh = catalog_refresh(request, fetcher=reader)
-    assert (refresh.result.accepted, refresh.result.rejected) == (2, 0)
+    refresh = catalog_refresh(**request, fetcher=reader)
+    assert (refresh.accepted, refresh.rejected) == (2, 0)
     index = Catalog(root)
     assert index.runs().items[0].run == original
     result = index.benchmarks().items[0]
@@ -691,13 +719,11 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     before = index.path.read_bytes()
     with pytest.raises(ValueError, match="benchmark"):
         index.register_benchmark(
-            CatalogBenchmarkSource(
-                reference=reference.model_copy(update={"sha256": "f" * 64}),
-                verified=verified,
-            )
+            reference.model_copy(update={"sha256": "f" * 64}),
+            verified,
         )
     assert index.path.read_bytes() == before
-    index.register_benchmark(CatalogBenchmarkSource(reference, verified))
+    index.register_benchmark(reference, verified)
     assert index.runs().items[0].run == original
     assert index.benchmarks().items[0].result == reference
 
@@ -763,12 +789,46 @@ def test_catalog_refresh_requires_registered_terminal_original(
     monkeypatch.setattr(ArtifactStore, "resolved_files", publish)
     with pytest.raises(ViperError):
         catalog_refresh(
-            CatalogRefreshRequest(
-                root=root,
-                run_paths=(terminal,),
-                trusted_source_repositories=POLICY.trusted_source_repositories,
-            ),
+            root=root,
+            run_paths=(terminal,),
+            trusted_source_repositories=POLICY.trusted_source_repositories,
             fetcher=store.fetch,
         )
     publish.assert_not_called()
     assert not Catalog(root).path.exists()
+
+
+@pytest.mark.parametrize(
+    "comparison,candidate,confirmation,expected",
+    [
+        ("ge", 3.0, 3.0, True),
+        ("ge", 4.0, 2.0, False),
+        ("ge", 2.0, 4.0, False),
+        ("le", 3.0, 3.0, True),
+        ("le", 2.0, 4.0, False),
+        ("le", 4.0, 2.0, False),
+    ],
+)
+def test_threshold_uses_both_runs(
+    comparison: str,
+    candidate: float,
+    confirmation: float,
+    expected: bool,
+) -> None:
+    """Exercise both inclusive bounds while separating parity and threshold checks."""
+    result, _, _ = build_benchmark_fixture()
+    row = result.metrics[0]
+    payload = row.model_dump()
+    payload.update(
+        candidate_value=candidate,
+        confirmation_value=confirmation,
+        criterion={
+            "metric_id": row.metric_id,
+            "comparison": comparison,
+            "threshold": 3.0,
+        },
+    )
+    assert type(row).model_validate(payload).meets_criterion == expected
+    payload["criterion"]["metric_id"] = "other"
+    with pytest.raises(ValidationError, match="different metric"):
+        type(row).model_validate(payload)

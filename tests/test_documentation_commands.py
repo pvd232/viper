@@ -19,9 +19,7 @@ from mcp.client.stdio import StdioServerParameters
 
 from tests._documentation import ROOT, code_blocks
 from tests.git_repository import REPOSITORY, run_git
-from viper import execution
-from viper.artifact_values import FileObject
-from viper.artifacts import artifact
+from viper import Artifact, artifact, execution
 from viper.authoring import experiment, plan, replicate, stage, variant
 from viper.catalog import catalog
 from viper.cli import _operation_and_payload, build_parser, main
@@ -30,11 +28,7 @@ from viper.journals import JournalSettings, load_journal_settings, parse_journal
 from viper.mcp import call_tool
 from viper.outputs import output
 from viper.roles import DataRole
-from viper.storage import (
-    LocalStorageDestination,
-    ViperCloudDestination,
-    load_storage_settings,
-)
+from viper.storage import ViperCloudDestination, load_storage_settings
 
 
 def _blocks(
@@ -97,10 +91,10 @@ def documented_run(
     source = root / "documentation_command_stages.py"
     source.write_text(
         '"""Small data producer used by documented command consumers."""\n'
-        "from viper.artifact_values import FileObject\n"
+        "from viper.artifact_values import _FileObject\n"
         "from viper.config import BuildConfig\n"
         "from viper.stages import StageContext, build\n"
-        "def read_bytes(value: FileObject) -> bytes:\n"
+        "def read_bytes(value: _FileObject) -> bytes:\n"
         "    return value.read_bytes()\n"
         "@build(config=BuildConfig)\n"
         "def produce(context: StageContext[BuildConfig]) -> None:\n"
@@ -180,7 +174,7 @@ def test_documented_discovery_commands_execute(
                 assert response["name"] == command[-1]
                 assert response["json_schema"]
             if response.get("operation") == "search_knowledge":
-                assert response["page"]["items"] == []
+                assert response["result"]["items"] == []
     assert (root / ".viper/catalog.sqlite3").is_file()
 
 
@@ -212,7 +206,7 @@ def test_documented_run_commands_execute(
             if response["operation"] == "verify_run":
                 assert response["run_id"] == result.run_id
             elif response["operation"] == "preflight":
-                assert response["ready"]
+                assert all(c["status"] != "failure" for c in response["checks"])
             elif response["operation"] == "artifact_policy":
                 preference = next(
                     value.removeprefix("--")
@@ -252,8 +246,8 @@ def test_documented_run_commands_execute(
                 assert str(result.run_id) in captured.out
                 assert "atlas" in captured.out
 
-    atlas = artifact(result.reference, "download", "atlas", root=root)
-    assert isinstance(atlas, FileObject)
+    atlas = artifact(result.reference, "atlas", stage="download", root=root)
+    assert isinstance(atlas, Artifact)
     assert atlas.read_bytes() == b"atlas-payload\n"
 
 
@@ -280,19 +274,21 @@ def test_documented_json_requests_use_real_mcp_handlers(
         payload = response.structured_content
         assert payload is not None
         if operation == "search_runs":
-            assert [item["run_id"] for item in payload["page"]["items"]] == [run.run_id]
+            assert [item["run_id"] for item in payload["result"]["items"]] == [
+                run.run_id
+            ]
         elif operation == "search_artifacts":
-            assert [item["artifact_name"] for item in payload["page"]["items"]] == [
+            assert [item["artifact_name"] for item in payload["result"]["items"]] == [
                 "model"
             ]
         elif operation == "status":
-            assert payload["terminal"]
+            assert payload["state"] == "terminal"
             journal_path = Path(payload["path"])
             assert journal_path.is_relative_to(root)
             assert run.run_id in journal_path.parts
             assert journal_path.is_file()
         else:
-            assert payload["page"]["items"] == []
+            assert payload["result"]["items"] == []
 
 
 @pytest.mark.documentation(("docs/reference/agents.md", "json", (0,)))
@@ -344,7 +340,7 @@ def test_documented_storage_configuration_loads(
         expected = values["storage"]
         assert settings.offload == expected.get("offload", False)
         if expected["destination"] == "local":
-            assert isinstance(settings.destination, LocalStorageDestination)
+            assert settings.destination == "local"
         else:
             owner, workspace = (
                 expected["destination"].removeprefix("viper://").split("/")
@@ -385,7 +381,7 @@ def test_documented_journal_template_preserves_its_scientific_fields() -> None:
     ]
     observation = passages[2]
     assert observation.fields["id"] == "obs-final-loss"
-    assert observation.fields["metric"] == "mean_squared_error"
+    assert observation.fields["metric"] == "training_mse"
     assert observation.fields["epoch"] == "20"
     assert passages[3].fields["supports"] == "obs-final-loss"
     for passage in passages:

@@ -1,0 +1,3 @@
+943549022abbf38f168cbc6a8f44794b17ff638c468173a037c59dbf87b4f76c  src/viper/_portable_planning.py
+9bb5c84d6c713da86f44864d4f7e3a3a993a9721d4f44ef1fb1475c648ea60ed  src/viper/_portable_scheduling.py
+492af32da218c542c23e83a5fb68e6a79d904134bf8075dbb4e07d23372ad5d2  tests/test_portable_planning.py

@@ -2,21 +2,27 @@
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from typing import Literal
 from urllib.parse import quote
 
 from ._cloud import gcs_file_key
 from ._progress import size as _size
 from .api import (
-    ExecuteStageSuccess,
-    PublicationStatusSuccess,
-    RetryPublicationSuccess,
+    PublicationStatus,
+    Response,
     RetrySuccess,
-    RunSuccess,
+    RunCompletion,
     StatusSuccess,
 )
 from .artifacts import ArtifactStorageStatus
-from .catalog import ArtifactPage, CatalogPage
-from .references import GcsFileRef, GitFileRef, HuggingFaceFileRef, ResolvedFileRef
+from .catalog import CatalogArtifact, CatalogPage
+from .references import (
+    GitFileRef,
+    ResolvedFileRef,
+    is_gcs_file,
+    is_huggingface_file,
+    is_local_file,
+)
 from .serialization import document_digest
 
 
@@ -37,28 +43,28 @@ def _page(output: str, cursor: str | None) -> str:
 def _remote_location(reference: ResolvedFileRef) -> str:
     """Format cloud object addresses and immutable Git or local-store coordinates."""
     location = reference.stored_at
-    if isinstance(location, GcsFileRef):
+    if is_gcs_file(location):
         key = gcs_file_key(
-            location.prefix,
-            location.owner,
-            location.workspace,
-            location.revision,
-            location.path,
+            location.snapshot.prefix,
+            location.snapshot.owner,
+            location.snapshot.workspace,
+            reference.sha256,
         )
-        return f"gs://{location.bucket}/{key}"
-    if isinstance(location, HuggingFaceFileRef):
+        return f"gs://{location.snapshot.bucket}/{key}"
+    if is_huggingface_file(location):
         repository_type = {"model": "", "dataset": "datasets/", "space": "spaces/"}[
-            location.repo_type
+            location.snapshot.repo_type
         ]
         return (
-            f"https://huggingface.co/{repository_type}{quote(location.repository)}"
-            f"/resolve/{location.commit}/files/{quote(location.path)}"
+            f"https://huggingface.co/{repository_type}{quote(location.snapshot.repository)}"
+            f"/resolve/{location.snapshot.commit}/files/{quote(location.path)}"
         )
     if isinstance(location, GitFileRef):
         return f"git: {location.repository}@{location.commit}:{location.path}"
+    assert is_local_file(location)
     return (
-        f"local store: {location.workspace / location.store} "
-        f"(snapshot {location.commit}; member {location.path})"
+        f"local store: {location.snapshot.workspace / location.snapshot.store} "
+        f"(snapshot {location.snapshot.commit}; member {location.path})"
     )
 
 
@@ -74,7 +80,9 @@ def _table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
     )
 
 
-def render_artifacts(page: ArtifactPage, completed_at: Mapping[str, datetime]) -> str:
+def render_artifacts(
+    page: CatalogPage[CatalogArtifact], completed_at: Mapping[str, datetime]
+) -> str:
     """Render one artifact page while preserving full run identifiers and cursor."""
     rows = []
     for item in page.items:
@@ -106,10 +114,12 @@ def _remote_summary(status: ArtifactStorageStatus) -> str:
     for index, member in enumerate(status.members):
         for reference in member.remote:
             location = reference.stored_at
-            if isinstance(location, GcsFileRef):
-                label = f"gs://{location.bucket}"
-            elif isinstance(location, HuggingFaceFileRef):
-                label = f"hf:{location.repo_type}/{location.repository}"
+            if is_gcs_file(location):
+                label = f"gs://{location.snapshot.bucket}"
+            elif is_huggingface_file(location):
+                label = (
+                    f"hf:{location.snapshot.repo_type}/{location.snapshot.repository}"
+                )
             elif isinstance(location, GitFileRef):
                 label = f"git:{location.repository}"
             else:
@@ -235,29 +245,30 @@ def render_artifact_status(
 
 
 ExecutionReceipt = (
-    RunSuccess
-    | ExecuteStageSuccess
+    RunCompletion[Literal["run"]]
+    | RunCompletion[Literal["execute_stage"]]
     | RetrySuccess
     | StatusSuccess
-    | PublicationStatusSuccess
-    | RetryPublicationSuccess
+    | Response[Literal["publication_status"], PublicationStatus]
+    | Response[Literal["retry_publication"], PublicationStatus]
 )
 
 
 def render_execution(result: ExecutionReceipt) -> str:
     """Keep run and transfer state distinct in human-readable receipts."""
     if isinstance(result, StatusSuccess):
+        observed = result.result
         when = (
-            result.recorded_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
-            if result.recorded_at
+            observed.recorded_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+            if observed.recorded_at
             else "No events"
         )
-        stage = result.details.get("stage_id")
-        rows = [("Attempt", result.event or "Waiting for first event")]
+        stage = observed.details.get("stage_id")
+        rows = [("Attempt", observed.event or "Waiting for first event")]
         if stage:
             rows.append(("Stage", str(stage)))
-        rows.extend([("Recorded", when), ("Journal", str(result.path))])
-    elif isinstance(result, (PublicationStatusSuccess, RetryPublicationSuccess)):
+        rows.extend([("Recorded", when), ("Journal", str(observed.path))])
+    elif isinstance(result, Response):
         status = result.result
         rows = [
             ("Publication", status.status),

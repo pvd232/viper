@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -17,15 +18,14 @@ from numpy.typing import NDArray
 from pydantic import Field
 
 from ._cloud import canonical_json_bytes
-from ._entity_probe import Probe, ResolutionError, envelope
+from ._entity_probe import Probe, ResolutionError, envelope, label, u32
 from ._file_identity import identify_path
-from ._modules import load_module
-from ._schema import ProtocolModel
-from .artifact_loaders import verify_artifact_loader_bytes
-from .artifact_values import FileObject
+from ._modules import load_module, verify_artifact_loader_bytes
+from ._schema import SHA256, ProtocolModel
+from .artifact_values import _FileObject, readable
 from .ids import OutputName, RunId, StageId
 from .outputs import EntitySpec, OutputSpec
-from .references import FileIdentity
+from .references import _FileIdentity
 from .repository import resolve_path
 
 Request = tuple[tuple[str, int], ...]
@@ -38,23 +38,41 @@ class EntitySource(ProtocolModel):
     attempt: int = Field(strict=True, gt=0)
     stage: StageId
     output: OutputName
-    identity: FileIdentity
+    artifact_sha256: SHA256
+    artifact_bytes: int = Field(ge=0)
     declaration: OutputSpec
 
-    def scope(self) -> tuple[object, ...]:
+    def _identity(self) -> _FileIdentity:
+        """Restore the internal check for a candidate artifact at any location."""
+        return _FileIdentity(sha256=self.artifact_sha256, bytes=self.artifact_bytes)
+
+    def scope(self) -> tuple[str, str, int, str, str, str, str]:
         """Commit the loader, fields, concrete types and dependencies together."""
         spec = self.declaration.entity
         if spec is None or self.declaration.loader is None:
             raise ResolutionError("missing interpretation")
-        digest = FileIdentity.from_bytes(canonical_json_bytes(self.declaration))
+        digest = _FileIdentity._from_bytes(canonical_json_bytes(self.declaration))
         return (
             spec.profile,
             self.run,
             self.attempt,
             self.stage,
             self.output,
-            self.identity.sha256,
+            self.artifact_sha256,
             digest.sha256,
+        )
+
+    def header(self) -> bytes:
+        """Encode the seven fields in PackedFit.Codec.scope order."""
+        profile, run, attempt, stage, output, sha, interp = self.scope()
+        return (
+            label(profile)
+            + label(run)
+            + u32(attempt)
+            + label(stage)
+            + label(output)
+            + label(sha)
+            + label(interp)
         )
 
 
@@ -79,11 +97,14 @@ def _immutable(array: NDArray[Any]) -> bool:
     return type(base) is bytes
 
 
-def _words(row: NDArray[Any]) -> list[int]:
-    """Expose little-endian binary32 words without arithmetic or casts."""
-    if type(row) is not np.ndarray or row.dtype != np.dtype("<f4") or row.ndim != 1:
-        raise ResolutionError("invalid weight vector")
-    return row.view("<u4").tolist()
+def _labels(axis: tuple[str, ...]) -> bytes:
+    """Prefix each label with its UTF-8 byte count, including fixed-width IDs."""
+    count = u32(len(axis))
+    width = len(axis[0]) if axis else 0
+    if 0 < width < 128 and all(g.isascii() and len(g) == width for g in axis):
+        prefix = u32(width)
+        return count + prefix + prefix.decode("ascii").join(axis).encode("ascii")
+    return count + b"".join(map(label, axis))
 
 
 def _axis(genes: object) -> tuple[str, ...]:
@@ -93,9 +114,31 @@ def _axis(genes: object) -> tuple[str, ...]:
     return genes
 
 
-def _reference(
-    raw: bytes, spec: EntitySpec, source: EntitySource
-) -> tuple[bytes, tuple[int, ...]]:
+@dataclass(frozen=True, slots=True)
+class _Table:
+    """Keep the independent source bytes for positive and negative certificates."""
+
+    genes: tuple[str, ...]
+    keys: tuple[int, ...]
+    rows: tuple[bytes, ...]
+
+    def packed(self, source: EntitySource) -> bytes:
+        """Preserve every weight bit, including the sign of zero."""
+        body = b"".join(
+            u32(k) + row for k, row in zip(self.keys, self.rows, strict=True)
+        )
+        return source.header() + _labels(self.genes) + u32(len(self.keys)) + body
+
+    def absent(self, source: EntitySource) -> bytes:
+        """Materialize JSON words only for the checker's null observation mode."""
+        rows = [
+            (k, np.frombuffer(row, dtype="<u4").tolist())
+            for k, row in zip(self.keys, self.rows, strict=True)
+        ]
+        return envelope(source.scope(), (self.genes, rows))
+
+
+def _reference(raw: bytes, spec: EntitySpec) -> _Table:
     """Decode the original bytes independently of the candidate loader and view."""
     archive = np.load(BytesIO(raw))
     if not isinstance(archive, NpzFile):
@@ -114,12 +157,35 @@ def _reference(
             or rows.shape != (ids.size, genes.size)
         ):
             raise ResolutionError("invalid source representation")
-        keys = tuple(ids.tolist())
-        table = (
-            genes.tolist(),
-            [(k, _words(r)) for k, r in zip(keys, rows, strict=True)],
+        return _Table(
+            tuple(genes.tolist()), tuple(ids.tolist()), tuple(r.tobytes() for r in rows)
         )
-        return envelope(source.scope(), table), keys
+
+
+def selected_rows(
+    source: EntitySource, raw: bytes, keys: tuple[int, ...]
+) -> tuple[tuple[str, ...], tuple[tuple[int, list[int]], ...]]:
+    """Resolve IDs from the original NPZ columns and preserve every binary32 bit."""
+    entity = source.declaration.entity
+    if entity is None:
+        raise ResolutionError("missing interpretation")
+    table = _reference(raw, entity)
+    positions = _positions(table.keys)
+    try:
+        rows = tuple(positions[key] for key in keys)
+    except KeyError as exc:
+        raise ResolutionError("unknown portable input key") from exc
+    return table.genes, tuple(
+        (row, np.frombuffer(table.rows[row], dtype="<u4").tolist()) for row in rows
+    )
+
+
+def packed_source(source: EntitySource, raw: bytes) -> bytes:
+    """Use the same independent NPZ interpretation for numeric certification."""
+    entity = source.declaration.entity
+    if entity is None:
+        raise ResolutionError("missing interpretation")
+    return _reference(raw, entity).packed(source)
 
 
 def _positions(keys: tuple[int, ...]) -> Mapping[int, int]:
@@ -138,9 +204,8 @@ class _Index:
 
     owner: object
     source: EntitySource
-    file: FileObject
-    reference: bytes
-    keys: tuple[int, ...]
+    file: _FileObject
+    reference: _Table
     positions: Mapping[int, int]
     genes: tuple[str, ...]
     rows: NDArray[np.float32]
@@ -154,27 +219,33 @@ class _Index:
         return MetricInput(
             source=self.source,
             role=role,
-            key=self.keys[row],
+            key=self.reference.keys[row],
             row=row,
             value=value,
         )
 
 
 def _admit(
-    root: Path, owner: object, source: EntitySource, file: FileObject, raw: bytes
+    root: Path,
+    owner: object,
+    source: EntitySource,
+    file: _FileObject,
+    raw: bytes,
+    argument_type: type[Any] | None = None,
 ) -> tuple[_Index, bool]:
     """Load the declared bank from the same bytes used by the reference decoder."""
     loader, spec = source.declaration.loader, source.declaration.entity
     if loader is None or spec is None:
         raise ResolutionError("undeclared entity loader")
-    reference, originals = _reference(raw, spec, source)
+    reference = _reference(raw, spec)
+    originals = reference.keys
     path = resolve_path(root, loader.path, operation="read")
     verify_artifact_loader_bytes(loader, path.read_bytes())
     for dep in spec.dependencies:
         identify_path(resolve_path(root, dep.path, operation="read"), expected=dep)
     with load_module(path, root=root) as (module, _):
         bank = getattr(module, loader.symbol)(
-            FileObject(file.identity, lambda: BytesIO(raw))
+            readable(_FileObject(file.identity, lambda: BytesIO(raw)))
         )
         if type(bank) is not getattr(module, spec.bank_type):
             raise ResolutionError("wrong bank type")
@@ -191,6 +262,15 @@ def _admit(
         or rows.shape != (len(originals), len(genes))
     ):
         raise ResolutionError("decoder changed key order or representation")
+    # An isolated loader import creates a distinct Python class. Use the
+    # declared metric class only when it comes from the identical loader file.
+    if argument_type is not None:
+        if (
+            argument_type.__qualname__ != spec.value_type
+            or Path(inspect.getfile(argument_type)).resolve() != path.resolve()
+        ):
+            raise ResolutionError("argument class differs from loader")
+        value_type = argument_type
     # Keep a private array header. Share only storage backed by immutable bytes.
     stable_rows = _immutable(rows)
     if stable_rows:
@@ -202,7 +282,6 @@ def _admit(
         source,
         file,
         reference,
-        originals,
         _positions(originals),
         genes,
         frozen,
@@ -211,18 +290,32 @@ def _admit(
     return index, stable_rows and _immutable(ids)
 
 
-def _observe(metric_input: MetricInput) -> tuple[object, ...]:
+def _observe(metric_input: MetricInput) -> tuple[tuple[str, ...], bytes]:
     """Observe the actual candidate through its public coordinates."""
-    weights = metric_input.value.weights
-    words = _words(weights)
+    genes, weights = metric_input.value.gene_ids, metric_input.value.weights
+    if (
+        type(weights) is not np.ndarray
+        or weights.dtype != np.dtype("<f4")
+        or weights.shape != (len(genes),)
+    ):
+        raise ResolutionError("invalid weight vector")
     if not _immutable(weights):
         raise ResolutionError("mutable argument")
-    return (
-        metric_input.role,
-        metric_input.key,
-        metric_input.row,
-        (_axis(metric_input.value.gene_ids), words),
-    )
+    witness = label(metric_input.role) + u32(metric_input.key) + u32(metric_input.row)
+    return genes, witness + weights.tobytes()
+
+
+def _observations(slots: tuple[MetricInput, ...]) -> bytes:
+    """Write one observed axis only after checking all slots share it."""
+    genes, first = _observe(slots[0])
+    axis = _axis(genes)
+    hits = [first]
+    for slot in slots[1:]:
+        other, hit = _observe(slot)
+        if other is not axis and _axis(other) != axis:
+            raise ResolutionError("checker rejected mixed axes")
+        hits.append(hit)
+    return slots[0].source.header() + _labels(axis) + u32(len(hits)) + b"".join(hits)
 
 
 def _validate_key(key: int) -> None:
@@ -234,15 +327,18 @@ def _validate_key(key: int) -> None:
 class EntityWorker:
     """Keep a process-local cache for this worker's immutable materializations."""
 
-    def __init__(self, root: Path, probe: Probe) -> None:
+    def __init__(
+        self, root: Path, probe: Probe, *, argument_type: type[Any] | None = None
+    ) -> None:
         """Start with a private cache, including inside a shared process."""
         self._root = root
         self._probe = probe
+        self._argument_type = argument_type
         self._pid = os.getpid()
         self._owner = object()
         self._cache: dict[EntitySource, _Index] = {}
 
-    def _index(self, source: EntitySource, file: FileObject) -> _Index:
+    def _index(self, source: EntitySource, file: _FileObject) -> _Index:
         """Reuse a verified snapshot only in its owning process and worker."""
         if os.getpid() != self._pid:
             self._cache.clear()
@@ -256,11 +352,13 @@ class EntityWorker:
             del self._cache[source]
         raw = file.read_bytes()
         if (
-            source.identity != file.identity
-            or FileIdentity.from_bytes(raw) != source.identity
+            source._identity() != file.identity
+            or _FileIdentity._from_bytes(raw) != source._identity()
         ):
             raise ResolutionError("file identity mismatch")
-        index, reusable = _admit(self._root, self._owner, source, file, raw)
+        index, reusable = _admit(
+            self._root, self._owner, source, file, raw, self._argument_type
+        )
         if reusable:
             self._cache[source] = index
         return index
@@ -268,27 +366,44 @@ class EntityWorker:
     def resolve(
         self,
         source: EntitySource,
-        file: FileObject,
+        file: _FileObject,
         expected: EntitySource,
         request: Request,
         *,
         full: bool = False,
     ) -> tuple[MetricInput, ...]:
         """Return metric inputs in request order after all of them pass verification."""
+        return self.prepare(source, file, expected, request, full=full)[0]
+
+    def prepare(
+        self,
+        source: EntitySource,
+        file: _FileObject,
+        expected: EntitySource,
+        request: Request | None,
+        *,
+        full: bool = False,
+    ) -> tuple[tuple[MetricInput, ...], tuple[Any, ...]]:
+        """Capture the final arguments before observing and certifying their slots."""
         try:
-            if not request or source != expected:
-                raise ResolutionError("empty request or foreign source")
+            if source != expected:
+                raise ResolutionError("foreign source")
+            index = self._index(source, file)
+            if full and request is None:
+                request = tuple(
+                    (f"row{i}", k) for i, k in enumerate(index.reference.keys)
+                )
+            if not request:
+                raise ResolutionError("empty request")
+            inputs: list[MetricInput] = []
             for role, key in request:
                 if type(role) is not str or not role:
                     raise ResolutionError("empty or invalid role")
                 _validate_key(key)
-            index = self._index(source, file)
-            inputs: list[MetricInput] = []
-            for role, key in request:
                 row = index.positions.get(key)
                 if row is None:
                     self._probe.check(
-                        index.reference,
+                        index.reference.absent(index.source),
                         envelope(expected.scope(), [(role, key)]),
                         envelope(index.source.scope(), [(role, key, 0, None)]),
                         "absent",
@@ -296,15 +411,18 @@ class EntityWorker:
                     raise ResolutionError("missing required key")
                 inputs.append(index.read_metric_input(role, row))
             result = tuple(inputs)
+            args = tuple(s.value for s in result)
             if any(metric_input.source != index.source for metric_input in result):
                 raise ResolutionError("foreign observation")
-            self._probe.check(
-                index.reference,
-                envelope(expected.scope(), request),
-                envelope(result[0].source.scope(), [_observe(s) for s in result]),
-                "full" if full else "batch",
+            self._probe.packed(
+                index.reference.packed(index.source),
+                expected.header()
+                + u32(len(request))
+                + b"".join(label(role) + u32(key) for role, key in request),
+                _observations(result),
+                full=full,
             )
-            return result
+            return result, args
         except ResolutionError:
             raise
         except (
@@ -320,10 +438,22 @@ class EntityWorker:
         ) as exc:
             raise ResolutionError("invalid artifact or observation") from exc
 
+    def certify(
+        self, source: EntitySource, file: _FileObject, expected: EntitySource
+    ) -> Mapping[int, MetricInput]:
+        """Check all rows once and expose the same slots to ordered metric calls."""
+        slots, args = self.prepare(source, file, expected, None, full=True)
+        if len(slots) != len(args) or any(
+            slot.row != i or slot.role != f"row{i}" or slot.value is not args[i]
+            for i, slot in enumerate(slots)
+        ):
+            raise ResolutionError("changed certified argument or order")
+        return MappingProxyType({slot.key: slot for slot in slots})
+
     def collect(
         self,
         source: EntitySource,
-        file: FileObject,
+        file: _FileObject,
         expected: EntitySource,
         request: Request,
     ) -> Callable[[int], Any | None]:

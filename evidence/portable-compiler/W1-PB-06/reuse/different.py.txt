@@ -1,0 +1,168 @@
+"""Eight distinct output sets, one source. The receipt arm is an isolated experiment."""
+
+import hashlib, json, sys
+from copy import deepcopy
+from dataclasses import replace
+from fractions import Fraction
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns as clock
+from unittest.mock import patch
+import numpy as np
+from tests.test_portable_gram import _bank
+from viper import _portable_gram as gram, _portable_sharing as cs
+from viper._file_identity import file_observation
+from viper.evidence import VerificationError
+from viper._portable_plan import Formula
+
+x = np.random.default_rng(241717).standard_normal((19, 2000)).astype("f4")
+# Each round connects every new vertex to an earlier one. The selectors,
+# archive, checker and first-use order stay fixed, while the edges change.
+edges = [[(max(0, i - k), i) for i in range(1, len(x))] for k in range(1, 9)]
+bank = _bank(x, [edge for group in edges for edge in group])
+c = bank.calls[0]
+width = len(edges[0])
+requests = [
+    replace(bank, calls=(replace(c, fields=c.fields[j * width : (j + 1) * width]),))
+    for j in range(8)
+]
+scale = max(float(v).as_integer_ratio()[1] for v in x.flat)
+z = [[int(float(v) * scale) for v in row] for row in x]
+expected = tuple(
+    Fraction(sum(a * b for a, b in zip(z[i], z[j], strict=True)), scale**2)
+    for group in edges
+    for i, j in group
+)
+assert (
+    len(set(tuple(expected[i : i + width]) for i in range(0, len(expected), width)))
+    == 8
+)
+
+
+def evaluate(request):
+    return tuple(value for _, value in gram.prepare(request).evaluate())
+
+
+def separate():
+    return tuple(v for r in requests for v in evaluate(r))
+
+
+def grouped():
+    return evaluate(bank)
+
+
+real = cs.verify_projection
+
+
+class Receipt:
+    """Isolated fixed-scope simulation, valid only for this benchmark's typed fixtures."""
+
+    def __init__(self):
+        self.proof = None
+        self.reads = self.hits = 0
+        self.scope = deepcopy(bank.scope)
+        self.batches = bank.batches
+
+    def run(self, request):
+        if (
+            not cs.same(request.scope, self.scope)
+            or request.batches != self.batches
+            or len(request.calls) != 1
+        ):
+            raise VerificationError("scope")
+        if not cs.same(request.calls[0].bindings, c.bindings):
+            raise VerificationError("bindings")
+        return evaluate(request)
+
+    def read(self, pin, artifact, selections, reply):
+        name = str(pin.checker.absolute())
+        stamp = file_observation(pin.checker.lstat())
+        if self.proof is None:
+            projection = real(pin, artifact, selections, reply)
+            if stamp != file_observation(pin.checker.lstat()):
+                raise VerificationError("checker")
+            self.proof = (
+                deepcopy(pin),
+                artifact,
+                deepcopy(selections),
+                reply,
+                name,
+                stamp,
+                projection,
+            )
+            self.reads += 1
+            return projection
+        p, a, s, r, path, obs, projection = self.proof
+        if not (
+            a is artifact
+            and r is reply
+            and cs.same(p, pin)
+            and cs.same(s, selections)
+            and path == name
+            and stamp == obs
+        ):
+            raise VerificationError("changed source evidence")
+        self.hits += 1
+        return projection
+
+
+def receipt():
+    local = Receipt()
+    with patch.object(cs, "verify_projection", local.read):
+        values = tuple(v for r in requests for v in local.run(r))
+    assert local.reads == 1 and local.hits == 7
+    return values
+
+
+# The projection remains valid while one changed formula is itself invalid.
+from viper import portable as p
+
+bad = Formula(
+    name="missing",
+    expression=p.dot(p.input("unknown", ("x",)), p.input("unknown", ("x",))),
+)
+mutations = [replace(bank, scope=replace(bank.scope, execution="other"))] + [
+    replace(bank, calls=(changed,))
+    for changed in [
+        replace(c, artifact=c.artifact + b"!"),
+        replace(c, projection=b"{}"),
+        replace(c, pin=replace(c.pin, pin=c.pin.pin.model_copy(update={"attempt": 2}))),
+        replace(c, bindings=c.bindings[::-1]),
+        replace(c, fields=(bad,)),
+    ]
+]
+local = Receipt()
+with patch.object(cs, "verify_projection", local.read):
+    assert local.run(requests[0]) == expected[:width]
+    for candidate in mutations:
+        try:
+            local.run(candidate)
+        except VerificationError:
+            pass
+        else:
+            raise AssertionError("unexpected reuse")
+assert local.reads == 1 and local.hits == 1
+arms = {"separate": separate, "receipt": receipt, "grouped": grouped}
+samples = {k: [] for k in arms}
+for i in range(3):
+    order = list(arms)
+    for k in order[i:] + order[:i]:
+        t = clock()
+        values = arms[k]()
+        elapsed = clock() - t
+        assert values == expected
+        samples[k].append(elapsed)
+print({k: round(median(v) / 1e6, 3) for k, v in samples.items()}, flush=True)
+Path("different.json").write_text(
+    json.dumps(
+        dict(
+            times=samples,
+            digest=hashlib.sha256(str(expected).encode()).hexdigest(),
+            answers=len(expected),
+            mutations=len(mutations),
+            unique_edges=len(set(e for group in edges for e in group)),
+        ),
+        separators=(",", ":"),
+    )
+    + "\n"
+)

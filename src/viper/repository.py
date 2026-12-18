@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import keyword
 import os
 import re
+import shlex
 import shutil
 import tempfile
 import tomllib
@@ -17,6 +19,8 @@ from pydantic import Field, ValidationError
 
 import viper._subprocess as subprocess
 
+from ._deferred import _offload, storage
+from ._local_scope import local_scope_root
 from ._schema import ProtocolModel, RelPath
 from .references import (
     GitFileRef,
@@ -86,8 +90,11 @@ def _require_git_work_tree(root: Path) -> None:
 
 
 def resolve_root(root: Path | None = None, *, require_git: bool = True) -> Path:
-    """Validate a workspace marker; require a Git root for execution by default."""
-    resolved = find_root(root if root is not None else Path.cwd())
+    """Choose an explicit workspace, active workflow, scope or nearest marker."""
+    if root is None:
+        resolved = storage.storage_root()
+    else:
+        resolved = find_root(root)
     marker = resolved / "viper.toml"
     try:
         data = tomllib.loads(marker.read_text(encoding="utf-8"))
@@ -108,8 +115,19 @@ def resolve_execution_path(
     operation: PathOperation = "read",
 ) -> tuple[Path, Path]:
     """Resolve a saved execution record and infer its enclosing workspace."""
-    workspace = resolve_root(path if root is None else root, require_git=require_git)
-    selected = path if path.is_absolute() or root is None else workspace / path
+    # Canonical run paths are relative to the workspace even in a nested shell.
+    # Ordinary paths can also name a manifest in a different checkout.
+    relative_to_workspace = root is not None
+    if root is None and not path.is_absolute():
+        relative_to_workspace = (
+            path.parts[:1] == ("experiments",)
+            or _offload.current_session() is not None
+            or local_scope_root() is not None
+        )
+    workspace = resolve_root(
+        root if relative_to_workspace else path, require_git=require_git
+    )
+    selected = workspace / path if relative_to_workspace else path
     absolute = Path(os.path.abspath(selected))
     if absolute.is_relative_to(workspace):
         relative = absolute.relative_to(workspace)
@@ -261,11 +279,30 @@ def workspace_package_name(path: Path, package: str | None = None) -> str:
 def workspace_files(package: str) -> dict[str, str]:
     """Return the complete starter-workspace file mapping."""
     viper_version = version("viper-provenance")
-    dependency = f"viper-provenance[torch]=={viper_version}"
+    dependencies = [f"viper-provenance[torch]=={viper_version}"]
+    preview_settings = ""
+    preview_note = ""
     if re.fullmatch(r"\d+\.\d+\.\d+b\d+", viper_version):
-        dependency = (
+        # Match the receiving host, even when the project was created elsewhere.
+        wheels = {
+            "macosx_14_0_arm64": (
+                'sys_platform == "darwin" and platform_machine == "arm64"'
+            ),
+            "manylinux_2_34_x86_64": (
+                'sys_platform == "linux" and platform_machine == "x86_64"'
+            ),
+        }
+        dependencies = [
             "viper-provenance[torch] @ https://github.com/pvd232/viper/releases/download/"
-            f"preview-{viper_version}/viper_provenance-{viper_version}-py3-none-any.whl"
+            f"preview-{viper_version}/viper_provenance-{viper_version}"
+            f"-py3-none-{tag}.whl ; {marker}"
+            for tag, marker in wheels.items()
+        ]
+        markers = json.dumps(list(wheels.values()))
+        preview_settings = f"\n[tool.uv]\nenvironments = {markers}\n"
+        preview_note = (
+            "The preview supports Apple silicon on macOS 14 or newer and "
+            "Linux x86-64 with glibc 2.34 or newer.\n\n"
         )
     files: dict[str, str] = {
         **ROOT_FILES,
@@ -304,7 +341,7 @@ computation; replace them with your own scientific methods.
 
 ## Set up the workspace
 
-Use uv to install the workspace and lock its dependencies:
+{preview_note}Use uv to install the workspace and lock its dependencies:
 
     uv sync --extra test
     source .venv/bin/activate
@@ -359,8 +396,8 @@ build-backend = "setuptools.build_meta"
 name = "{package.replace("_", "-")}"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["{dependency}"]
-
+dependencies = {json.dumps(dependencies)}
+{preview_settings}
 [project.optional-dependencies]
 test = ["pytest>=9,<10"]
 
@@ -422,24 +459,22 @@ class DiagnosticConfig(ViperDiagnosticConfig):
         f"src/{package}/artifact_loaders/bytes_file.py": (
             '''"""Load one file artifact as exact bytes."""
 
-from viper.artifact_values import ArtifactObject, FileObject
+from viper.artifact_values import Readable
 
 
-def load(value: ArtifactObject) -> bytes:
+def load(value: Readable) -> bytes:
     """Read the bytes of a single-file artifact."""
-    if isinstance(value, FileObject):
-        return value.read_bytes()
-    raise TypeError("expected a single file")
+    return value.read_bytes()
 '''
         ),
         f"src/{package}/artifact_loaders/resume_state.py": (
             '''"""Reconstruct the example terminal training state."""
 
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable
 from viper.resume import ResumeState, load_resume_state
 
 
-def load(path: FileObject) -> ResumeState:
+def load(path: Readable) -> ResumeState:
     """Reconstruct the saved optimizer, RNG, and loader state from exact bytes."""
     with path.open() as stream:
         return load_resume_state(stream)
@@ -454,14 +489,14 @@ import json
 
 from {package}.artifact_loaders.bytes_file import load
 
-from viper.config import MetricConfig
-from viper.metrics import MetricContext, metric
+from viper.artifact_values import Readable
+from viper.metrics import observation
 
 
-@metric(metric_id="rmse", mode="stateless")
-def rmse(context: MetricContext[MetricConfig]) -> float:
+@observation
+def rmse(predictions: Readable) -> float:
     """Return root mean squared error for saved prediction-target pairs."""
-    pairs = json.loads(load(context.artifacts["predictions"]))["pairs"]
+    pairs = json.loads(load(predictions))["pairs"]
     return (sum((pred - target) ** 2 for pred, target in pairs) / len(pairs)) ** 0.5
 ''',
         "experiments/README.md": """# Experiments
@@ -494,7 +529,7 @@ configurations and stages. Each run records one variant and replicate.
 Edit the sample JOURNAL.md to record hypotheses and observations. The
 holdout_data experiment owns the fixed test dataset and split. VIPER manages
 the YAML evidence and physical artifact storage. Open a saved run's
-estimator through viper.artifacts.artifact().
+estimator through viper.artifact().
 """,
         "benchmarks/README.md": """# Benchmarks
 
@@ -532,13 +567,12 @@ from {package}.stages.embed import embed
 from {package}.stages.eval import eval
 from {package}.stages.train import train, training_loss
 
-from viper import execution
+from viper import artifact, execution
 from viper.authoring import (
     experiment,
     input,
     plan,
     replicate,
-    run_artifact,
     stage,
     variant,
 )
@@ -629,20 +663,14 @@ if __name__ == "__main__":
         )
 
         # The benchmark and eval require the immutable completed data reference.
-        test_data = run_artifact(
-            data_reference,
-            "build", "test_data",
-        )
-        test_split = run_artifact(
-            data_reference,
-            "build", "test_split",
-        )
+        test_data = artifact(data_reference, "test_data")
+        test_split = artifact(data_reference, "test_split")
         embedded = stage(
             embed,
             stage_id="embed",
             config=EmbedConfig(dimensions=1),
             file_access="declared",
-            inputs=(run_artifact(training_data.reference),),
+            inputs=(training_data.output,),
             outputs={{
                 'embedding': output(
                     relative_path="features.json",
@@ -669,7 +697,7 @@ if __name__ == "__main__":
                     data_role=DataRole.TRAIN,
                 ),
             }},
-            metrics=(loss,),
+            computations=(loss,),
             objective=min(loss),
         )
         evaluation = stage(
@@ -690,7 +718,7 @@ if __name__ == "__main__":
                     data_role=DataRole.BENCHMARK,
                 )
             }},
-            metrics=(error,),
+            computations=(error,),
             objective=min(error),
         )
         report = stage(
@@ -744,7 +772,7 @@ if __name__ == "__main__":
 
 from argparse import ArgumentParser
 
-from viper.artifacts import artifact
+from viper import artifact
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
@@ -849,8 +877,7 @@ import json
 from {package}.artifact_loaders.bytes_file import load
 from {package}.config import TrainConfig
 
-from viper.config import MetricConfig
-from viper.metrics import MetricContext, metric
+from viper.metrics import observation
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
     DataLoaderConfiguration,
@@ -861,8 +888,8 @@ from viper.resume import (
 from viper.stages import StageContext, train
 
 
-@metric(metric_id="training_loss", mode="stateless")
-def training_loss(context: MetricContext[MetricConfig], values: list[float]) -> float:
+@observation
+def training_loss(values: list[float]) -> float:
     """Return the mean squared training error."""
     return sum(values) / len(values)
 
@@ -879,8 +906,8 @@ def train(context: StageContext[TrainConfig]) -> None:
             sum(w * x for w, x in zip(weights, row, strict=True)) - target
             for row, target in zip(matrix, targets, strict=True)
         ]
-        context.metrics["training_loss"].record(
-            [e * e for e in errors], epoch=epoch, step=epoch
+        context.evaluate(
+            training_loss, [e * e for e in errors], epoch=epoch, step=epoch
         )
         weights = [
             w
@@ -984,9 +1011,7 @@ def _workspace_additions(target: Path, files: dict[str, str]) -> dict[str, str]:
         and not pyproject.is_symlink()
         and pyproject.read_bytes() != files["pyproject.toml"].encode("utf-8")
     ):
-        dependency = tomllib.loads(files["pyproject.toml"])["project"]["dependencies"][
-            0
-        ]
+        dependencies = tomllib.loads(files["pyproject.toml"])["project"]["dependencies"]
         files[guide] = (
             files[guide]
             .replace(
@@ -995,7 +1020,7 @@ def _workspace_additions(target: Path, files: dict[str, str]) -> dict[str, str]:
             )
             .replace(
                 "uv sync --extra test",
-                f"uv add '{dependency}'\n    uv add --dev pytest",
+                f"uv add {shlex.join(dependencies)}\n    uv add --dev pytest",
             )
             .replace("python -m pytest -q", "PYTHONPATH=src python -m pytest -q")
             .replace("python run.py", "PYTHONPATH=src python run.py")

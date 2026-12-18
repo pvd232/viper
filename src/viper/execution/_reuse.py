@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,7 +15,6 @@ from .._verification.storage import RecordResolver, read_snapshot_file
 from ..artifact_values import (
     ResolvedArtifact,
     ResolvedBundleArtifact,
-    ResolvedBundleMember,
     ResolvedSingleFileArtifact,
 )
 from ..catalog import Catalog
@@ -26,20 +24,19 @@ from ..evidence import (
     VerifiedRunResult,
     attempt_reuse_candidates,
 )
-from ..ids import InputName, MetricId
+from ..ids import InputName
 from ..inputs import DownloadSourceClosureReceipt, ResolvedInputRef
-from ..metrics import MetricSpec
 from ..references import (
+    GitFileRef,
     ResolvedFileRef,
-    ResolvedGitFileRef,
     SnapshotFileRef,
-    StageResultSnapshotRef,
+    StageResultRef,
     resolve_snapshot_file_ref,
 )
 from ..reuse import (
-    ResolvedStageReuseRef,
     ReusedStageCompletion,
     ReusedStageFile,
+    ReuseFile,
     StageReuseCandidate,
     StageReuseKey,
     StageReuseReceipt,
@@ -54,21 +51,13 @@ from ..stages import (
 from ..storage import (
     ArtifactStore,
     StorageDestination,
+    snapshot_file,
 )
 from ..verification import (
     executed_reuse_metric_evidence,
     expected_reused_files,
     verify_run_result,
 )
-
-
-@dataclass(frozen=True)
-class ReuseStageResult:
-    """Return the resolved target stage and its source-file mapping."""
-
-    resolved: ComputationResult
-    snapshot: StageResultSnapshotRef
-    files: dict[RelPath, SnapshotFileRef]
 
 
 def _remap_artifacts(
@@ -105,7 +94,7 @@ def _remap_artifacts(
                 update={"path": f"{target_spec.path}/{member.relative_path}"}
             )
             members.append(
-                ResolvedBundleMember(
+                ResolvedSingleFileArtifact(
                     relative_path=member.relative_path,
                     file=target_file,
                 )
@@ -142,14 +131,12 @@ def reuse_stage(
     policy: VerificationPolicy,
     store: ArtifactStore,
     destination: StorageDestination,
-    metrics: dict[MetricId, MetricSpec],
-    lockfile: ResolvedGitFileRef,
+    lockfile: ResolvedFileRef[GitFileRef],
     download_source_closure: DownloadSourceClosureReceipt | None = None,
     candidate: StageReuseCandidate | None = None,
     verified_source: VerifiedRunResult | None = None,
-) -> ReuseStageResult | None:
+) -> tuple[StageResultRef, ComputationResult] | None:
     """Verify a catalog hit and materialize its reused result."""
-    del metrics
     candidate = catalog.reuse_candidate(key) if candidate is None else candidate
     if candidate is None:
         return None
@@ -235,7 +222,6 @@ def reuse_stage(
         return None
     completed_at = datetime.now(UTC)
     receipt = StageReuseReceipt(
-        stage_id=key.stage_id,
         key=key,
         source_run=candidate.source_run,
         source_attempt=candidate.source_attempt,
@@ -249,9 +235,7 @@ def reuse_stage(
         {receipt_path: serialize_document(receipt)},
         destination=destination if current_session() is None else None,
     )[receipt_path]
-    receipt_reference = ResolvedStageReuseRef.model_validate(
-        published.model_dump(mode="json")
-    )
+    receipt_reference = ReuseFile.model_validate(published.model_dump(mode="json"))
     resolved = ComputationResult(
         kind=stage.kind,
         application=application,
@@ -270,12 +254,14 @@ def reuse_stage(
     for target, member in publication_files.items():
         if source_file(root, member.path, source_bytes[target]) != member:
             raise ValueError("reused snapshot file identity changed")
+    raw = serialize_document(resolved)
     snapshot, _ = store.capture(
-        {resolved_stage_path: serialize_document(resolved), **source_bytes},
+        {resolved_stage_path: raw, **source_bytes},
         path_custody="cache",
     )
-    return ReuseStageResult(
-        resolved=resolved,
+    reference = StageResultRef(
+        stage_id=key.stage_id,
         snapshot=snapshot,
-        files=publication_files,
+        resolved_spec=snapshot_file(resolved_stage_path, raw),
     )
+    return reference, resolved

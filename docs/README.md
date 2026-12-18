@@ -32,12 +32,26 @@ actual measurements and retrieves their diagnostic vectors while retaining index
 
 ## Explanation
 
+- [How VIPER checks a metric result](explanation/architecture.md) follows
+  two gene programs from their rows in a saved file to a cosine score.
+  Each row gives one program's weight for each gene.
+- [Repeating a metric](explanation/lean-provenance.md) explains why two
+  workers can prepare the inputs once and still run all 171 comparisons
+  eight times apiece.
+- [Getting the same score on two computers](explanation/portable-metrics.md)
+  works out a score of one third by hand and shows how both computers
+  choose the same 64-bit number.
 - [How VIPER works](explanation/how-viper-works.md) follows the CPU
   example from its training function to the saved result.
 - [What VIPER guarantees](explanation/guarantees.md) explains which checks
   VIPER performs and what a successful result means.
 
 ## Reference
+
+Use the [Python and Lean reference](reference/lean-python.md) to build
+a formula in Python and see how Lean checks the result. Use the
+[component index](reference/component-index.md) to find the source file
+or test for a particular step.
 
 The [reference index](reference/README.md) routes to the Python API, CLI,
 configuration, formal protocol, and versioning policy.

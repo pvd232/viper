@@ -1,0 +1,70 @@
+"""Summarize one median per route and fresh interpreter for two fixtures."""
+
+import hashlib
+import json
+from fractions import Fraction
+from math import ulp
+from pathlib import Path
+from statistics import median
+
+
+def stats(xs):
+    """Return the median and nearest-rank p95."""
+    assert len(xs) == 32
+    return dict(median=median(xs), p95=sorted(xs)[30])
+
+
+def summarize(path, script):
+    """Verify identities, route choice, numerical words and sample counts."""
+    meta, *runs = [json.loads(x) for x in Path(path).read_text().splitlines()]
+    assert (
+        meta["script_sha256"] == hashlib.sha256(Path(script).read_bytes()).hexdigest()
+    )
+    assert [r["session"] for r in runs] == list(range(32))
+    assert len({r["pid"] for r in runs}) == 32
+    out = {}
+    for fixture in ("simple", "wide"):
+        data = [r["results"][fixture] for r in runs]
+        ref = data[0]
+        value = Fraction(ref["exact"])
+        if fixture == "simple":
+            assert value == Fraction(102485, 32768)
+        assert all(
+            r["admission_ns"] > 0
+            and r["preparation_ns"] > 0
+            and r["int64"] == (fixture == "simple")
+            and r["exact"] == str(value)
+            and r["words"]["prepared"] == r["words"]["scheduler"] == float(value).hex()
+            and r["denominator"] == ref["denominator"]
+            for r in data
+        )
+        result = dict(
+            exact=str(value),
+            denominator=ref["denominator"],
+            admission_ms=stats([r["admission_ns"] / 1e6 for r in data]),
+            preparation_ms=stats([r["preparation_ns"] / 1e6 for r in data]),
+        )
+        for field, width in [("samples_ns", 1), ("groups_ns", 32)]:
+            times = {}
+            for route in ref[field]:
+                assert all(len(r[field][route]) == 5 for r in data)
+                times[route] = stats(
+                    [median(r[field][route]) / (width * 1000) for r in data]
+                )
+            result["single_us" if width == 1 else "group_us_per_call"] = times
+        for name in ["numpy4", "numpy1"]:
+            result[name + "_ulp_errors"] = sorted(
+                {
+                    (float.fromhex(r["words"][name]) - float(value)) / ulp(float(value))
+                    for r in data
+                }
+            )
+        out[fixture] = result
+    return out
+
+
+if __name__ == "__main__":
+    for host in ["mac", "linux"]:
+        path = Path(host + ".jsonl")
+        if path.exists():
+            print(host, json.dumps(summarize(path, "bench.py")))

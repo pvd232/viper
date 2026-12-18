@@ -1,0 +1,101 @@
+{
+  "block": "W1-PB-06",
+  "requirement": "GPU-03",
+  "stage": "Guided executable graph preview, forced rewrites in the CPU scheduler",
+  "contract": "e5bc445782b172f90362192e3292e5c337d8ed20ae52c82fa616b94fa88048bd",
+  "declaration_file_sha256": "d6aaeec69cc7b735fe25c4365d1a1428ab4e7f7dd539388853e2fdbf421ede11",
+  "mac_base": "544cd66cad589b971de4a57049eb95bccb75fa10",
+  "vm_base": "d0f8d65c218ee934f456ae89473902d6856c06e3 plus bilinear and discovery",
+  "input_sha256": "fbe8bf617beadd0c9724a2edde75123e568e1508abf80e9e5bab5dde4f25a291",
+  "input_count": 338,
+  "patch_sha256": "aa0358e939b0956df6ac1f88bfb97002c5b015f8240c055446339d7c49323d7b",
+  "test_command": "python -m pytest -q -p no:cacheprovider tests/test_portable_planning.py tests/test_portable_scheduling.py -o junit_family=xunit1 --junitxml=tests.xml",
+  "passed_on_both": [
+    "tests/test_portable_planning.py::test_executed_products[1]",
+    "tests/test_portable_planning.py::test_executed_products[5]",
+    "tests/test_portable_planning.py::test_executed_products[7]",
+    "tests/test_portable_planning.py::test_guard_order",
+    "tests/test_portable_planning.py::test_invalid_factors",
+    "tests/test_portable_planning.py::test_keep_reference",
+    "tests/test_portable_planning.py::test_nested_difference[False]",
+    "tests/test_portable_planning.py::test_nested_difference[True]",
+    "tests/test_portable_planning.py::test_scaled_contrast[acbd]",
+    "tests/test_portable_planning.py::test_scaled_contrast[wxyz]",
+    "tests/test_portable_planning.py::test_shared_replacements",
+    "tests/test_portable_planning.py::test_shared_rewrite_failure",
+    "tests/test_portable_scheduling.py::test_batch_local_only",
+    "tests/test_portable_scheduling.py::test_cross_batch_sharing",
+    "tests/test_portable_scheduling.py::test_duplicate_call",
+    "tests/test_portable_scheduling.py::test_equal_shape_alias[12-True]",
+    "tests/test_portable_scheduling.py::test_equal_shape_alias[16-False]",
+    "tests/test_portable_scheduling.py::test_failed_tile[False]",
+    "tests/test_portable_scheduling.py::test_failed_tile[True]",
+    "tests/test_portable_scheduling.py::test_last_tile_failure",
+    "tests/test_portable_scheduling.py::test_padding_as_result",
+    "tests/test_portable_scheduling.py::test_split_65_calls[1]",
+    "tests/test_portable_scheduling.py::test_split_65_calls[31]",
+    "tests/test_portable_scheduling.py::test_split_65_calls[32]",
+    "tests/test_portable_scheduling.py::test_split_65_calls[33]",
+    "tests/test_portable_scheduling.py::test_split_65_calls[65]"
+  ],
+  "nested_experiment": "24 nested plans passed across both sides and three scales",
+  "counts": [
+    {
+      "fields": 1,
+      "reference_dots": 4,
+      "forced_dots": 1,
+      "values": [
+        16
+      ]
+    },
+    {
+      "fields": 5,
+      "reference_dots": 4,
+      "forced_dots": 5,
+      "values": [
+        16,
+        40,
+        0,
+        4,
+        4
+      ]
+    },
+    {
+      "fields": 7,
+      "reference_dots": 4,
+      "forced_dots": 5,
+      "values": [
+        16,
+        40,
+        0,
+        4,
+        4,
+        20,
+        4
+      ]
+    }
+  ],
+  "vm_directory": "/home/machina/evidence/viper/checks/W1-PB-06-graphs-01",
+  "pending_runtime_cases": {
+    "VR-PLAN": [
+      "tests/test_portable_planning.py::test_force_all_legal_plans",
+      "tests/test_portable_planning.py::test_wrong_multiplier",
+      "tests/test_portable_planning.py::test_wrong_field_order",
+      "tests/test_portable_planning.py::test_premature_rounding",
+      "tests/test_portable_planning.py::test_template_only_dispatch",
+      "tests/test_portable_planning.py::test_hidden_domain_failure_in_dead_code",
+      "tests/test_portable_planning.py::test_forged_rewrite_derivation",
+      "tests/test_portable_planning.py::test_cost_changes_legality"
+    ],
+    "VR-V2": [
+      "tests/test_portable_rational_replay.py::test_nested_formula_shares",
+      "tests/test_portable_rational_replay.py::test_hidden_failure",
+      "tests/test_portable_rational_replay.py::test_stale_v2_binding"
+    ]
+  },
+  "pending": [
+    "Automatic minimum-cost selection",
+    "Worker dispatch and replay",
+    "Lean composition and formal acceptance"
+  ]
+}

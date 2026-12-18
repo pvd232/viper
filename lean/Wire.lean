@@ -1,33 +1,110 @@
-import Lean.Data.Json
+import Std.Internal.Parsec.String
 import Artifact
 import Profiles.ControlFit
 
-/-! Three independent inputs: decoded source, frozen request, observed evidence.
-    JSON decoding, original ownership and file integrity are explicit trust boundaries.
-    The positional wire format has no object fields whose duplicate names could collapse. -/
+/-! Each channel uses only positional arrays, unsigned integers, scalar
+    strings and null. Decode this grammar directly so the standalone checker
+    does not load the Lean compiler. Authentication remains external. -/
 namespace Wire
-open Lean Artifact
 
-/-- Enforce wire conventions that JSON decoding itself loses.
-    The normal parser still validates structure, escapes and hex digits. -/
-private def tokens (quoted : Bool) : List Char → Bool
-  | [] => !quoted
-  | '"' :: tail => tokens (!quoted) tail
-  | '\\' :: 'u' :: d :: h :: _ :: _ :: tail =>
-    if d.toLower == 'd' && "89ab".contains h.toLower then
-      match tail with
-      | '\\' :: 'u' :: e :: l :: _ :: _ :: rest =>
-        e.toLower == 'd' && "cdef".contains l.toLower && tokens quoted rest
-      | _ => false
-    else
-      !(d.toLower == 'd' && "cdef".contains h.toLower) && tokens quoted tail
-  | '\\' :: _ :: tail => tokens quoted tail
-  | c :: tail => (quoted || c.isDigit || "[],nul \t\r\n".contains c) && tokens quoted tail
+/-! ## Text grammar
 
-/-- Preflight the token spellings before JSON parsing discards them. -/
-def parse (s : String) : Except String Json := do
-  unless tokens false s.toList do throw "invalid scalar or unsigned integer token"
-  Json.parse s
+A syntax error rejects the channel. A parsed null is a value whose
+meaning depends on the selected operation. For example, an absent-key
+query carries an explicit null observation and a witness.
+-/
+open Artifact
+
+inductive Json where
+  | null
+  | num (n : Nat)
+  | str (s : String)
+  | arr (xs : Array Json)
+  deriving Inhabited
+
+def Json.getNat? : Json → Except String Nat
+  | .num n => .ok n
+  | _ => .error "expected natural"
+
+def Json.getStr? : Json → Except String String
+  | .str s => .ok s
+  | _ => .error "expected string"
+
+def Json.isNull : Json → Bool
+  | .null => true
+  | _ => false
+
+section
+open Std.Internal.Parsec Std.Internal.Parsec.String
+
+private def codeUnit : Parser Nat := do
+  let mut n := 0
+  for _ in [:4] do
+    let c := (← hexDigit).toLower
+    n := n * 16 + (if c.isDigit then c.toNat - 48 else c.toNat - 87)
+  return n
+
+private def escaped : Parser Char := do
+  match ← any with
+  | '"' => return '"'
+  | '\\' => return '\\'
+  | '/' => return '/'
+  | 'n' => return '\n'
+  | 'r' => return '\r'
+  | 'b' => return '\x08'
+  | 'f' => return '\x0c'
+  | 't' => return '\t'
+  | 'u' =>
+    let h ← codeUnit
+    if h < 0xd800 || h > 0xdfff then return Char.ofNat h
+    if h ≥ 0xdc00 then fail "unexpected low surrogate"
+    skipString "\\u"
+    let l ← codeUnit
+    unless 0xdc00 ≤ l && l ≤ 0xdfff do fail "missing low surrogate"
+    return Char.ofNat (0x10000 + (h - 0xd800) * 1024 + (l - 0xdc00))
+  | _ => fail "invalid escape"
+
+private def quoted : Parser String := do
+  skipChar '"'
+  let mut s := ""
+  repeat
+    let c ← any
+    if c == '"' then return s
+    if c.toNat < 32 then fail "unescaped control"
+    if c == '\\' then s := s.push (← escaped)
+    else s := s.push c
+  fail "unterminated string"
+
+/-- Bound nesting independently of the number of rows or elements.
+    Even the nested observed row in a full fit uses only five levels. -/
+private def value : Nat → Parser Json
+  | 0 => fail "excess nesting"
+  | fuel + 1 => do
+    ws
+    match ← peek! with
+    | 'n' => skipString "null"; return .null
+    | '"' => return .str (← quoted)
+    | '[' =>
+      skipChar '['
+      ws
+      let mut xs := #[]
+      unless (← peek!) == ']' do
+        repeat
+          xs := xs.push (← value fuel)
+          ws
+          if (← peek!) == ']' then break
+          skipChar ','
+      skipChar ']'
+      return .arr xs
+    | '0' => skipChar '0'; return .num 0
+    | _ => return .num (← digits)
+
+/-- Consume one complete channel before applying its typed decoder. -/
+def parse (s : String) : Except String Json :=
+  (value 8 <* ws <* eof).run s
+end
+
+/-! ## From parsed channels to a scoped request -/
 
 /-- Provenance asserted by each channel. Equality cannot authenticate a source. -/
 structure Scope where
@@ -52,7 +129,8 @@ abbrev Read (T : Type) := Json → Except String T
 
 /-- Require a JSON array before interpreting positions. -/
 def items (j : Json) : Except String (List Json) := do
-  return (← j.getArr?).toList
+  let .arr xs := j | throw "expected array"
+  return xs.toList
 
 /-- Decode a sequence without coercing the element types. -/
 def many {T : Type} (read : Read T) (j : Json) : Except String (List T) := do

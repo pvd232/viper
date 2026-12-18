@@ -1,0 +1,543 @@
+diff --git a/lean/Portable/Certification/Moments.lean b/lean/Portable/Certification/Moments.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..c316e7e8ed58d8f01cfb70c4522430499c5fe4c4
+--- /dev/null
++++ b/lean/Portable/Certification/Moments.lean
+@@ -0,0 +1,142 @@
++import Portable.Certification.Gram
++import Portable.Certification.Statistics
++
++/-! Exact reductions of integer numerators with one shared denominator. -/
++namespace Portable.Certification.Prepared
++
++open Portable.Rational
++open Portable.Certification.Rational
++
++/-- A linear reduction can combine matching quadrant totals before shifting. -/
++theorem sum_planes (ps : List (Int × Int × Int × Int)) (b : Int) :
++    (ps.map fun p => b*b*p.1 + b*(p.2.1+p.2.2.1) + p.2.2.2).sum =
++      b*b*(ps.map fun p => p.1).sum +
++      b*((ps.map fun p => p.2.1).sum + (ps.map fun p => p.2.2.1).sum) +
++      (ps.map fun p => p.2.2.2).sum := by
++  induction ps with
++  | nil => simp
++  | cons p rest ih =>
++    simp only [List.map_cons, List.sum_cons]
++    grind
++
++/-- Every partial plane sum fits the signed accumulator under the count guard.
++Repeated requests count separately. The bound holds in any order. -/
++theorem plane_safe (xs : List Int) (count bound : Nat)
++    (terms : ∀ x ∈ xs, x.natAbs ≤ bound)
++    (size : xs.length ≤ count) (safe : count*bound ≤ limit) :
++    xs.sum.natAbs ≤ limit := by
++  apply Nat.le_trans _ (Nat.le_trans (Nat.mul_le_mul_right bound size) safe)
++  clear size safe
++  induction xs with
++  | nil => simp
++  | cons x rest ih =>
++    have head := terms x (by simp)
++    have tail := ih (fun y h => terms y (by simp [h]))
++    rw [List.length_cons, Nat.succ_mul, Nat.add_comm, List.sum_cons]
++    exact Nat.le_trans (Int.natAbs_add_le _ _) (Nat.add_le_add head tail)
++
++/-- One pass accumulates both moments with no restriction on their width. -/
++theorem fold_moments (xs : List Int) (s q : Int) :
++    xs.foldl (fun a x => (a.1+x, a.2+x*x)) (s,q) =
++      (s+xs.sum, q+(xs.map fun x => x*x).sum) := by
++  induction xs generalizing s q with
++  | nil => simp
++  | cons x rest ih =>
++    simp only [List.foldl_cons, List.map_cons, List.sum_cons, ih, Int.add_assoc]
++
++/-- One exact division suffices for the entire sum. -/
++theorem shared_total (xs : List Int) (d : Rat) :
++    (xs.map fun (x : Int) => (x : Rat)/d).sum = (xs.sum : Rat)/d := by
++  induction xs with
++  | nil => simp [Rat.div_def, Rat.zero_mul]
++  | cons x rest ih =>
++    simp only [List.map_cons, List.sum_cons, Rat.intCast_add, Rat.div_def]
++    grind
++
++private theorem nat_nonzero (n : Nat) (h : n ≠ 0) : (n : Rat) ≠ 0 := by
++  intro he
++  exact h ((Rat.natCast_inj (a := n) (b := 0)).mp he)
++
++private theorem inv_product (x y : Rat) (hx : x ≠ 0) (hy : y ≠ 0) :
++    (x*y)⁻¹ = x⁻¹*y⁻¹ := by
++  have a := Rat.mul_inv_cancel x hx
++  have b := Rat.mul_inv_cancel y hy
++  have nz : x*y ≠ 0 := by intro h; grind
++  have c := Rat.mul_inv_cancel (x*y) nz
++  grind
++
++/-- The common scale and the occurrence count enter the denominator once. -/
++theorem shared_mean (xs : List Int) (d : Rat) (hd : d ≠ 0) (hx : xs ≠ []) :
++    mean ((xs.map fun (x : Int) => (x : Rat)/d).map some) =
++      some ((xs.sum : Rat)/(d * (xs.length : Rat))) := by
++  apply (mean_iff ..).mpr
++  refine ⟨_,rfl,by simp [hx],?_⟩
++  have hn := nat_nonzero xs.length (by simp [hx])
++  rw [shared_total, List.length_map, Rat.div_def, Rat.div_def, Rat.div_def,
++      inv_product d _ hd hn]
++  grind
++
++private theorem deviations (xs : List Int) (d c : Rat) :
++    (xs.map fun (x : Int) => ((x : Rat)/d-c)^2).sum =
++      (((xs.map fun x => x*x).sum : Int) : Rat)*d⁻¹*d⁻¹ -
++      2*(xs.sum : Rat)*d⁻¹*c + (xs.length : Rat)*c*c := by
++  induction xs with
++  | nil => simp only [List.map_nil, List.sum_nil, List.length_nil, Rat.intCast_zero]; grind
++  | cons x rest ih =>
++    rw [List.map_cons, List.sum_cons, ih]
++    simp only [List.map_cons, List.sum_cons, List.length_cons, Rat.natCast_add,
++      Rat.intCast_add, Rat.intCast_mul, Rat.div_def, Rat.pow_succ, Rat.pow_zero]
++    grind
++
++/-- The integer formula agrees with the original mean of squared deviations. -/
++theorem shared_variance (xs : List Int) (d : Rat) (hd : d ≠ 0) (hx : xs ≠ []) :
++    populationVariance ((xs.map fun (x : Int) => (x : Rat)/d).map some) =
++      some (((xs.length : Rat)*(((xs.map fun x => x*x).sum : Int) : Rat) -
++        (xs.sum : Rat)*(xs.sum : Rat)) /
++        ((d*(xs.length : Rat))*(d*(xs.length : Rat)))) := by
++  apply (variance_iff ..).mpr
++  refine ⟨_,rfl,by simp [hx],?_⟩
++  have hn := nat_nonzero xs.length (by simp [hx])
++  have cancel := Rat.mul_inv_cancel _ hn
++  have nz : d*(xs.length : Rat) ≠ 0 := by
++    have := Rat.mul_inv_cancel d hd
++    intro h
++    grind
++  rw [shared_total, List.length_map, List.map_map]
++  simp only [Function.comp_def]
++  rw [deviations, Rat.div_def, Rat.div_def, Rat.div_def, Rat.div_def,
++      inv_product _ _ nz nz, inv_product d _ hd hn]
++  grind
++
++
++/-- Unordered products for one coordinate, with every position used once. -/
++def pairSum : List Int → Int
++  | [] => 0
++  | x :: xs => x*xs.sum + pairSum xs
++
++/-- Squaring the column sum counts each unordered pair twice. -/
++theorem pair_identity (xs : List Int) :
++    xs.sum * xs.sum - (xs.map fun x => x*x).sum = 2 * pairSum xs := by
++  induction xs with
++  | nil => simp [pairSum]
++  | cons a rest ih =>
++    rw [List.sum_cons, List.map_cons, List.sum_cons, pairSum]
++    grind
++
++/-- Column sums combine linearly before the final exact division by two. -/
++theorem panel_total (cols : List (List Int)) :
++    ((cols.map fun xs => xs.sum*xs.sum).sum -
++      (cols.map fun xs => (xs.map fun x => x*x).sum).sum) / 2 =
++      (cols.map pairSum).sum := by
++  have aux : (cols.map fun xs => xs.sum*xs.sum).sum -
++      (cols.map fun xs => (xs.map fun x => x*x).sum).sum = 2 * (cols.map pairSum).sum := by
++    induction cols with
++    | nil => simp
++    | cons xs rest ih =>
++      have := pair_identity xs
++      simp only [List.map_cons, List.sum_cons]
++      omega
++  rw [aux]
++  omega
++
++end Portable.Certification.Prepared
+diff --git a/lean/VerifyAxioms.lean b/lean/VerifyAxioms.lean
+index 35c100dbdc4e5dedc5ce2d1369d47ec99b5aab16..254110c388cc34538ad15f2ad37027e30d930196 100644
+--- a/lean/VerifyAxioms.lean
++++ b/lean/VerifyAxioms.lean
+@@ -1,3 +1,4 @@
++import Portable.Certification.Moments
+ import Portable.Certification.Gram
+ import Portable.Certification.Wide
+ import Portable.Certification.Prepared
+@@ -34,6 +35,14 @@ open Lean in
+ run_cmd do
+   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+   let claims := #[
++    ``Portable.Certification.Prepared.sum_planes,
++    ``Portable.Certification.Prepared.plane_safe,
++    ``Portable.Certification.Prepared.pair_identity,
++    ``Portable.Certification.Prepared.panel_total,
++    ``Portable.Certification.Prepared.fold_moments,
++    ``Portable.Certification.Prepared.shared_total,
++    ``Portable.Certification.Prepared.shared_mean,
++    ``Portable.Certification.Prepared.shared_variance,
+     ``Portable.Certification.Prepared.gram_bound,
+     ``Portable.Certification.Prepared.gram_partial,
+     ``Portable.Certification.Prepared.gram_split,
+diff --git a/src/viper/_portable_gram.py b/src/viper/_portable_gram.py
+index 8dcc0e122a67ad9073f81231b8b556397f783d60..fc4d35999b85d9b779a986d7cd3b9aed954b0da8 100644
+--- a/src/viper/_portable_gram.py
++++ b/src/viper/_portable_gram.py
+@@ -1,6 +1,6 @@
+ """Prepare exact CPU Gram evaluations for authenticated direct dot requests."""
+ 
+-from collections.abc import Callable
++from collections.abc import Callable, Iterator
+ from dataclasses import dataclass
+ from fractions import Fraction
+ from math import isqrt
+@@ -18,6 +18,43 @@ _Rows = tuple[tuple[int, ...], ...]
+ _Pairs = tuple[tuple[int, int], ...]
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class Moments:
++    """Store exact sufficient statistics in one common unit."""
++
++    count: int
++    denominator: int
++    first: int
++    second: int
++
++    def total(self) -> Fraction:
++        """Restore the scale of the sum once."""
++        return Fraction(self.first, self.denominator)
++
++    def mean(self) -> Fraction:
++        """Include every occurrence in the divisor."""
++        return Fraction(self.first, self.count * self.denominator)
++
++    def population_variance(self) -> Fraction:
++        """The second moment carries two factors of the common scale."""
++        return Fraction(
++            self.count * self.second - self.first * self.first,
++            (self.count * self.denominator) ** 2,
++        )
++
++
++@dataclass(frozen=True, slots=True)
++class _Kernel:
++    """Keep extraction and linear reduction bound to the same prepared input."""
++
++    stream: Callable[[], Iterator[int]]
++    total: Callable[[], int]
++
++    def __call__(self) -> tuple[int, ...]:
++        """Materialize only when the caller requests the individual numerators."""
++        return tuple(self.stream())
++
++
+ @dataclass(frozen=True, slots=True)
+ class Gram:
+     """Bind the caller's ordered addresses to one shared exact scale."""
+@@ -26,13 +63,35 @@ class Gram:
+     denominator: int
+     shift: int | None
+     norm_bound: int | None
+-    numerators: Callable[[], tuple[int, ...]]
++    numerators: _Kernel
++
++    def total(self) -> Fraction:
++        """Reduce each quadrant first and reconstruct just one sum."""
++        return Fraction(self.numerators.total(), self.denominator)
++
++    def mean(self) -> Fraction:
++        """Divide once after the linear reduction."""
++        return Fraction(self.numerators.total(), len(self.addresses) * self.denominator)
++
++    def moments(self) -> Moments:
++        """Accumulate both integer moments as each requested value is rebuilt."""
++        first = second = 0
++        for value in self.numerators.stream():
++            first += value
++            second += value * value
++        return Moments(len(self.addresses), self.denominator, first, second)
++
++    def population_variance(self) -> Fraction:
++        """Compute an exact population variance from one pass."""
++        return self.moments().population_variance()
+ 
+     def evaluate(self) -> tuple[tuple[cs.Address, Fraction], ...]:
+         """Restore the rational scale once for each requested output."""
+         return tuple(
+             (address, Fraction(value, self.denominator))
+-            for address, value in zip(self.addresses, self.numerators(), strict=True)
++            for address, value in zip(
++                self.addresses, self.numerators.stream(), strict=True
++            )
+         )
+ 
+ 
+@@ -75,42 +134,117 @@ def _pack(rows: _Rows) -> tuple[_Integers, int, int] | None:
+     return None
+ 
+ 
+-def _compile(
+-    rows: _Rows, pairs: _Pairs
+-) -> tuple[int | None, int | None, Callable[[], tuple[int, ...]]]:
++def _pair_total(
++    rows: _Rows,
++    pairs: _Pairs,
++    demand: int,
++    x: NDArray[np.float64] | None,
++    k: int,
++    bound: int,
++) -> Callable[[], int] | None:
++    """For the complete graph, replace all pair products by row energies."""
++    n = len(rows)
++    if (
++        len(pairs) != n * (n - 1) // 2
++        or demand != len(pairs)
++        or any(i == j for i, j in pairs)
++    ):
++        return None
++
++    # Prepare just the column sum. The row energies are computed on every call.
++    combined = tuple(sum(column) for column in zip(*rows, strict=True))
++
++    def integer_total() -> int:
++        # Keep linear work even if the bank has no safe machine representation.
++        whole = sum(v * v for v in combined)
++        diagonal = sum(v * v for row in rows for v in row)
++        return (whole - diagonal) // 2
++
++    if x is None or n * bound > LIMIT or max(map(abs, combined), default=0) >= 1 << 62:
++        return integer_total
++    s = np.asarray(combined, dtype=np.int64)
++    if k:
++        high = (s + (1 << (k - 1))) >> k
++        parts = np.stack((high, s - (high << k)))
++    else:
++        parts = s[None, :]
++    # The combined row can need more range than any of its constituents.
++    # Widen just this small product. Keep the bank in its original format.
++    energy = _norm(parts, int(np.abs(parts).max(initial=0)))
++    if energy > LIMIT:
++        return integer_total
++    dtype = np.float64 if energy <= _EXACT else np.int64
++    y = np.frombuffer(parts.astype(dtype).tobytes(), dtype=dtype).reshape(parts.shape)
++
++    def total() -> int:
++        # Subtract diagonal energies to leave two copies of each unordered pair.
++        whole = (y @ y.T).astype(np.int64)
++        diag = (x[:, None, :] @ x[:, :, None]).astype(np.int64).reshape(-1)
++        a = int(whole[0, 0]) - int(diag[:n].sum())
++        if not k:
++            return a // 2
++        mixed = (x[:n, None, :] @ x[n:, :, None]).astype(np.int64)
++        b = int(whole[0, 1]) - int(mixed.sum())
++        c = int(whole[1, 1]) - int(diag[n:].sum())
++        return ((a << (2 * k)) + (b << (k + 1)) + c) // 2
++
++    return total
++
++
++def _compile(rows: _Rows, pairs: _Pairs) -> tuple[int | None, int | None, _Kernel]:
+     """Use dense storage only for a dense set of requested unordered pairs."""
+     size = len(rows)
+     demand = len({(min(i, j), max(i, j)) for i, j in pairs})
+     packed = _pack(rows) if 4 * demand >= size * size else None
+     if packed is None:
+ 
+-        def scalar() -> tuple[int, ...]:
+-            return tuple(
++        def scalar() -> Iterator[int]:
++            return (
+                 sum(a * b for a, b in zip(rows[i], rows[j], strict=True))
+                 for i, j in pairs
+             )
+ 
+-        return None, None, scalar
++        linear = _pair_total(rows, pairs, demand, None, 0, 0)
++        return None, None, _Kernel(scalar, linear or (lambda: sum(scalar())))
+ 
+     z, k, bound = packed
+     # Immutable bytes contain operands only. Every call allocates fresh results.
+     x = np.frombuffer(z.astype(np.float64).tobytes(), dtype=np.float64).reshape(z.shape)
+-    take = np.array([i * size + j for i, j in pairs], dtype=np.intp)
++    # Flat gather indices preserve order, repetitions, reversals and diagonals.
++    width = len(z)
++    base = np.array([i * width + j for i, j in pairs], dtype=np.intp)
++    offsets = (0, size, size * width, size * (width + 1)) if k else (0,)
++    take = base + np.array(offsets, dtype=np.intp)[:, None]
+ 
+-    def multiply() -> tuple[int, ...]:
+-        # In one Gram product, the four quadrants are HH, HL, LH and LL.
+-        g = (x @ x.T).astype(np.int64)
++    def extract() -> _Integers:
++        # Convert only requested entries. Each original block fits exactly.
++        return (x @ x.T).take(take).astype(np.int64)
++
++    def stream() -> Iterator[int]:
++        planes = extract()
+         if not k:
+-            return tuple(g.take(take).tolist())
+-        hi = g[:size, :size].take(take).tolist()
+-        lo = g[size:, size:].take(take).tolist()
+-        # Convert to integer before adding cross terms. Their sum can exceed 2^53.
+-        cross = (g[:size, size:] + g[size:, :size]).take(take).tolist()
+-        return tuple(
+-            (a << (2 * k)) + (b << k) + c for a, b, c in zip(hi, cross, lo, strict=True)
+-        )
++            return iter(planes[0].tolist())
++        hi, hl, lh, lo = planes
++        # The two cross terms together fit in 54 magnitude bits.
++        triples = zip(hi.tolist(), (hl + lh).tolist(), lo.tolist(), strict=True)
++        return ((a << (2 * k)) + (b << k) + c for a, b, c in triples)
++
++    narrow = len(pairs) * bound <= LIMIT
++
++    def total() -> int:
++        planes = extract()
++        # The guard counts requested occurrences, including repeated entries.
++        if narrow:
++            sums = planes.sum(axis=1, dtype=np.int64).tolist()
++        else:
++            sums = [sum(row.tolist()) for row in planes]
++        if not k:
++            return sums[0]
++        a, b, c, d = sums
++        return (a << (2 * k)) + ((b + c) << k) + d
+ 
+-    return k, bound, multiply
++    complete = _pair_total(rows, pairs, demand, x, k, bound)
++    return k, bound, _Kernel(stream, complete or total)
+ 
+ 
+ def prepare(request: cs.Request) -> Gram | None:
+diff --git a/tests/test_portable_gram.py b/tests/test_portable_gram.py
+index 9650416c56671002f9603ed9c0fa444d16131d71..2c336c583cfb5751de06ae57f4e728d94144a3e6 100644
+--- a/tests/test_portable_gram.py
++++ b/tests/test_portable_gram.py
+@@ -109,6 +109,135 @@ def test_gram_randomized():
+             ).tolist()
+         )
+         _, _, run = gram._compile(rows, pairs)
++        assert run.total() == sum(run())
+         assert run() == tuple(
+             sum(x * y for x, y in zip(rows[i], rows[j])) for i, j in pairs
+         )
++
++
++def _check_moments(request):
++    """Compare every reduction with a centered exact rational reference."""
++    ready = gram.prepare(request)
++    assert ready is not None
++    reference = cs.evaluate(request, cs.discover(request))
++    assert ready.evaluate() == reference
++    xs = [v for _, v in reference]
++    total = sum(xs, Fraction())
++    mean = total / len(xs)
++    variance = sum((v - mean) ** 2 for v in xs) / len(xs)
++    moments = ready.moments()
++    assert moments.count == len(xs)
++    assert moments.denominator == ready.denominator
++    assert moments.total() == ready.total() == total
++    assert moments.mean() == ready.mean() == mean
++    assert moments.population_variance() == ready.population_variance() == variance
++    return ready
++
++
++def test_shared_denominator():
++    """Keep odd denominators and weight repeated and reversed pairs separately."""
++    x = p.mean("u", _sharing_cases.AX, (0, 1, 2))
++    y = p.input("v", _sharing_cases.AX)
++    fields = [
++        ("a", p.dot(x, y)),
++        ("b", p.dot(x, x)),
++        ("c", p.dot(y, x)),
++        ("d", p.dot(x, y)),
++    ]
++    item = call(5, fields, [("u", (4, 7, 9)), ("v", (16,))])
++    ready = _check_moments(cs.Request(SCOPE, (item,), ("batch",)))
++    assert ready.shift == 0 and ready.denominator == 9
++    assert _check_moments(pair()).shift is None
++
++
++def test_fused_order_and_cancellation():
++    """Preserve low bits through signed cancellation and a large common offset."""
++    data = np.array([[2**40, 1], [2**40, 2], [-(2**40), -1]], dtype="<f4")
++    bank = _check_moments(_bank(data, [(0, 1), (0, 2), (0, 0), (1, 0), (0, 1)]))
++    assert bank.shift and bank.moments().population_variance() > 0
++    close = _check_moments(_bank(data, [(0, 0), (0, 1)]))
++    assert close.moments().population_variance() == Fraction(1, 4)
++    assert len({float(x) for _, x in close.evaluate()}) == 1
++    single = _check_moments(_bank(data, [(0, 0)]))
++    assert single.moments().population_variance() == 0
++
++
++def test_plane_sum_overflow():
++    """Repeat an exact 2^53 entry until its signed subtotal would overflow."""
++    b = 1 << 26
++    for count in (1023, 1024, 1025):
++        for sign in (-1, 1):
++            k, bound, run = gram._compile(
++                ((b, b), (sign * b, sign * b)), ((0, 1),) * count
++            )
++            assert k == 0 and bound == 2**53
++            assert run.total() == sign * count * 2**53
++            assert sum(run.stream()) == run.total()
++    # A count guard is needed for split planes as well.
++    row = (2**47, 2**47)
++    k, _, run = gram._compile((row,), ((0, 0),) * 65537)
++    assert k and run.total() == 65537 * 2**95
++
++
++def test_fused_no_materialization(monkeypatch):
++    """Linear summaries bypass individual reconstruction and all skip evaluate."""
++    data = np.array([[2**39, 3], [-7, 2**38], [1, 2]], dtype="<f4")
++    ready = gram.prepare(_bank(data, [(0, 1), (0, 0), (1, 0), (2, 2)]))
++    assert ready is not None and ready.shift
++    expected = ready.moments()
++
++    def fail(*args):
++        raise AssertionError("unexpected per-pair materialization")
++
++    monkeypatch.setattr(gram.Gram, "evaluate", fail)
++    monkeypatch.setattr(gram._Kernel, "__call__", fail)
++    assert ready.moments() == expected
++    linear = replace(ready, numerators=replace(ready.numerators, stream=fail))
++    assert linear.total() == expected.total()
++    assert linear.mean() == expected.mean()
++
++
++def test_shared_extremes():
++    """Exercise the unbounded route and reject a request with no observations."""
++    data = np.array([[2**127, 2**-149], [2**-149, -(2**127)]], dtype="<f4")
++    ready = _check_moments(_bank(data, [(0, 0), (1, 1), (1, 0)]))
++    assert ready.shift is None
++    with pytest.raises(VerificationError, match="VR-USE"):
++        gram.prepare(cs.Request(SCOPE, (), ()))
++
++
++def test_complete_pair_identity(monkeypatch):
++    """Select the identity only for a certified complete unordered panel."""
++    choices = []
++    original = gram._pair_total
++
++    def observe(*args):
++        result = original(*args)
++        choices.append(result is not None)
++        return result
++
++    monkeypatch.setattr(gram, "_pair_total", observe)
++    full = ((2, 1), (0, 2), (1, 0))
++    small = ((3, 1), (2, 7), (-1, 4))
++    wide = ((2**40, 3), (-(2**40), 5), (2**39, -1))
++    for rows, pairs, use in [
++        (small, full, True),
++        (wide, full, True),
++        (wide + ((7, 5),), ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (1, 0)), False),
++        (small, ((0, 1), (0, 2), (0, 0)), False),
++        # Each individual row qualifies. Their sum violates the norm guard.
++        (((2**26,), (2**26,)), ((0, 1),), True),
++        (((1 << 127, 1), (-(1 << 127), 3)), ((0, 1),), True),
++    ]:
++        choices.clear()
++        _, _, run = gram._compile(rows, pairs)
++        assert choices == [use]
++        expected = sum(sum(a * b for a, b in zip(rows[i], rows[j])) for i, j in pairs)
++        assert run.total() == sum(run()) == expected
++
++
++def test_complete_pair_statistics():
++    """Check every requested summary on the same authenticated full panel."""
++    data = np.array([[2**40, 3], [-(2**40), 5], [2**39, -1]], dtype="<f4")
++    bank = _check_moments(_bank(data, [(2, 1), (0, 2), (1, 0)]))
++    assert bank.shift and bank.mean() == bank.moments().mean()

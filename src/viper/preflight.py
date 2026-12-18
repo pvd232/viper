@@ -23,9 +23,9 @@ from .artifact_values import ArtifactPointer
 from .evidence import StorageFetcher, VerificationError
 from .http import resolve_http, validate_request_policy
 from .ids import InputName, StageId
-from .inputs import StoredInputRef, pointer_location
-from .metrics import validate_metric_definition
-from .references import ResolvedArtifactPointerRef, RunPlanRef
+from .inputs import StoredInputRef
+from .metrics import validate_metric_definitions
+from .references import PlanFile
 from .repository import read_source, require_source_history, resolve_execution_path
 from .runs import RunPlan
 from .runtime import (
@@ -135,7 +135,7 @@ def preflight_plan(
     run_spec_path: Path,
     *,
     root: Path | None = None,
-    plan: RunPlanRef | None = None,
+    plan: PlanFile | None = None,
     fetcher: StorageFetcher | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> PreflightReport:
@@ -199,14 +199,14 @@ def preflight_plan(
                 ):
                     raise ValueError("active GCE host differs from the frozen env")
         with _check(checks, "startup.distributed", stage_id):
-            if environment.compute.kind == "cuda" and environment.compute.count > 1:
+            if environment.compute != "cpu" and environment.compute.count > 1:
                 raise ValueError("VIPER supports one CUDA device per stage")
         with _check(checks, "startup.compute", stage_id):
             if isinstance(run.reproducibility, JaxReproducibilitySpec):
                 jax_module()
             elif isinstance(run.reproducibility, ReproducibilitySpec):
                 torch_runtime()
-            if environment.compute.kind == "cuda" and environment.compute.count == 1:
+            if environment.compute != "cpu" and environment.compute.count == 1:
                 select_cuda_device(environment.compute.model, run.reproducibility)
 
         if verified is None or session is None or fetcher is None:
@@ -230,9 +230,9 @@ def preflight_plan(
                 for name, input_ref in stage.inputs.items():
                     if not isinstance(input_ref, StoredInputRef):
                         continue
-                    raw = fetcher(pointer_location(input_ref.pointer))
-                    if isinstance(input_ref.pointer, ResolvedArtifactPointerRef):
-                        raw = verify_resolved_file_bytes(input_ref.pointer, raw)
+                    raw = verify_resolved_file_bytes(
+                        input_ref.pointer, fetcher(input_ref.pointer.stored_at)
+                    )
                     pointer = ArtifactPointer.model_validate(parse_yaml_bytes(raw))
                     producer = session.verify_producer(pointer.run)
                     repository = producer.plan.run.source.repository
@@ -274,7 +274,8 @@ def preflight_plan(
                 for stage in documents.values()
                 for metric_id in stage.metric_ids
             }
-            for metric in verified.experiment.metrics:
-                if metric.metric_id in selected:
-                    validate_metric_definition(root, metric)
+            validate_metric_definitions(
+                root,
+                *(m for m in verified.experiment.metrics if m.metric_id in selected),
+            )
     return PreflightReport(run_id=run.run_id, checks=tuple(checks))
