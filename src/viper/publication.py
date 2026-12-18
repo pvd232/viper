@@ -1,4 +1,4 @@
-"""Generate and verify a document from one checked metric occurrence."""
+"""Verify an exact metric occurrence and render its evidence for publication."""
 
 import hashlib
 import json
@@ -15,13 +15,13 @@ from ._rate_compiler import RatePlan
 from ._rational_spec import RationalPlan
 from .evidence import VerificationError
 
-__all__ = ["document", "figure", "method", "table", "verify"]
+__all__ = ["document", "figure", "method", "table", "verify", "verify_result"]
 
 
 @dataclass(frozen=True)
 class _Claim:
     plan: RatePlan | RationalPlan
-    result: str
+    result: MetricResult
     verification: str
     origin_checker: str
     rows: tuple[tuple[str, Fraction], ...]
@@ -39,10 +39,13 @@ def _claim(metric: Callable[..., Any], result: MetricResult) -> _Claim:
     plan = metrics.compile(metric)
     if not isinstance(plan, (RatePlan, RationalPlan)):
         raise VerificationError("unsupported metric proof")
-    ref = result.ref
+    ref = o.reference(result)
+    if result.ref != ref:
+        raise VerificationError("expected the original metric result reference")
     stored = metrics.load(ref)
     if (
-        stored.status != "certified"
+        stored.ref != ref
+        or stored.status != "certified"
         or stored.fields != result.fields
         or stored.producer != result.producer
         or stored.producer.selector != (0,)
@@ -89,7 +92,7 @@ def _claim(metric: Callable[..., Any], result: MetricResult) -> _Claim:
     rows = plan._replay(inputs)
     if rows != tuple((k, stored.exact(k)) for k, _ in stored.fields):
         raise VerificationError("measurement fails exact specification replay")
-    return _Claim(plan, ref.digest, checks[0].digest, origin.implementation, rows)
+    return _Claim(plan, stored, checks[0].digest, origin.implementation, rows)
 
 
 def _method(c: _Claim) -> str:
@@ -102,7 +105,7 @@ def _method(c: _Claim) -> str:
             f"Implementation SHA-256 {p.identity}",
             f"Lean checker SHA-256 {c.origin_checker}",
             f"Verification {c.verification}",
-            f"Metric result {c.result}",
+            f"Metric result {c.result.ref.digest}",
         )
     )
 
@@ -110,7 +113,7 @@ def _method(c: _Claim) -> str:
 def _figure(c: _Claim) -> str:
     svg = [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 132" '
-        f'data-result="{c.result}" role="img">',
+        f'data-result="{c.result.ref.digest}" role="img">',
         f"<title>{escape(c.plan.spec.definition)}</title>",
         '<rect width="540" height="132" fill="white"/>',
     ]
@@ -144,7 +147,7 @@ def table(*, metric: Callable[..., Any], result: MetricResult) -> str:
     c = _claim(metric, result)
     return "\n".join(
         [
-            f"<!-- VIPER {c.result} -->",
+            f"<!-- VIPER {c.result.ref.digest} -->",
             "| Field | Value |",
             "|---|---:|",
             *(f"| {k} | {q} |" for k, q in c.rows),
@@ -179,20 +182,22 @@ border-bottom:1px solid #c9dbda}}pre{{white-space:pre-wrap;overflow-wrap:anywher
 """.encode()
 
 
-def _record_replay(claim: _Claim, content: bytes) -> None:
+def _record_replay(claim: _Claim, content: bytes | None = None) -> None:
     """Attach this host's check to the result while preserving the origin verdict."""
-    subject = o.ArtifactRef(digest=claim.result)
+    subject = claim.result.ref
+    details = {
+        "origin_verification": claim.verification,
+        "origin_checker": claim.origin_checker,
+    }
+    if content is None:
+        kind = "viper/result-replay/1"
+        details["result_sha256"] = subject.digest
+    else:
+        kind = "viper/document-replay/1"
+        details["document_sha256"] = hashlib.sha256(content).hexdigest()
     evidence = o.Data(
-        format="viper/document-replay/1",
-        content=json.dumps(
-            {
-                "document_sha256": hashlib.sha256(content).hexdigest(),
-                "origin_verification": claim.verification,
-                "origin_checker": claim.origin_checker,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode(),
+        format=kind,
+        content=json.dumps(details, sort_keys=True, separators=(",", ":")).encode(),
     )
     with _metric_records._records(write=True) as records:
         row = records.read(subject, MetricResult)
@@ -214,6 +219,18 @@ def _record_replay(claim: _Claim, content: bytes) -> None:
             fields=o.Verdict(decision="passed", reason=evidence.format),
         )
         records.link_check(subject, records.complete(check))
+
+
+def verify_result(*, metric: Callable[..., Any], result: MetricResult) -> MetricResult:
+    """Replay the Lean specification and return the stored result for this occurrence.
+
+    Use the returned result's exact(field) values in a custom figure or table.
+    This check covers the data. Use verify() to check a VIPER document's bytes.
+    """
+    claim = _claim(metric, result)
+    if claim.origin_checker != claim.plan.checker:
+        _record_replay(claim)
+    return claim.result
 
 
 def verify(content: bytes, *, metric: Callable[..., Any], result: MetricResult) -> bool:

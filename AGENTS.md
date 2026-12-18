@@ -64,3 +64,13 @@ For agents using VIPER to run or inspect experiments, start with the
   the change crosses modules or protocol boundaries.
 - Base every renderer, link, test, and empirical pass claim on an executed or
   inspected result. Report the exact command and result.
+
+## Lean checks
+
+- Run Lean module tests through the parallel executor in
+  [VerifyModules.lean](lean/VerifyModules.lean). Use `make check-lean` for the
+  full gate or `make check-lean MODULES="ModuleA ModuleB"` for a focused run.
+  A focused run checks only the requested modules.
+- Submit all independent modules together. Let the executor manage parallelism
+  and wait for completion without a wall-clock deadline. Keep kernel checking,
+  exact module coverage and proof search limits enabled.

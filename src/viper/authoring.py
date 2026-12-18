@@ -106,6 +106,7 @@ from .metrics import (
     MetricSpec,
     freeze_signature,
     metric_definition,
+    verify_metric_projects,
 )
 from .outputs import (
     OutputDraft,
@@ -1237,21 +1238,24 @@ def _compile_metric(root: Path, draft: MetricDraft[Any]) -> MetricSpec:
 def _compile_metrics(root: Path, draft: ExperimentDraft) -> tuple[MetricSpec, ...]:
     """Derive one consistent metric registry from every variant stage."""
     metrics: dict[str, MetricSpec] = {}
+    configured: list[MetricDraft[Any]] = []
     for variant_draft in draft.variants.values():
         for stage_draft in variant_draft.stages.values():
             spec = stage_draft.spec
             if not isinstance(spec, ComputationDraft):
                 continue
-            configured = list(spec.metrics)
+            configured.extend(spec.metrics)
             objective = spec.objective
             if objective is not None:
                 configured.append(objective.metric)
-            for metric_draft in configured:
-                metric = _compile_metric(root, metric_draft)
-                existing = metrics.get(metric.metric_id)
-                if existing is not None and existing != metric:
-                    raise ValueError("one metric ID has conflicting configurations")
-                metrics[metric.metric_id] = metric
+    if len(configured) > 1:
+        verify_metric_projects(root, *(item.implementation for item in configured))
+    for metric_draft in configured:
+        metric = _compile_metric(root, metric_draft)
+        existing = metrics.get(metric.metric_id)
+        if existing is not None and existing != metric:
+            raise ValueError("one metric ID has conflicting configurations")
+        metrics[metric.metric_id] = metric
     return tuple(metrics[metric_id] for metric_id in sorted(metrics))
 
 

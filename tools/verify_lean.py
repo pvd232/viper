@@ -1,42 +1,26 @@
 """Build VIPER's Lean targets, replay proofs and check all generated schemas."""
 
-import json
-import os
+import argparse
 import subprocess
 import sys
-from collections import Counter
 from pathlib import Path
+
+from viper._lean_replay import verify
 
 ROOT = Path(__file__).resolve().parents[1]
 LEAN = ROOT / "lean"
 
 
-def _replay(modules: list[str]) -> None:
-    """Require one successful kernel replay per build target, in any order."""
-    result = subprocess.run(
-        ["lake", "env", "lean", "VerifyModules.lean"],
-        cwd=LEAN,
-        env={**os.environ, "VIPER_REPLAY_MODULES": json.dumps(modules)},
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    sys.stdout.write(result.stdout)
-    result.check_returncode()
-    observed = Counter(
-        line.removeprefix("replaying ")
-        for line in result.stdout.splitlines()
-        if line.startswith("replaying ")
-    )
-    expected = Counter(modules)
-    if not expected or observed != expected:
-        raise RuntimeError(
-            f"Kernel replay coverage mismatch. Missing {expected - observed}, "
-            f"unexpected {observed - expected}"
-        )
-
-
 def main() -> None:
     """Replay library modules and check standalone entry points separately."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "modules", nargs="*", help="Limit replay to these library modules"
+    )
+    args = parser.parse_args()
+    if args.modules:
+        verify(LEAN, args.modules, verbose=True)
+        return
     modules = []
     for source in sorted(LEAN.rglob("*.lean")):
         relative = source.relative_to(LEAN)
@@ -55,20 +39,12 @@ def main() -> None:
             continue
         modules.append(".".join(relative.with_suffix("").parts))
 
-    subprocess.run(
-        [
-            "lake",
-            "build",
-            "probe",
-            "verifyPortableOutput",
-            "verifyScreen",
-            "verifyColumns32",
-            *modules,
-        ],
-        cwd=LEAN,
-        check=True,
+    verify(
+        LEAN,
+        modules,
+        targets=("probe", "verifyPortableOutput", "verifyScreen", "verifyColumns32"),
+        verbose=True,
     )
-    _replay(modules)
     subprocess.run(["lake", "-q", "lean", "VerifyAxioms.lean"], cwd=LEAN, check=True)
     subprocess.run(
         [sys.executable, ROOT / "tools/generate_library.py"], cwd=ROOT, check=True

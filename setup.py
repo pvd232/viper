@@ -128,6 +128,7 @@ class _BuildPackage(build_py):
         checkers = ("verifyPortableOutput", "verifyScreen")
         subprocess.run(["lake", "build", *checkers], cwd=lean, env=env, check=True)
         _install_proof_modules(lean, target / "lean")
+        shutil.copyfile(lean / "VerifyModules.lean", target / "VerifyModules.lean")
         for checker in checkers:
             destination = target / checker
             shutil.copyfile(lean / ".lake/build/bin" / checker, destination)

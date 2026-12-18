@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tools import verify_lean
+from viper import _lean_replay
 from viper import _subprocess as subprocess
 
 
@@ -25,7 +26,6 @@ def _run(
         },
         text=True,
         capture_output=True,
-        timeout=120,
     )
 
 
@@ -43,7 +43,6 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ["lean", "-o", build / "Sample.olean", "Sample.lean"],
         cwd=tmp_path,
         check=True,
-        timeout=120,
     )
     (build / "Sample/Stale.olean").write_bytes(b"invalid")
     (build / "Alias.olean").symlink_to(build / "Sample.olean")
@@ -83,6 +82,6 @@ def test_reject_redirected_artifact(project: Path) -> None:
 def test_detect_repeated_output(monkeypatch: pytest.MonkeyPatch) -> None:
     """A repeated success cannot replace a missing module with the same count."""
     result = subprocess.CompletedProcess([], 0, stdout="replaying A\nreplaying A\n")
-    monkeypatch.setattr(verify_lean.subprocess, "run", lambda *a, **kw: result)
+    monkeypatch.setattr(_lean_replay.subprocess, "run", lambda *a, **kw: result)
     with pytest.raises(RuntimeError, match="coverage mismatch"):
-        verify_lean._replay(["A", "B"])
+        _lean_replay.verify(verify_lean.LEAN, ["A", "B"])

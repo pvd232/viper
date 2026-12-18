@@ -75,7 +75,10 @@ def _run(
             separators=(",", ":"),
         ).encode()
         result = subprocess.run(
-            [binary, mode], input=payload, capture_output=True, timeout=120
+            [binary, mode],
+            input=payload,
+            capture_output=True,
+            timeout=None if rule in ("VR-SPEC", "VR-RATIONAL-SPEC") else 120,
         )
         if file_observation(binary.lstat()) != before:
             raise VerificationError(f"{rule} checker changed during replay")

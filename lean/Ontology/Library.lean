@@ -298,6 +298,11 @@ private def m__journal_encoder : Module :=
 
   ], ["_file_identity", "encode", "main"]⟩
 
+private def m__lean_replay : Module :=
+  ⟨"_lean_replay.py", [
+
+  ], ["verify"]⟩
+
 private def m__local_scope : Module :=
   ⟨"_local_scope.py", [
 
@@ -2824,7 +2829,7 @@ private def m_metrics : Module :=
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"direction", .definition, (.name "ObjectiveDirection"), none⟩
     ], []⟩
-  ], ["_validate_metric_lifecycle", "validate_dependencies", "_finite", "stage_recording", "recorded_id", "recorded_value", "recorded_observation", "check_recording", "metric", "metric", "metric", "load_metric_object", "_load_metric_source", "load_metric", "metric_definition", "_constructor_kind", "_proof_binding", "_compile_specification", "freeze_signature", "validate_assignments", "validate_metric_definition", "_stage_declaration", "_validated_metric", "_with_config", "bind_stage_metric", "compare_metric_values", "recording_coordinates", "measure", "is_recomputed_metric", "min", "max", "invoke_metric", "compile", "evaluate", "load", "audit", "select_rows"]⟩
+  ], ["_validate_metric_lifecycle", "validate_dependencies", "_finite", "stage_recording", "recorded_id", "recorded_value", "recorded_observation", "check_recording", "metric", "metric", "metric", "load_metric_object", "_load_metric_source", "load_metric", "metric_definition", "_constructor_kind", "_proof_binding", "_compile_specification", "verify_metric_projects", "freeze_signature", "validate_assignments", "validate_metric_definition", "_stage_declaration", "_validated_metric", "validate_metric_definitions", "_load_declaration", "_with_config", "bind_stage_metric", "bind_stage_metrics", "_bind_validated_metric", "compare_metric_values", "recording_coordinates", "measure", "is_recomputed_metric", "min", "max", "invoke_metric", "compile", "compile_many", "evaluate", "load", "audit", "select_rows"]⟩
 
 private def m_ontology : Module :=
   ⟨"ontology.py", [
@@ -2878,12 +2883,12 @@ private def m_publication : Module :=
   ⟨"publication.py", [
     ⟨"_Claim", .view, [], [
       ⟨"plan", .definition, (.either (.name "RatePlan") (.name "RationalPlan")), none⟩,
-      ⟨"result", .source, (.name "str"), none⟩,
+      ⟨"result", .source, (.name "MetricResult"), none⟩,
       ⟨"verification", .evidence, (.name "str"), none⟩,
       ⟨"origin_checker", .evidence, (.name "str"), none⟩,
       ⟨"rows", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Fraction")]), (.name "...")]), none⟩
     ], []⟩
-  ], ["_claim", "_method", "_figure", "figure", "table", "method", "document", "_document", "_record_replay", "verify"]⟩
+  ], ["_claim", "_method", "_figure", "figure", "table", "method", "document", "_document", "_record_replay", "verify_result", "verify"]⟩
 
 private def m_randomness : Module :=
   ⟨"randomness.py", [
@@ -3381,7 +3386,7 @@ private def m_specifications : Module :=
       ⟨"sha256", .evidence, (.name "str"), none⟩,
       ⟨"imports", .source, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "()")⟩
     ], ["fingerprint"]⟩
-  ], ["_module_path", "_verify_imports", "_fingerprint", "checked_contract", "_check"]⟩
+  ], ["_module_path", "_source_hashes", "_verify_imports", "_fingerprint", "checked_contract", "_check", "_verified", "_observations", "verify_projects"]⟩
 
 private def m_stages : Module :=
   ⟨"stages.py", [
@@ -3597,6 +3602,7 @@ def library : List Module := [
   m__graph,
   m__jax_runtime,
   m__journal_encoder,
+  m__lean_replay,
   m__local_scope,
   m__measurement,
   m__metric_access,

@@ -60,7 +60,10 @@ Run these checks from the repository root with the environment active.
 module list for the Lake build and [kernel replay](lean/VerifyModules.lean).
 The runner checks each compiled path under the local Lake build and calls
 Lean's `replayFromImports` once per target. It allows up to four concurrent
-module replays. Use `LEAN_NUM_THREADS=1 make check-lean` for serial replay.
+module replays. For focused checks, pass all requested
+modules in one command, for example
+`make check-lean MODULES="Portable.Certification.Specification Portable.RationalDecoder"`.
+The same executor verifies project modules used by proof-bound metrics.
 The check fails if the completed module names differ from the build list,
 including multiplicity. Standalone entry points have separate build or
 execution steps.

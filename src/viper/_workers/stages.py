@@ -27,7 +27,7 @@ from ..metrics import (
     MeasurementSink,
     MetricHandle,
     _MetricInputs,
-    bind_stage_metric,
+    bind_stage_metrics,
     is_recomputed_metric,
 )
 from ..references import mismatch, same_git_repository
@@ -153,6 +153,7 @@ def _stage_metric_handles(
     metrics = {metric.metric_id: metric for metric in experiment.metrics}
     outputs = LiveOutputObjects(artifact_paths)
     handles: dict[DecoratedMetric, MetricHandle] = {}
+    jobs = []
     for metric_id in stage.metric_ids:
         spec = metrics.get(metric_id)
         if spec is None:
@@ -171,21 +172,22 @@ def _stage_metric_handles(
             / f"attempts/{binding.attempt_id}/measurements"
             / f"{binding.stage_id}.{metric_id}.jsonl"
         )
-        handle = bind_stage_metric(
-            root,
-            spec,
-            MeasurementSink(
-                path,
-                run_id=run.run_id,
-                attempt_id=binding.attempt_id,
-                stage_id=binding.stage_id,
-                metric_id=metric_id,
-            ),
-            _MetricInputs(
-                inputs=inputs, artifacts=outputs, config=cast(MetricConfig, values)
-            ),
-            stage_function=function,
+        jobs.append(
+            (
+                spec,
+                MeasurementSink(
+                    path,
+                    run_id=run.run_id,
+                    attempt_id=binding.attempt_id,
+                    stage_id=binding.stage_id,
+                    metric_id=metric_id,
+                ),
+                _MetricInputs(
+                    inputs=inputs, artifacts=outputs, config=cast(MetricConfig, values)
+                ),
+            )
         )
+    for handle in bind_stage_metrics(root, *jobs, stage_function=function):
         if handle._implementation in handles:
             raise ValueError("startup.plan: duplicate metric declaration")
         handles[handle._implementation] = handle

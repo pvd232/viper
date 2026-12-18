@@ -20,4 +20,4 @@ check-live:
 	VIPER_LIVE_CUDA=1 $(PYTHON) -m pytest tests -q -m live_cuda
 
 check-lean:
-	$(PYTHON) tools/verify_lean.py
+	PYTHONPATH=src $(PYTHON) tools/verify_lean.py $(MODULES)

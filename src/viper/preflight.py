@@ -24,7 +24,7 @@ from .evidence import StorageFetcher, VerificationError
 from .http import resolve_http, validate_request_policy
 from .ids import InputName, StageId
 from .inputs import StoredInputRef
-from .metrics import validate_metric_definition
+from .metrics import validate_metric_definitions
 from .references import PlanFile
 from .repository import read_source, require_source_history, resolve_execution_path
 from .runs import RunPlan
@@ -274,7 +274,8 @@ def preflight_plan(
                 for stage in documents.values()
                 for metric_id in stage.metric_ids
             }
-            for metric in verified.experiment.metrics:
-                if metric.metric_id in selected:
-                    validate_metric_definition(root, metric)
+            validate_metric_definitions(
+                root,
+                *(m for m in verified.experiment.metrics if m.metric_id in selected),
+            )
     return PreflightReport(run_id=run.run_id, checks=tuple(checks))

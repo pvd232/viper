@@ -20,7 +20,7 @@ from typing import Any
 from . import _ontology as o
 from ._metric_call import Result
 from ._spec_compiler import issue, publish, source_of
-from .specifications import RationalSpec
+from .specifications import RationalSpec, verify_projects
 
 _OPS: dict[type[ast.operator], str] = {
     ast.Add: "add",
@@ -124,30 +124,17 @@ run_cmd do
       throwError "unexpected axiom {{ax}}"
   logInfo "verified"
 """
-    subprocess.run(
-        ["lake", "build", spec.module],
-        cwd=spec.root,
-        timeout=90,
-        capture_output=True,
-        check=True,
-    )
     paths = os.pathsep.join(
         (str(proof_modules()), str(spec.root / ".lake/build/lib/lean"))
     )
-    try:
-        run = subprocess.run(
-            ["lean", "--stdin"],
-            cwd=spec.root,
-            input=theorem,
-            text=True,
-            timeout=20,
-            env={**os.environ, "LEAN_PATH": paths},
-            capture_output=True,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError(
-            "Lean proof timed out, specification remains unproved"
-        ) from exc
+    run = subprocess.run(
+        ["lean", "--stdin"],
+        cwd=spec.root,
+        input=theorem,
+        text=True,
+        env={**os.environ, "LEAN_PATH": paths},
+        capture_output=True,
+    )
     if run.returncode or run.stdout.strip() != "verified" or run.stderr:
         raise ValueError(
             f"Lean could not prove equality including definedness: {run.stdout[:450]}"
@@ -293,6 +280,7 @@ def check(fn: Callable[..., Any], *args, **kwargs) -> RationalPlan:
     pin = _checker_pin()
     if pin is None:
         raise ValueError("missing VIPER Lean compiler")
+    verify_projects(spec)
     proof = _prove(spec, packet, pin.sha256)
     data = json.dumps(
         [_FORMAT, spec.sha256, spec.definition, packet, declaration.metric_id, source]

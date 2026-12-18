@@ -348,7 +348,10 @@ checks two families of expressions.
   reviewed project adapter. Execution also checks the actual NumPy result
   against exact counts.
 
-An unsupported expression, failed proof or timeout stops compilation.
+For several declarations, call `metrics.compile_many(cell_retention, population_rate)`.
+VIPER batches project modules through its parallel Lean kernel executor and
+returns the plans in argument order. Stage authoring groups them automatically.
+An unsupported expression or failed proof stops compilation.
 An undefined result yields `None` from `plan.evaluate(...)`.
 `metrics.evaluate(...)` requires a publishable reference and raises for that case.
 Project Lean modules may use the standard library.
@@ -374,6 +377,17 @@ replays the saved inputs, and compares every byte of the document. If the local
 checker differs, a successful `publication.verify` writes a separate receipt
 on the result, so the reader needs a writable store. The original checker,
 verification and HTML stay intact.
+
+For a paper with your own layout, verify the data independently of any renderer.
+
+```python
+verified = publication.verify_result(metric=population_rate, result=metrics.load(ref))
+ratio = verified.exact("value")
+```
+
+The returned result supplies the exact values for LaTeX, plotting libraries or
+any other renderer. This verdict covers the result. A custom renderer is
+responsible for the displayed values, transformations, axes and labels.
 
 ### Compare programs from one saved file
 

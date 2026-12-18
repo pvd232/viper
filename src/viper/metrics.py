@@ -65,7 +65,7 @@ from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
 from .references import CallableRef, ResolvedFileRef, mismatch
 from .roles import DataRole
-from .specifications import BooleanRates, RationalSpec
+from .specifications import BooleanRates, RationalSpec, verify_projects
 
 MetricKind = Literal["training", "evaluation", "diagnostic"]
 
@@ -418,6 +418,19 @@ def _compile_specification(implementation: DecoratedMetric) -> RatePlan | Ration
     return plan
 
 
+def verify_metric_projects(root: Path, *fns: DecoratedMetric) -> None:
+    """Replay all workspace-owned Lean modules before compiling individual metrics."""
+    specs = []
+    for fn in fns:
+        spec = metric_definition(fn).specification
+        if spec is not None:
+            if not spec.root.resolve().is_relative_to(root.resolve()):
+                raise MetricError("Lean metric specification must be in the workspace")
+            specs.append(spec)
+    if specs:
+        verify_projects(*specs)
+
+
 def freeze_signature(
     root: Path, implementation: CallableRef, fn: DecoratedMetric
 ) -> Signature:
@@ -509,6 +522,40 @@ def _validated_metric(
     stage_function: Callable[..., Any] | None = None,
 ) -> DecoratedMetric:
     """Return the same loaded object that passed the declaration checks."""
+    return validate_metric_definitions(
+        repository_root,
+        spec,
+        committed_source=committed_source,
+        stage_function=stage_function,
+    )[0]
+
+
+def validate_metric_definitions(
+    repository_root: Path,
+    *specs: MetricSpec,
+    committed_source: bytes | None = None,
+    stage_function: Callable[..., Any] | None = None,
+) -> tuple[DecoratedMetric, ...]:
+    """Load declarations serially and replay their independent Lean modules together."""
+    declarations = tuple(
+        _load_declaration(repository_root, spec, committed_source, stage_function)
+        for spec in specs
+    )
+    if len(declarations) > 1:
+        verify_metric_projects(repository_root, *declarations)
+    for spec, fn in zip(specs, declarations, strict=True):
+        if freeze_signature(repository_root, spec.implementation, fn) != spec.signature:
+            raise MetricError("VR-ENTRY: metric signature differs from MetricSpec")
+    return declarations
+
+
+def _load_declaration(
+    repository_root: Path,
+    spec: MetricSpec,
+    committed_source: bytes | None,
+    stage_function: Callable[..., Any] | None,
+) -> DecoratedMetric:
+    """Match each declaration to its source before invoking the Lean project."""
     path = repository_root.resolve() / spec.implementation.path
     raw = path.read_bytes()
     if difference := mismatch(
@@ -532,11 +579,6 @@ def _validated_metric(
         raise MetricError("metric decorator ID differs from MetricSpec")
     if definition.mode != spec.mode:
         raise MetricError("metric decorator mode differs from MetricSpec")
-    if (
-        freeze_signature(repository_root, spec.implementation, implementation)
-        != spec.signature
-    ):
-        raise MetricError("VR-ENTRY: metric signature differs from MetricSpec")
     return implementation
 
 
@@ -719,13 +761,39 @@ def bind_stage_metric(
     stage_function: Callable[..., Any] | None = None,
 ) -> MetricHandle:
     """Validate and bind one metric recorded by the active stage."""
-    if isinstance(spec.signature, MetricSignature):
-        raise MetricError("bound signature requires verified metric inputs")
-    if is_recomputed_metric(spec):
-        raise MetricError("metric handle cannot bind a recomputed metric")
-    implementation = _validated_metric(
-        repository_root, spec, stage_function=stage_function
+    return bind_stage_metrics(
+        repository_root, (spec, sink, context), stage_function=stage_function
+    )[0]
+
+
+def bind_stage_metrics(
+    repository_root: Path,
+    *jobs: tuple[MetricSpec, MeasurementSink, _MetricInputs[Any]],
+    stage_function: Callable[..., Any] | None = None,
+) -> tuple[MetricHandle, ...]:
+    """Bind checked functions in stage order before entering the file boundary."""
+    specs = tuple(job[0] for job in jobs)
+    for spec in specs:
+        if isinstance(spec.signature, MetricSignature):
+            raise MetricError("bound signature requires verified metric inputs")
+        if is_recomputed_metric(spec):
+            raise MetricError("metric handle cannot bind a recomputed metric")
+    declarations = validate_metric_definitions(
+        repository_root, *specs, stage_function=stage_function
     )
+    return tuple(
+        _bind_validated_metric(repository_root, fn, *job)
+        for fn, job in zip(declarations, jobs, strict=True)
+    )
+
+
+def _bind_validated_metric(
+    repository_root: Path,
+    implementation: DecoratedMetric,
+    spec: MetricSpec,
+    sink: MeasurementSink,
+    context: _MetricInputs[Any],
+) -> MetricHandle:
     path = repository_root.resolve() / spec.implementation.path
     if spec.signature == "stateful":
         if not inspect.isclass(implementation) or not issubclass(
@@ -1038,6 +1106,22 @@ def compile(
     if spec is not None:
         return check_rates(fn, *args, **kwargs)
     return _Preview(prepare(fn, args, kwargs, reusable=True))
+
+
+def compile_many(*fns: Callable[..., Any]) -> tuple[RatePlan | RationalPlan, ...]:
+    """Compile proof-bound metrics in argument order, sharing Lean project replay."""
+    specs = []
+    for fn in fns:
+        inspect_metric(fn)
+        spec = metric_definition(fn).specification
+        if spec is None:
+            raise MetricError(
+                "compile_many requires a Lean specification for each metric"
+            )
+        specs.append(spec)
+    if specs:
+        verify_projects(*specs)
+    return tuple(_compile_specification(fn) for fn in fns)
 
 
 def evaluate(

@@ -162,6 +162,7 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         "viper/_native/radix.so",
         "viper/_native/verifyPortableOutput",
         "viper/_native/verifyScreen",
+        "viper/_native/VerifyModules.lean",
         "viper/_native/lean/Portable/Certification/Specification.olean",
         "viper/_native/lean/Portable/RationalDecoder.olean",
         "viper/_native/LICENSE",
