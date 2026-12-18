@@ -56,7 +56,11 @@ def _rows(record: DiagnosticRecord) -> list[tuple[str, str, float | None]]:
 def diagnostic_svg(
     record: DiagnosticRecord | o.ArtifactRef, *, field: str | None = None
 ) -> str:
-    """Plot observations or a named statistic from a saved diagnostic."""
+    """Return an SVG of the recorded observations or a diagnostic statistic.
+
+    For a saved diagnostic reference, pass field to select the certified
+    statistic to plot for each group.
+    """
     if isinstance(record, o.ArtifactRef):
         from . import diagnostics, metrics  # noqa: PLC0415
 
@@ -210,7 +214,7 @@ def _plot(
 
 
 def load(ref):
-    """Resolve the ordered selections of a saved report."""
+    """Read the ordered output references of a saved report."""
     from ._metric_records import read_references  # noqa: PLC0415
 
     return read_references(ref, "report")

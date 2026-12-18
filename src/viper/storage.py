@@ -1,4 +1,4 @@
-"""Save and read files through the local Viper store or cloud storage."""
+"""Publish and read records and files through the VIPER workspace store."""
 
 from __future__ import annotations
 
@@ -186,7 +186,7 @@ def storage_root(
 
 
 class ArtifactStore:
-    """Store inventories and resolve files from local or cloud storage."""
+    """Publish scientific records and resolve verified files locally or from cloud."""
 
     def __init__(
         self,
@@ -247,7 +247,7 @@ class ArtifactStore:
     ) -> _Record:
         """Authenticate a record's type and optional producer in one read.
 
-        Use metrics.load for numerical evidence and exact values.
+        Use metrics.load(ref) to recover a measurement and its numerical evidence.
         """
         with self.transaction() as records:
             return records.read(ref, expected, producer=producer)
@@ -1284,10 +1284,10 @@ def import_publication_copies(
     check_space: Callable[[int], None] | None = None,
     prepare_cloud: Callable[[ViperCloud], None] | None = None,
 ) -> None:
-    """Restore complete portable cloud copies and retain their original references.
+    """Restore complete cloud snapshots and retain their original references.
 
-    Verify the full inventory and bytes before registering a new backing proof;
-    keep downloaded files in the shared cache and reuse identical verified proofs.
+    Verify the inventory and bytes before registering a new backing proof.
+    Keep downloaded files in the shared cache and reuse matching proofs.
     Optional transfer hooks enforce a dedicated budget. Workflow completion
     remains a separate operation.
     """

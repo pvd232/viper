@@ -701,19 +701,24 @@ def plan(
     runtime: RuntimeSpec | None = None,
     parallelism: ParallelismSpec | None = None,
 ) -> RunPlanDraft:
-    """Select a variant and replicate and assign a new run ID.
+    """Create an editable run plan for one experiment or standalone stage.
 
-    Copy the declarations so later edits to the originals leave this draft
-    unchanged. Nested draft values remain editable until the plan is saved.
-    execution.run() saves and executes the plan. Omit a variant or replicate
-    selection when the experiment contains exactly one of that kind.
-    Explicit names must exist in the experiment. Alternatively, stage creates
-    a single-stage experiment with the selected output and seed (default 0).
-    Omit source for the current Git identity and env for a local environment
-    with the pinned root uv.lock and observed Python environment. Compute
-    defaults to CPU. Choose a framework and reproducibility preset. The defaults
-    are torch and reproducible. Pass runtime= alone or with its matching
-    framework. The parallelism option applies to PyTorch presets only.
+    For an experiment, select a variant and replicate when there are several.
+    For a standalone stage, use plan(stage=prepare, framework="numpy").
+    Only standalone stages accept output and seed. The default seed is zero.
+
+    The default framework is "torch". Choose "numpy" for CPU-only NumPy or
+    "jax" for JAX. All three default to reproducible execution. PyTorch and
+    JAX also accept reproducibility="relaxed". Only PyTorch presets accept
+    parallelism. For custom settings, pass runtime= instead of reproducibility
+    and parallelism. VIPER infers the framework from the runtime.
+
+    VIPER infers the Git source and local environment from the workspace,
+    committed uv.lock and active Python environment. Use compute to select a
+    device (default CPU) or supply an explicit env with its own device.
+
+    The draft has a new run ID and independent copies of the declarations.
+    Pass it to execution.run() to save and execute the plan.
     """
     run_id = _new_run_id()
     if stage is not None:
@@ -1152,18 +1157,19 @@ def stage(
     """Connect a decorated workspace function to its inputs and outputs.
 
     The decorator selects the stage kind and config class. Omit config to
-    instantiate that class with its defaults; required fields still need values.
+    use that class's defaults. Supply config if it has required fields.
     Tuple inputs use each file or artifact's name. input(name, source=artifact)
     assigns a different name for this function. Duplicate names are rejected.
     Omit inputs when frozen source and config fully determine the outputs.
-    Training and evaluation require an objective; evaluation also requires eval_id and
-    named split_inputs. An embedding objective is optional. Diagnostic outputs
-    are terminal and must be omitted from downstream input selections.
+    Training and evaluation require an objective. Evaluation also requires
+    eval_id and named split_inputs. An embedding objective is optional.
+    Diagnostic outputs are terminal.
 
-    Returned output handles connect this stage to later stages. env overrides
-    the run environment. Verified reuse is the default. Select the fresh-execution
-    mode to force execution in a new run. Benchmark confirmation always executes
-    independently.
+    Pass draft.outputs["model"] to a later stage to connect the stages.
+    The optional env overrides the run environment. Verified reuse is the
+    default. Set reuse="never" to force a fresh execution. Benchmark
+    confirmation always executes independently.
+
     file_access="declared" requires a successful Python read-open for every
     input and checks CPython-visible open attempts against the declared paths.
     input_roots="download" requires every transitive input to end at an immutable
@@ -1718,14 +1724,15 @@ def expand(
 ) -> tuple[RunPlanDraft, ...]:
     """Create plans for selected variant-replicate pairs in declaration order.
 
-    Omit run_ids to generate a new ID for each pair. An explicit mapping
-    assigns each selected pair its caller-supplied ID.
-    Omitted filters select all declared names. The returned tuple is
-    ordered by variant, then replicate, regardless of filter order. Each plan
-    is copied as in plan(); file writes occur during freezing.
-    Resolve source, environment, and policy defaults once for the selected set.
-    Compute selects the inferred local device, with CPU as the default.
-    Framework, reproducibility, runtime and parallelism follow plan().
+    Omit variants and replicates to include every pair. The returned tuple
+    follows variant order, then replicate order, regardless of filter order.
+    Omit run_ids to generate an ID for each pair or supply a mapping of
+    selected pairs to IDs.
+
+    The drafts share the source, environment and policy resolved for the batch.
+    As in plan(), use framework="numpy" for CPU NumPy, framework="jax" for JAX
+    or omit framework for PyTorch. Pass runtime= for custom settings. Each
+    draft is an independent copy. Freezing a draft writes its files.
     """
     if variants is not None and len(variants) != len(set(variants)):
         raise ValueError("variant filter contains duplicates")

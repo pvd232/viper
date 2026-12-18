@@ -513,21 +513,28 @@ def _read_record(store: Path, reference: DiagnosticReceipt) -> DiagnosticRecord:
 
 
 def diagnose(groups, *, field, metadata=None):
-    """Summarize verified metric references with explicit membership and exclusions."""
+    """Summarize one named metric field across ordered groups of observations.
+
+    Keep the returned reference to inspect group membership and exclusions
+    with diagnostics.selections() or read the summaries with diagnostics.load().
+    """
     from ._portable_results import diagnose as summarize  # noqa: PLC0415
 
     return summarize(groups, field=field, metadata=metadata)
 
 
 def selections(ref, *, verify=False):
-    """Recover the original ordered diagnostic selections."""
+    """Read the selected field, metadata and ordered observation groups.
+
+    Set verify=True to replay the supporting evidence.
+    """
     from ._portable_results import selections as resolve  # noqa: PLC0415
 
     return resolve(ref, verify=verify)
 
 
 def load(ref):
-    """Resolve a stored diagnostic with its original producing definition."""
+    """Read the named summary references and check their diagnostic definition."""
     from ._metric_records import read_references  # noqa: PLC0415
 
     return read_references(ref, "diagnostic")

@@ -51,7 +51,7 @@ class MetricSignature(ProtocolModel):
 
 
 class ArraySignature(ProtocolModel):
-    """Freeze the ordinary Python parameter layout before record supplies values."""
+    """Preserve parameter order, calling conventions and defaults for array metrics."""
 
     version: Literal["metric/array/v1"]
     names: tuple[Symbol, ...] = Field(min_length=1)
@@ -175,7 +175,7 @@ def _function(tree: ast.Module, symbol: str) -> ast.FunctionDef:
 
 
 def _context_role(param: ast.arg) -> bool:
-    """Recognize a declared MetricContext independently of the parameter name."""
+    """Detect reserved context annotations so the signature check can reject them."""
     annotation = param.annotation
     if annotation is None:
         return False

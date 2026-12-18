@@ -120,7 +120,7 @@ class CatalogFile(BaseModel):
 
 
 class CatalogArtifact(BaseModel):
-    """Return one verified artifact and all of its file identities."""
+    """Select one verified output with artifact(row) or inspect its recorded files."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -135,7 +135,7 @@ class CatalogArtifact(BaseModel):
 
 
 class CatalogMeasurement(BaseModel):
-    """Return one verified metric value and its immutable file reference."""
+    """Identify a scalar or named measurement by its citation and source file."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -157,7 +157,7 @@ class CatalogMeasurement(BaseModel):
     )
 
     def model_post_init(self, context: object) -> None:
-        """Reject a numeric reading detached from a portable result."""
+        """Check scalar or named values against the certified result."""
         if isinstance(self.observation, PortableObservation):
             if isinstance(self.value, dict):
                 if tuple((name, x.hex()) for name, x in self.value.items()) != tuple(
@@ -216,7 +216,11 @@ class ArtifactQuery(_RunQueryContext):
 
 
 class MeasurementQuery(_RunQueryContext):
-    """Filter verified measurements by run context and scalar value."""
+    """Filter verified measurements by run, stage, metric or origin.
+
+    Setting minimum or maximum restricts the results to scalar measurements.
+    Both bounds are inclusive.
+    """
 
     # Existing measurement cursors include this field even when it is empty.
     run_ids: tuple[RunId, ...] = ()

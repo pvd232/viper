@@ -194,7 +194,12 @@ def recover(model: type[_A], projection: Projection) -> _A:
 
 
 class Records:
-    """Resolve one consistent catalog snapshot, caching decoded owners locally."""
+    """Read or publish related records in one workspace transaction.
+
+    Use store.read_record(ref, expected) or store.publish(record) for a single
+    operation. Use store.transaction(write=True) to commit dependent records
+    together or roll them all back on failure.
+    """
 
     def __init__(self, connection: sqlite3.Connection, *, initialize: bool = False):
         """Retain only this transaction's authenticated owners."""
@@ -351,7 +356,7 @@ class Records:
         *,
         producer: ArtifactRef | None = None,
     ) -> _A:
-        """Require the expected type and, for replay, the original producing call."""
+        """Read the expected record type and check the producing call when supplied."""
         value = self.resolve(ref)
         if not isinstance(value, expected):
             raise PublicationError("unexpected selected type")

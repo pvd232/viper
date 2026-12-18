@@ -61,7 +61,7 @@ class _RunOutputs(Mapping[OutputName, Artifact]):
 
 
 class RunExecutionResult(BaseModel):
-    """Return one terminal run, its latest attempt, and local output path."""
+    """Return a terminal run, its latest attempt and the local record path."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -124,7 +124,7 @@ class RunExecutionResult(BaseModel):
 
 
 class RunBundleEntry(BaseModel):
-    """Identify one payload retained in a portable run bundle."""
+    """Identify one payload retained in an exported run bundle."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

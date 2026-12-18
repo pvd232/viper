@@ -44,8 +44,9 @@ if TYPE_CHECKING:
 def resolve(run: RunKey, *, root: Path | None = None) -> RunFile:
     """Resolve a manifest path, unique indexed run ID, cloud URI or saved reference.
 
-    A manifest selects a particular publication and supplies its workspace.
-    A run ID uses the active workspace and must identify exactly one result.
+    A resolved.yaml path selects one publication and supplies its workspace
+    when root is omitted. A full run ID must match one verified catalog entry
+    in the selected workspace.
     """
     from ._terminal import resolve_run_reference  # noqa: PLC0415
 

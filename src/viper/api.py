@@ -1,4 +1,8 @@
-"""Expose VIPER operations through one typed Python API."""
+"""Expose typed Python operations and the request protocol used by adapters.
+
+Direct calls return the operation's value and raise ViperError for expected
+failures. Use dispatch() for a protocol response with the operation name.
+"""
 
 from __future__ import annotations
 
@@ -850,7 +854,8 @@ def preflight(
 ) -> PreflightSuccess:
     """Check a committed plan and its host requirements before execution.
 
-    Read ready and every check. Preflight may load approved workspace code.
+    Inspect the returned report's ready flag and checks. Preflight may load
+    approved workspace code.
     """
     repository_root = _root(root or run_spec.absolute(), "preflight")
     report = preflight_plan(
@@ -1085,10 +1090,10 @@ def run_request(
 ) -> RunSuccess:
     """Execute, publish, and verify one complete run on the active host.
 
-    Execute a committed run_spec on the server host and wait for its terminal
-    result. timeout_seconds bounds each worker. On a client timeout, inspect status
-    by run_id before another execution call. Failed results include available
-    journal and immutable references.
+    Pass the frozen run specification as path. The call waits for the terminal
+    record. timeout_seconds bounds each worker. After a client timeout, check
+    status by run_id before retrying. Execution errors carry available journal
+    paths and immutable references.
     """
     repository_root = _root(root or path.absolute(), "run")
     result = _execute_run_request(
@@ -1115,8 +1120,8 @@ def retry_request(
 ) -> RetrySuccess:
     """Append an attempt to a previously failed or interrupted frozen plan.
 
-    Inspect its journal and resolve the cause first. Reuse the same run_spec; source
-    or configuration changes require a new plan.
+    Inspect the journal and resolve the cause first. Pass the original run
+    specification as path. Source or configuration changes require a new plan.
     """
     repository_root = _root(root or path.absolute(), "retry")
     result = _execute_run_request(
@@ -1594,7 +1599,7 @@ def init_workspace(
         ),
     ] = None,
 ) -> InitWorkspaceSuccess:
-    """Generate one runnable five-stage starter workspace."""
+    """Generate a starter workspace with data preparation and a benchmarked run."""
     with _errors("init_workspace", path=path):
         files = create_workspace(path, package)
     return InitWorkspaceSuccess(
@@ -1760,8 +1765,9 @@ def run_many(
 ) -> RunManySuccess:
     """Execute committed run_specs with bounded max_concurrency.
 
-    Inspect every result.runs entry, including failed and skipped runs.
-    stop_on_failure affects unscheduled work.
+    The returned batch lists all outcomes in runs, in input order. Check failed
+    and skipped entries even when the call succeeds. stop_on_failure affects
+    unscheduled work.
     """
     repository_root = _root(root or run_specs[0].absolute(), "run_many")
     with _errors("run_many", path=run_specs[0]):
@@ -1867,8 +1873,8 @@ def search_runs(
 ) -> SearchRunsSuccess:
     """Find indexed runs by exact experiment, variant and status.
 
-    Results are oldest first by completion time and run identity; follow pages for
-    the latest matching run.
+    The page lists runs oldest first by completion time and run identity.
+    Follow next_cursor to reach the latest matching run.
     """
     repository_root = _root(root, "search_runs")
     return SearchRunsSuccess(
@@ -1896,7 +1902,7 @@ def search_artifacts(
 def search_measurements(
     *, root: Path | None = None, query: MeasurementQuery | None = None
 ) -> SearchMeasurementsSuccess:
-    """Read indexed scalar measurements and original references.
+    """Read indexed scalar or named measurements and their original references.
 
     Filter by run_ids, stage_ids or metric_ids. Reuse preserves the original
     measurement occurrence.

@@ -119,8 +119,15 @@ class _StageMetrics(Mapping[DecoratedMetric, MetricHandle]):
 class StageContext(Generic[ConfigT]):
     """Give a running stage access to its declared inputs and outputs.
 
-    config contains validated stage settings. metrics records measurements;
-    numpy_generators and jax_keys supply the named randomness selected by the plan.
+    Read declared files with context.input_file(name) and directories with
+    context.input_dir(name). Write results to context.outputs[name].
+
+    Use context.metrics[loss].evaluate(predictions, targets) to compute and
+    save a metric, or context.metrics[loss].log(value) to save an observation
+    you already computed. The key is the decorated function.
+
+    The context also supplies validated config, named numpy_generators and
+    the jax_keys requested by the run plan.
     """
 
     config: ConfigT

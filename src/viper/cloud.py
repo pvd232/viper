@@ -340,14 +340,14 @@ def publish(
 ) -> RunFile | tuple[RunFile, ...]:
     """Publish exact saved run bytes and return their additional cloud references.
 
-    The simple call publishes one local run through workspace settings.
-    The hosts receive additional copies within the specified transfer limits.
-    That form accepts several roots, checks required_files, and returns references
-    in host order and then source-root order. Original publications and workspace
-    settings remain unchanged. supporting_roots includes separately recorded source
-    builds, benchmarks and files. Progress and verification records are saved
-    under .viper/promotion. Discovery records preserve original dependencies
-    at the cloud destination.
+    Pass a run ID, manifest path, cloud URI or saved reference for one run.
+    With hosts, supply transfer limits and one run or a tuple of run references.
+    VIPER checks required_files and returns references in host order, then
+    source order. Use supporting_roots for separately recorded builds,
+    benchmarks and files.
+
+    Publication preserves the original references and workspace settings.
+    Progress and verification records live under .viper/promotion.
     """
     # Load the execution machinery only when publishing. Storage itself uses ViperCloud.
     from ._graph import PromotionInventory  # noqa: PLC0415

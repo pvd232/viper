@@ -186,8 +186,10 @@ InputValue = Readable | Mapping[RelPath, Readable]
 class Artifact:
     """A verified saved output, ready for reading or reuse as a stage input.
 
-    Select one with artifact(run) or a completed run's output accessors.
-    Opening a file retrieves its bytes on demand. A bundle exposes named readers.
+    Use artifact(run) for the estimator or artifact(run, name, stage=stage_id)
+    for a specific output. A completed run also exposes .output and .outputs.
+    Open a single file with .open() or a bundle member with .members[path].open().
+    Both retrieve verified bytes on demand.
     """
 
     _input: _SavedInput = field(repr=False)

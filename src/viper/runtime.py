@@ -164,7 +164,7 @@ class ParallelismSpec(ProtocolModel):
 
 
 class ReproducibilitySpec(ProtocolModel):
-    """Numerical controls applied to every stage in a run."""
+    """Configure PyTorch determinism, precision, threads and random generators."""
 
     determinism: TorchDeterminismSpec
     precision: TorchPrecisionSpec
@@ -313,7 +313,12 @@ def resolve_plan_policy(
     runtime: RuntimeSpec | None = None,
     parallelism: ParallelismSpec | None = None,
 ) -> tuple[ExecutionMode, RuntimeSpec]:
-    """Resolve a framework and preset or validate one complete custom runtime."""
+    """Return the policy name and concrete runtime settings for a run plan.
+
+    The defaults are PyTorch and reproducible execution. An explicit runtime
+    selects the custom policy and supplies all settings, including parallelism.
+    Any explicit framework must match the supplied runtime.
+    """
     if framework is not None and framework not in ("numpy", "jax", "torch"):
         raise ValueError("framework must be 'numpy', 'jax' or 'torch'")
     if runtime is not None:
@@ -1091,7 +1096,7 @@ def observe_process_startup(
     reproducibility: RuntimeSpec,
     backend: Literal["cpu", "cuda"],
 ) -> ProcessStartupReceipt:
-    """Construct startup evidence inside the context used to invoke user code ."""
+    """Record the active framework controls and seeded generators at startup."""
     controls: ObservedRuntimeControls
     if isinstance(reproducibility, JaxReproducibilitySpec):
         controls = _jax_runtime.observe_controls()

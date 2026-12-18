@@ -1,4 +1,4 @@
-"""Define workspace metric authoring, invocation, comparison, and measurement."""
+"""Declare metrics, record stage measurements and replay certified calculations."""
 
 from __future__ import annotations
 
@@ -310,7 +310,7 @@ def metric(
 
 
 class StatefulMetric(ABC, Generic[MetricConfigT]):
-    """Accumulate metric state under one frozen invocation context."""
+    """Accumulate observations with update() and return a scalar from compute()."""
 
     def __init__(self) -> None:
         """Subclasses may request a frozen keyword-only config."""
@@ -504,7 +504,11 @@ def _with_config(
 
 
 class MetricHandle:
-    """Bind one stage-recorded metric, context, and measurement sink."""
+    """Access a declared metric through context.metrics[function].
+
+    Use log(value) for a scalar you already computed. Use evaluate(*inputs)
+    to ask VIPER to compute and save the measurement. Both return a MetricResult.
+    """
 
     def __init__(
         self,
@@ -547,10 +551,11 @@ class MetricHandle:
         epoch: int | None = None,
         step: int | None = None,
     ) -> MetricResult:
-        """Save one observed scalar, preserving the value used for training.
+        """Save a scalar you already computed, such as a training loss.
 
-        The logged value carries native status and the reason "observed".
-        VIPER never invokes the declared function or retains the gradient graph.
+        VIPER reads the value without calling the metric or retaining the
+        gradient graph. The result has native status and reason "observed".
+        Read result.value immediately or use metrics.load(result.ref) later.
         """
         if isinstance(self._bound, StatefulMetric):
             raise MetricError("use update and evaluate for an accumulated metric")
@@ -567,9 +572,13 @@ class MetricHandle:
         require_certified: bool = False,
         **kwargs: Any,
     ) -> MetricResult:
-        """Compute and publish a measurement. Use result.ref to reopen it later.
+        """Compute and save a stage measurement, then return it for immediate use.
 
-        Requiring certification rejects unsupported calls before native execution.
+        Read result.value for a scalar or result["score"] for a named field.
+        Use metrics.load(result.ref) to reopen the same occurrence later.
+        Set require_certified=True to reject unsupported calls before native
+        execution. For an accumulator, call update() for each batch and then
+        evaluate() without inputs to read the accumulated value.
         """
         from . import _metric_records as records  # noqa: PLC0415
         from ._metric_call import snapshot_inputs  # noqa: PLC0415
@@ -858,7 +867,7 @@ def measure(
     dependencies: tuple[MetricDependency, ...] = (),
     comparator: FloatComparator | None = None,
 ) -> MetricDraft[MetricConfigT | MetricConfig]:
-    """Configure one decorated metric for later freezing."""
+    """Configure a decorated metric for a stage or a file-based evaluation."""
     definition = metric_definition(implementation)
     selected_config = MetricConfig() if config is None else config
     _validate_metric_lifecycle(definition.mode, dependencies, comparator, MetricError)
@@ -912,7 +921,11 @@ class MetricObjectiveSpec(ProtocolModel):
 
 
 def compile(fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> _Preview:
-    """Inspect a reusable stateless calculation without recording an occurrence."""
+    """Inspect a function and bind its inputs for repeated evaluation.
+
+    Check plan.eligible and plan.reason before calling metrics.evaluate(plan).
+    Compilation alone records no measurement.
+    """
     inspect_metric(fn)
     return _Preview(prepare(fn, args, kwargs, reusable=True))
 
@@ -920,7 +933,11 @@ def compile(fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> _Preview:
 def evaluate(
     fn: Callable[..., Any] | _Preview, /, *args: Any, **kwargs: Any
 ) -> ArtifactRef:
-    """Evaluate once and return the published result reference."""
+    """Evaluate a function with inputs or a previously compiled plan.
+
+    Pass the returned reference to metrics.load() to read the measurement.
+    A compiled plan already binds its inputs.
+    """
     from . import _metric_records as records  # noqa: PLC0415
 
     reuse = isinstance(fn, _Preview)
@@ -938,14 +955,22 @@ def evaluate(
 
 
 def load(ref: ArtifactRef) -> MetricResult:
-    """Read a stored metric without executing the original function."""
+    """Read a saved measurement without calling the original function.
+
+    Use result.value for a scalar or result["score"] for a named output.
+    For a certified result, result.exact("score") returns the exact field
+    value before rounding.
+    """
     from ._metric_records import load as resolve  # noqa: PLC0415
 
     return resolve(ref)
 
 
 def audit(ref: ArtifactRef) -> VerificationResult:
-    """Perform a new independent verification of a recorded calculation."""
+    """Replay a saved expression and record a new verdict for the same reference.
+
+    A logged scalar has no expression to replay.
+    """
     from ._metric_records import audit as verify  # noqa: PLC0415
 
     return verify(ref)

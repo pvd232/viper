@@ -31,9 +31,10 @@ def run(
 
     Infer the workspace from a saved plan path, or the current directory for
     a draft. A supplied root interprets relative paths within that workspace.
-    Return a verified RunExecutionResult with direct status and path attributes.
-    Execution and verification failures raise and leave attempt evidence for
-    inspection. timeout_seconds bounds each stage or metric worker invocation.
+    The result's path points to the terminal run record. Read the declared
+    estimator through output or select another artifact by name in outputs.
+    Execution and verification errors raise exceptions. timeout_seconds bounds
+    each stage or metric worker invocation.
     trusted_source_repositories approves additional repositories whose artifact
     loaders must run while verifying prior-run inputs.
     """
@@ -69,7 +70,8 @@ def stage(
     """Execute a saved stage as a complete single-stage run.
 
     If the stage belongs to a larger plan, derive a new complete run.
-    Author unresolved inputs and ambiguous outputs before execution.
+    Use authoring.freeze_stage_plan() to bind missing inputs or select an
+    output before execution.
     """
     root, path = resolve_execution_path(stage_spec_path, root)
     with workflow(root) as publication:
@@ -121,10 +123,9 @@ def benchmark(
     """Execute an independent confirmation and compare it with a completed run.
 
     Return the saved comparison through record, reference, path, and status.
-    A failed comparison returns status="failed"; an execution or verification
-    error raises an exception. Select the benchmark from the frozen plan and
-    verify its canonical specification. Discover the workspace from the saved
-    run path unless a root is supplied.
+    A failed comparison returns status="failed". Execution or verification
+    errors raise exceptions. VIPER uses the benchmark in the frozen plan and
+    discovers the workspace from the saved run path unless you supply root.
     """
     root, path = resolve_execution_path(resolved_run_path, root, operation="write")
     return _benchmark(
@@ -149,8 +150,8 @@ def run_many(
     Drafts are frozen before scheduling and retain their immutable store
     references. Paths select registered frozen plans or committed plan files.
 
-    Load all plans before scheduling. max_concurrency limits active runs;
-    stop_on_failure leaves unscheduled runs marked as skipped after a failure.
+    The returned batch lists one entry per plan in runs. max_concurrency limits
+    active runs. With stop_on_failure, unscheduled runs are marked as skipped.
     Already-started runs finish. Expected execution failures are captured in
     each entry's failure field. Invalid plan files raise before execution.
     """
