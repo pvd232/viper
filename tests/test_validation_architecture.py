@@ -1,6 +1,7 @@
 """Tests for validation tiers and Python access boundaries."""
 
 import argparse
+import ast
 import json
 from pathlib import Path
 
@@ -12,6 +13,21 @@ from viper import _subprocess as subprocess
 from viper.repository import PathError, resolve_execution_path, resolve_path
 
 ROOT = Path(__file__).parents[1]
+
+
+def test_imports_are_module_level() -> None:
+    """Require direct module-level imports in production code and tests."""
+    violations = []
+    for root in (ROOT / "src/viper", ROOT / "tests"):
+        for path in sorted((*root.rglob("*.py"), *root.rglob("*.pyi"))):
+            module = ast.parse(path.read_bytes(), filename=str(path))
+            for node in ast.walk(module):
+                if (
+                    isinstance(node, (ast.Import, ast.ImportFrom))
+                    and node not in module.body
+                ):
+                    violations.append(f"{path.relative_to(ROOT)}:{node.lineno}")
+    assert not violations, "\n".join(violations)
 
 
 def test_every_test_module_has_one_tier_and_domain() -> None:

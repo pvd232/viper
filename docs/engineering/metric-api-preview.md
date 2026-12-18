@@ -31,16 +31,16 @@ directly to a later stage.
 ```python
 from viper import metrics
 
-@metrics.metric
+@metrics.observation
 def pair_score(x, y):
     a, b = x.mean(axis=0), y.mean(axis=0)
     return {"dot": a @ b, "distance2": ((a - b) ** 2).sum()}
 ```
 
-Pass `metrics=(metrics.measure(pair_score),)` when declaring the stage. Inside the stage, use the same function object. Here `groups` contains the authenticated x and y selections from the data adapter.
+Pass `computations=(metrics.measure(pair_score),)` when declaring the stage. Inside the stage, use the same function object. Here `groups` contains the authenticated x and y selections from the data adapter.
 
 ```python
-result = context.metrics[pair_score].evaluate(**groups, epoch=1, step=2)
+result = context.evaluate(pair_score, **groups, epoch=1, step=2)
 print(result.metric_id, result.epoch, result.step)
 print(result.status, result["dot"])
 ref = result.ref
@@ -71,7 +71,7 @@ check = metrics.audit(ref)
 assert check.subject == ref and check.fields.decision == "passed"
 ```
 
-Each standalone evaluation issues a new occurrence. Scalar, stateful and named stage evaluations return a `MetricResult` with an immutable `.ref`. Use `log(value)` for an existing native scalar. Native results expose reason, operation and line when available. A native result carries no exact certificate. Missing verification, stale bindings and disagreement fail closed. Opaque options fail during reusable inspection. One-shot native evaluation remains available for valid unsupported calls.
+Each standalone evaluation issues a new occurrence. Scalar, stateful and named stage evaluations return a `Result` with an immutable `.ref`. Use `log(value)` for an existing native scalar. Native results expose reason, operation and line when available. A native result carries no exact certificate. Missing verification, stale bindings and disagreement fail closed. Opaque options fail during reusable inspection. One-shot native evaluation remains available for valid unsupported calls.
 
 The expression builder and NumPy, PyTorch and JAX adapters share aligned vector addition, subtraction, multiplication, division, powers and coordinate selection. The supported operations include dot products, sum, product, mean, population variance and count within the typed language. Each frontend retains its own accepted syntax. The checker enforces strict partial division. The domain excludes implicit broadcasting and arbitrary framework operations. The batch kernel specializes whole-group means, products and rational combinations with nonzero constant divisors. The checked BAMI path validates each output against Lean and the pinned reference. This preview adds no theorem for the entire Python batch implementation.
 
@@ -111,7 +111,7 @@ Fixed means the preview addresses the reported behavior. It conveys development 
 |---:|---|---|---|---|
 | 1 | P1 | The managed recorder rejects the seven outputs | Fixed | Named stages publish a reference for all seven outputs. Catalog lookup preserves the producing occurrence. |
 | 2 | P1 | Valid NumPy type hints break managed authoring | Fixed | Signature freezing accepts NumPy NDArray annotations. A declared-access stage passed through execution.run. |
-| 3 | P1 | A certified standalone result cannot enter the saved workflow | Fixed | metrics.evaluate publishes a MetricResult reference. The standalone loader and checked summary path consume it. |
+| 3 | P1 | A certified standalone result cannot enter the saved workflow | Fixed | metrics.evaluate publishes a Result reference. The standalone loader and checked summary path consume it. |
 | 4 | P1 | The public reader rejects results written by the BAMI publisher | Fixed | The public readers resolve the saved BAMI metric, diagnostic and report and reject the wrong result kind. |
 | 5 | P1 | The displayed certification and durable verdict are disconnected | Fixed | The issued application, worker identities, fields and exact evidence bind to a persistent check on the metric. |
 | 6 | P1 | BAMI reconstructs a file instead of selecting the saved fit | Fixed | BAMI selects the original verified fit buffers. VIPER hashes the immutable rows and copies only requested positions. The adapter constructs zero storage objects. |
@@ -130,7 +130,7 @@ Fixed means the preview addresses the reported behavior. It conveys development 
 | 19 | P2 | Inspecting a plan prints source data and compiler internals | Fixed | The preview exposes field names, eligibility, frontend, reason, operation and line. Buffers and compiler internals stay behind private attributes. |
 | 20 | P2 | Independent workers launch serially for every callable evaluation | Fixed | The CPU worker processes launch concurrently with independent execution identities. |
 | 21 | P2 | A clean installation requires manual checker placement | Fixed | Each platform wheel supplies verifyPortableOutput, verifyScreen and the native CPU kernels. The installation test evaluates, reloads and independently audits a metric. |
-| 22 | P2 | Three result layouts expose different representations | Fixed | Each recording returns an ArtifactRef. metrics.load resolves a MetricResult. Verified catalog rows preserve position, epoch and step across repeated values. |
+| 22 | P2 | Three result layouts expose different representations | Fixed | Each recording returns an ArtifactRef. metrics.load resolves a Result. Verified catalog rows preserve position, epoch and step across repeated values. |
 | 23 | P2 | The standard recipe requires execution infrastructure as input | Fixed | The ordinary saved-fit path needs a fit and comparison key. The launcher supplies the checkout and checker builds. |
 | 24 | P2 | An application has to use private storage and projection machinery | Fixed | VIPER issues the batch before dispatch and commits dependent results atomically. BAMI supplies study policy, independent verification and report content. |
 | 25 | P2 | Selection policy is supplied separately from its enforcement | Fixed | The BAMI producer checks the pinned panel and membership. Its audit independently compares every ordered subject, policy and exclusion. Generic diagnostic metadata alone carries no study-wide coverage claim. |

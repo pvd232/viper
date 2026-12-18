@@ -55,7 +55,7 @@ training = stage(
     stage_id="train",
     inputs=(dataset,),
     outputs=training_outputs,
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
 )
 ```
@@ -149,7 +149,7 @@ training = stage(
     stage_id="train",
     inputs=(fetch_data.outputs["dataset"],),
     outputs=training_outputs,
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
     input_roots="download",
 )

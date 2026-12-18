@@ -138,7 +138,6 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
         b"        time.sleep(1)\n"
         if blocking
         else (
-            b"    import torch\n"
             b"    assert context.inputs['prior'].read_bytes() == b'prior'\n"
             b"    device = 'cuda' if torch.cuda.is_available() else 'cpu'\n"
             b"    values = torch.tensor([2.0, 3.0], device=device)\n"
@@ -163,14 +162,15 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
             b"import subprocess\n"
             b"import sys\n"
             b"import time\n\n"
-            b"from viper import config\n"
-            b"from viper.metrics import metric\n"
+            + (b"" if blocking else b"import torch\n")
+            + b"from viper import config\n"
+            b"from viper.metrics import observation\n"
             b"from viper.stages import train\n\n"
             b"def load_bytes(path):\n"
             b"    return path.read_bytes()\n\n"
             b"def load_resume_state(path):\n"
             + f"    return {resume_state().model_dump(mode='python')!r}\n\n".encode()
-            + b"@metric\n"
+            + b"@observation\n"
             b"def signal_objective(value):\n"
             b"    return value\n\n"
             b"@train(config=config.TrainConfig)\n"
@@ -243,7 +243,7 @@ def _freeze_signal_plan(
                 data_role=DataRole.TRAIN,
             ),
         },
-        metrics=(objective,),
+        computations=(objective,),
         objective=min(objective),
     )
     study = experiment(

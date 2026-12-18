@@ -64,7 +64,7 @@ def test_exact_occurrences(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         rows = tuple(
             (
                 r.complete(
-                    o.MetricResult(
+                    o.Result(
                         producer=execution.select(i),
                         fields=(("q", 0x3FF0000000000000),),
                     )

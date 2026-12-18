@@ -405,7 +405,7 @@ def test_extended_examples_execute_complete_workflows(
             history = next(
                 ref
                 for ref in _successful_attempt(root, candidate).measurement_files
-                if ref.stored_at.path.endswith("/train.mean_squared_error.jsonl")
+                if ref.stored_at.path.endswith("/train.training_mse.jsonl")
             )
             losses = [
                 RecordedMetric.model_validate_json(line)
@@ -617,7 +617,7 @@ def test_extended_examples_execute_complete_workflows(
             assert entry is not None and entry.position == epoch - 1
             loss = public_metrics.load(entry.ref)
             assert loss.ref == entry.ref
-            assert loss.metric_id == "mean_squared_error"
+            assert loss.metric_id == "training_mse"
             assert loss.epoch == loss.step == epoch
             assert loss.bits == row.fields[0][1]
 
@@ -891,7 +891,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
         measurement_file = next(
             reference
             for reference in attempt.measurement_files
-            if reference.stored_at.path.endswith("/train.mean_squared_error.jsonl")
+            if reference.stored_at.path.endswith("/train.training_mse.jsonl")
         )
         measurements = [
             RecordedMetric.model_validate_json(line)
@@ -1397,7 +1397,7 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
     namespace = {}
     for block in blocks:
         if (
-            "def mean_squared_error(" in block
+            "def training_mse(" in block
             or "class MeanAbsoluteError(" in block
             or "class DistanceConfig(" in block
         ):
@@ -1409,16 +1409,14 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
         attempt_id=1,
         stage_id="train",
-        metric_id="mean_squared_error",
+        metric_id="training_mse",
     )
-    mse = MetricHandle(
-        namespace["mean_squared_error"], sink, _MetricInputs(config=config)
-    )
+    mse = MetricHandle(namespace["training_mse"], sink, _MetricInputs(config=config))
     namespace["context"] = StageContext(
         config=config,
         inputs={},
         outputs={},
-        metrics={namespace["mean_squared_error"]: mse},
+        metrics={namespace["training_mse"]: mse},
         numpy_generators={},
     )
     exec(compile(blocks[1], "documented_evaluate_call", "exec"), namespace)

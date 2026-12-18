@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import ontology as o
+from ._deferred import visualization
 from ._local_scope import local_scope_root
 from ._metric_batch import _issued, _Values, _words, evidence
 from .evidence import VerificationError
@@ -89,7 +90,7 @@ def _complete(
     if len(rows) != len(calls):
         raise VerificationError("incomplete metric batch")
     refs = tuple(
-        records.complete(o.MetricResult(producer=owner.select(i), fields=_words(row)))
+        records.complete(o.Result(producer=owner.select(i), fields=_words(row)))
         for i, row in enumerate(rows)
     )
     exact = evidence(records, owner, zip(refs, rows, strict=True))
@@ -201,11 +202,9 @@ class Publication:
         views: dict[str, o.Data],
     ) -> o.ArtifactRef:
         """Attach saved views to named findings within this publication."""
-        from .visualization import save_views  # noqa: PLC0415
-
         if not self._diagnostics.issuperset(diagnostics.values()):
             raise VerificationError("expected this batch's diagnostic references")
-        return save_views(
+        return visualization.save_views(
             self._records,
             implementation=implementation,
             diagnostics=diagnostics,

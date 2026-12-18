@@ -9,6 +9,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field, SerializeAsAny
 
 from ._offload import current_session
+from ._portable_run import decode_result
 from ._schema import ArtifactName, ProtocolModel
 from ._source import RunFetcher
 from ._verification.paths import (
@@ -208,8 +209,6 @@ class RunGraphReader:
             if isinstance(document, RunAttempt):
                 for metric in document.metric_verification_files:
                     if metric.stored_at.path.endswith(".portable.json"):
-                        from ._portable_run import decode_result  # noqa: PLC0415
-
                         # Visit both immutable audit dependencies during export.
                         self.discover_reference(metric, decode_result)
                     else:

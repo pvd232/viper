@@ -63,6 +63,11 @@ private def export_runInputs : List Operand := [
   ⟨"trusted_source_repositories", "Annotated[frozenset[str], Field(min_length=1)]", none⟩
 ]
 
+private def paperInputs : List Operand := [
+  ⟨"bindings", "Path", (some "Path('paper/bindings.py')")⟩,
+  ⟨"root", "Path | None", (some "None")⟩
+]
+
 private def restore_artifactsInputs : List Operand := [
   ⟨"run_reference", "RestoreRequestReference", none⟩,
   ⟨"repository_root", "Path | None", (some "None")⟩,
@@ -191,6 +196,8 @@ def endpoints : List Endpoint := [
   ⟨"retry", "retry_request", "execute", execute_stageInputs, "RetrySuccess"⟩,
   ⟨"execute_benchmark", "execute_benchmark", "execute", execute_stageInputs, "ExecuteBenchmarkSuccess"⟩,
   ⟨"export_run", "export_run", "excluded", export_runInputs, "ExportRunSuccess"⟩,
+  ⟨"build_paper", "build_paper", "excluded", paperInputs, "BuildPaperSuccess"⟩,
+  ⟨"verify_paper", "verify_paper", "excluded", paperInputs, "VerifyPaperSuccess"⟩,
   ⟨"env_doctor", "env_doctor", "excluded", [], "EnvDoctorSuccess"⟩,
   ⟨"restore", "restore_artifacts", "execute", restore_artifactsInputs, "RestoreSuccess"⟩,
   ⟨"artifact_policy", "artifact_policy", "execute", artifact_policyInputs, "ArtifactPolicySuccess"⟩,

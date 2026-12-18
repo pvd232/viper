@@ -70,7 +70,7 @@ if __name__ == "__main__":
     )
     models = index.artifacts(ArtifactQuery(artifact_names=("model",)))
     print(f"model artifacts: {len(models.items)}")
-    query = MeasurementQuery(metric_ids=("mean_squared_error",), limit=7)
+    query = MeasurementQuery(metric_ids=("training_mse",), limit=7)
     count = 0
     while True:
         page = index.measurements(query)

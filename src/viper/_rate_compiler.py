@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from . import _ontology as o
+from ._deferred import _portable_checker
 from ._metric_call import Result
 from ._spec_compiler import issue, publish, source_of
 from .specifications import BooleanRates, _Contract, checked_contract
@@ -29,7 +30,6 @@ _OPS: dict[type[ast.operator], str] = {
 
 
 def _lower(f: ast.FunctionDef, contract: _Contract) -> str:
-    from ._portable_checker import specification  # noqa: PLC0415
 
     calls: list[dict[str, Any]] = []
     env = dict(zip(contract.inputs, range(2), strict=True))
@@ -108,7 +108,9 @@ def _lower(f: ast.FunctionDef, contract: _Contract) -> str:
             dict(zip(("ff", "ft", "tf", "tt"), t, strict=True)) for t in contract.tables
         ],
     )
-    reply, binary = specification(dict(program=program, specification=spec))
+    reply, binary = _portable_checker.specification(
+        dict(program=program, specification=spec)
+    )
     if reply is True:
         return binary
     if isinstance(reply, dict):
@@ -206,17 +208,17 @@ class RatePlan:
             raise ValueError("columns must have the same length")
         return left, right
 
-    def evaluate(self, *args: Any, **kwargs: Any) -> o.MetricResult | None:
+    def evaluate(self, *args: Any, **kwargs: Any) -> o.Result | None:
         """Compare live NumPy outputs to exact Lean-derived counts and persist them."""
         if check(self.fn) != replace(self, columns=None):
             raise ValueError("stale compiled metric")
         result = self._evaluate(args, kwargs, None)
-        assert result is None or isinstance(result, o.MetricResult)
+        assert result is None or isinstance(result, o.Result)
         return result
 
     def evaluate_stage(
         self, args, kwargs, coordinates: tuple[Any, ...]
-    ) -> tuple[o.MetricResult, Result]:
+    ) -> tuple[o.Result, Result]:
         """Run the bound plan in the stage's transactional measurement store."""
         result = self._evaluate(args, kwargs, coordinates)
         if not isinstance(result, tuple):
@@ -225,7 +227,7 @@ class RatePlan:
 
     def _evaluate(
         self, args, kwargs, stage: tuple[Any, ...] | None
-    ) -> tuple[o.MetricResult, Result] | o.MetricResult | None:
+    ) -> tuple[o.Result, Result] | o.Result | None:
         if self.columns is not None and (args or kwargs):
             raise TypeError("cannot rebind a compiled plan")
         columns = self.columns if self.columns is not None else self._bind(args, kwargs)

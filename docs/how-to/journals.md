@@ -61,7 +61,7 @@ Held constant: Dataset, update rule, device, thread count, and seed
 
 ## Observations
 ID: obs-final-loss
-Metric: mean_squared_error
+Metric: training_mse
 Stage: train
 Epoch: 20
 The final loss is recorded in the linked saved measurement file.

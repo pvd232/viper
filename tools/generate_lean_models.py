@@ -315,7 +315,7 @@ def _ontology(
         "Calls": "tuple[Application, ...]",
         "Binary": "bytes",
         "Bindings": "tuple[tuple[NonEmptyStr, ArtifactRef], ...]",
-        "Observations": "tuple[MetricResult | ArtifactRef, ...]",
+        "Observations": "tuple[Result | ArtifactRef, ...]",
         "Fields": "Fields",
         "Producer": "Producer",
         "AttemptNumber": "int = Field(strict=True, ge=1)",
@@ -350,6 +350,8 @@ from typing import Annotated, Any, Generic, Literal
 from pydantic import AwareDatetime, ConfigDict, Field, StrictStr, model_validator
 from typing_extensions import TypeVar
 
+from . import _result
+from ._deferred import metrics
 from ._metric_access import MetricAccess, VerificationAccess
 from ._portable_types import Binary64
 from ._schema import SHA256, NonEmptyStr, ProtocolModel
@@ -358,6 +360,7 @@ from .ids import RunId, StageId
 S = TypeVar("S")
 T = TypeVar("T", default=S)
 Fields = TypeVar("Fields")
+Payload = TypeVar("Payload", default=Any)
 Position = Annotated[int, Field(strict=True, ge=0)]
 Name = Annotated[StrictStr, Field(min_length=1)]
 Selector = tuple[Name | Position, ...]
@@ -370,7 +373,8 @@ Selector = tuple[Name | Position, ...]
         output += line + "\n"
         types[tag] = tag
     for record, fields in records:
-        output += f"\n\nclass {record}(ProtocolModel{args.get(record, '')}):\n"
+        public_name = "_Result" if record == "Result" else record
+        output += f"\n\nclass {public_name}(ProtocolModel{args.get(record, '')}):\n"
         output += f'    """{doc[record]}"""\n\n'
         if record == "Data":
             output += (
@@ -394,26 +398,28 @@ Producer = TypeVar("Producer")
         if record == "Result":
             output += """
     @model_validator(mode="after")
-    def validate_recording(self) -> Result[Producer, Fields]:
+    def validate_recording(self) -> _Result[Producer, Fields]:
         if isinstance(self.producer, Recording):
-            from .metrics import check_recording  # noqa: PLC0415
-
-            check_recording(self)
+            metrics.check_recording(self)
         return self
 
 
 MetricFields = tuple[tuple[NonEmptyStr, Binary64 | None], ...]
 
 
-class MetricResult(MetricAccess, Result[ArtifactRef, MetricFields]):
-    pass
+class Result(
+    MetricAccess, _Result[ArtifactRef[Any, Any], MetricFields], Generic[Payload]
+):
+    @property
+    def payload(self) -> Payload:
+        return _result.payload(self)
 
 
 ReferenceFields = tuple[tuple[NonEmptyStr, ArtifactRef], ...]
-ReferenceResult = Result[ArtifactRef, ReferenceFields]
+ReferenceResult = _Result[ArtifactRef, ReferenceFields]
 
 
-class VerificationResult(VerificationAccess, Result[ArtifactRef, Verdict]):
+class VerificationResult(VerificationAccess, _Result[ArtifactRef, Verdict]):
     pass
 """
     return output

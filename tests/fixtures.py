@@ -44,7 +44,7 @@ from viper.randomness import (
     PCG64GeneratorState,
     PythonRNGState,
 )
-from viper.references import CallableRef, GitFileRef, RunFile, StorageRef
+from viper.references import ArtifactRef, CallableRef, GitFileRef, RunFile, StorageRef
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -133,8 +133,8 @@ def metric_source(metric_id: str, kind: MetricKind) -> bytes:
     """Build one decorated metric implementation matched by metric_spec."""
     parameter = "predictions" if kind == "evaluation" else "values"
     return (
-        "from viper.metrics import metric\n\n"
-        f'@metric(metric_id="{metric_id}")\n'
+        "from viper.metrics import observation\n\n"
+        f'@observation(metric_id="{metric_id}")\n'
         f"def compute({parameter}):\n"
         "    return 0.91\n"
     ).encode()
@@ -590,7 +590,7 @@ from pathlib import Path
 
 from viper._source import RunFetcher
 from viper.execution import restore
-from viper.references import RunFile
+from viper.references import RunFile, StoredFile
 from viper.storage import import_publication_copies
 from viper.artifact_values import StageArtifactRef
 
@@ -601,7 +601,6 @@ original_client = RunFetcher._cloud_service
 
 def allowed_client(self, reference):
     """Reject an attempted read from any original storage location."""
-    from viper.references import StoredFile
     snapshot = reference.snapshot if isinstance(reference, StoredFile) else reference
     if snapshot.kind != "huggingface" or snapshot.repository != "owner/additional":
         (root / "blocked.json").write_text(reference.model_dump_json())
@@ -673,8 +672,6 @@ def catalog_artifact(
     run = RunFile.at(
         sha256=reference.sha256, bytes=reference.bytes, stored_at=reference.stored_at
     )
-    from viper.references import ArtifactRef  # noqa: PLC0415
-
     item = CatalogArtifact(
         citation=ArtifactRef(digest=run.sha256).select(artifact_name),
         run=run,

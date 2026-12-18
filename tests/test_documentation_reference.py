@@ -24,8 +24,8 @@ from viper.metrics import (
     MetricHandle,
     _MetricInputs,
     measure,
-    metric,
     metric_definition,
+    observation,
 )
 from viper.runtime import CUDAComputeSpec, LocalEnvSpec
 from viper.stages import StageContext
@@ -102,7 +102,7 @@ def test_api_reference_authors_and_executes_a_run(
     assert json.loads(model.read_text())["weight"] == pytest.approx(2, abs=1e-5)
 
 
-@pytest.mark.documentation(("docs/reference/api.md", "python", (3,)))
+@pytest.mark.documentation(("docs/reference/api.md", "python", (10,)))
 def test_api_reference_validates_a_stage_and_discovers_capabilities(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -110,7 +110,7 @@ def test_api_reference_validates_a_stage_and_discovers_capabilities(
     (tmp_path / "stage").mkdir()
     shutil.copy(ROOT / "tests/data/download_stage.yaml", tmp_path / "stage/spec.yaml")
     monkeypatch.chdir(tmp_path)
-    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[3]
+    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[10]
     namespace: dict[str, Any] = {"__name__": "__main__"}
     exec(compile(program, "docs/reference/api.md", "exec"), namespace)
     result = namespace["result"]
@@ -160,7 +160,7 @@ def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> N
     blocks = python_blocks((ROOT / "docs/explanation/how-viper-works.md").read_text())
     namespace: dict[str, Any] = {
         "__name__": "__main__",
-        "metric": metric,
+        "observation": observation,
         "measure": measure,
     }
     for index in (0, 1):
@@ -170,7 +170,7 @@ def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> N
         )
     declared = namespace["mse"]
     assert isinstance(declared, MetricDraft)
-    assert declared.implementation is namespace["mean_squared_error"]
+    assert declared.implementation is namespace["training_mse"]
     metric_id = metric_definition(declared.implementation).metric_id
     sink = MeasurementSink(
         tmp_path / "measurements.jsonl",

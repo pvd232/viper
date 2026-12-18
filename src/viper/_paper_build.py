@@ -1,0 +1,193 @@
+"""Compile trusted TeX in a clean directory and bind its outputs to replayed claims."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+from pathlib import Path
+
+from . import _subprocess as subprocess
+from .evidence import VerificationError
+
+_AUXILIARY = (
+    ".aux",
+    ".log",
+    ".fls",
+    ".fdb_latexmk",
+    ".out",
+    ".toc",
+    ".synctex.gz",
+    ".bbl",
+    ".blg",
+    ".bcf",
+    ".run.xml",
+    ".lof",
+    ".lot",
+    ".nav",
+    ".snm",
+)
+
+
+def _digest(data: bytes) -> str:
+    """Hash the actual file bytes, including line endings."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _paths(source: Path) -> tuple[Path, Path, Path]:
+    """Reserve adjacent generated paths and reject aliases."""
+    outputs = (
+        source.with_name("metrics.tex"),
+        source.with_suffix(".pdf"),
+        source.with_suffix(".viper.json"),
+    )
+    if (
+        source.suffix != ".tex"
+        or source.name.lower() == "metrics.tex"
+        or not source.is_file()
+    ):
+        raise VerificationError(
+            "expected a paper .tex source distinct from metrics.tex"
+        )
+    if any(
+        p.is_symlink() or (p.exists() and not p.is_file()) for p in (source, *outputs)
+    ):
+        raise VerificationError("paper source and outputs must be regular files")
+    return outputs
+
+
+def _inputs(source: Path) -> dict[str, str]:
+    """Fingerprint local paper sources, figures and bibliography, excluding outputs."""
+    outputs = _paths(source)
+    inputs: dict[str, str] = {}
+    pending = [source.parent]
+    while pending:
+        for path in pending.pop().iterdir():
+            if path.name in {".git", ".venv", "__pycache__", ".viper"}:
+                continue
+            if path.is_symlink():
+                raise VerificationError(f"linked paper input: {path}")
+            if path.is_dir():
+                pending.append(path)
+                continue
+            if path in outputs or path.name.endswith(_AUXILIARY):
+                continue
+            if not path.is_file():
+                raise VerificationError(f"invalid paper input: {path}")
+            inputs[path.relative_to(source.parent).as_posix()] = _digest(
+                path.read_bytes()
+            )
+    return inputs
+
+
+def _receipt(
+    source: Path,
+    inputs: dict[str, str],
+    macros: bytes,
+    bindings: list[dict[str, str]],
+    pdf: bytes,
+) -> bytes:
+    """Bind replayed identities to the exact rendered files."""
+    if not pdf.startswith(b"%PDF-") or not macros or not bindings:
+        raise VerificationError("paper requires a PDF and verified bindings")
+    record = {
+        "version": 1,
+        "source": source.name,
+        "inputs": inputs,
+        "bindings": bindings,
+        "metrics_sha256": _digest(macros),
+        "pdf_sha256": _digest(pdf),
+    }
+    return (json.dumps(record, sort_keys=True, indent=2) + "\n").encode()
+
+
+def _publish(path: Path, data: bytes) -> None:
+    """Atomically replace one output on its own filesystem."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.close()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def build(source: Path, macros: bytes, bindings: list[dict[str, str]]) -> Path:
+    """Publish a fresh PDF and write the receipt last as the commit marker."""
+    metrics, pdf, receipt = _paths(source)
+    inputs = _inputs(source)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        for name, digest in inputs.items():
+            data = (source.parent / name).read_bytes()
+            if _digest(data) != digest:
+                raise VerificationError(f"paper input changed: {name}")
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(data)
+        generated = root / metrics.name
+        generated.write_bytes(macros)
+        result = subprocess.run(
+            [
+                "latexmk",
+                "-norc",
+                "-pdf",
+                "-recorder",
+                "-interaction=nonstopmode",
+                "-halt-on-error",
+                "-latexoption=-no-shell-escape",
+                f"./{source.name}",
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+        )
+        recorder = root / source.with_suffix(".fls").name
+        output = root / pdf.name
+        if result.returncode or not recorder.is_file() or not output.is_file():
+            raise VerificationError(
+                f"latexmk failed: {result.stdout[-1200:]} {result.stderr[-600:]}"
+            )
+        reads = recorder.read_text(errors="replace").splitlines()
+        if not any(
+            (root / line[6:]).resolve() == generated
+            for line in reads
+            if line.startswith("INPUT ")
+        ):
+            raise VerificationError("paper must read the generated metrics.tex")
+        if (
+            generated.is_symlink()
+            or not generated.is_file()
+            or generated.read_bytes() != macros
+            or any(
+                (root / line[7:]).resolve() == generated
+                for line in reads
+                if line.startswith("OUTPUT ")
+            )
+        ):
+            raise VerificationError("paper modified metrics.tex")
+        if inputs != _inputs(source) or any(
+            _digest((root / name).read_bytes()) != digest
+            for name, digest in inputs.items()
+        ):
+            raise VerificationError("paper inputs changed during compilation")
+        document = output.read_bytes()
+        record = _receipt(source, inputs, macros, bindings, document)
+    _publish(metrics, macros)
+    _publish(pdf, document)
+    _publish(receipt, record)
+    return pdf
+
+
+def verify(source: Path, macros: bytes, bindings: list[dict[str, str]]) -> Path:
+    """Compare the current paper, verified macros and published PDF to the receipt."""
+    metrics, pdf, receipt = _paths(source)
+    if not all(path.is_file() for path in (metrics, pdf, receipt)):
+        raise VerificationError("paper outputs or receipt missing")
+    if metrics.read_bytes() != macros:
+        raise VerificationError("metrics.tex differs from replayed bindings")
+    expected = _receipt(source, _inputs(source), macros, bindings, pdf.read_bytes())
+    if receipt.read_bytes() != expected:
+        raise VerificationError("paper, bindings or PDF differ from the receipt")
+    return pdf

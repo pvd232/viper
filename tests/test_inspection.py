@@ -43,7 +43,7 @@ from viper.knowledge import (
     SimilarityQuery,
     knowledge,
 )
-from viper.metrics import RecordedMetric
+from viper.metrics import MeasurementSink, RecordedMetric
 from viper.references import (
     GitFileRef,
     LocalStageResultSnapshotRef,
@@ -55,6 +55,7 @@ from viper.references import (
     StoredFile,
 )
 from viper.reuse import (
+    ReusedMetricEvidence,
     ReusedStageFile,
     ReuseFileIdentity,
     ReuseInputIdentity,
@@ -456,14 +457,13 @@ def test_catalog_results_retain_immutable_sources(tmp_path: Path) -> None:
 def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
     """Filter one row before paging identical scores across two attempts."""
     verified = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
-    from viper.metrics import MeasurementSink  # noqa: PLC0415
 
     def sample(attempt: int, value: float) -> RecordedMetric:
         return MeasurementSink(
             tmp_path / "samples",
             run_id=RUN_ID,
             attempt_id=attempt,
-            stage_id="train",
+            stage_id="download",
             metric_id="loss",
         ).append(value, measured_at=verified.result.completed_at)
 
@@ -476,7 +476,7 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
                 snapshot=LocalStageResultSnapshotRef(
                     workspace=tmp_path, commit="a" * 64
                 ),
-                path=f"{RUN_ROOT}/attempts/{i}/measurements/train.loss.jsonl",
+                path=f"{RUN_ROOT}/attempts/{i}/measurements/download.loss.jsonl",
             ),
         )
         for i in (1, 2)
@@ -505,10 +505,24 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
     assert left and right and item.citation
     assert left.digest == right.digest != item.citation.digest
     assert (left.selector, right.selector) == ((1,), (2,))
+    graph = index.lineage(source.reference)
+    assert graph == lineage(source.verified)
+    results = {n.citation: n for n in graph.nodes if n.kind == "metric_result"}
+    assert len(results) == 4
+    assert results[left].node_id != results[right].node_id
+    assert results[item.citation].path == second.stored_at.path
+    assert all(n.metric_id == "loss" for n in results.values())
+    assert {n.node_id for n in results.values()} == {
+        e.target
+        for e in graph.edges
+        if e.source == "stage:download"
+        and e.relation == "produces"
+        and e.target.startswith("metric-result:")
+    }
     original = index.resolve(left)
     repeated = index.resolve(right)
-    assert isinstance(original, o.MetricResult)
-    assert isinstance(repeated, o.MetricResult)
+    assert isinstance(original, o.Result)
+    assert isinstance(repeated, o.Result)
     assert original.fields == repeated.fields == (("loss", 0x4000000000000000),)
     assert original.producer != repeated.producer
     assert index.resolve(right.select("loss")) == 0x4000000000000000
@@ -792,6 +806,7 @@ def test_reuse_identity_appears_in_inspection_surfaces(tmp_path: Path) -> None:
     assert stage.reuse_key_sha256 == key_sha256
     assert source.node_id == f"source-run:{receipt.source_run.sha256}"
     assert any(edge.relation == "reuses" for edge in result.edges)
+    assert all(node.kind != "metric_result" for node in result.nodes)
 
     comparison = compare_runs(verified, reused)
     assert comparison.identical is False
@@ -799,6 +814,43 @@ def test_reuse_identity_appears_in_inspection_surfaces(tmp_path: Path) -> None:
         change.path == "stage_reuse" or change.path.startswith("stage_reuse.download")
         for change in comparison.changes
     )
+
+
+def test_lineage_preserves_reused_measurement_identity(tmp_path: Path) -> None:
+    """A receipt alone cannot identify a row, and reuse never creates a fresh result."""
+    verified = _verified_result(tmp_path, _write_plan(tmp_path, seed=42))
+    row = MeasurementSink(
+        tmp_path / "samples",
+        run_id=RUN_ID,
+        attempt_id=1,
+        stage_id="download",
+        metric_id="loss",
+    ).append(2.0, measured_at=verified.result.completed_at)
+    reference = ResolvedFileRef(
+        sha256="7" * 64,
+        bytes=42,
+        stored_at=StoredFile(
+            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="a" * 64),
+            path=f"{RUN_ROOT}/attempts/1/measurements/download.loss.jsonl",
+        ),
+    )
+    evidence = ReusedMetricEvidence(metric_id="loss", measurement=reference)
+    receipt = _reuse_receipt().model_copy(update={"metrics": (evidence,)})
+    reused = replace(verified, reuse={"download": receipt})
+    assert all(n.kind != "metric_result" for n in lineage(reused).nodes)
+    with_rows = replace(
+        reused, measurements=(row,), measurement_references=(reference,)
+    )
+    result = lineage(with_rows)
+    (node,) = (n for n in result.nodes if n.kind == "metric_result")
+    assert node.citation is not None and node.citation.selector == (0,)
+    assert [
+        (e.source, e.relation) for e in result.edges if e.target == node.node_id
+    ] == [("stage:download", "reuses")]
+    with pytest.raises(InspectionError, match="reuse receipt"):
+        lineage(replace(with_rows, reuse={"download": _reuse_receipt()}))
+    with pytest.raises(InspectionError, match="source file"):
+        lineage(replace(with_rows, measurement_references=()))
 
 
 def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:

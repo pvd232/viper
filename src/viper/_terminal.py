@@ -11,6 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 from yaml import YAMLError
 
 from ._cloud import ViperCloudError
+from ._deferred import catalog
 from ._source import RunFetcher
 from ._storage_registry import StorageRegistryError
 from ._verification.paths import run_root
@@ -338,10 +339,10 @@ def resolve_run_reference(
     if "://" in selected:
         return _cloud_run_reference(root, selected)
 
-    from .catalog import Catalog, RunQuery  # noqa: PLC0415
-
     try:
-        matches = Catalog(root).runs(RunQuery(run_ids=(selected,), limit=2))
+        matches = catalog.Catalog(root).runs(
+            catalog.RunQuery(run_ids=(selected,), limit=2)
+        )
     except FileNotFoundError as exc:
         raise RestoreError(
             "catalog unavailable. Supply the resolved.yaml path"

@@ -156,6 +156,13 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
     source_members = next(
         members for name, members in inventories.items() if name.endswith(".tar.gz")
     )
+    stubs = {
+        p.relative_to(ROOT / "src").as_posix()
+        for p in (ROOT / "src/viper").rglob("*.pyi")
+    }
+    assert {"viper/__init__.pyi", "viper/_deferred.pyi"} <= stubs
+    assert stubs <= set(wheel_members)
+    assert {"src/" + stub for stub in stubs} <= set(source_members)
     assert {
         "viper/_portable_moments.cu",
         "viper/_native/energy.so",
@@ -163,6 +170,8 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         "viper/_native/verifyPortableOutput",
         "viper/_native/verifyScreen",
         "viper/_native/VerifyModules.lean",
+        "viper/_native/Methods/KMeans.lean",
+        "viper/_native/Methods/Metrics.lean",
         "viper/_native/lean/Portable/Certification/Specification.olean",
         "viper/_native/lean/Portable/RationalDecoder.olean",
         "viper/_native/LICENSE",

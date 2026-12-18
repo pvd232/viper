@@ -92,7 +92,7 @@ VIPER passes a `StageContext` to the training function. Use
 the model and checkpoint. See [the stage context guide](docs/how-to/stages.md#use-the-stage-context).
 
 The metric takes predictions and targets directly. Use the function itself
-as the key in `context.metrics[mean_squared_error]`. After each weight update,
+as the key in `context.metrics[training_mse]`. After each weight update,
 `evaluate()` computes and saves the loss. Read `result.value` immediately
 and keep `result.ref` to reload it later with `metrics.load(ref)`. When
 your training loop already computed the loss, use `log(loss, step=step)`.
@@ -110,7 +110,7 @@ from viper import execution
 from viper.artifact_values import Readable
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import TrainConfig
-from viper.metrics import measure, metric, min
+from viper.metrics import measure, min, observation
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
@@ -135,14 +135,14 @@ def load_state(path: Readable) -> ResumeState:
         return load_resume_state(stream)
 
 
-@metric
-def mean_squared_error(
+@observation
+def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
     """Compute mean squared error over matching predictions and targets."""
     if not targets:
-        raise ValueError("mean_squared_error requires at least one target")
+        raise ValueError("training_mse requires at least one target")
     return sum(
         (prediction - target) ** 2
         for prediction, target in zip(predictions, targets, strict=True)
@@ -170,8 +170,8 @@ def fit(context: StageContext[TrainConfig]) -> None:
         weight -= 0.05 * gradient
         # Measure the weights saved in the checkpoint.
         updated = tuple(weight * x for x, _ in rows)
-        result = context.metrics[mean_squared_error].evaluate(
-            updated, targets, epoch=epoch, step=epoch
+        result = context.evaluate(
+            training_mse, updated, targets, epoch=epoch, step=epoch
         )
         loss = result.value
 
@@ -197,7 +197,7 @@ def fit(context: StageContext[TrainConfig]) -> None:
 ### Declare the experiment
 
 ```python
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 training = stage(
     fit,
     stage_id="train",
@@ -215,7 +215,7 @@ training = stage(
             data_role=DataRole.TRAIN,
         ),
     },
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
 )
 study = experiment(

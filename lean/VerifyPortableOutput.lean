@@ -1,3 +1,4 @@
+import Methods.MetricsJSON
 import Portable.Certification.Specification
 import Portable.Certification.PlanReplay
 import Portable.Certification.WorkerReplay
@@ -101,6 +102,14 @@ def main (args : List String) : IO UInt32 := do
       else Portable.Certification.OutputCheck.checkPacket packet
     match verdict with
     | .ok accepted => IO.println accepted; return if accepted then 0 else 1
+    | .error reason => IO.eprintln reason; return 2
+  | ["--kmeans"] | ["--mse"] | ["--silhouette"] =>
+    let text ← (← IO.getStdin).readToEnd
+    let run := if args == ["--kmeans"] then Methods.KMeans.fitJSON
+      else if args == ["--mse"] then Methods.Metrics.mseJSON
+      else Methods.Metrics.silhouetteJSON
+    match Lean.Json.parse text >>= run with
+    | .ok value => IO.println value.compress; return 0
     | .error reason => IO.eprintln reason; return 2
   | ["--compile-rational-spec"] =>
     let text ← (← IO.getStdin).readToEnd

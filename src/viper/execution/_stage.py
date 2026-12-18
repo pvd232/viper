@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import viper._subprocess as subprocess
 
 from .._cloud import source_file
-from .._schema import ArtifactName, RelPath
+from .._schema import SHA256, ArtifactName, RelPath
 from .._source import RunFetcher
 from .._verification.paths import run_root
 from ..artifact_values import (
@@ -102,6 +102,9 @@ class StageWorkerContext(BaseModel):
     result_path: Path
     physical_inputs: dict[str, RelPath] = Field(default_factory=dict)
     input_identities: tuple[ReuseInputIdentity, ...] = ()
+    result_streams: dict[str, dict[str, tuple[SHA256, ...]]] = Field(
+        default_factory=dict
+    )
     producer_inputs: dict[
         str, tuple[tuple[ResolvedFileRef, ObservedPath | None], ...]
     ] = Field(default_factory=dict)
@@ -289,6 +292,7 @@ def execute_stage_process(
     input_paths: dict[str, Path] | None = None,
     timeout_seconds: float | None = None,
     input_identities: tuple[ReuseInputIdentity, ...] = (),
+    result_streams: dict[str, dict[str, tuple[SHA256, ...]]] | None = None,
     producer_inputs: dict[str, tuple[ResolvedFileRef, ...]] | None = None,
     targets: tuple[PublicationTarget, ...] = (),
     reader_store: RelPath = ".viper/store",
@@ -370,6 +374,7 @@ def execute_stage_process(
             result_path=result_path,
             input_identities=input_identities,
             producer_inputs=bound,
+            result_streams=result_streams or {},
             targets=targets,
             reader_store=reader_store,
             physical_inputs=physical_inputs,

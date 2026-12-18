@@ -122,6 +122,8 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | --- | --- |
 | [__init__.py](../../src/viper/__init__.py) | Expose the saved artifact selector and its result type. |
 | [api.py](../../src/viper/api.py) | Map typed operation requests to handlers and public success or failure records. |
+| [publication.py](../../src/viper/publication.py) | Replay stage results and bind exact fields to published claims. |
+| [_paper_build.py](../../src/viper/_paper_build.py) | Compile TeX with verified macros and check the resulting publication receipt. |
 | [cli.py](../../src/viper/cli.py) | Expose VIPER API operations through the installed command. |
 | [_cli_render.py](../../src/viper/_cli_render.py) | Format existing run and file records for the terminal. The caller reads the files. |
 | [mcp.py](../../src/viper/mcp.py) | Expose VIPER's typed API through a local MCP server. |
@@ -484,6 +486,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_direct_metric_inputs.py](../../tests/test_direct_metric_inputs.py) | Check direct inputs, file dependencies and frozen metric settings. |
 | [test_metric_batch.py](../../tests/test_metric_batch.py) | Check occurrence order and exact values in verified batches. |
 | [test_metric_stage_public.py](../../tests/test_metric_stage_public.py) | Run the public training metric workflow in a worker with declared file access. |
+| [test_paper.py](../../tests/test_paper.py) | Check paper bindings, exact formatting, TeX inputs and receipt integrity. |
 | [test_metric_interface.py](../../tests/test_metric_interface.py) | Check metric declaration, invocation and output contracts. |
 | [test_store_records.py](../../tests/test_store_records.py) | Exercise registry access through the public workspace store. |
 | [test_metric_provenance.py](../../tests/test_metric_provenance.py) | Reject changed measurement values or owners, mismatched configuration and invalid dependency evidence. |

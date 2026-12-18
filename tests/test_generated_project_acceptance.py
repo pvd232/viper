@@ -310,7 +310,7 @@ from viper.artifacts import artifact_path
 from viper.artifact_values import StageArtifactRef
 from viper.authoring import experiment, plan, replicate, stage, variant
 from viper.config import TrainConfig
-from viper.metrics import metric, measure, min
+from viper.metrics import observation, measure, min
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.resume import ResumeState
@@ -332,7 +332,7 @@ def load_model(path):
 def load_checkpoint(path):
     return ResumeState.model_validate_json(path.read_bytes())
 
-@metric
+@observation
 def loss(value: float) -> float:
     return value
 
@@ -387,7 +387,7 @@ def training(name, steps, previous=None):
                 data_role=DataRole.TRAIN
             ),
         },
-        metrics=(measured,), objective=min(measured), reuse="never",
+        computations=(measured,), objective=min(measured), reuse="never",
         file_access="declared",
     )
 

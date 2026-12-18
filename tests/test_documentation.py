@@ -209,6 +209,8 @@ def test_api_operation_table_matches_python_and_cli_surfaces() -> None:
     for operation in expected:
         if operation == "env_doctor":
             expected[operation] = "env doctor"
+        elif operation in {"build_paper", "verify_paper"}:
+            expected[operation] = f"paper {operation.removesuffix('_paper')}"
         elif operation == "knowledge_refresh":
             expected[operation] = "knowledge refresh"
         elif operation == "publish_run_journal":

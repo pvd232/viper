@@ -10,6 +10,7 @@ from typing import Any, Literal, get_type_hints
 
 from pydantic import Field, model_validator
 
+from . import _methods
 from ._entity_probe import Probe
 from ._schema import SHA256, ProtocolModel, Symbol
 from .references import CallableRef, _FileIdentity
@@ -53,7 +54,7 @@ class MetricSignature(ProtocolModel):
 class SpecificationBinding(ProtocolModel):
     """Freeze the checked mathematical declaration and its compiled Python identity."""
 
-    kind: Literal["boolean-rates", "rational"]
+    kind: Literal["boolean-rates", "rational", "registered"]
     definition: str = Field(
         pattern=r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$"
     )
@@ -80,7 +81,11 @@ class ArraySignature(ProtocolModel):
         if (
             (
                 self.specification is not None
-                and (self.positional_only or self.keyword_only or self.optional)
+                and (
+                    self.positional_only
+                    or (self.keyword_only and self.specification.kind != "registered")
+                    or self.optional
+                )
             )
             or len(set(self.names)) != len(self.names)
             or self.positional_only + len(self.keyword_only) > len(self.names)
@@ -96,6 +101,67 @@ class ArraySignature(ProtocolModel):
 
 
 Signature = Literal["stateful"] | MetricSignature | ArraySignature
+_REGISTERED_PATH = "__viper__/registered.py"
+
+
+def registered_reference(fn: object) -> CallableRef | None:
+    """Pin a registry entry, including its input order and Lean source identity."""
+    if not _methods.registered(fn):
+        return None
+    payload = json.dumps(
+        (
+            "viper/registered/1",
+            fn.name,
+            fn.version,
+            fn.specification,
+            fn.sha256,
+            fn.inputs,
+        ),
+        separators=(",", ":"),
+    ).encode()
+    identity = _FileIdentity._from_bytes(payload)
+    return CallableRef(
+        path=_REGISTERED_PATH,
+        symbol=fn.name,
+        sha256=identity.sha256,
+        bytes=identity.bytes,
+    )
+
+
+def registered_implementation(ref: CallableRef) -> _methods.Computation | None:
+    """Resolve reserved references exclusively against the installed registry."""
+    if ref.path != _REGISTERED_PATH:
+        return None
+    fn = _methods.lookup(ref.symbol)
+    if registered_reference(fn) != ref:
+        raise ValueError("registered computation differs from the frozen definition")
+    return fn
+
+
+def registered_signature(
+    fn: _methods.Computation, binding: SpecificationBinding
+) -> ArraySignature:
+    """Expose the official argument names under the exact frozen proof binding."""
+    if (
+        not _methods.registered(fn)
+        or binding.kind != "registered"
+        or binding.definition != fn.specification
+        or binding.specification_sha256 != fn.sha256
+    ):
+        raise ValueError("registered computation differs from its specification")
+    return ArraySignature(
+        version="metric/array/v1",
+        names=fn.inputs,
+        positional_only=0,
+        keyword_only=tuple(
+            name
+            for name, param in fn.__signature__.parameters.items()
+            if param.kind == inspect.Parameter.KEYWORD_ONLY
+        ),
+        optional=(),
+        annotated=True,
+        specification=binding,
+    )
 
 
 def _array_annotation(node: ast.expr | None) -> bool:
@@ -233,6 +299,8 @@ def _metric_decorator(
             if specification is None
             else {"metric_id", "specification"}
         )
+        if specification is not None and specification.kind == "rational":
+            allowed.update(("requires", "same_result"))
         if not set(keys) <= allowed or ("specification" in keys) != (
             specification is not None
         ):
@@ -246,11 +314,12 @@ def _metric_decorator(
         target = target.func
     elif specification is not None:
         return False
+    decorator = "metric" if specification is not None else "observation"
     return (
         isinstance(target, ast.Name)
-        and target.id == "metric"
+        and target.id == decorator
         or isinstance(target, ast.Attribute)
-        and target.attr == "metric"
+        and target.attr == decorator
     )
 
 

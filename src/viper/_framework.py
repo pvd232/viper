@@ -5,10 +5,8 @@ from __future__ import annotations
 import importlib
 from functools import cache
 from types import ModuleType
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from ._torch_runtime import TorchRuntime
+from ._deferred import _torch_runtime
 
 
 @cache
@@ -23,14 +21,20 @@ def jax_module() -> ModuleType:
 
 
 @cache
-def torch_runtime() -> TorchRuntime:
-    """Load the PyTorch implementation of the frozen runtime contract."""
+def torch_module() -> ModuleType:
+    """Load PyTorch for tensor operations without starting an execution runtime."""
     try:
-        from ._torch_runtime import TorchRuntime  # noqa: PLC0415
+        return importlib.import_module("torch")
     except ModuleNotFoundError as error:
         if error.name != "torch":
             raise
         raise RuntimeError(
             "PyTorch execution requires viper-provenance[torch]"
         ) from error
-    return TorchRuntime()
+
+
+@cache
+def torch_runtime() -> _torch_runtime.TorchRuntime:
+    """Load the PyTorch implementation of the frozen runtime contract."""
+    torch_module()
+    return _torch_runtime.TorchRuntime()

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
 from . import keys
+from ._deferred import _graph, _terminal, results, storage
 from ._schema import (
     SHA256,
     BenchmarkId,
@@ -37,9 +38,6 @@ from .runtime import (
     validate_execution_policy,
 )
 
-if TYPE_CHECKING:
-    from .execution.results import RunRegistration
-
 
 def resolve(run: RunKey, *, root: Path | None = None) -> RunFile:
     """Resolve a manifest path, unique indexed run ID, cloud URI or saved reference.
@@ -48,9 +46,7 @@ def resolve(run: RunKey, *, root: Path | None = None) -> RunFile:
     when root is omitted. A full run ID must match one verified catalog entry
     in the selected workspace.
     """
-    from ._terminal import resolve_run_reference  # noqa: PLC0415
-
-    return resolve_run_reference(run, root=root)
+    return _terminal.resolve_run_reference(run, root=root)
 
 
 def register_for_publication(
@@ -58,24 +54,19 @@ def register_for_publication(
     *,
     root: Path | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> RunRegistration:
+) -> results.RunRegistration:
     """Verify a run and register its files with the workspace publication workflow.
 
     Inherit the current workflow's targets or open one with the workspace settings.
     The registration identifies the operation and the verified snapshots it covers.
     """
-    from ._graph import enroll_run  # noqa: PLC0415
-    from ._terminal import run_key  # noqa: PLC0415
-    from .execution.results import RunRegistration  # noqa: PLC0415
-    from .storage import workflow  # noqa: PLC0415
-
-    root, selected = run_key(run, root)
+    root, selected = _terminal.run_key(run, root)
     reference = resolve(selected, root=root)
-    with workflow(root) as publication:
-        sources = enroll_run(
+    with storage.workflow(root) as publication:
+        sources = _graph.enroll_run(
             root, reference, trusted_source_repositories=trusted_source_repositories
         )
-        return RunRegistration(publication.operation_path, sources)
+        return results.RunRegistration(publication.operation_path, sources)
 
 
 AttemptStatus = Literal[

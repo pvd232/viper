@@ -8,6 +8,7 @@ import pytest
 
 from tests.sharding import parse_shard, shard_nodeids
 from viper import _offload
+from viper._metric_records import stage_results
 
 TIER_BY_MODULE = {
     "test_cloud_discovery": "contract",
@@ -88,6 +89,7 @@ TIER_BY_MODULE = {
     "test_portable_plan": "integration",
     "test_portable_metric_api": "integration",
     "test_metric_stage_public": "integration",
+    "test_paper": "integration",
     "test_portable_routing": "integration",
     "test_portable_expression": "contract",
     "test_authoring": "contract",
@@ -229,6 +231,7 @@ DOMAIN_BY_MODULE = {
     "test_portable_plan": "domain_artifacts",
     "test_portable_metric_api": "domain_metrics",
     "test_metric_stage_public": "domain_metrics",
+    "test_paper": "domain_metrics",
     "test_portable_routing": "domain_metrics",
     "test_portable_expression": "domain_authoring",
     "test_authoring": "domain_authoring",
@@ -371,7 +374,5 @@ def publication_worker_start(monkeypatch: pytest.MonkeyPatch) -> Callable[..., N
 @pytest.fixture
 def metric_workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[None]:
     """Give direct handle tests the same publication scope as a stage worker."""
-    from viper._metric_records import stage_results  # noqa: PLC0415
-
     with stage_results(tmp_path_factory.mktemp("stage-metrics")):
         yield

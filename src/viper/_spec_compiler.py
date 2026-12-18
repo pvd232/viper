@@ -11,6 +11,8 @@ from types import CodeType, FunctionType
 from typing import Any
 
 from . import _ontology as o
+from ._deferred import _metric_records as records
+from ._deferred import diagnostics, metrics
 from ._metric_call import Result
 
 _Fields = tuple[tuple[str, Fraction], ...]
@@ -65,14 +67,13 @@ def source_of(fn: FunctionType) -> tuple[ast.FunctionDef, str]:
 
 
 def issue(
-    definition: o.Definition, inputs: dict[str, o.Data], stage: _Stage | None
+    definition: o.Definition,
+    inputs: dict[str, o.Data | o.ArtifactRef],
+    stage: _Stage | None,
 ) -> o.ArtifactRef:
     """Bind the same inputs and definition in either the stage or workspace store."""
     if stage is not None:
-        from . import _metric_records as records  # noqa: PLC0415
-
         return records.issue_stage_batch(definition, inputs, stage)
-    from . import diagnostics  # noqa: PLC0415
 
     return diagnostics.issue_batch(metric=definition, workers=1, arguments=(inputs,))
 
@@ -84,15 +85,12 @@ def publish(
     verify: Callable[[tuple[_Fields, ...]], o.Data],
     reason: str,
     stage: _Stage | None,
-) -> tuple[o.MetricResult, Result] | o.MetricResult:
+) -> tuple[o.Result, Result] | o.Result:
     """Keep the verification callback and exact fields identical for both routes."""
     if stage is not None:
-        from . import _metric_records as records  # noqa: PLC0415
-
         return records.publish_stage_batch(
             owner, (fields,), checker, verify, reason, stage
         )
-    from . import diagnostics, metrics  # noqa: PLC0415
 
     with diagnostics.publish_batch(
         owner, values=(fields,), checker=checker, verify=verify, reason=reason

@@ -452,12 +452,12 @@ from viper.roles import DataRole
 from viper.stages import build, StageContext
 from examples.workflow_functions import load_text
 
-@metrics.metric
+@metrics.observation
 def pair_score(x: NDArray[np.float32], y: NDArray[np.float32]):
     a,b=x.mean(axis=0), y.mean(axis=0)
     return {"dot": a @ b, "twice": (a @ b)*2}
 
-@metrics.metric
+@metrics.observation
 def reading(value):
     return float(value)
 
@@ -476,7 +476,7 @@ selected=stage(calculate,stage_id="measure",file_access="declared",
     inputs=(input("source",path="source.bin",data_role=DataRole.TRAIN),),
     outputs={"score":output(relative_path="score.txt",
                            loader=load_text,data_role=DataRole.TRAIN)},
-    metrics=(metrics.measure(pair_score),metrics.measure(reading)))
+    computations=(metrics.measure(pair_score),metrics.measure(reading)))
 """,
         """
 from pathlib import Path

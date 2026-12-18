@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from . import _lean_replay
 from ._file_identity import FileObservation, file_observation
+from ._storage_locks import file_lock
 
 _PROJECT_FILES = ("lean-toolchain", "lakefile.toml", "lake-manifest.json")
 _Sources = tuple[tuple[str, str], ...]
@@ -191,9 +193,6 @@ def _observations(root: Path, modules: tuple[str, ...]) -> tuple[FileObservation
 
 def verify_projects(*specs: BooleanRates | RationalSpec) -> None:
     """Replay all new declarations of each project in one Lean invocation."""
-    from . import _lean_replay  # noqa: PLC0415
-    from ._storage_locks import file_lock  # noqa: PLC0415
-
     projects: dict[Path, dict[BooleanRates | RationalSpec, tuple[str, ...]]] = {}
     for spec in specs:
         deps = spec.imports if isinstance(spec, RationalSpec) else ()

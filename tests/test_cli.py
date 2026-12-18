@@ -34,6 +34,8 @@ from viper.cli import (
     main,
 )
 from viper.journal import DurableJournal
+from viper.mcp import tool_registry
+from viper.publication import Paper
 from viper.serialization import document_digest
 
 
@@ -718,3 +720,55 @@ def test_every_cli_argument_has_explanatory_help() -> None:
                     action.option_strings or action.dest,
                 )
     assert commands > len(CLI_OPERATION_REGISTRY)
+
+
+def test_local_paper_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Run trusted workspace bindings and keep their diagnostics out of JSON."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    folder = tmp_path / "paper"
+    folder.mkdir()
+    bindings = folder / "bindings.py"
+    bindings.write_text(
+        "from viper.publication import Paper\n"
+        "print('local diagnostic')\n"
+        "paper = Paper('main.tex')\n"
+    )
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(Paper, "build", lambda self: folder / "built.pdf")
+    monkeypatch.setattr(Paper, "verify", lambda self: folder / "verified.pdf")
+    assert main(["paper", "build"]) == 0
+    assert capsys.readouterr().out.strip() == str(folder / "built.pdf")
+    assert main(["--json", "paper", "verify", str(bindings)]) == 0
+    output = capsys.readouterr()
+    assert "local diagnostic" in output.err
+    result = json.loads(output.out)
+    assert result["operation"] == "verify_paper"
+    assert result["result"] == str(folder / "verified.pdf")
+    assert {"build_paper", "verify_paper"}.isdisjoint(
+        tool.name for tool in tool_registry("execute")
+    )
+
+
+def test_paper_bindings_reject_nonlocal_or_invalid_files(tmp_path: Path) -> None:
+    """Refuse escaped scripts, symlinks, remote URIs and missing Paper instances."""
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    outside = tmp_path / "outside.py"
+    marker = tmp_path / "executed"
+    outside.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
+    (root / "link.py").symlink_to(outside)
+    (root / "invalid.py").write_text("paper = 1\n")
+    for script in (
+        outside,
+        "../outside.py",
+        "link.py",
+        "https://example.org/a.py",
+        "invalid.py",
+    ):
+        failure = dispatch("build_paper", {"bindings": script, "root": root})
+        assert isinstance(failure, ViperFailure)
+        assert failure.code == "invalid_document"
+    assert not marker.exists()

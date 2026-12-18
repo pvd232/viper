@@ -54,7 +54,7 @@ def training_variant(levels: Mapping[str, str]) -> VariantDraft:
                 data_role=DataRole.TRAIN,
             ),
         },
-        metrics=(mse,),
+        computations=(mse,),
         objective=min(mse),
     )
     return variant(

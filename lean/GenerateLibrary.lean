@@ -38,7 +38,7 @@ def main : IO UInt32 := do
   unless decide inventory.Nodup && Ontology.Reduction.closed inventory emitted do
     throw (IO.userError "unaccounted declaration or missing constituent of a reduced layout")
   IO.println (Lean.toJson (Ontology.Reduction.bindings.map (fun (k,t) => (k,render t)))).compress
-  IO.println (Lean.toJson Ontology.Reduction.changes).compress
+  IO.println (Lean.toJson Ontology.Reduction.reductions).compress
   IO.println (Lean.toJson Ontology.Relations.exportSchema).compress
   let shapes := (library.filter fun m => m.path == "_ontology.py").flatMap Module.declarations
   unless Ontology.Publication.accepts shapes do

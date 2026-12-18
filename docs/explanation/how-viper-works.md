@@ -15,8 +15,8 @@ The [stage context reference](../how-to/stages.md#use-the-stage-context)
 describes every attribute.
 
 The declarations below select a `dataset` input, `model` and `resume_state`
-outputs, and the `mean_squared_error` metric. Inside `fit`, use names for the
-files and the function itself for `context.metrics[mean_squared_error]`.
+outputs, and the `training_mse` metric. Inside `fit`, use names for the
+files and the function itself for `context.metrics[training_mse]`.
 
 ## Define a metric
 
@@ -24,14 +24,14 @@ A metric accepts the values its calculation needs. The training stage
 passes predictions and targets to `evaluate()`.
 
 ```python
-@metric
-def mean_squared_error(
+@observation
+def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
     """Compute mean squared error over matching predictions and targets."""
     if not targets:
-        raise ValueError("mean_squared_error requires at least one target")
+        raise ValueError("training_mse requires at least one target")
     return sum(
         (prediction - target) ** 2
         for prediction, target in zip(predictions, targets, strict=True)
@@ -45,21 +45,21 @@ infers that this function computes a fresh value for each call.
 Create a configured metric with `measure()`:
 
 ```python
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 ```
 
-Attach `mse` through `stage(metrics=(mse,))`. Inside `fit()`, select the
+Attach `mse` through `stage(computations=(mse,))`. Inside `fit()`, select the
 metric by its decorated function and pass the predictions and targets.
 
 ```python
-result = context.metrics[mean_squared_error].evaluate(
-    predictions, targets, epoch=epoch, step=epoch
+result = context.evaluate(
+    training_mse, predictions, targets, epoch=epoch, step=epoch
 )
 loss = result.value
 ```
 
 `evaluate()` computes and saves the mean squared error. The returned
-`MetricResult` exposes the scalar immediately. Use `result.ref` to retrieve
+`Result` exposes the scalar immediately. Use `result.ref` to retrieve
 the same measurement later. The catalog retains its original position,
 epoch and step. See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for
 stateful metrics and recomputation from saved files.
@@ -88,7 +88,7 @@ training = stage(
             data_role=DataRole.TRAIN,
         ),
     },
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
 )
 ```

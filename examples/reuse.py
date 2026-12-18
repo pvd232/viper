@@ -23,7 +23,7 @@ forced_training = stage(
             relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     },
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
     reuse="never",
 )

@@ -40,12 +40,15 @@ from viper.references import (
     GitFileRef,
     GitSource,
     LocalStageResultSnapshotRef,
+    PlanFile,
     PointerFile,
     ResolvedFileRef,
+    RunFile,
     SnapshotFileRef,
     StoredFile,
     _FileIdentity,
 )
+from viper.references import Document as ReferenceDocument
 from viper.reuse import (
     ReusedStageFile,
     ReuseFileIdentity,
@@ -1706,8 +1709,6 @@ def test_existing_git_reference_keeps_serialized_repository_identity() -> None:
 
 def test_document_role_is_part_of_the_slot() -> None:
     """Even byte-identical files in different roles must remain distinguishable."""
-    from viper.references import Document, PlanFile, RunFile  # noqa: PLC0415
-
     raw = dict(
         stored_at=GitFileRef(
             repository=REPOSITORY, commit=GIT_COMMIT, path="plan.yaml"
@@ -1716,11 +1717,11 @@ def test_document_role_is_part_of_the_slot() -> None:
         bytes=7,
     )
     plan = PlanFile.model_validate(raw)
-    assert Document.model_validate(plan.model_dump()).kind == "run_spec"
+    assert ReferenceDocument.model_validate(plan.model_dump()).kind == "run_spec"
     with pytest.raises(ValueError):
         RunFile.model_validate(plan.model_dump())
     with pytest.raises(ValueError):
-        Document.model_validate(raw)
+        ReferenceDocument.model_validate(raw)
 
 
 @pytest.mark.parametrize("path,size", [("src/helper.txt", 1), ("src/helper.py", 0)])

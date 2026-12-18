@@ -7,6 +7,8 @@ from typing import Annotated, Any, Generic, Literal
 from pydantic import AwareDatetime, ConfigDict, Field, StrictStr, model_validator
 from typing_extensions import TypeVar
 
+from . import _result
+from ._deferred import metrics
 from ._metric_access import MetricAccess, VerificationAccess
 from ._portable_types import Binary64
 from ._schema import SHA256, NonEmptyStr, ProtocolModel
@@ -15,6 +17,7 @@ from .ids import RunId, StageId
 S = TypeVar("S")
 T = TypeVar("T", default=S)
 Fields = TypeVar("Fields")
+Payload = TypeVar("Payload", default=Any)
 Position = Annotated[int, Field(strict=True, ge=0)]
 Name = Annotated[StrictStr, Field(min_length=1)]
 Selector = tuple[Name | Position, ...]
@@ -109,33 +112,35 @@ class Recording(ProtocolModel):
     )
 
 
-class Result(ProtocolModel, Generic[Producer, Fields]):
+class _Result(ProtocolModel, Generic[Producer, Fields]):
     """Index an ordered outcome by its producing call."""
 
     producer: Producer
     fields: Fields
 
     @model_validator(mode="after")
-    def validate_recording(self) -> Result[Producer, Fields]:
+    def validate_recording(self) -> _Result[Producer, Fields]:
         if isinstance(self.producer, Recording):
-            from .metrics import check_recording  # noqa: PLC0415
-
-            check_recording(self)
+            metrics.check_recording(self)
         return self
 
 
 MetricFields = tuple[tuple[NonEmptyStr, Binary64 | None], ...]
 
 
-class MetricResult(MetricAccess, Result[ArtifactRef, MetricFields]):
-    pass
+class Result(
+    MetricAccess, _Result[ArtifactRef[Any, Any], MetricFields], Generic[Payload]
+):
+    @property
+    def payload(self) -> Payload:
+        return _result.payload(self)
 
 
 ReferenceFields = tuple[tuple[NonEmptyStr, ArtifactRef], ...]
-ReferenceResult = Result[ArtifactRef, ReferenceFields]
+ReferenceResult = _Result[ArtifactRef, ReferenceFields]
 
 
-class VerificationResult(VerificationAccess, Result[ArtifactRef, Verdict]):
+class VerificationResult(VerificationAccess, _Result[ArtifactRef, Verdict]):
     pass
 
 
@@ -143,4 +148,4 @@ class History(ProtocolModel):
     """Seal a stream once, retaining original observation positions."""
 
     scope: NonEmptyStr
-    observations: tuple[MetricResult | ArtifactRef, ...]
+    observations: tuple[Result | ArtifactRef, ...]

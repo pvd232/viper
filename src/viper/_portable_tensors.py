@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from ._framework import jax_module, torch_module
 from ._portable_numpy import (
     OPERATION_NAMES,
     Call,
@@ -49,9 +50,7 @@ def preload() -> None:
 def profile(framework: str) -> tuple[ModuleType, dict[str, Any], str, str]:
     """Keep the numerical specialization and implementation identities in the plan."""
     if framework == "PyTorch":
-        import torch  # noqa: PLC0415
-        import torch.fx  # noqa: PLC0415
-        from torch.utils import _python_dispatch  # noqa: PLC0415
+        torch = torch_module()
 
         module: Any = torch
         version = str(torch.__version__)
@@ -59,12 +58,12 @@ def profile(framework: str) -> tuple[ModuleType, dict[str, Any], str, str]:
             (
                 torch.get_default_dtype(),
                 torch.is_grad_enabled(),
-                _python_dispatch.TorchDispatchMode.__name__,
+                torch.utils._python_dispatch.TorchDispatchMode.__name__,
             )
         )
     elif framework == "JAX":
-        import jax  # noqa: PLC0415
-        import jax.numpy as jnp  # noqa: PLC0415
+        jax = jax_module()
+        jnp = jax.numpy
 
         module = jnp
         version = jax.__version__
@@ -108,7 +107,7 @@ def check_configuration(framework: str) -> None:
     """Decline unsupported specialization settings before tracing."""
     if framework != "JAX":
         return
-    import jax  # noqa: PLC0415
+    jax = jax_module()
 
     if jax.config.jax_disable_jit or jax.config.jax_default_matmul_precision not in (
         None,
@@ -142,8 +141,8 @@ def _fx(
     named: bool,
     functions: dict[str, Any],
 ) -> Observed:
-    import torch  # noqa: PLC0415
-    from torch.utils._python_dispatch import TorchDispatchMode  # noqa: PLC0415
+    torch = torch_module()
+    TorchDispatchMode = torch.utils._python_dispatch.TorchDispatchMode
 
     class SymbolicOnly(TorchDispatchMode):
         """An FX graph must never consume eager tensors during capture."""
@@ -221,7 +220,7 @@ def _jax(
     outputs: Outputs,
     named: bool,
 ) -> Observed:
-    import jax  # noqa: PLC0415
+    jax = jax_module()
 
     args = tuple(
         jax.ShapeDtypeStruct(shape, np.float32, weak_type=False) for _, shape in shapes
@@ -231,7 +230,7 @@ def _jax(
 
 
 def _precision() -> Any:
-    import jax  # noqa: PLC0415
+    jax = jax_module()
 
     if jax.config.jax_default_matmul_precision is None:
         return None
@@ -472,8 +471,8 @@ def _compare_params(left: dict[str, Any], right: dict[str, Any]) -> None:
 
 def _variance(eq: Any, a: Any) -> None:
     """Allow the single library-owned variance expansion with correction zero."""
-    import jax  # noqa: PLC0415
-    import jax.numpy as jnp  # noqa: PLC0415
+    jax = jax_module()
+    jnp = jax.numpy
 
     _require(
         eq is not None

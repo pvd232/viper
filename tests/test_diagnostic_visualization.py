@@ -25,13 +25,13 @@ def record(tmp_path_factory: pytest.TempPathFactory) -> DiagnosticRecord:
     return reload(job.plan, ref, **paths)
 
 
-@pytest.mark.documentation(("docs/reference/api.md", "python", (1,)))
+@pytest.mark.documentation(("docs/reference/api.md", "python", (8,)))
 def test_original_occurrences(
     record: DiagnosticRecord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Keep repeated assignments, role order and undefinedness visible."""
     monkeypatch.chdir(tmp_path)
-    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[1]
+    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[8]
     exec(compile(program, "docs/reference/api.md", "exec"), {"record": record})
     svg = (tmp_path / "diagnostic.svg").read_text(encoding="utf-8")
     root = ET.fromstring(svg)
@@ -144,12 +144,12 @@ def test_finite_range(
         many.select("score_1")
 
 
-@pytest.mark.documentation(("docs/reference/api.md", "python", (2,)))
+@pytest.mark.documentation(("docs/reference/api.md", "python", (9,)))
 def test_successive_requests(tmp_path: Path) -> None:
     """Execute the documented session and retain the first worker identity."""
     job = make_job(tmp_path)
     paths = dict(root=job.root, artifact=job.path, binary=job.binary, store=job.root)
-    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[2]
+    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[9]
     values: dict[str, Any] = {"plan": job.plan, "paths": paths}
     exec(compile(program, "docs/reference/api.md", "exec"), values)
     ref = values["ref"]

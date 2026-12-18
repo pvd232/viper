@@ -89,7 +89,7 @@ training = stage(
             relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     },
-    metrics=(mse,),
+    computations=(mse,),
     objective=min(mse),
 )
 study = experiment(

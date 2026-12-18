@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from typing import Literal, cast
 
 from .._measurement import citations
+from .._portable_run import decode_result, result_path
 from ..benchmark import (
     ArtifactComparisonReceipt,
     BenchmarkMetricResult,
@@ -63,8 +64,6 @@ def _portable_evidence(
     """Require multi-field evidence to match its declared stage output exactly."""
     if not reference.stored_at.path.endswith(".portable.json"):
         return False
-
-    from .._portable_run import decode_result, result_path  # noqa: PLC0415
 
     result = records.resolve(reference, decode_result, "invalid portable result")
     owner = result.authorization.origin

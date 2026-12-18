@@ -12,9 +12,21 @@ from uuid import uuid4
 
 from pydantic import AwareDatetime, Field, TypeAdapter
 
+from . import _measurement, _rational_spec, _result
 from . import ontology as o
 from ._batch_publication import _checked, _complete, _start
-from ._metric_batch import exact
+from ._deferred import (
+    _export,
+    _portable_results,
+    _portable_run,
+    _registered,
+    _source,
+    _verification_storage,
+    metrics,
+    runs,
+    verification,
+)
+from ._metric_batch import exact, selected_fields
 from ._metric_call import (
     BoundPlan,
     NativeObservation,
@@ -30,8 +42,9 @@ from ._metric_numpy import (
     validate_traces,
 )
 from ._ontology import Position, Recording
-from .evidence import VerificationError
+from .evidence import VerificationError, VerifiedRunResult
 from .ids import MetricId, RunId, StageId
+from .repository import resolve_path
 from .storage import ArtifactStore
 
 _REQUEST = "viper/array-request/1"
@@ -58,6 +71,10 @@ _active: ContextVar[sqlite3.Connection | None] = ContextVar(
 )
 
 
+_upstream: ContextVar[dict | None] = ContextVar("stage_inputs", default=None)
+_scope: ContextVar[tuple | None] = ContextVar("stage_scope", default=None)
+
+
 def require_workspace() -> None:
     """Resolve the destination before a native function can cause side effects."""
     if _active.get() is None:
@@ -76,18 +93,71 @@ def _records(*, write=False):
 
 
 @contextmanager
-def stage_results(root):
-    """Keep staged writes in memory until declared access closes successfully."""
+def stage_results(root, *, scope=None, upstream=None):
+    """Import only declared result closures before entering the file boundary."""
+    sources = upstream or {}
+    refs = tuple(
+        dict.fromkeys(
+            o.ArtifactRef(digest=digest)
+            for _, streams in sources.values()
+            for digests in streams.values()
+            for digest in digests
+        )
+    )
     with closing(sqlite3.connect(":memory:")) as db:
-        o.Records(db, initialize=True)
+        if refs:
+            if scope is None:
+                raise VerificationError("upstream results require a stage scope")
+            with ArtifactStore(root).transaction() as records:
+                snapshot = _measurement.metric_evidence(records, refs)
+            imported = _measurement.metric_snapshot(db, snapshot, writable=True)
+            for stage, streams in sources.values():
+                for computation, digests in streams.items():
+                    metric_id = metrics.metric_definition(computation).metric_id
+                    for position, digest in enumerate(digests):
+                        ref = o.ArtifactRef(digest=digest)
+                        row = imported.read(ref, o.Result)
+                        app = imported.read(row.producer, o.Application)
+                        coords = _recording(imported, row, app, batch=True)
+                        if coords is None or coords[:5] != (
+                            *scope[:2],
+                            stage,
+                            metric_id,
+                            position,
+                        ):
+                            raise VerificationError(
+                                "different upstream result occurrence"
+                            )
+            db.commit()
+        else:
+            o.Records(db, initialize=True)
         token = _active.set(db)
+        inputs = _upstream.set(sources)
+        current = _scope.set((scope, frozenset(ref.digest for ref in refs)))
         try:
             yield
         finally:
+            _scope.reset(current)
+            _upstream.reset(inputs)
             _active.reset(token)
         if db.execute("SELECT 1 FROM records LIMIT 1").fetchone():
             with ArtifactStore(root).transaction(write=True) as records:
                 records.retain(db)
+
+
+def upstream_result(name, computation, position):
+    """Resolve an exact occurrence by input name and frozen callable identity."""
+    source = (_upstream.get() or {}).get(name)
+    if source is None or computation not in source[1]:
+        raise ValueError("input does not provide the requested computation")
+    digests = source[1][computation]
+    if position is None:
+        if len(digests) != 1:
+            raise ValueError("multiple results for this input, specify position")
+        position = 0
+    if type(position) is not int or not 0 <= position < len(digests):
+        raise ValueError("invalid upstream result position")
+    return load(o.ArtifactRef(digest=digests[position]))
 
 
 def _coordinates(records, stage):
@@ -102,8 +172,6 @@ def _coordinates(records, stage):
 
 def _recording(records, metric, app, *, expected=None, batch=False):
     """Decode the same immutable recording for result loading and run verification."""
-    from .metrics import recording_coordinates  # noqa: PLC0415
-
     if not batch and len(app.arguments) == 1 and expected is None:
         return None
     if (
@@ -129,7 +197,7 @@ def _recording(records, metric, app, *, expected=None, batch=False):
         )
     except ValueError as exc:
         raise VerificationError("invalid stage recording") from exc
-    coords = recording_coordinates(stamp, metric_id, position, named)
+    coords = metrics.recording_coordinates(stamp, metric_id, position, named)
     if (
         (expected is not None and coords != expected)
         or json.dumps(coords, separators=(",", ":")).encode() != data.content
@@ -173,8 +241,143 @@ def _issued_call(
     return assignment.calls[0]
 
 
+def _verified_run(run_id: RunId) -> VerifiedRunResult:
+    """Use the workspace's trusted source for both local and relocated evidence."""
+    store = ArtifactStore()
+    root = store.repository_root
+    archive = root / ".viper" / "bundles" / run_id
+    if archive.exists() or archive.is_symlink():
+        manifest = resolve_path(
+            root, f".viper/bundles/{run_id}/manifest.json", operation="read"
+        )
+        _, verified = _export.verify_bundle(manifest.parent, root=root)
+        return verified
+    reference = runs.resolve(run_id, root=root)
+    policy, source = _source.run_source_policy(root, None)
+    with _source.RunFetcher(
+        root, store, next(iter(policy.trusted_source_repositories)), local_source=source
+    ) as fetcher:
+        return verification.VerificationSession(
+            policy, _verification_storage.RecordResolver(fetcher)
+        ).verify_run_reference(reference)
+
+
+_sessions: ContextVar[dict | None] = ContextVar("verification_session", default=None)
+
+
+@contextmanager
+def verification_session():
+    """Limit verified run and membership reuse to a single publication call."""
+    token = _sessions.set({})
+    try:
+        yield
+    finally:
+        _sessions.reset(token)
+
+
+def _membership(run_id):
+    cache = _sessions.get()
+    if cache is not None and run_id in cache:
+        return cache[run_id]
+    verified = _verified_run(run_id)
+    index = {}
+    for row in verified.measurements:
+        entry = metrics.stage_recording(row)
+        if entry is not None:
+            if entry.ref.digest in index:
+                raise VerificationError("duplicate measurement in sealed run")
+            index[entry.ref.digest] = (row, entry)
+    if cache is not None:
+        cache[run_id] = verified, index
+    return verified, index
+
+
+def require_stage_membership(stored: o.Result) -> None:
+    """Require this exact occurrence in a successful stage's sealed stream."""
+    if stored.metric_id is None or _active.get() is not None:
+        raise VerificationError("publication requires a verified stage measurement")
+    with _records() as records:
+        app = records.read(stored.producer, o.Application)
+        coords, evidence = _specification_record(records, stored.ref, stored, app)
+    run_id, attempt, stage = coords[:3]
+    try:
+        verified, index = _membership(run_id)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        raise VerificationError(
+            "publication requires a verified stage measurement"
+        ) from exc
+    if (
+        verified.plan.run.run_id == run_id
+        and verified.result.status == "succeeded"
+        and verified.result.successful_attempt_id == attempt
+        and stage in verified.resolved_stages
+        and stage not in verified.reuse
+    ):
+        pair = index.get(stored.ref.digest)
+        if pair is not None:
+            row, entry = pair
+            if (
+                entry.ref == stored.ref
+                and entry.observation == evidence
+                and row.fields == stored.fields
+                and metrics.recording_coordinates(
+                    row.producer, entry.metric_id, entry.position, entry.named
+                )
+                == coords
+            ):
+                return
+    raise VerificationError("measurement is absent from the successful stage")
+
+
 def _specification_record(records, ref, metric, app, *, expected=None):
-    """Authenticate a single-call batch, its verifier and original stage identity."""
+    """Authenticate the occurrence and each direct argument in its frozen call."""
+    coords, observation, _ = _certificate(records, ref, metric, app, expected=expected)
+    return coords, observation
+
+
+def selected_parent(records, ref, coords):
+    """Resolve one certified parent without recursively traversing the graph.
+
+    Each parent receives its own input validation in the sealed stage and
+    topological replay. A cached payload never skips the edge's type or scope.
+    """
+    if len(ref.selector) != 1 or type(ref.selector[0]) is not str:
+        raise ValueError("expected a single named result field")
+    parent = o.ArtifactRef(digest=ref.digest)
+    cache = _sessions.get()
+    key = ("parent", records, parent.digest)
+    if cache is not None and key in cache:
+        previous, observation, app, payload = cache[key]
+    else:
+        row = records.read(parent, o.Result)
+        app = records.read(row.producer, o.Application)
+        previous, observation, payload = _certificate(
+            records, parent, row, app, follow=False
+        )
+        if cache is not None:
+            cache[key] = previous, observation, app, payload
+    if previous[:2] != coords[:2]:
+        raise ValueError("selected result belongs to a different run or attempt")
+    if previous[2] != coords[2]:
+        # A closure may contain grandparents. Only direct upstream streams
+        # can supply new arguments. Replay checks each original consumer
+        # independently against the frozen plan in verify_attempt_files.
+        context = _scope.get()
+        if context is not None:
+            current, direct = context
+            if (current is None or current == coords[:3]) and ref.digest not in direct:
+                raise ValueError("selected result is not a declared stage input")
+        return observation, app, payload
+    # Position belongs to one declared computation's stream. The stage has
+    # no shared counter across computations, even when steps happen to match.
+    if previous[3] == coords[3] and previous[4] >= coords[4]:
+        raise ValueError("selected result must precede the consumer in its stream")
+    return observation, app, payload
+
+
+def _certificate(records, ref, metric, app, *, expected=None, follow=True):
+    """Validate the issued proof and recover authoritative scientific data."""
+    payload = None
     coords = _recording(records, metric, app, expected=expected, batch=True)
     if coords is None:
         raise VerificationError("missing stage recording")
@@ -199,13 +402,29 @@ def _specification_record(records, ref, metric, app, *, expected=None):
     body = json.loads(scope.content)
     if (
         type(body) is not list
+        or definition.purpose != "metric"
+        or tuple(k for k, _ in app.arguments) != definition.inputs
+        or tuple(k for k, _ in values) != definition.outputs
         or verdict.fields.reason != scope.format
         or checker.outputs != ("verdict",)
         or any(ref.selector for _, ref in call.arguments)
         or definition.nullable
     ):
         raise VerificationError("invalid stage verification scope")
-    if scope.format == "viper/boolean-rates/1" and len(body) == 7:
+    dependencies = ()
+    if scope.format == "viper/registered-computation/1":
+        try:
+            spec, identity, payload = _registered.validate(
+                definition, coords, scope, values
+            )
+            if follow:
+                _, dependencies = _registered._inputs(records, spec, app, coords)
+        except ValueError as exc:
+            raise VerificationError(str(exc)) from exc
+        kind = "registered"
+        name, digest = spec.specification, spec.sha256
+        input_format = None
+    elif scope.format == "viper/boolean-rates/1" and len(body) == 7:
         kind = "boolean-rates"
         name, _, inputs, outputs, _, digest, identity = body
         if (
@@ -215,9 +434,9 @@ def _specification_record(records, ref, metric, app, *, expected=None):
         ):
             raise VerificationError("different Boolean rate signature")
         input_format = "viper/boolean-column/1"
-    elif scope.format == "viper/rational-specification/1" and len(body) == 5:
+    elif scope.format == _rational_spec._FORMAT and len(body) == 7:
         kind = "rational"
-        name, digest, identity, packet, _ = body
+        name, digest, identity, packet, *_ = body
         request = json.loads(packet) if type(packet) is str else None
         if (
             type(request) is not dict
@@ -226,16 +445,29 @@ def _specification_record(records, ref, metric, app, *, expected=None):
             or coords[-1]
         ):
             raise VerificationError("different rational signature")
-        input_format = "viper/rational-input/1"
+        try:
+            dependencies = _rational_spec.validate(
+                records, app, coords, body, follow=follow
+            )
+        except (ValueError, TypeError, KeyError) as exc:
+            raise VerificationError(
+                "invalid rational inputs or required sources"
+            ) from exc
+        input_format = None
     else:
         raise VerificationError("unsupported stage specification scope")
-    if identity != definition.implementation or any(
-        arg.selector or records.read(arg, o.Data).format != input_format
-        for _, arg in app.arguments[:-1]
+    if (
+        identity != definition.implementation
+        or input_format is not None
+        and any(
+            arg.selector or records.read(arg, o.Data).format != input_format
+            for _, arg in app.arguments[:-1]
+        )
     ):
         raise VerificationError("different stage specification inputs")
     observation = SpecificationObservation(
         kind=kind,
+        dependencies=dependencies,
         definition=name,
         specification_sha256=digest,
         checker_sha256=checker.implementation,
@@ -246,7 +478,11 @@ def _specification_record(records, ref, metric, app, *, expected=None):
         exact=values,
         words=metric.fields,
     )
-    return coords, observation
+    if follow:
+        cache = _sessions.get()
+        if cache is not None:
+            cache[("parent", records, ref.digest)] = coords, observation, app, payload
+    return coords, observation, payload
 
 
 def publish_stage_batch(owner, values, checker, verify, reason, coordinates):
@@ -256,7 +492,7 @@ def publish_stage_batch(owner, values, checker, verify, reason, coordinates):
     rows, scope = _checked(values, verify)
     with _records(write=True) as records:
         _, (ref,) = _complete(records, owner, rows, checker, scope, reason)
-        metric = records.read(ref, o.MetricResult)
+        metric = records.read(ref, o.Result)
         app = records.read(metric.producer, o.Application)
         coords, obs = _specification_record(
             records, ref, metric, app, expected=coordinates
@@ -300,12 +536,10 @@ def _native_observation(records, ref, metric, app):
 
 def validate_recording(records, row, detail):
     """Require the same registered owner, occurrence, coordinates and field order."""
-    from .metrics import recording_coordinates  # noqa: PLC0415
-
     ref, obs = detail.ref, detail.observation
-    metric = records.read(ref, o.MetricResult)
+    metric = records.read(ref, o.Result)
     app = records.read(metric.producer, o.Application)
-    coords = recording_coordinates(
+    coords = metrics.recording_coordinates(
         row.producer, detail.metric_id, detail.position, detail.named
     )
     if metric.fields != row.fields:
@@ -381,7 +615,7 @@ def publish(plan: BoundPlan, owner: str, *, include_result: bool = False, stage=
     if not isinstance(observed, PortableObservation) or observed.executions != starts:
         raise VerificationError("unexpected metric worker identities")
     with _records(write=True) as records:
-        metric = o.MetricResult(producer=producer, fields=observed.words)
+        metric = o.Result(producer=producer, fields=observed.words)
         ref = records.complete(metric)
         proof = records.attach(
             "authorization",
@@ -403,12 +637,12 @@ def native(
 @overload
 def native(
     result: Result, *, stage=None, include_result: Literal[True]
-) -> o.MetricResult: ...
+) -> o.Result: ...
 
 
 def native(
     result: Result, *, stage=None, include_result: bool = False
-) -> o.ArtifactRef | o.MetricResult:
+) -> o.ArtifactRef | o.Result:
     """Record a native observation without issuing a numerical certificate."""
     obs = result.evidence
     if not isinstance(obs, NativeObservation):
@@ -428,7 +662,7 @@ def native(
             obs.owner,
             (uuid4().hex,),
         )
-        metric = o.MetricResult(producer=producer, fields=fields)
+        metric = o.Result(producer=producer, fields=fields)
         ref = records.complete(metric)
         return _bind(metric, ref, native=obs, stage=stage) if include_result else ref
 
@@ -496,9 +730,9 @@ def _check(records, ref, metric, app, proof):
     return call, obs
 
 
-def _bind(metric, ref, *, exact=None, native=None, stage=None) -> o.MetricResult:
+def _bind(metric, ref, *, exact=None, native=None, stage=None) -> o.Result:
     """Attach the issued reference and evidence without changing the stored result."""
-    details: dict[str, object] = {"_payload": (metric.producer, metric.fields, ref)}
+    details: dict[str, object] = {}
     if stage is not None:
         _, _, _, metric_id, _, epoch, step, _, _ = stage
         details.update(_metric_id=metric_id, _epoch=epoch, _step=step)
@@ -524,14 +758,16 @@ def _bind(metric, ref, *, exact=None, native=None, stage=None) -> o.MetricResult
         ):
             raise VerificationError("exact values disagree with recorded fields")
         details.update(_exact=tuple(exact), _status="certified")
+    attributes = tuple(details.get(key) for key in _result.ISSUED_ATTRIBUTES)
+    details["_payload"] = (metric.producer, metric.fields, ref, attributes, None)
     return metric.model_copy(update=details)
 
 
-def load(ref: o.ArtifactRef) -> o.MetricResult:
+def load(ref: o.ArtifactRef) -> o.Result:
     if not isinstance(ref, o.ArtifactRef) or ref.selector:
         raise VerificationError("load expects a whole metric reference")
     with _records() as records:
-        metric = records.read(ref, o.MetricResult)
+        metric = records.read(ref, o.Result)
         app = records.read(metric.producer, o.Application)
         proof = records.lookup("authorization", ref.digest)
         if proof is not None:
@@ -549,12 +785,23 @@ def load(ref: o.ArtifactRef) -> o.MetricResult:
             )
         if len(app.arguments) >= 2 and app.arguments[-1][0] == "recording":
             coords, obs = _specification_record(records, ref, metric, app)
-            return _bind(metric, ref, exact=obs.exact, stage=coords)
+            context = _scope.get()
+            if context is not None:
+                current, direct = context
+                if (
+                    current is not None
+                    and current != coords[:3]
+                    and ref.digest not in direct
+                ):
+                    raise ValueError("result is not a declared stage input")
+            issued = _bind(metric, ref, exact=obs.exact, stage=coords)
+            if obs.kind == "registered":
+                return _result.attach(issued, _registered.restore(records, ref))
+            return issued
         if records.lookup("portable", ref.digest) is None:
             return checked_fields(records, ref) or _bind(metric, ref)
-    from ._portable_run import evidence  # noqa: PLC0415
 
-    return _bind(metric, ref, exact=tuple(evidence(ref).exact.items()))
+    return _bind(metric, ref, exact=tuple(_portable_run.evidence(ref).exact.items()))
 
 
 def audit(ref: o.ArtifactRef) -> o.VerificationResult:
@@ -562,7 +809,7 @@ def audit(ref: o.ArtifactRef) -> o.VerificationResult:
     if not isinstance(ref, o.ArtifactRef) or ref.selector:
         raise VerificationError("audit expects a whole metric reference")
     with _records() as records:
-        metric = records.read(ref, o.MetricResult)
+        metric = records.read(ref, o.Result)
         proof = records.lookup("authorization", ref.digest)
         if proof is not None:
             checked_request = _check(
@@ -577,9 +824,7 @@ def audit(ref: o.ArtifactRef) -> o.VerificationResult:
                 raise VerificationError("this result has no replayable expression")
             checked_request = None
     if checked_request is None:
-        from ._portable_results import audit_metric  # noqa: PLC0415
-
-        return audit_metric(ref)
+        return _portable_results.audit_metric(ref)
     call, obs = checked_request
     replay = call.model_copy(
         update={"owner": uuid4().hex, "starts": (uuid4().hex, uuid4().hex)}
@@ -637,16 +882,14 @@ def expression(records, ref):
     proof = records.lookup("authorization", ref.digest)
     if proof is None:
         return None
-    metric = records.read(ref, o.MetricResult)
+    metric = records.read(ref, o.Result)
     app = records.read(metric.producer, o.Application)
     return _check(records, ref, metric, app, proof)[1]
 
 
-def checked_fields(records: o.Records, ref: o.ArtifactRef) -> o.MetricResult | None:
+def checked_fields(records: o.Records, ref: o.ArtifactRef) -> o.Result | None:
     """Recover a checked occurrence, preserving its full numerical evidence."""
-    from ._metric_batch import selected_fields  # noqa: PLC0415
-
     fields = selected_fields(records, ref)
     if fields is None:
         return None
-    return _bind(records.read(ref, o.MetricResult), ref, exact=fields)
+    return _bind(records.read(ref, o.Result), ref, exact=fields)

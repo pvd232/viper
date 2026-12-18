@@ -474,7 +474,7 @@ def test_stdio_executes_a_saved_training_plan(
     shutil.copy(source_root / "pyproject.toml", root / "pyproject.toml")
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     journal_raw = (
-        "## Observations\r\nMetric: mean_squared_error\r\nStage: train\r\n"
+        "## Observations\r\nMetric: training_mse\r\nStage: train\r\n"
         "Epoch: 20\r\nThe saved α-model reached a finite loss.\r\n"
     ).encode()
     if journal:

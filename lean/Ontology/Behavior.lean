@@ -1007,12 +1007,28 @@ def compiler : List Boundary := [
     test "x/x" "1" (· == "x/x")⟩,
   ⟨"publication.py", "_Claim", "result", "Reject a different result reference with identical displayed numbers",
     test "expected" "other" (· == "expected")⟩,
+  ⟨"publication.py", "Paper", "bind", "Keep a macro bound to its chosen field even when two fields display the same value",
+    test ["Retention","retention","50%"] ["Retention","exclusion","50%"] (fun xs => xs[1]? == some "retention")⟩,
   ⟨"specifications.py", "BooleanRates", "definition", "Select the intended rate declaration in a module with several definitions",
     test "QC.retain" "QC.exclude" (· == "QC.retain")⟩,
   ⟨"specifications.py", "_Contract", "tables", "Detect disagreement on a single Boolean input combination",
     test [0,0,1,1] [0,1,1,1] (· == [0,0,1,1])⟩,
   ⟨"specifications.py", "RationalSpec", "inputs", "Preserve operand order for noncommutative expressions",
-    test ["x","y"] ["y","x"] (· == ["x","y"])⟩
+    test ["x","y"] ["y","x"] (· == ["x","y"])⟩,
+  ⟨"_methods.py", "Computation", "sha256", "Reject a changed implementation of a registered computation",
+    test "pinned" "changed" (· == "pinned")⟩,
+  ⟨"_result.py", "Clustering", "assignments", "Recover the assigned cluster for each input in order",
+    test [0,1] [1,0] (· == [0,1])⟩,
+  ⟨"_result.py", "Bounded", "upper", "Require the entire certified interval to lie below the threshold",
+    test 1 2 (· < 2)⟩,
+  ⟨"_result.py", "Selected", "ref", "Retain the producing result when two selections agree in value",
+    test "first" "second" (· == "first")⟩,
+  ⟨"_metric_numpy.py", "_RegisteredCall", "name", "Select the intended registered method for the same input packet",
+    test "mse" "silhouette" (· == "mse")⟩,
+  ⟨"_metric_numpy.py", "_RegisteredReply", "job", "Reject a registered service reply from another invocation",
+    test "expected" "other" (· == "expected")⟩,
+  ⟨"_registered.py", "RegisteredPlan", "identity", "Bind a registered evaluator to the selected implementation",
+    test "expected" "changed" (· == "expected")⟩
 ]
 
 theorem compiler_inventory : compiler.map Runtime.key = Reduction.compiler := by

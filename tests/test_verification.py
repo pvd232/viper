@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
+import sys
 import tempfile
 import unittest
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import UTC, datetime
+from fractions import Fraction
 from io import BytesIO
+from itertools import permutations, product
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -38,14 +42,28 @@ from tests.fixtures import (
     verification_policy,
 )
 from tests.git_repository import run_git
-from viper import _metric_records, config, keys, metrics
+from viper import (
+    _methods,
+    _metric_records,
+    _rational_spec,
+    _registered,
+    config,
+    keys,
+    metrics,
+    publication,
+)
 from viper import _subprocess as subprocess
 from viper import ontology as o
+from viper._batch_publication import _complete, _start
 from viper._measurement import metric_evidence
+from viper._metric_call import SpecificationObservation
+from viper._ontology import Recording
 from viper._schema import NonEmptyStr
 from viper._source import RunFetcher
 from viper._verification.attempt import (
     _verify_measurement_stream,
+    _verify_stage_dependencies,
+    require_stage_measurements,
     verify_attempt_files,
 )
 from viper._verification.plan import (
@@ -108,7 +126,7 @@ from viper.references import (
     is_huggingface_file,
 )
 from viper.repository import RootError, read_local_git_source, read_source
-from viper.reuse import ExecutedStageCompletion
+from viper.reuse import ExecutedStageCompletion, ReusedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
@@ -1540,6 +1558,41 @@ class RunAndStageVerificationTests(unittest.TestCase):
         self.assertEqual(
             measurements[0].fields, (("training_loss", 4591870180066957722),)
         )
+        direct = metric_spec("training_loss", "training")
+        missing = attempt.model_copy(update={"measurement_files": ()})
+        for status in ("succeeded", "failed"):
+            with self.assertRaisesRegex(VerificationError, "at least one measurement"):
+                verify_attempt_files(
+                    missing.model_copy(update={"status": status}),
+                    run,
+                    {"train": spec},
+                    metric_specs=(direct,),
+                    resolved_stages={},
+                    fetcher=lambda location: documents[location.path],
+                )
+        reused = ComputationResult.model_construct(
+            completion=ReusedStageCompletion.model_construct()
+        )
+        self.assertEqual(
+            verify_attempt_files(
+                missing,
+                run,
+                {"train": spec},
+                metric_specs=(direct,),
+                resolved_stages={"train": reused},
+                fetcher=lambda location: documents[location.path],
+            ),
+            (),
+        )
+        with self.assertRaisesRegex(VerificationError, "reused stage"):
+            verify_attempt_files(
+                attempt,
+                run,
+                {"train": spec},
+                metric_specs=(direct,),
+                resolved_stages={"train": reused},
+                fetcher=lambda location: documents[location.path],
+            )
         with self.assertRaisesRegex(VerificationError, "missing stage metric receipt"):
             verify_attempt_files(
                 attempt,
@@ -1581,6 +1634,17 @@ class RunAndStageVerificationTests(unittest.TestCase):
             ),
             measurements,
         )
+
+    def test_direct_eval_measurements_are_singular(self) -> None:
+        """Check each declaration independently at stage exit and attempt replay."""
+        stage = EvalApplication.model_construct(metric_ids=("loss", "score"))
+        for count in (0, 2):
+            with self.assertRaisesRegex(VerificationError, "exactly one.*score"):
+                require_stage_measurements(
+                    "evaluate", stage, {"loss": 1, "score": count}
+                )
+        require_stage_measurements("evaluate", stage, {"loss": 1, "score": 1})
+        require_stage_measurements("train", train_spec(), {"training_loss": 2})
 
     def test_failed_attempt_may_retain_log_for_interrupted_stage(self) -> None:
         """Verify that failed attempt may retain log for interrupted stage."""
@@ -1629,6 +1693,436 @@ class RunAndStageVerificationTests(unittest.TestCase):
         )
 
         self.assertEqual(measurements, ())
+
+
+def _dependency_row(
+    name: str,
+    *inputs: tuple[str, str, str],
+    run_id: str = RUN_ID,
+    attempt_id: int = 1,
+    stage_id: str = "select",
+    metric_id: str | None = None,
+    position: int = 0,
+) -> metrics.RecordedMetric:
+    """Build a typed stream entry for the graph check after receipt verification."""
+    digest = sha256(name.encode())
+    fields = ("retention", "exclusion") if name == "rates" else ("value",)
+    observation = SpecificationObservation(
+        kind="boolean-rates" if name == "rates" else "rational",
+        dependencies=tuple(
+            (arg, sha256(parent.encode()), field) for arg, parent, field in inputs
+        ),
+        definition=name,
+        specification_sha256=digest,
+        checker_sha256=digest,
+        owner=digest,
+        plan=digest,
+        receipt=digest,
+        fields=fields,
+        exact=tuple((key, Fraction(1, 2)) for key in fields),
+        words=tuple((key, 0x3FE0000000000000) for key in fields),
+    )
+    entry = metrics._StageRecording(
+        metric_id=metric_id or name,
+        ref=o.ArtifactRef(digest=digest),
+        observation=observation,
+        position=position,
+        named=len(fields) > 1,
+    )
+    return metrics.RecordedMetric(
+        producer=Recording(
+            run_id=run_id,
+            attempt_id=attempt_id,
+            stage_id=stage_id,
+            measured_at=datetime(2026, 12, 18, tzinfo=UTC),
+            step=1,
+            evidence=entry.model_dump_json(),
+        ),
+        fields=observation.words,
+    )
+
+
+def _interleaved_rows(*, cycle: bool) -> list[metrics.RecordedMetric]:
+    """Two streams whose selected-field edges alone are always acyclic."""
+    from_b = ("source", "b1", "value")
+    from_a = ("source", "a1" if cycle else "a0", "value")
+    early, late = ((from_b,), ()) if cycle else ((), (from_b,))
+    a0 = _dependency_row("a0", *early, metric_id="a")
+    a1 = _dependency_row("a1", *late, metric_id="a", position=1)
+    b0 = _dependency_row("b0", from_a, metric_id="b")
+    b1 = _dependency_row("b1", metric_id="b", position=1)
+    return [b0, b1, a0, a1]
+
+
+def test_field_dependency_correspondence() -> None:
+    """FP-T17 compares live Lean and Python decisions on the same focused cases."""
+
+    def accepts(check, *args) -> bool:
+        try:
+            check(*args)
+        except (ValueError, VerificationError):
+            return False
+        return True
+
+    # Two distinct, equal occurrences with stored exact fractions. This fixture
+    # starts at the certificate boundary, independently of scientific replay.
+    plan = sha256(b"rates")
+    fields = ("retention", "exclusion")
+    inputs = ("controls", "passed")
+    definition = o.Definition(
+        purpose="metric",
+        implementation=plan,
+        inputs=(*inputs, "recording"),
+        outputs=fields,
+    )
+    scope = o.Data(
+        format="viper/boolean-rates/1",
+        content=json.dumps(
+            ["rates", "", inputs, fields, "", sha256(b"spec"), plan]
+        ).encode(),
+    )
+    coords = (
+        RUN_ID,
+        1,
+        "select_cells",
+        "rates",
+        0,
+        None,
+        1,
+        "2026-12-18T00:00:00+00:00",
+        True,
+    )
+    with closing(sqlite3.connect(":memory:")) as db:
+        records = o.Records(db, initialize=True)
+
+        def issue(position: int) -> o.ArtifactRef:
+            stamp = (*coords[:4], position, *coords[5:])
+            row = {
+                key: o.Data(format="viper/boolean-column/1", content=bits)
+                for key, bits in zip(inputs, (b"111", b"110"), strict=True)
+            }
+            owner = _start(
+                records,
+                definition,
+                ({**row, **dict(_metric_records._coordinates(records, stamp))},),
+                1,
+            )
+            exact = (("retention", Fraction(2, 3)), ("exclusion", Fraction(1, 3)))
+            _, (ref,) = _complete(
+                records, owner, (exact,), sha256(b"checker"), scope, scope.format
+            )
+            return ref
+
+        first, second = issue(0), issue(1)
+        keep, drop = first.select("retention"), first.select("exclusion")
+        literal = o.Data(format=_rational_spec._INPUT, content=b"2/3")
+
+        def resolve(
+            left=keep,
+            right=drop,
+            source=plan,
+            field="retention",
+            attempt=1,
+            group=fields,
+        ):
+            rules = (("retention", source, field), ("exclusion", plan, "exclusion"))
+            return _rational_spec.resolve_inputs(
+                records,
+                (("retention", left), ("exclusion", right)),
+                (RUN_ID, attempt, "select_cells", "ratio", 0, *coords[5:]),
+                (rules, group),
+            )
+
+        values, edges = resolve()
+        host = {
+            "third": values[1] == Fraction(1, 3),
+            "rounded": values[1] == Fraction.from_float(1 / 3),
+            "required_literal": accepts(resolve, literal),
+            "wrong_selector": accepts(resolve, keep, drop, plan, "exclusion"),
+            "wrong_plan": accepts(resolve, keep, drop, sha256(b"other")),
+            "wrong_attempt": accepts(resolve, keep, drop, plan, "retention", 2),
+            "mixed": accepts(resolve, keep, second.select("exclusion")),
+            "shared": edges == tuple((name, first.digest, name) for name in fields),
+            "wrong_group_order": accepts(
+                resolve, keep, drop, plan, "retention", 1, fields[::-1]
+            ),
+        }
+        # Read the same issued occurrence again with the verification cache
+        # warm. Every consumer must independently meet the stream constraint.
+        with _metric_records.verification_session():
+            for label, parent, stream, index in (
+                ("same_stream_prior", first, "rates", 1),
+                ("same_stream_forward", second, "rates", 0),
+                ("same_stream_equal", first, "rates", 0),
+                ("parallel_streams", second, "ratio", 0),
+            ):
+                host[label] = accepts(
+                    _metric_records.selected_parent,
+                    records,
+                    parent.select("retention"),
+                    (*coords[:3], stream, index, *coords[5:]),
+                )
+    rates = _dependency_row("rates")
+    ratio = _dependency_row("ratio", *((n, "rates", n) for n in fields))
+    back = _dependency_row("rates", ("value", "ratio", "value"))
+    child = _dependency_row(
+        "ratio", *((n, "rates", n) for n in fields), stage_id="report"
+    )
+    direct = frozenset({("select", "report")})
+    host["cross_direct"] = accepts(_verify_stage_dependencies, [rates, child], direct)
+    host["cross_undeclared"] = accepts(_verify_stage_dependencies, [rates, child])
+    host["cross_reverse"] = accepts(
+        _verify_stage_dependencies, [rates, child], frozenset({("report", "select")})
+    )
+    host["cross_attempt"] = accepts(
+        _verify_stage_dependencies,
+        [_dependency_row("rates", attempt_id=2), child],
+        direct,
+    )
+    host["order"] = accepts(_verify_stage_dependencies, [rates, ratio])
+    host["missing"] = accepts(_verify_stage_dependencies, [ratio])
+    host["cycle"] = accepts(_verify_stage_dependencies, [back, ratio])
+    host["interleaved_cycle"] = accepts(
+        _verify_stage_dependencies, _interleaved_rows(cycle=True)
+    )
+    host["interleaved_valid"] = accepts(
+        _verify_stage_dependencies, _interleaved_rows(cycle=False)
+    )
+    for spec in _methods.registry.values():
+        for name in spec.inputs:
+            for key in ("assignments", "centers", "iterations", "converged", "inertia"):
+                host[f"{spec.name}.{name}.{key}"] = accepts(
+                    _registered._selected_field, spec, name, first.select(key)
+                )
+
+    run = subprocess.run(
+        [
+            sys.executable,
+            "tools/verify_lean.py",
+            "Methods.CheckResult",
+            "Methods.CheckDependency",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    (cases,) = (
+        json.loads(line.split("VIPER_FIELD_CASES ", 1)[1])
+        for line in (run.stdout + run.stderr).splitlines()
+        if "VIPER_FIELD_CASES " in line
+    )
+    assert len(cases) == len(host)
+    assert dict(cases) == host
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+@pytest.mark.parametrize("shared", [True, False])
+def test_publication_requires_trust_on_each_project_edge(
+    monkeypatch: pytest.MonkeyPatch, reverse: bool, shared: bool
+) -> None:
+    """A sibling's trusted parent cannot authorize a result or definition reuse."""
+    # Isolate the walk from receipts and Lean. Both branches select the same
+    # project definition, but only the first branch declares it.
+    entries: dict[str, Any] = {}
+    plans: dict[str, Any] = {}
+    calls: dict[str, o.Application] = {}
+    scope = o.Data(format="project", content=b"")
+    recording = o.reference(scope)
+
+    def node(name: str, position: int, *args: o.Result) -> o.Result:
+        inputs = tuple(f"x{i}" for i in range(len(args)))
+        definition = o.Definition(
+            purpose="metric",
+            implementation=sha256(name.encode()),
+            inputs=inputs,
+            outputs=("value",),
+        )
+        stored = definition.model_copy(update={"inputs": (*inputs, "recording")})
+        entries[o.reference(stored).digest] = stored
+        call = o.Application(
+            definition=o.reference(stored),
+            arguments=tuple(
+                (key, o.reference(arg).select("value"))
+                for key, arg in zip(inputs, args, strict=True)
+            )
+            + (("recording", recording),),
+        )
+        result = o.Result(
+            producer=o.reference(call).select(position), fields=(("value", 0),)
+        )
+        ref = o.reference(result)
+        calls[ref.digest] = call
+        entries[ref.digest] = result
+        plans[name] = SimpleNamespace(
+            _definition=lambda: definition,
+            parents={},
+            __viper_metric__=SimpleNamespace(specification=name),
+        )
+        return result
+
+    source = node("source", 0)
+    declared = node("declared", 0, source)
+    other = node("other", 0, source if shared else node("source", 1))
+    branches = (declared, other) if reverse else (other, declared)
+    root = node("root", 0, *branches)
+    root = _metric_records._bind(
+        root,
+        o.reference(root),
+        exact=(("value", Fraction(0)),),
+        stage=(RUN_ID, 1, "select", "root", 0, None, None, None, False),
+    )
+    plans["declared"].parents = {sha256(b"source"): plans["source"]}
+    plans["root"].parents = {
+        sha256(k.encode()): plans[k] for k in ("declared", "other")
+    }
+    registry = SimpleNamespace(read=lambda ref, _: entries[ref.digest])
+    monkeypatch.setattr(_metric_records, "_records", lambda: nullcontext(registry))
+    monkeypatch.setattr(
+        _metric_records, "_issued_call", lambda _, ref, __: calls[ref.digest]
+    )
+    monkeypatch.setattr(publication, "_origin", lambda *_: (scope, "", ""))
+    monkeypatch.setattr(metrics, "_compile_specification", lambda fn: fn)
+    with pytest.raises(VerificationError, match="missing trusted parent"):
+        publication._claim(plans["root"], root)
+
+
+def test_stage_dependencies_accept_shared_parents_in_any_stream_order() -> None:
+    """A diamond and two distinct selections from one occurrence are both valid."""
+    rates = _dependency_row("rates")
+    ratio = _dependency_row(
+        "ratio", ("a", "rates", "retention"), ("b", "rates", "exclusion")
+    )
+    delta = _dependency_row("delta", ("a", "rates", "retention"))
+    combined = _dependency_row(
+        "combined", ("a", "ratio", "value"), ("b", "delta", "value")
+    )
+    _verify_stage_dependencies([combined, delta, ratio, rates])
+
+
+def test_stage_dependencies_respect_order_within_one_stream() -> None:
+    """Compare authenticated positions only inside a single computation stream."""
+    first = _dependency_row("first", metric_id="fit")
+    parent = _dependency_row("previous", metric_id="fit", position=1)
+    edge = ("input", "previous", "value")
+    with pytest.raises(VerificationError, match="cyclic stage"):
+        _verify_stage_dependencies(
+            [_dependency_row("next", edge, metric_id="fit"), parent]
+        )
+    with pytest.raises(VerificationError, match="repeated stage stream position"):
+        _verify_stage_dependencies(
+            [first, parent, _dependency_row("next", edge, metric_id="fit", position=1)]
+        )
+    with pytest.raises(VerificationError, match="missing stage stream predecessor"):
+        _verify_stage_dependencies([parent])
+    _verify_stage_dependencies(
+        [_dependency_row("next", edge, metric_id="fit", position=2), parent, first]
+    )
+    _verify_stage_dependencies([_dependency_row("score", edge), parent, first])
+
+
+def test_stage_dependencies_require_a_feasible_stream_interleaving() -> None:
+    """Independent stream positions can close a cycle across scientific edges."""
+    # A0 → B0 → B1 → A1 satisfies the sealed order of both streams.
+    _verify_stage_dependencies(_interleaved_rows(cycle=False))
+    # A0 → A1 → B0 → B1 → A0 has no valid interleaving.
+    with pytest.raises(VerificationError, match="cyclic stage"):
+        _verify_stage_dependencies(_interleaved_rows(cycle=True))
+
+
+def test_stage_dependencies_match_all_two_stream_orders() -> None:
+    """Compare the verifier with an exhaustive search of the six possible schedules."""
+    events = ("a0", "a1", "b0", "b1")
+    schedules = [
+        order
+        for order in permutations(events)
+        if order.index("a0") < order.index("a1")
+        and order.index("b0") < order.index("b1")
+    ]
+    # Each event may cite one of the two rows from the other stream or neither.
+    choices = [(None, "b0", "b1")] * 2 + [(None, "a0", "a1")] * 2
+    for sources in product(*choices):
+        edges = tuple(zip(events, sources, strict=True))
+        feasible = any(
+            all(
+                parent is None or order.index(parent) < order.index(child)
+                for child, parent in edges
+            )
+            for order in schedules
+        )
+        rows = [
+            _dependency_row(
+                child,
+                *(() if parent is None else (("x", parent, "value"),)),
+                metric_id=child[0],
+                position=int(child[1]),
+            )
+            for child, parent in edges
+        ]
+        for storage_order in permutations(rows):
+            if feasible:
+                _verify_stage_dependencies(list(storage_order))
+            else:
+                with pytest.raises(VerificationError, match="cyclic stage"):
+                    _verify_stage_dependencies(list(storage_order))
+
+
+def test_stage_dependencies_reject_detached_and_ambiguous_edges() -> None:
+    """An equal scalar or a citation from a foreign attempt cannot stand in."""
+    parent = _dependency_row("parent")
+    child = _dependency_row("child", ("input", "parent", "value"))
+    for rows in (
+        [child],
+        [child, _dependency_row("other")],
+        [child, _dependency_row("parent", run_id="0" * 26)],
+        [child, _dependency_row("parent", attempt_id=2)],
+        [child, _dependency_row("parent", stage_id="other")],
+    ):
+        with pytest.raises(VerificationError, match="missing or detached"):
+            _verify_stage_dependencies(rows)
+    with pytest.raises(VerificationError, match="repeated stage result"):
+        _verify_stage_dependencies([child, parent, parent])
+    ambiguous = _dependency_row(
+        "ratio", ("a", "rates", "retention"), ("a", "rates", "exclusion")
+    )
+    with pytest.raises(VerificationError, match="repeated stage dependency argument"):
+        _verify_stage_dependencies([ambiguous, _dependency_row("rates")])
+
+
+def test_stage_dependencies_require_declared_direct_predecessors() -> None:
+    """A direct edge never authorizes a sibling, grandparent or different attempt."""
+    links = frozenset({("fit", "score"), ("score", "report")})
+    first = _dependency_row("fit", stage_id="fit", metric_id="same")
+    second = _dependency_row(
+        "score", ("labels", "fit", "assignments"), stage_id="score", metric_id="same"
+    )
+    last = _dependency_row("report", ("score", "score", "value"), stage_id="report")
+    _verify_stage_dependencies([last, second, first], links)
+    for rows in (
+        [second],
+        [second, _dependency_row("fit", stage_id="sibling")],
+        [second, _dependency_row("fit", stage_id="fit", attempt_id=2)],
+        [second, _dependency_row("fit", stage_id="fit", run_id="0" * 26)],
+        [
+            first,
+            second,
+            _dependency_row("report", ("x", "fit", "value"), stage_id="report"),
+        ],
+        [first, _dependency_row("earlier", ("x", "fit", "value"), stage_id="before")],
+    ):
+        with pytest.raises(VerificationError, match="missing or detached"):
+            _verify_stage_dependencies(rows, links)
+
+
+def test_stage_dependencies_reject_cycles() -> None:
+    """Reject self and transitive cycles even when all references resolve."""
+    for size in (1, 3, 1100):
+        rows = [
+            _dependency_row(f"m{i}", ("input", f"m{(i + 1) % size}", "value"))
+            for i in range(size)
+        ]
+        with pytest.raises(VerificationError, match="cyclic stage"):
+            _verify_stage_dependencies(rows)
 
 
 def test_stage_receipts_require_the_original_occurrences(
@@ -1698,7 +2192,7 @@ def test_stage_receipts_require_the_original_occurrences(
     assert detail is not None
     obs = detail.observation
     with o.Records.transaction(ArtifactStore(workspace).registry) as source:
-        original = source.read(first, o.MetricResult)
+        original = source.read(first, o.Result)
         app = source.read(original.producer, o.Application)
         arguments = tuple(
             (key, source.read(data, o.Data)) for key, data in app.arguments
@@ -1718,9 +2212,7 @@ def test_stage_receipts_require_the_original_occurrences(
                 scope,
                 workers,
             )
-            fake = registry.complete(
-                o.MetricResult(producer=issued, fields=original.fields)
-            )
+            fake = registry.complete(o.Result(producer=issued, fields=original.fields))
             row = metrics.RecordedMetric.model_validate_json(
                 rows[0].model_dump_json().replace(first.digest, fake.digest)
             )
@@ -1758,7 +2250,7 @@ def test_stage_receipts_require_the_original_occurrences(
                 with empty.transaction() as records:
                     for ref in (first, second):
                         with pytest.raises(o.PublicationError):
-                            records.read(ref, o.MetricResult)
+                            records.read(ref, o.Result)
 
 
 def _float_value(value: float) -> float:

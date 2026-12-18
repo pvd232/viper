@@ -88,7 +88,7 @@ def test_order_and_decisions(data):
     """Reject ambiguous fields and distinguish negative underflow from an exact tie."""
     metric, multi, (tiny, zero, _, _, other) = data
     logical = portable.audit(multi)
-    assert isinstance(logical, portable.MetricResult)
+    assert isinstance(logical, portable.Result)
     assert logical == portable.load(multi)
     result = portable.evidence(multi)
     assert isinstance(result, portable.MetricEvidence)
@@ -178,7 +178,7 @@ def test_summary_evidence(data):
     assert tuple(groups) == ("pair", "empty")
     selected, held_out = groups.values()
     logical = portable.audit(group)
-    assert isinstance(logical, portable.MetricResult)
+    assert isinstance(logical, portable.Result)
     assert isinstance(group, ontology.ArtifactRef)
     metric = portable.evidence(group)
     assert isinstance(metric, portable.MetricEvidence)
@@ -191,7 +191,7 @@ def test_summary_evidence(data):
     assert metric.exact["denominator"] == 2
     assert [operand for _, operand, *_ in selected] == [left, right]
     empty_result = portable.audit(excluded)
-    assert isinstance(empty_result, portable.MetricResult)
+    assert isinstance(empty_result, portable.Result)
     assert empty_result.fields == (
         ("denominator", 0),
         ("ties", 0),
@@ -572,7 +572,7 @@ def test_canonical_group_application(data):
     with ontology.Records.transaction(ArtifactStore().registry) as records:
         ref = records.resolve(original.select("group_0"))
         app = records.read(
-            records.read(ref, ontology.MetricResult).producer, ontology.Application
+            records.read(ref, ontology.Result).producer, ontology.Application
         )
         args = dict(app.arguments)
         assert args["value_1"] == zero.select("gap") and "value_2" not in args

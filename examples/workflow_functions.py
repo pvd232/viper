@@ -6,7 +6,7 @@ from pydantic import Field
 
 from viper.artifact_values import InputValue, Readable
 from viper.config import BuildConfig, EvalConfig
-from viper.metrics import metric
+from viper.metrics import observation
 from viper.stages import StageContext, build, eval
 
 
@@ -54,7 +54,7 @@ def predict(context: StageContext[EvalConfig]) -> None:
     context.outputs["predictions"].write_text(json.dumps(pairs), encoding="utf-8")
 
 
-@metric
+@observation
 def root_mean_squared_error(predictions: Readable) -> float:
     """Read predict's saved [prediction, target] pairs and return their RMSE."""
     pairs = json.loads(load_text(predictions))

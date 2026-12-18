@@ -1,0 +1,505 @@
+{
+  "date": "2026-12-18",
+  "scope": "Independent review of the paired working previews. Targeted test evidence, pending formal acceptance.",
+  "host": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "setup": "Use each project virtual environment. PYTHONPATH lists VIPER src first, followed by BAMI src for BAMI tests. JUnit hostnames are normalized.",
+  "total_tests": 49,
+  "acceptance": {
+    "FP-T01": [
+      "tests.test_metric_stage_public::test_registered_computation_chain"
+    ],
+    "FP-T02": [
+      "tests.programs.test_field_provenance::test_exact_scalar_chain"
+    ],
+    "FP-T03": [
+      "tests.programs.test_metric_document_transfer::test_document_workspace_transfer",
+      "tests.programs.test_spec_stage::test_spec_stage"
+    ],
+    "FP-T04": [
+      "tests.programs.test_field_provenance::test_mixed_occurrences",
+      "tests.programs.test_spec_stage::test_stage_lineage"
+    ],
+    "FP-T05": [
+      "tests.programs.test_field_provenance::test_replay_rejects_substitution",
+      "tests.test_store_records::test_exact_field_selection_preserves_occurrences"
+    ],
+    "FP-T06": [
+      "tests.programs.test_field_provenance::test_exact_scalar_chain"
+    ],
+    "FP-T07": [
+      "tests.programs.test_field_provenance::test_bounded_rational_input",
+      "tests.programs.test_field_provenance::test_required_sources",
+      "tests.test_store_records::test_bounded_result_has_no_exact_scalar"
+    ],
+    "FP-T08": [
+      "tests.programs.test_field_provenance::test_bounded_rational_input",
+      "tests.programs.test_field_provenance::test_exact_scalar_chain"
+    ],
+    "FP-T09": [
+      "tests.programs.test_publication_evidence::test_replay_rejects_false_exact_values[boolean]",
+      "tests.programs.test_publication_evidence::test_replay_rejects_false_exact_values[rational]",
+      "tests.test_metric_stage_public::test_registered_computation_chain",
+      "tests.test_store_records::test_changed_scalar_evidence_loses_issuance"
+    ],
+    "FP-T10": [
+      "tests.programs.test_field_provenance::test_required_sources",
+      "tests.test_verification::test_publication_requires_trust_on_each_project_edge[False-False]",
+      "tests.test_verification::test_publication_requires_trust_on_each_project_edge[False-True]",
+      "tests.test_verification::test_publication_requires_trust_on_each_project_edge[True-False]",
+      "tests.test_verification::test_publication_requires_trust_on_each_project_edge[True-True]"
+    ],
+    "FP-T11": [
+      "tests.test_metric_stage_public::test_registered_computation_must_run"
+    ],
+    "FP-T12": [
+      "tests.programs.test_failed_attempt::test_real_failed_stage_publication",
+      "tests.programs.test_field_provenance::test_failed_stage_publication",
+      "tests.test_verification::test_stage_dependencies_reject_detached_and_ambiguous_edges"
+    ],
+    "FP-T13": [
+      "tests.test_verification::test_stage_dependencies_match_all_two_stream_orders",
+      "tests.test_verification::test_stage_dependencies_reject_cycles",
+      "tests.test_verification::test_stage_dependencies_require_a_feasible_stream_interleaving",
+      "tests.test_verification::test_stage_dependencies_respect_order_within_one_stream"
+    ],
+    "FP-T14": [
+      "tests.programs.test_field_provenance::test_diamond_replay",
+      "tests.programs.test_field_provenance::test_verify_shared_parent_once"
+    ],
+    "FP-T15": [
+      "tests.programs.test_field_provenance::test_missing_parent_proof",
+      "tests.programs.test_metric_document_transfer::test_document_workspace_transfer"
+    ],
+    "FP-T16": [
+      "tests.programs.test_metric_document_transfer::test_document_workspace_transfer"
+    ],
+    "FP-T17": [
+      "tests.test_verification::test_field_dependency_correspondence"
+    ]
+  },
+  "pytest": {
+    "issued-final": {
+      "project": "VIPER",
+      "passed": 15,
+      "elapsed": "55.909",
+      "command": "python -m pytest -v --tb=short --junitxml=issued-final.xml tests/test_store_records.py tests/test_metric_stage_public.py tests/test_validation_architecture.py tests/test_diagnostic_imports.py -k 'store_records or registered or unused or imports_are_module_level or fresh_diagnostic_worker'",
+      "report_sha256": "c6800284bb2274187acace09cbdcac33fb0ed21500320dca919548e79da84584"
+    },
+    "order-reviewed": {
+      "project": "VIPER",
+      "passed": 13,
+      "elapsed": "6.350",
+      "command": "python -m pytest -v --tb=short --junitxml=order-reviewed.xml tests/test_verification.py -k 'stage_dependencies or trust_on_each_project_edge or direct_eval_measurements or stage_receipts_require_the_original_occurrences or field_dependency_correspondence'",
+      "report_sha256": "ba16babcc84b738c1e7a18eca5d4b10af6897c8bb8a6899dde427d71f6e05dfe"
+    },
+    "science-final": {
+      "project": "BAMI",
+      "passed": 19,
+      "elapsed": "131.992",
+      "command": "python -m pytest -vs --tb=short --junitxml=science-final.xml tests/programs/test_publication_evidence.py tests/programs/test_field_provenance.py tests/programs/test_spec_stage.py tests/programs/test_proof_document.py",
+      "report_sha256": "73a4b1310c21ed5a41dff6dceaa6db26a88781d4839fecfdb2b33475aad84d92"
+    },
+    "reader-final": {
+      "project": "BAMI",
+      "passed": 2,
+      "elapsed": "118.629",
+      "command": "python -m pytest -v --tb=short --junitxml=reader-final.xml tests/programs/test_metric_document_transfer.py tests/programs/test_failed_attempt.py",
+      "report_sha256": "d484d04394b383a6195214be0e1d4a01ae48e9a01896aabebda78f58d524f5fe"
+    }
+  },
+  "lean": {
+    "command": "python tools/verify_lean.py Methods.CheckResult Methods.CheckDependency Ontology.Library Ontology.Passive Ontology.Behavior Ontology.Publication",
+    "output_sha256": "4889c86b913bafd43f34d8a298de3716f05c48d7d0428d8ca6d5b11fdf09c0d1",
+    "output": "ℹ [70/71] Replayed Methods.CheckDependency\ninfo: Methods/CheckDependency.lean:658:0: Field provenance axiom audit passed for 25 theorems\ninfo: Methods/CheckDependency.lean:703:0: VIPER_FIELD_CASES [[\"third\",true],[\"rounded\",false],[\"required_literal\",false],[\"wrong_selector\",false],[\"wrong_plan\",false],[\"wrong_attempt\",false],[\"mixed\",false],[\"shared\",true],[\"wrong_group_order\",false],[\"same_stream_prior\",true],[\"same_stream_forward\",false],[\"same_stream_equal\",false],[\"parallel_streams\",true],[\"interleaved_valid\",true],[\"interleaved_cycle\",false],[\"order\",true],[\"missing\",false],[\"cycle\",false],[\"kmeans.points.assignments\",false],[\"kmeans.points.centers\",true],[\"kmeans.points.iterations\",false],[\"kmeans.points.converged\",false],[\"kmeans.points.inertia\",false],[\"kmeans.initial_centers.assignments\",false],[\"kmeans.initial_centers.centers\",true],[\"kmeans.initial_centers.iterations\",false],[\"kmeans.initial_centers.converged\",false],[\"kmeans.initial_centers.inertia\",false],[\"kmeans.max_iterations.assignments\",false],[\"kmeans.max_iterations.centers\",false],[\"kmeans.max_iterations.iterations\",true],[\"kmeans.max_iterations.converged\",false],[\"kmeans.max_iterations.inertia\",false],[\"silhouette_score.points.assignments\",false],[\"silhouette_score.points.centers\",true],[\"silhouette_score.points.iterations\",false],[\"silhouette_score.points.converged\",false],[\"silhouette_score.points.inertia\",false],[\"silhouette_score.labels.assignments\",true],[\"silhouette_score.labels.centers\",false],[\"silhouette_score.labels.iterations\",false],[\"silhouette_score.labels.converged\",false],[\"silhouette_score.labels.inertia\",false],[\"mean_squared_error.predictions.assignments\",true],[\"mean_squared_error.predictions.centers\",false],[\"mean_squared_error.predictions.iterations\",false],[\"mean_squared_error.predictions.converged\",false],[\"mean_squared_error.predictions.inertia\",false],[\"mean_squared_error.targets.assignments\",true],[\"mean_squared_error.targets.centers\",false],[\"mean_squared_error.targets.iterations\",false],[\"mean_squared_error.targets.converged\",false],[\"mean_squared_error.targets.inertia\",false]]\nBuild completed successfully (71 jobs).\nreplaying Methods.CheckResult\nreplaying Ontology.Library\nreplaying Ontology.Passive\nreplaying Ontology.Publication\nreplaying Ontology.Behavior\nreplaying Methods.CheckDependency"
+  },
+  "library": {
+    "command": "python tools/generate_library.py",
+    "output_sha256": "739267a41348578764e0807c96b64ad29082e03d6811da3b7461e455dc841d30",
+    "output": "{\"audited_declarations\": 259, \"classes\": 539, \"concepts\": {\"application\": 34, \"authorization\": 8, \"definition\": 76, \"evidence\": 33, \"execution\": 34, \"failure\": 45, \"implementation\": 78, \"locator\": 26, \"observation\": 11, \"policy\": 18, \"provenance\": 13, \"reference\": 10, \"representation\": 22, \"result\": 45, \"selector\": 9, \"signature\": 12, \"value\": 27, \"verification\": 6, \"view\": 32}, \"fields\": 1930, \"functions\": 1406, \"methods\": 818, \"modules\": 176, \"regenerated_aliases\": 51, \"regenerated_carriers\": 200}"
+  },
+  "models": {
+    "command": "python tools/generate_lean_models.py",
+    "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "output": ""
+  },
+  "traceability": {
+    "command": "python ~/.agents/skills/contract-traceability/scripts/audit.py evidence/field-provenance/review/initial/review.json --root .",
+    "output_sha256": "6c02743b3d9e856e8c2a2fcce45f265b069abc08ed9b0611ce965e9a2f6d65e0",
+    "output": "{\n  \"counts\": {\n    \"obligations\": 106,\n    \"requirements\": 7,\n    \"verifiers\": 0,\n    \"blocks\": 0,\n    \"test_references\": 0\n  },\n  \"issues\": []\n}"
+  },
+  "mapping_command": "python tools/verify_field_provenance.py --reports evidence/field-provenance/FP-07/review-1218/*.xml",
+  "imports": {
+    "command": "AST module-scope import audit of both checkouts",
+    "output_sha256": "27a8788f0d9cdf17fcff3d1e46d2b8558303ab0c72a7a1437a2828174e959bf5",
+    "output": ". 379 5548 imports, zero nested\n../bami-schema-compiler 75 632 imports, zero nested"
+  },
+  "transfer": {
+    "writer": "python scripts/replay_metric_documents.py create \"$workspace\"",
+    "reader": "python scripts/replay_metric_documents.py verify \"$workspace\"",
+    "materials": "Transfer the synthetic workspace with source history, registry and run bundle. Exclude .lake, __pycache__ and workspaces. Build the checker from the paired VIPER source on the reader. Use the trusted project declarations.",
+    "from_host": "macOS arm64",
+    "to_host": "Linux CPU VM",
+    "mac_checker_sha256": "75c14c9d418dd9c8c2661946a4cc9de09d3adcc9a83a455f14ffb90a606cc9a5",
+    "linux_checker_sha256": "382744854957422ccde4bed04af230c0b939b13892537ad9bf8170b0d1de3511",
+    "reports": [
+      {
+        "file": "retention.html",
+        "result": "d2e4f636afc205d02119c9e5c4ecdfab0c3036e905ed0521a573585ce7f5c543",
+        "linux_receipt": "99ad99476baabf24f207535f0931243a68a28f825d0df5939eb68822950f37ff",
+        "sha256_before_and_after": "8a360d7db740cf5c9bace0f211efed4244ef3161ddd67fbe8ea2f4f1366b0210"
+      },
+      {
+        "file": "rate.html",
+        "result": "7b194e5bbe6a857fc0c091a075ed5b19dd4b473e733d4530d50a0e994619d6c4",
+        "linux_receipt": "a0aa9acd6dc899fc5d7728845fbcfe176e4d5b82878af1fc0ec17125d78032cd",
+        "sha256_before_and_after": "66b1ae9b800ca1ee4e5dc01652a1033c4898404f828c7781ec0956288569f272"
+      },
+      {
+        "file": "ratio.html",
+        "result": "89dbf3781e69b5ff04add073609f7a87b5ec6bddc526714f27ae2da6f45a5363",
+        "linux_receipt": "c68ac6fa01aa23698fee3cc35a3385d9caa98a4c6ab97b1d5ef01dffbe68c9ea",
+        "sha256_before_and_after": "c81d1c20ede9f0c524a1817fd899c0f44a6af50cd5fc65b8e59e911683109491"
+      }
+    ]
+  },
+  "verification_cost": {
+    "command": "python tools/benchmark_field_provenance.py \"$scratch/pytest\"",
+    "scope": "Three independent calls per mode on the same sealed run under parallel test load. No latency threshold.",
+    "output_sha256": "cfaedf7edec90d65b744abaefebaa26dd4bf874384bdb116516c986931bceb9c",
+    "observations": [
+      {
+        "base": "e916a29d376caa25edee35164bfd90d7ce0a8a5d",
+        "source_sha256": "83bcc95caa0bd9933f1d3db3c1d038eaf7829ef409ce4c52c9802cac32194232",
+        "host": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+        "python": "3.14.10",
+        "fixture": "tests/test_metric_stage_public.py::test_registered_computation_chain",
+        "inputs": {
+          "points": [
+            [
+              0
+            ],
+            [
+              1
+            ],
+            [
+              4
+            ],
+            [
+              5
+            ]
+          ],
+          "centers": [
+            [
+              0
+            ],
+            [
+              5
+            ]
+          ]
+        },
+        "repetitions": 3
+      },
+      {
+        "index": 0,
+        "mode": "literal",
+        "elapsed_ms": 1136.388083,
+        "verified_runs": 1,
+        "nodes": 1,
+        "edges": 0,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 0,
+        "mode": "selected",
+        "elapsed_ms": 1183.323,
+        "verified_runs": 1,
+        "nodes": 2,
+        "edges": 1,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "kmeans",
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 1,
+        "mode": "selected",
+        "elapsed_ms": 1336.284625,
+        "verified_runs": 1,
+        "nodes": 2,
+        "edges": 1,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "kmeans",
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 1,
+        "mode": "literal",
+        "elapsed_ms": 1103.584583,
+        "verified_runs": 1,
+        "nodes": 1,
+        "edges": 0,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 2,
+        "mode": "literal",
+        "elapsed_ms": 975.80725,
+        "verified_runs": 1,
+        "nodes": 1,
+        "edges": 0,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 2,
+        "mode": "selected",
+        "elapsed_ms": 1206.429125,
+        "verified_runs": 1,
+        "nodes": 2,
+        "edges": 1,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "kmeans",
+          "silhouette_score"
+        ]
+      },
+      {
+        "median_ms": {
+          "literal": 1103.584583,
+          "selected": 1206.429125
+        }
+      }
+    ],
+    "diamond": [
+      "tests/programs/test_field_provenance.py::test_diamond_replay Single replay 1 in 0.176089 s, calls {'check_rates': 1, '_replay': 1, 'run': 1}",
+      "Single replay 2 in 0.177264 s, calls {'check_rates': 1, '_replay': 1, 'run': 1}",
+      "Chain replay 1 in 0.431167 s, calls {'check_rational': 1, 'check_rates': 1, '_replay': 1, 'replay': 1, 'run': 1}",
+      "Chain replay 2 in 0.516880 s, calls {'check_rational': 1, 'check_rates': 1, '_replay': 1, 'replay': 1, 'run': 1}",
+      "Diamond replay 1 in 1.337654 s, calls {'check_rational': 2, 'check_rates': 1, '_replay': 1, 'replay': 3, 'run': 1}",
+      "Diamond replay 2 in 0.960592 s, calls {'check_rational': 2, 'check_rates': 1, '_replay': 1, 'replay': 3, 'run': 1}"
+    ]
+  },
+  "contracts": {
+    "contracts/field-provenance.toml": "694e20476f1355cf228e6a184cace403a23ad5a9d9500be66be64ea956e15a8e",
+    "checklists/field-provenance.toml": "c93f69644c83511b373a190cacac8c8f2d76015a132348e73bce8d2e66a004ec",
+    "checklists/field-provenance-tests.json": "d0098aa0e3e177e26b3676c0e5a7ef22e5b812585b1b0324a8a20c3c30ed09fb",
+    "evidence/field-provenance/review/initial/review.json": "1405c38c9b61692d306a5940353a4d8ccccf47fda10ac184317d89ae2167188e"
+  },
+  "limits": [
+    "The four-node diamond uses a synthetic index and real numerical replay.",
+    "The proof assumes complete authenticated stage records and a trusted replay oracle. The 53 comparisons do not prove universal host equivalence.",
+    "The cross-host example uses trusted project code and data on both hosts."
+  ],
+  "VIPER": {
+    "base": "e916a29d376caa25edee35164bfd90d7ce0a8a5d",
+    "python": "Python 3.14.10",
+    "lean": "leanprover/lean4:v4.37.0",
+    "source_and_test_changes_sha256": "8651400d264b411fab095abd07b757d127d62869f751461a586b9f18e4ed2d10",
+    "file_digests": {
+      "examples/cpu_quickstart.py": "6700657f3fbcf5d00a6db9edada7c63e87f7f5ad20cab7543bbb18f02f077f9a",
+      "examples/download_training.py": "45be46af0ba5501d61484de2ab4677f04cd141505bcf82cbe122b2d4e199046b",
+      "examples/evaluation.py": "376ddd91a857ad325c55d00ec4565a98f91bb4792cdba52744f3f2700da8db22",
+      "examples/inspect_results.py": "8df830a72f0acc6d38265638523632c8c779e23ac2fd583a7589b1225ce50eb8",
+      "examples/jax_training.py": "bbf981202d7849c66f13f26585c288128e042ad53092fd8046bd7669a84b2d29",
+      "examples/knowledge_search.py": "b60ad63f551096814f51651a08368ee261ec415ec07b15a20c3963d8b6d995fc",
+      "examples/recovery.py": "df881143f3ca3e064f04945c50624a809efe38fffe947d6a30e2b0086a8580fd",
+      "examples/reuse.py": "1d9a3bf26a753d2de1481eea09f316454c54b1ea8fca95c43a09523cbe29d545",
+      "examples/stages.py": "16fab8024b2b565a5a2446d5f48119643ece4e121f47b65a9700b2e8bec0b8d4",
+      "examples/variants.py": "45bb68ed8e457cfe22657f7e8533e7469256714115cdf1efb4db8f7d8168acb7",
+      "examples/workflow_functions.py": "f4aa19b9f21d1e7dcb794205bf9d830a872a23e2f1ce79bba97a76abcaf7819a",
+      "lean/GenerateLibrary.lean": "57931bb99d05aa732f7a62a403679329a98da7058201a0dd0749618c53e0f9d9",
+      "lean/Methods/CheckDependency.lean": "605b0927bc0a0d880abfb352dd2bd891d6f146c3d0436059ecf20e7789edd3b4",
+      "lean/Methods/CheckMetrics.lean": "4a46df428948be0c806ca5fb24e57c275f30993bd76ae4543876f49e208479c3",
+      "lean/Methods/CheckResult.lean": "f9521c0330da02b599120b777eb5dde0ff3f41c5641a8162dc85310594a4a926",
+      "lean/Methods/KMeans.lean": "c4b8e064985e512abb75e06d0e26aa14eaa978c76b1a2536d1963735fd5e760e",
+      "lean/Methods/KMeansJSON.lean": "55fdcab253f2451ce57bca88f852aef0bf1995b0695498f7d2924f319a3a8f81",
+      "lean/Methods/Metrics.lean": "e78cc0f3f5185afbb86de1f74eb79929c97ce79720f53548f3c5309bf688f89b",
+      "lean/Methods/MetricsJSON.lean": "037a9e00413b26733b10c0cb887589bef595446ddce0a327c78f01a448ccd0ef",
+      "lean/Ontology/Behavior.lean": "2a9cf2aa3a1de0c96a0c9735fbf18e039ece15f497279d2124ce306cac1b277c",
+      "lean/Ontology/Library.lean": "84674f2a1fb76ae49c1289f22dd36613952a18b7fb27796db6a2c214be610ee1",
+      "lean/Ontology/Passive.lean": "1142a28eefc8ca11082b0207d2e1d1b1d0216f6c8456e34708b4303037cedd3a",
+      "lean/Ontology/Publication.lean": "5045e4164713aa798d637c49bef223599b44c2d4983a0ba5287e9536c2ddccd2",
+      "lean/Ontology/Reduction.lean": "dd7a354531c706102e5f192064acbe4943f4064b1052822fb3beeeb3ac25cf33",
+      "lean/VerifyAxioms.lean": "5e91c346c8d7888b8ebf747d52df8a2d9fa6e7863b9bcb7987d1c94011a279f9",
+      "lean/VerifyPortableOutput.lean": "a3482217bff9dc4feb2b911c4f856679aff7cd45cd07e972bc51bff0fe34e9e3",
+      "lean/lakefile.toml": "b11aef771ade1f6f9cf953e9f2638512f98dd53048a79a456abcb643869c8860",
+      "pyproject.toml": "d81d5fda5c887ca4c1155d6fc20bba571e504bbd8ab23f1f564b9fb1b964395d",
+      "setup.py": "a6e9c3f73941564585a87effad59b894fbbf7f9b2bd5d00212bfce300a973745",
+      "src/viper/__init__.py": "6e96f496e9d55f4a9cd20913eb99787dabcb150506332c67217f7d0704c4598a",
+      "src/viper/__init__.pyi": "274b06023bef498e166a50fa61c65f31020ed12480092c795abee046b0a69c04",
+      "src/viper/_batch_publication.py": "018d458cb46e7a8a635bc4d70fe247cd31200df458c07d0057d633f5db1ff733",
+      "src/viper/_deferred.py": "a5a3696f68714687d80e693d20151dc64f0996d5ace6b6a83f5f6e0563a975f0",
+      "src/viper/_deferred.pyi": "e229fab4a0745d0c11b0131b19481e6e27bb35a113f493b7c997ddbdca56815f",
+      "src/viper/_diagnostic.py": "4a891d24961cf87324b622781f446a61232cedd4bf1614fc9b19f8a6429b8ffc",
+      "src/viper/_diagnostic_history.py": "40aec2ddaac2d3ec37a28515c23332530e8377803517f9e7c2a9e66978669601",
+      "src/viper/_framework.py": "45a884e7043ab5f37128fd00a78eb9d27df4205d6e80571e7e52e12974984776",
+      "src/viper/_graph.py": "b65a62e8ae6a5f7a3c610aa3ba2808806a83a1ee4a4a4ce202ce218c52bc7aee",
+      "src/viper/_jax_runtime.py": "d784902a9aa0bde88f15bf9d30de2802f34bc0cf30956ed4ae8d533847129b7a",
+      "src/viper/_journal_encoder.py": "c3bbffea299324971f2b0e55e56301c880f090f1f23a0fed063abce84cbb1c9e",
+      "src/viper/_measurement.py": "ee3bd23a630b0a8621048b983bbb522478d9f2668098f27b5f49d08aca8bbd78",
+      "src/viper/_methods.py": "4ce96c7c8e7c7fb84a0a225af1c7204cbc3ebb3ad367e26c2b4051faa10c142e",
+      "src/viper/_metric_access.py": "c421c545fe462b82f8d2637228a0f5f18527624c583e8a977d52e8e9a7632f4f",
+      "src/viper/_metric_bank.py": "e3142afd54d0b2b57718acc95039522e31eb23836da97d9547ebae9b1e6ee418",
+      "src/viper/_metric_batch.py": "f5b89b8c6dad99573680afd25417ec4bac9a4d81775588586df1747ae5b75ad9",
+      "src/viper/_metric_call.py": "5eb299441b8a78b83f09ec5ba0809f82556bea98a6c89199562f5e717ed274bf",
+      "src/viper/_metric_numpy.py": "20db7913150ac10c706a3fd481a3c108bba7c2350cb02dba3e6f179a8e95afa2",
+      "src/viper/_metric_records.py": "5e9e53d1fc015281718f299de580f69b0028ff14560d23d33740539e79af9004",
+      "src/viper/_metric_signature.py": "d62a26f71496ecb71d87fb61e44060f978a17f7c7e3790072b5d61181ecc693c",
+      "src/viper/_modules.py": "0935b1834663603ec49dbe49873acb35094211873116f330e55351cf953e7a0a",
+      "src/viper/_mse.py": "17bb8d14885f4cc4d719bbcf3c0157eb3815b379a46a497a2c45da92401cbe00",
+      "src/viper/_ontology.py": "63e692417349c355c276c1ca3779a71c1da03e401a3dc16a6452fcf28d9d6b5c",
+      "src/viper/_portable_checker.py": "6ab0ae3c5d0c86b683ee9db5c38a92fbb94c3463223c9ff94c573b79491d97cb",
+      "src/viper/_portable_numpy.py": "fabaa69d4b175e9212a9e1cb9b1d7f1a6dae00efa32329cd7feebd19fd5e06c3",
+      "src/viper/_portable_plan.py": "aab66372e59c43c8ec0eb62935c5f0a13d0f2798179e7d7ba9689780cf76098a",
+      "src/viper/_portable_results.py": "5dee662267fd657940fbf14399235deb6facce9fc003faabe159b1a67682da09",
+      "src/viper/_portable_run.py": "a2c9db4df5ead536d3861dfe582b50fed452d5435f72a6c6b8af575fa1f3f1d5",
+      "src/viper/_portable_tensors.py": "5f81a2a1c8edd6a6f7917ca70ff9de9d5bdbfe31095ae0433dd7c8902cbd64f6",
+      "src/viper/_projections.py": "23ccfdb5161abf7104e4040501678de5eefaf4dcb46d708dc0b2a992c77a5a76",
+      "src/viper/_rate_compiler.py": "d40ed60e361846facc17f06673c101866f83fe9d26c6c6cc350b5da86f9bb31c",
+      "src/viper/_rational_spec.py": "2edca055ee8556e755b58e93842dbe06c4af257904ac9c46c35722c129299bec",
+      "src/viper/_registered.py": "7f9d1fbc0138829f3788641117aeb7cf9ef54bad1511aa54c7fe6c0650ce9e4e",
+      "src/viper/_result.py": "afe234a1c71a6f47c9eef5e1e0bcc16b3426cca3a8dd3224f9ae2778570f73be",
+      "src/viper/_spec_compiler.py": "00b58db784379d3be7ff84cfb67313ca32743a2f4d2abc3d9736d6d3494e7baa",
+      "src/viper/_terminal.py": "1c06dfb0dfab48d1c2bedcbfe04c704d5b1d3f74fb48a14f1bf059491f52d333",
+      "src/viper/_verification/attempt.py": "c1f520fca1b2dd6b9a7f8b88ccaf7fccc9592d949b0b900e51b23ddef3864476",
+      "src/viper/_verification/metrics.py": "b3c74c9bb82b4a5a8a345c4f5da4427aff2a627cb1e9ae8b421d8b5199db098e",
+      "src/viper/_verification/paths.py": "cc3e06d18c5b82bf63a4c12335981f7dca77b37111fe72ecf4264d6cf698d656",
+      "src/viper/_verification/plan.py": "0ab2f9f1ab7fbbddc8c0e8966fbb9d27ce842573d5e2597c70b009b207c0016d",
+      "src/viper/_workers/diagnostic.py": "8d91c2dbb8841d15166a97f81d828b953bfdcd5195ace4a07dfa679206bd021a",
+      "src/viper/_workers/stages.py": "432e011755fb78b3f018502f0ce06698df6d76755b9a96b47b8a2cdd25a10fa9",
+      "src/viper/artifact_values.py": "2ddd0a2a29bf8700c7aa30405a5236c56f247f727ef7d8171d63c2bd025698c3",
+      "src/viper/authoring.py": "cd24bba1caf25ab5c699c8d23448466d1ed1df0ead7bf296d2cd6154c80ebf03",
+      "src/viper/cli.py": "ebd2e9b06bde7eafd3cec953fcfc297796d96e560f39057b53c2876a3fd64343",
+      "src/viper/cloud.py": "3def8fe4d7daa2aa17c4ebf4e587dfcfcf7e722458fea80035654a2b2d18ffff",
+      "src/viper/compiler.py": "58bdec75590b025f50c2e28c2ca84b9044957e6dfef653fa0f775b3e8469ba07",
+      "src/viper/computations.py": "6acd8dd61e207394d399051435a580b3610ce9d0b041187be256f4834340960b",
+      "src/viper/diagnostics.py": "a72bc18c8c22323a4527a34c15dc179e6fceb6d13565ae60019487d98f84411b",
+      "src/viper/execution/_export.py": "e5f2f24f01ffcf186fad4f9ba8ef02c5905a107f08d6d0cb1b20377bd0c7dce5",
+      "src/viper/execution/results.py": "b41ca800f2d4e270e8eab80f4ac7c9ed2ac24f91f787554d4321aa31d12a4f20",
+      "src/viper/inspection.py": "2e26912e78706abf06208bee2927757901977d880259a3b6859e3fbafedc96f6",
+      "src/viper/methods.py": "e8a1967e7cce255bf0368a726b4767d036a89d7438d63f1a423617201c5bb1fd",
+      "src/viper/metrics.py": "d95d47f70663b795ef92122ee0861abc9b937c9b2f3bf883b555f83b379969ab",
+      "src/viper/ontology.py": "689026c53332a009c89b7bbb9c51cc47993ace5b57d6ce7a42624bb018affa6b",
+      "src/viper/publication.py": "372e41bb79e1148323cfd0bfac2b362cbe665318810070c29d2a375f29871499",
+      "src/viper/randomness.py": "02346d3b5ceb8053789cedb627d7a284215f8f62d8d0564a2cb13b086e3e5b3e",
+      "src/viper/repository.py": "0cf4101b4a76d65d1ea7612f4a112bbe24731476436bacf440789dcc60b3ed51",
+      "src/viper/resume.py": "720e3397546809da426e5dd344a3793f674c7f2db33f559e157477e01418af9a",
+      "src/viper/runs.py": "ea8aa8ddb1ee3df9f5c91d393030094843591a05adb2fb19695d2fd066149835",
+      "src/viper/specifications.py": "a3d3fb487033f4fd9699b29aa5acf489431f55ddeb13c5a1f74064901740db7f",
+      "src/viper/stages.py": "38caa87503ea39e9b0c009a94c494c797b8ad19c95cbfc040023931799fdfb61",
+      "src/viper/visualization.py": "d0627c23ee6c0e372ecb0513bf0c88197650136fe762fb4432edbe0dc028a4a1",
+      "tests/_compiler.py": "d4b903b7bb45fca89c44e1cc9390de7109ba3362f424ba22134894589bbd0981",
+      "tests/conftest.py": "21c13f1b315b8bcdaed17c68202ee1ccee0aff4bcd8a24f97c9f2f3b0a127548",
+      "tests/fixtures.py": "63092c00a9a257301b9aef3ed0fa4fb688a3a40ed4a3d2d3599c39bc1909d09c",
+      "tests/test_authoring.py": "5b726318068a4f304de6491f991d7cf9f1c38cd8eac8be273c8a41bbe2ccb6fb",
+      "tests/test_bound_measurement.py": "edaba50e3ebcb4211356337d4038b56fd37255c06591e43c49ed8f00a20e1930",
+      "tests/test_callable_metrics.py": "df80c56c13021001d87c256caec186ffca4a63fa3e20d31690dcd07c1ba17366",
+      "tests/test_cloud_service.py": "c5be4c517709b938c88a4a120db69757e156ea3a0f9ecdff448a663adacd56f4",
+      "tests/test_config_validation.py": "7680a9e45122de1da41d325bff2ba8f03fd129d9a42ca3d35c655dcb536662e8",
+      "tests/test_diagnostic_visualization.py": "05a41b4ae45228055d4b8d24b4063e6d41d8838ca2cbfb0d5ec7458b80ff7c40",
+      "tests/test_direct_metric_inputs.py": "0eee87ef7118fc2eb5744e3b0a6c1e79f10c8db07a1c509bc4748470eac93bb0",
+      "tests/test_distribution_contents.py": "9ea2c30105a07c90eb3d1afd5787e4de66537f5ada78d9248ec05d440fc069c9",
+      "tests/test_documentation_commands.py": "d65ba87563b4a1ecda12b5be10b2847ff184fa72d07d9fc2d62543dbc647743d",
+      "tests/test_documentation_reference.py": "286d724db02dee6cffa97a25dd5190e2bcbcc718887c19c14d58a62e9197b10e",
+      "tests/test_documentation_workflows.py": "4ff4089756c1de563d4df4be6f6754b4d47d6fdb75dee2947ccf973ce5e76563",
+      "tests/test_execution_signals.py": "db51b09cb618cd1e2acc4bd33b38a85e9b9031aaff33c49fb878eb610c84ba7d",
+      "tests/test_export.py": "13c91ea4a0859f59e8c649f15ba039ef47b5dee4798b1a169e83e15f8236d6d8",
+      "tests/test_generated_project_acceptance.py": "590da60164eeb3daf68d81e8d748b2f0a435ce16fcd7223b054fba192c79beab",
+      "tests/test_inspection.py": "18b59a008db50d1e577442bb4b8cda80107a7056b9a2ff73f1586efb8082186e",
+      "tests/test_mcp_transport.py": "eee15fe2571988cb9e4ad8555c1835a832dfda57565fef2e980a632c65d000f9",
+      "tests/test_metric_batch.py": "b2a032087da16e13c7eeccd633a2afd47eefa8f5b250459cfad7f721aac12e63",
+      "tests/test_metric_interface.py": "29fa6071ae57ba9d2671666de99322545b379f9c34d49a6ff58816863dd2201d",
+      "tests/test_metric_signature.py": "5c2e6239f4396cda8f6895e2a6f4105210832946e950b7b2d1078c04fb38d3b5",
+      "tests/test_metric_stage_public.py": "b593c433f3a5283c999265cb4c67a4c8508fb1f7b470fae7745f92c406ed1999",
+      "tests/test_offload_workflow.py": "342b94ae48e6bd8c65a18b2d9215db5f1e45cc90ae890aed05e2fba88c1fb3ab",
+      "tests/test_portable_metric_api.py": "ae3973cda1c3f039930904c7de944d2979022f53a9a94c4a98d9c7e227842073",
+      "tests/test_portable_metric_reuse.py": "d2a1ac247da61907d52487cf5e930770bd5bc5650b4a37c672829248c7ef22e6",
+      "tests/test_portable_ontology_routing.py": "03b5c1233624d73a80202093e630a33868f990e642c43c1fb61733538f9c006a",
+      "tests/test_portable_retention.py": "eb37a6b432c379b0cca646f320fc834e1356128671db046e32457b3109551d43",
+      "tests/test_portable_routing.py": "884328a2ea19436ca84b03d02b092afc631716bd57a6974b37054bcf2a4cb477",
+      "tests/test_portable_scientific.py": "e04efd3f6c1ca01e65dcdfced706cdfb4922355d84558265a7c373b8c14f5524",
+      "tests/test_protocol.py": "ce014055ad66019f51acbd94592dcb250f69c2646625cece8d817ce93851eece",
+      "tests/test_readme_workflow.py": "c88d4a4aa2d66cd79433166d0b163e86b375555a08f07faf4aac7180f9997d0d",
+      "tests/test_run_execution.py": "5c29fdd64552b14c24708b30e5382de5ab36f6592cd018f88098e94d6e3b2cfa",
+      "tests/test_store_records.py": "c3b9fd152057a3b4f0c71d75b3d4ad00ecdd0e3346831656414c80f6b43480e7",
+      "tests/test_validation_architecture.py": "7c88473319010bccc933b7413a82b6dda7c9e51f6e975f9dec5a26e39ec3e366",
+      "tests/test_verification.py": "41c87eb705fe699894de14d2a91bbe3fdaf7c4a126a80974d4bc792284659364",
+      "tests/wheel_smoke.py": "a5cfc02bc0099fa9784e88608661d822588993af99b45ad37bdee08170ee52d6",
+      "tools/benchmark_field_provenance.py": "13acbeea0587966566110fc75c1f552aa39351d92ae207541668a11bf1b589a9",
+      "tools/generate_lean_models.py": "f496a841172c6634c80a84faf777ed792775810fa27e1b496850310297c8fbf5",
+      "tools/generate_library.py": "e39c2c9afd77c56fdecab5ddabac6fa498f25e24d8179e3a8cf867d93a778b57",
+      "tools/verify_field_provenance.py": "20a87f7d6458d5a382c42946cce2c33806a0bfbc9bd9b365e76d9f9729af2685"
+    }
+  },
+  "BAMI": {
+    "base": "49cddb780b0456d820887b1bb718d6acf9eb731d",
+    "python": "Python 3.14.6",
+    "lean": "leanprover/lean4:v4.37.0",
+    "source_and_test_changes_sha256": "33c961052ee8e989b938276e174899b8f012070018b78a85fb357d1b63667e02",
+    "file_digests": {
+      "lean/Bami/Metrics/CheckRetention.lean": "6c535b80d97826ac4ba6bfdde45e9d852d7bf980c4e42199c17a36c560bd3c37",
+      "lean/Bami/Metrics/PopulationRate.lean": "642ea6534228c550ed0652b5ffacbb25ab2ad5063ee02d1025d0d449d58d3f57",
+      "reports/pipeline-2026-12-14/atlas_check.py": "0c2b586b44f8a1ab0b3bfaa06af710bbea854917fbf8372a83c6ff3e89974be8",
+      "scripts/check_cell_retention.py": "89a030a9cbb05d0a08ea236d186ce25e9951e4f07e0f262c649ac53830bdf413",
+      "scripts/data/select_cells.py": "44337af4c46288a86a2f3cac8cab3af1085c440f00ff7a0a4e82e2f1585d00bd",
+      "scripts/dev_preview.sh": "a421ca2d482d394e30c165f7ca85405a8d7b3cc877ee3828c2ef7c4fa0889444",
+      "scripts/export_metrics.py": "3614cfaa04bb797a44ca818023f419a8e7b76f1978b35d52e7710a6738d69b4d",
+      "scripts/paper_metrics.py": "ae678a5901ac28102afa00ea6114d36b9bfedfa7db0870538bd6eb11d7d5d47d",
+      "scripts/replay_metric_documents.py": "3756c1907b07a54a2a7c80d46f06986c7d524f5215e7960ad154cc5c526cdce1",
+      "src/bami/data/qc.py": "abc5bf58ed6d36d997814fce791b687558e73cbf98cb8ecf3a10bc9eeae56277",
+      "src/bami/diagnostics/cell_retention.py": "b8826cacff617fadd4bc914c1833e6630e8c0f478df68372c06551f14171f722",
+      "src/bami/diagnostics/center_cosine.py": "be6562a30b3a88a031cc7bac6fdace278fb6587a7179b13a2ba183d0ddb657af",
+      "src/bami/diagnostics/checked_cosine.py": "9e104399a09bee78054f582b0d2282629ad6a7f2927c9793db129bed818f9512",
+      "src/bami/diagnostics/compiled_restart.py": "041be297519c4adf0760e69fb874d18056503fff2270406fb6cf5f46f84068c2",
+      "src/bami/diagnostics/restart_panel.py": "c80ff20b6ecc173e331011bd8cc81c7d7bf6323efe89ec7224c0528c3eb9a942",
+      "src/bami/diagnostics/restart_projection.py": "d0bf856dbe6bf1e184d40bf5cd72fb657b860c6536266aed90e43337ec240f67",
+      "src/bami/diagnostics/restart_report.py": "1a04fdc544c5d210693b1ff2aa19f256af150976ba9607cfd188b0a8f4735756",
+      "src/bami/diagnostics/restart_scores.py": "8ad2a6e6bcf9d2564ce3764a3402a8a186489ca12b83aa4a09a6d272d0331ca1",
+      "src/bami/diagnostics/scientific.py": "2ab528dbc8bdf3b10331054dbec9ab67d8532bc904460e1b11848fe80e267c49",
+      "src/bami/pipeline.py": "42d7d6e35e4f21c2d6aa226d479596b0eaafcbb3075d8c5a42b2df60954c23a8",
+      "src/bami/proofs.py": "67763fe52a859d87fcc119e0e269de80792ba541107d95c41b386a613e5f483c",
+      "tests/data/test_qc_retention.py": "20e5625c5ace1d97a640f4faa692b35c7df092eec7c08a24a57370a65c0ef57a",
+      "tests/programs/conftest.py": "f058efa634e7fb292d886b045a828d88671b5ecb3ade6c6f95d5c1b63e8159fa",
+      "tests/programs/test_cell_retention_proof.py": "e910f9e203e826a7a76aa8fe6b9b1da387bec34ed02f0245e650a4b5f4077592",
+      "tests/programs/test_compiled_restart.py": "f2efacc6ccd2da8fa084ab0e33c0bf1bb0d565f1938cf7c4356552f4840966da",
+      "tests/programs/test_failed_attempt.py": "ea9497dac29f1887c2759e1ac160995c84a0aa07698cf44f3d67ba54b25333be",
+      "tests/programs/test_field_provenance.py": "2edcdcafb87dddfce95794b50f21fad2dde3a05a970992e1be8f3eb5e0f460af",
+      "tests/programs/test_metric_document_transfer.py": "143f376c200b5615170b88cf4103643acb5a835a3d12872e42c0f5bc3d796895",
+      "tests/programs/test_portable_selection.py": "b3a99b642f562903447d2047c6fefdb24342831356060cbf8b93ffe3d3a93644",
+      "tests/programs/test_proof_document.py": "cf1d6c5d4328bf207b70199e770c631eac8afac7505baadb20e8b432a51e43f8",
+      "tests/programs/test_publication_evidence.py": "992e3b36eff4daf7ab1ec1706f199ca96c4650367419b219f9f01c8906e2bb8c",
+      "tests/programs/test_rational_specification.py": "250d12e39dc6cd79941af3d9d250dc3d3f79512e39e5df20a0c91490c070b814",
+      "tests/programs/test_scientific.py": "5a6fcd0e52bd4b9009e73bcb6440e775878fde43dd5b470cf51a18b151cbbf9c",
+      "tests/programs/test_spec_stage.py": "0c52a4bfa239e87192244fc0f0dc92a84624cea9b59b07f2197a1f2338b1de84"
+    }
+  }
+}

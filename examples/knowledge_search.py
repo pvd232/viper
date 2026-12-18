@@ -22,15 +22,15 @@ from viper.metrics import (
     FloatComparator,
     MetricDependency,
     measure,
-    metric,
     min,
+    observation,
 )
 from viper.outputs import output
 from viper.repository import resolve_root
 from viper.roles import DataRole
 
 
-@metric
+@observation
 def slope_error(model: Readable) -> float:
     """Compare the saved model's slope with the simulated data's true slope."""
     fitted = json.loads(model.read_text(encoding="utf-8"))
@@ -56,7 +56,7 @@ training = stage(
             relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     },
-    metrics=(mse, slope),
+    computations=(mse, slope),
     objective=min(mse),
     reuse="never",
 )
@@ -76,12 +76,16 @@ if __name__ == "__main__":
     index = catalog(root=root)
     rows = index.measurements(MeasurementQuery(run_ids=(draft.run_id,))).items
     components = []
-    for metric_id in ("mean_squared_error", "slope_error"):
+    errors = []
+    for metric_id in ("training_mse", "slope_error"):
         selected = max(
             (row for row in rows if row.metric_id == metric_id),
             key=lambda row: (row.step or 0, row.measured_at),
         )
+        if isinstance(selected.value, dict):
+            raise ValueError(f"Expected a scalar for {metric_id}")
         components.append(selected)
+        errors.append(selected.value)
     ordered = tuple(components)
     now = datetime.now(UTC)
     store = knowledge(root=root)
@@ -99,7 +103,7 @@ if __name__ == "__main__":
         metric_ids=tuple(part.metric_id for part in ordered),
         dimensions=len(ordered),
     )
-    values = tuple(part.value for part in ordered)
+    values = tuple(errors)
     store.publish(
         KnowledgeVector(
             view=view, source=signature.record, values=values, created_at=now

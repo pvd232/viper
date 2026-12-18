@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
+from .._deferred import artifacts
 from .._schema import SHA256, RelPath
 from ..artifact_values import Artifact
 from ..benchmark import BenchmarkResult
@@ -39,9 +40,7 @@ class _RunOutputs(Mapping[OutputName, Artifact]):
     names: tuple[OutputName, ...]
 
     def _select(self, name: OutputName | None = None) -> Artifact:
-        from ..artifacts import artifact  # noqa: PLC0415
-
-        return artifact(
+        return artifacts.artifact(
             self.reference,
             name,
             root=self.root,

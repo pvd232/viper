@@ -513,12 +513,13 @@ The 242 resulting declarations have individual behavior witnesses. Another
 56 witnesses cover compiler and API additions. Two more cover saved
 artifact selection and the completed run's output mapping. Ten cover
 Lean specifications, their compiled plans, worker calls and replies,
-stage bindings, observations and document claims. The
-[full inventory](reopened-audit.csv) includes prior reviews and has a
-decision for each of the 532 emitted classes. The generator rejects a
-declaration with no decision and detects drift in the set of behavior
-witnesses. The [reduction table](ontology-reduction.csv) records the
-destination of each original declaration.
+stage bindings, observations and document claims. Seven cover registered
+computations, plans, worker calls and replies, and the typed values and
+selections exposed by `Result`. The [full inventory](reopened-audit.csv)
+includes prior reviews and has a decision for each of the 539 emitted classes.
+The generator rejects a declaration with no decision and detects drift in
+the set of behavior witnesses. The [reduction table](ontology-reduction.csv)
+records the destination of each original declaration.
 
 For a specified consumer, the quotient by equal answers is a minimal
 sufficient representation. Every sufficient encoding must distinguish

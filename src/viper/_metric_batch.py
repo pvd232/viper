@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import struct
 from collections.abc import Iterable, Iterator
@@ -44,7 +45,7 @@ def evidence(
     directory = []
     group = []
     for i, (call, (ref, fields)) in enumerate(zip(calls, rows, strict=True)):
-        result = records.read(ref, o.MetricResult, producer=execution.select(i))
+        result = records.read(ref, o.Result, producer=execution.select(i))
         if (
             ref.selector
             or records.lookup("result", owner.assignment.digest, i) != ref
@@ -120,7 +121,7 @@ def _fields(
         for i in positions:
             address, raw = entries[i - start]
             ref = o.ArtifactRef(digest=address)
-            result = records.read(ref, o.MetricResult, producer=source.select(i))
+            result = records.read(ref, o.Result, producer=source.select(i))
             fields = tuple((k, Fraction(q)) for k, q in raw)
             if (
                 records.lookup("result", execution.assignment.digest, i) != ref
@@ -143,7 +144,7 @@ def exact(
 
 def selected_fields(records: o.Records, ref: o.ArtifactRef) -> _Values | None:
     """Read just the checked field block that owns the requested occurrence."""
-    result = records.read(ref, o.MetricResult)
+    result = records.read(ref, o.Result)
     if ref.selector or len(result.producer.selector) != 1:
         return None
     index = result.producer.selector[0]
@@ -184,8 +185,6 @@ def _statistics(values: list[Fraction]) -> _Values:
 
 def selections(records: o.Records, ref: o.ArtifactRef, *, verify: bool):
     """Resolve one batch policy and optionally replay its statistics."""
-    import hashlib  # noqa: PLC0415
-
     if not isinstance(ref, o.ArtifactRef) or ref.selector:
         raise VerificationError("expected a whole diagnostic")
     result = records.read(ref, o.ReferenceResult)
@@ -217,7 +216,7 @@ def selections(records: o.Records, ref: o.ArtifactRef, *, verify: bool):
     common = None
     labels = ()
     for _, summary in result.fields:
-        metric = records.read(summary, o.MetricResult)
+        metric = records.read(summary, o.Result)
         call = records.read(metric.producer, o.Application)
         if (
             tuple(k for k, _ in call.arguments)
@@ -267,4 +266,6 @@ def selections(records: o.Records, ref: o.ArtifactRef, *, verify: bool):
                 records, summary
             ) != _statistics([values[i][field] for i in included]):
                 raise VerificationError("different verified batch statistics")
-    return field, policy, groups
+    if common is None:
+        raise VerificationError("expected a complete batch diagnostic")
+    return common[0], common[1], groups

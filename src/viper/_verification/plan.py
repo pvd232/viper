@@ -10,13 +10,13 @@ from typing import cast
 
 from .. import keys
 from .._config.validation import ConfigValidationError, verify_config_type_bytes
-from .._metric_signature import MetricSignature, check_source
+from .._metric_signature import MetricSignature, check_source, registered_implementation
 from .._modules import verify_artifact_loader_bytes
 from .._schema import RelPath, validate_disjoint_paths
 from ..artifact_loaders import ArtifactLoaderError
 from ..artifact_values import StageArtifactRef
 from ..benchmark import BenchmarkSpec
-from ..config import Config, ConfigTypeRef
+from ..config import Config, ConfigTypeRef, MetricConfig, type_ref
 from ..evidence import StorageFetcher, VerificationError, VerifiedRunPlan
 from ..experiments import ExperimentSpec, VariantSpec, stage_config_sha256
 from ..http import WorkspaceHttpImplementationSpec
@@ -25,7 +25,7 @@ from ..inputs import (
     ExternalInputRef,
     StoredInputRef,
 )
-from ..metrics import MetricSpec, is_recomputed_metric
+from ..metrics import MetricError, MetricSpec, freeze_signature, is_recomputed_metric
 from ..outputs import OutputSpec
 from ..references import (
     CallableRef,
@@ -354,6 +354,23 @@ def verify_experiment_and_variant(
 
     for metric in experiment.metrics:
         implementation = metric.implementation
+        try:
+            builtin = registered_implementation(implementation)
+            if builtin is not None:
+                if (
+                    metric.metric_id != builtin.name
+                    or metric.config_type != type_ref(MetricConfig)
+                    or metric.config != MetricConfig()
+                    or metric.mode != "stateless"
+                    or metric.dependencies
+                    or metric.comparator is not None
+                    or metric.signature
+                    != freeze_signature(Path(), implementation, builtin)
+                ):
+                    raise VerificationError("different registered computation")
+                continue
+        except (MetricError, ValueError, OSError) as exc:
+            raise VerificationError("invalid registered computation") from exc
         metric_raw = retrieve(_source_file(run, implementation.path))
         if difference := mismatch(
             metric_raw, implementation.bytes, implementation.sha256
@@ -720,6 +737,11 @@ def verify_workspace_sources(
             if spec.http.config_type.owner == "workspace":
                 references.add(spec.http.config_type)
     for metric in experiment.metrics:
+        try:
+            if registered_implementation(metric.implementation) is not None:
+                continue
+        except ValueError as exc:
+            raise VerificationError("invalid registered computation") from exc
         references.add(metric.implementation)
         if isinstance(metric.signature, MetricSignature):
             references.add(metric.signature.value_type)

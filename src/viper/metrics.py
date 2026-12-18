@@ -25,6 +25,9 @@ from pydantic import (
     model_validator,
 )
 
+from . import _methods
+from ._deferred import _metric_records
+from ._deferred import _metric_records as records
 from ._entity_probe import Probe
 from ._metric_call import (
     Observation,
@@ -37,6 +40,7 @@ from ._metric_call import (
     observed_scalar,
     prepare,
     selected_rows,
+    snapshot_inputs,
     stateful_observation,
 )
 from ._metric_call import Result as _Evaluation
@@ -49,14 +53,17 @@ from ._metric_signature import (
     check_assignments,
     check_source,
     derive,
+    registered_implementation,
+    registered_signature,
 )
 from ._modules import execute_source
-from ._ontology import ArtifactRef, MetricResult, Recording, Result, VerificationResult
+from ._ontology import ArtifactRef, Recording, Result, VerificationResult, _Result
 from ._portable_types import Binary64
 from ._rate_compiler import RatePlan
 from ._rate_compiler import check as check_rates
 from ._rational_spec import RationalPlan
 from ._rational_spec import check as check_rational
+from ._registered import RegisteredPlan
 from ._schema import (
     ProtocolModel,
 )
@@ -66,6 +73,9 @@ from .ids import HumanId, MetricId, RunId, StageId
 from .references import CallableRef, ResolvedFileRef, mismatch
 from .roles import DataRole
 from .specifications import BooleanRates, RationalSpec, verify_projects
+
+mean_squared_error = _methods.mean_squared_error
+silhouette_score = _methods.silhouette_score
 
 MetricKind = Literal["training", "evaluation", "diagnostic"]
 
@@ -184,7 +194,7 @@ def _finite(bits: int) -> int:
 
 
 FiniteBinary64 = Annotated[Binary64, AfterValidator(_finite)]
-RecordedMetric = Result[
+RecordedMetric = _Result[
     Recording, Annotated[tuple[tuple[str, FiniteBinary64], ...], Field(min_length=1)]
 ]
 
@@ -224,7 +234,7 @@ def recorded_observation(row: RecordedMetric) -> Observation | None:
     return entry.observation if entry else None
 
 
-def check_recording(result: Result[Any, Any]) -> None:
+def check_recording(result: _Result[Any, Any]) -> None:
     """Validate every stage output and enforce the independent scalar shape."""
     row = cast(RecordedMetric, result)
     entry = stage_recording(row)
@@ -271,7 +281,10 @@ class MetricDefinition:
     metric_id: MetricId
     mode: MetricMode
     joint: JointRule | None
-    specification: BooleanRates | RationalSpec | None = None
+    specification: BooleanRates | RationalSpec | _methods.Computation | None = None
+
+    requires: tuple[tuple[str, Callable[..., Any], str], ...] = ()
+    same_result: tuple[str, ...] = ()
 
 
 MetricCallable = Callable[..., float]
@@ -279,32 +292,96 @@ Decorated = TypeVar("Decorated", bound=Callable[..., Any] | type[Any])
 
 
 @overload
-def metric(implementation: Decorated, /) -> Decorated: ...
+def observation(implementation: Decorated, /) -> Decorated: ...
 
 
 @overload
-def metric(
+def observation(
     *,
     metric_id: MetricId | None = None,
     joint: JointRule | None = None,
-    specification: BooleanRates | RationalSpec | None = None,
 ) -> Callable[[Decorated], Decorated]: ...
 
 
-def metric(
+def observation(
     implementation: Decorated | None = None,
     /,
     *,
     metric_id: MetricId | None = None,
     joint: JointRule | None = None,
-    specification: BooleanRates | RationalSpec | None = None,
 ) -> Decorated | Callable[[Decorated], Decorated]:
-    """Declare a metric by decorating a function or StatefulMetric subclass.
+    """Declare a measurement without a publication specification."""
+    decorate = _declare(metric_id=metric_id, joint=joint, specification=None)
+    return decorate if implementation is None else decorate(implementation)
 
-    Use @metric for ordinary declarations. An explicit metric_id preserves an
-    established persisted identifier across renames. In the source preview,
-    specification binds a stateless function to a Lean contract.
+
+def metric(
+    *,
+    specification: BooleanRates | RationalSpec | _methods.Computation,
+    metric_id: MetricId | None = None,
+    requires: Mapping[str, tuple[Callable[..., Any], str]] | None = None,
+    same_result: tuple[str, ...] = (),
+) -> Callable[[Decorated], Decorated]:
+    """Pin a Lean computation and the sources of its required rational inputs.
+
+    Map argument names to (producer, field). List arguments in same_result
+    when they must cite the very same occurrence of that producer.
     """
+    if (requires is not None or same_result) and type(
+        specification
+    ) is not RationalSpec:
+        raise TypeError("source requirements need a rational receiving specification")
+    if type(same_result) is not tuple:
+        raise TypeError("same_result must be a tuple of input names")
+    if isinstance(specification, RationalSpec):
+        declared = {} if requires is None else dict(requires)
+        if not declared.keys() <= set(specification.inputs):
+            raise ValueError("required source refers to an unknown argument")
+        bindings = []
+        for name in specification.inputs:
+            if name not in declared:
+                continue
+            fn, field_name = declared[name]
+            if not callable(fn) or type(field_name) is not str or not field_name:
+                raise TypeError("expected a computation and a field name")
+            if metric_definition(fn).specification is None:
+                raise TypeError("required producer must have a Lean specification")
+            bindings.append((name, fn, field_name))
+        if same_result and (
+            len(same_result) < 2
+            or len(set(same_result)) != len(same_result)
+            or not set(same_result) <= declared.keys()
+        ):
+            raise ValueError("same_result needs distinct required arguments")
+        if same_result and len({declared[k][0] for k in same_result}) != 1:
+            raise ValueError("same_result requires a single producer")
+        _methods.check_name(specification.definition)
+        return _declare(
+            metric_id=metric_id,
+            joint=None,
+            specification=specification,
+            requires=tuple(bindings),
+            same_result=tuple(n for n in specification.inputs if n in same_result),
+        )
+    if _methods.registered(specification):
+        if specification is not mean_squared_error:
+            raise TypeError("custom implementations require a supported Lean compiler")
+        return _declare(metric_id=metric_id, joint=None, specification=specification)
+    if type(specification) not in (BooleanRates, RationalSpec):
+        raise TypeError("metric requires a Lean specification")
+    _methods.check_name(cast(BooleanRates | RationalSpec, specification).definition)
+    return _declare(metric_id=metric_id, joint=None, specification=specification)
+
+
+def _declare(
+    *,
+    metric_id: MetricId | None,
+    joint: JointRule | None,
+    specification: BooleanRates | RationalSpec | _methods.Computation | None,
+    requires: tuple[tuple[str, Callable[..., Any], str], ...] = (),
+    same_result: tuple[str, ...] = (),
+) -> Callable[[Decorated], Decorated]:
+    """Attach a single validated declaration to a measurement implementation."""
 
     def decorate(value: Decorated) -> Decorated:
         if hasattr(value, "__viper_metric__"):
@@ -323,16 +400,21 @@ def metric(
             name if metric_id is None else metric_id
         )
         if specification is not None and (
-            not isinstance(specification, (BooleanRates, RationalSpec))
+            not isinstance(
+                specification, (BooleanRates, RationalSpec, _methods.Computation)
+            )
             or stateful
             or joint is not None
         ):
             raise MetricError("a Lean specification requires a stateless metric")
-        definition = MetricDefinition(selected, lifecycle, joint, specification)
+        _methods.check_name(name, selected)
+        definition = MetricDefinition(
+            selected, lifecycle, joint, specification, requires, same_result
+        )
         setattr(value, "__viper_metric__", definition)
         return value
 
-    return decorate if implementation is None else decorate(implementation)
+    return decorate
 
 
 class StatefulMetric(ABC, Generic[MetricConfigT]):
@@ -380,6 +462,8 @@ def load_metric(path: Path, symbol: str) -> MetricCallable:
 
 def metric_definition(implementation: DecoratedMetric) -> MetricDefinition:
     """Return the metric definition attached to one implementation."""
+    if _methods.registered(implementation):
+        return MetricDefinition(implementation.name, "stateless", None, implementation)
     definition = getattr(implementation, "__viper_metric__", None)
     if not isinstance(definition, MetricDefinition):
         raise MetricError("metric implementation lacks a VIPER metric decorator")
@@ -402,7 +486,16 @@ def _constructor_kind(
     raise MetricError("stateful metric signature permits only keyword-only config")
 
 
-def _proof_binding(plan: RatePlan | RationalPlan) -> SpecificationBinding:
+def _proof_binding(
+    plan: RatePlan | RationalPlan | RegisteredPlan,
+) -> SpecificationBinding:
+    if isinstance(plan, RegisteredPlan):
+        return SpecificationBinding(
+            kind="registered",
+            definition=plan.spec.specification,
+            specification_sha256=plan.spec.sha256,
+            plan=plan.identity,
+        )
     return SpecificationBinding(
         kind="rational" if isinstance(plan, RationalPlan) else "boolean-rates",
         definition=plan.spec.definition,
@@ -411,10 +504,20 @@ def _proof_binding(plan: RatePlan | RationalPlan) -> SpecificationBinding:
     )
 
 
-def _compile_specification(implementation: DecoratedMetric) -> RatePlan | RationalPlan:
+def _compile_specification(
+    implementation: DecoratedMetric,
+) -> RatePlan | RationalPlan | RegisteredPlan:
+    # Only verified local functions may supply a plan. The callable itself is
+    # the key so a matching display name cannot bypass compilation.
+    session = _metric_records._sessions.get()
+    key = ("plan", implementation)
+    if session is not None and key in session:
+        return session[key]
     plan = compile(implementation)
-    if not isinstance(plan, (RatePlan, RationalPlan)):
+    if not isinstance(plan, (RatePlan, RationalPlan, RegisteredPlan)):
         raise MetricError("expected a checked Lean specification")
+    if session is not None:
+        session[key] = plan
     return plan
 
 
@@ -423,7 +526,7 @@ def verify_metric_projects(root: Path, *fns: DecoratedMetric) -> None:
     specs = []
     for fn in fns:
         spec = metric_definition(fn).specification
-        if spec is not None:
+        if isinstance(spec, (BooleanRates, RationalSpec)):
             if not spec.root.resolve().is_relative_to(root.resolve()):
                 raise MetricError("Lean metric specification must be in the workspace")
             specs.append(spec)
@@ -442,11 +545,17 @@ def freeze_signature(
     try:
         binding = None
         if definition.specification is not None:
-            if not definition.specification.root.resolve().is_relative_to(
+            if isinstance(
+                definition.specification, (BooleanRates, RationalSpec)
+            ) and not definition.specification.root.resolve().is_relative_to(
                 root.resolve()
             ):
                 raise MetricError("Lean metric specification must be in the workspace")
             binding = _proof_binding(_compile_specification(fn))
+        if _methods.registered(fn):
+            if binding is None or registered_implementation(implementation) is not fn:
+                raise MetricError("registered computation identity differs")
+            return registered_signature(fn, binding)
         return derive(root, fn, implementation, definition.joint, binding)
     except (TypeError, ValueError, OSError) as exc:
         raise MetricError(f"metric signature: {exc}") from exc
@@ -556,6 +665,11 @@ def _load_declaration(
     stage_function: Callable[..., Any] | None,
 ) -> DecoratedMetric:
     """Match each declaration to its source before invoking the Lean project."""
+    registered = registered_implementation(spec.implementation)
+    if registered is not None:
+        if spec.metric_id != registered.name or spec.mode != "stateless":
+            raise MetricError("registered computation differs from its declaration")
+        return registered
     path = repository_root.resolve() / spec.implementation.path
     raw = path.read_bytes()
     if difference := mismatch(
@@ -598,7 +712,7 @@ class MetricHandle:
     """Access a declared metric through context.metrics[function].
 
     Use log(value) for a scalar you already computed. Use evaluate(*inputs)
-    to ask VIPER to compute and save the measurement. Both return a MetricResult.
+    to ask VIPER to compute and save the measurement. Both return a Result.
     """
 
     def __init__(
@@ -613,9 +727,12 @@ class MetricHandle:
         self._check_update: Callable[[], None] | None = None
         self._check_entry: Callable[[], None] | None = None
         self._sink = sink
-        self._proof: RatePlan | RationalPlan | None = None
+        self._proof: RatePlan | RationalPlan | RegisteredPlan | None = None
         declaration = getattr(implementation, "__viper_metric__", None)
-        if getattr(declaration, "specification", None) is not None:
+        if (
+            _methods.registered(implementation)
+            or getattr(declaration, "specification", None) is not None
+        ):
             self._proof = _compile_specification(implementation)
         if signature is not None:
             expected = (
@@ -654,7 +771,7 @@ class MetricHandle:
         *,
         epoch: int | None = None,
         step: int | None = None,
-    ) -> MetricResult:
+    ) -> Result:
         """Save a scalar you already computed, such as a training loss.
 
         VIPER reads the value without calling the metric or retaining the
@@ -677,7 +794,7 @@ class MetricHandle:
         step: int | None = None,
         require_certified: bool = False,
         **kwargs: Any,
-    ) -> MetricResult:
+    ) -> Result:
         """Compute and save a stage measurement, then return it for immediate use.
 
         Read result.value for a scalar or result["score"] for a named field.
@@ -686,9 +803,6 @@ class MetricHandle:
         execution. For an accumulator, call update() for each batch and then
         evaluate() without inputs to read the accumulated value.
         """
-        from . import _metric_records as records  # noqa: PLC0415
-        from ._metric_call import snapshot_inputs  # noqa: PLC0415
-
         if type(require_certified) is not bool:
             raise TypeError("require_certified must be a bool")
         if self._check_entry is not None:
@@ -708,12 +822,13 @@ class MetricHandle:
             )
 
         fn, context = self._bound
-        signature = inspect.signature(fn, follow_wrapped=False)
-        kwargs = _with_config(signature, context.config, kwargs)
-        try:
-            signature.bind(*args, **kwargs)
-        except TypeError as exc:
-            raise MetricError("VR-ENTRY: invalid signature binding") from exc
+        if not _methods.registered(fn):
+            signature = inspect.signature(fn, follow_wrapped=False)
+            kwargs = _with_config(signature, context.config, kwargs)
+            try:
+                signature.bind(*args, **kwargs)
+            except TypeError as exc:
+                raise MetricError("VR-ENTRY: invalid signature binding") from exc
         if self._proof is not None:
             named = self._proof.fields != ("value",)
             measurement, result = self._proof.evaluate_stage(
@@ -740,8 +855,7 @@ class MetricHandle:
         self._sink.append_result(measurement.ref, result, stamp, named)
         return measurement
 
-    def _publish_native(self, result: _Evaluation, stamp: Recording) -> MetricResult:
-        from . import _metric_records as records  # noqa: PLC0415
+    def _publish_native(self, result: _Evaluation, stamp: Recording) -> Result:
 
         measurement = records.native(
             result,
@@ -794,6 +908,24 @@ def _bind_validated_metric(
     sink: MeasurementSink,
     context: _MetricInputs[Any],
 ) -> MetricHandle:
+    if _methods.registered(implementation):
+        handle = MetricHandle(implementation, sink, context, spec.signature)
+        pinned = handle._proof
+
+        def check_registered() -> None:
+            if (
+                handle._proof is not pinned
+                or pinned is None
+                or not _methods.registered(implementation)
+                or handle._implementation is not implementation
+                or implementation.name != spec.metric_id
+                or registered_signature(implementation, _proof_binding(pinned))
+                != spec.signature
+            ):
+                raise MetricError("registered computation changed after binding")
+
+        handle._check_entry = check_registered
+        return handle
     path = repository_root.resolve() / spec.implementation.path
     if spec.signature == "stateful":
         if not inspect.isclass(implementation) or not issubclass(
@@ -1091,16 +1223,20 @@ class MetricObjectiveSpec(ProtocolModel):
 
 def compile(
     fn: Callable[..., Any], /, *args: Any, **kwargs: Any
-) -> _Preview | RatePlan | RationalPlan:
+) -> _Preview | RatePlan | RationalPlan | RegisteredPlan:
     """Inspect a function and bind its inputs for repeated evaluation.
 
     Check plan.eligible and plan.reason before calling metrics.evaluate(plan).
     Compilation alone records no measurement. A Boolean rate specification
     also supports compile(fn) without data. Its plan.evaluate(left, right)
-    returns a verified MetricResult or None for the empty population.
+    returns a verified Result or None for the empty population.
     """
-    inspect_metric(fn)
     spec = getattr(getattr(fn, "__viper_metric__", None), "specification", None)
+    if _methods.registered(fn) or _methods.registered(spec):
+        if args or kwargs:
+            raise MetricError("bind registered inputs when evaluating the computation")
+        return RegisteredPlan.compile(fn)
+    inspect_metric(fn)
     if isinstance(spec, RationalSpec):
         return check_rational(fn, *args, **kwargs)
     if spec is not None:
@@ -1108,24 +1244,29 @@ def compile(
     return _Preview(prepare(fn, args, kwargs, reusable=True))
 
 
-def compile_many(*fns: Callable[..., Any]) -> tuple[RatePlan | RationalPlan, ...]:
+def compile_many(
+    *fns: Callable[..., Any],
+) -> tuple[RatePlan | RationalPlan | RegisteredPlan, ...]:
     """Compile proof-bound metrics in argument order, sharing Lean project replay."""
     specs = []
     for fn in fns:
+        if _methods.registered(fn):
+            continue
         inspect_metric(fn)
         spec = metric_definition(fn).specification
         if spec is None:
             raise MetricError(
                 "compile_many requires a Lean specification for each metric"
             )
-        specs.append(spec)
+        if isinstance(spec, (BooleanRates, RationalSpec)):
+            specs.append(spec)
     if specs:
         verify_projects(*specs)
     return tuple(_compile_specification(fn) for fn in fns)
 
 
 def evaluate(
-    fn: Callable[..., Any] | _Preview | RatePlan | RationalPlan,
+    fn: Callable[..., Any] | _Preview | RatePlan | RationalPlan | RegisteredPlan,
     /,
     *args: Any,
     **kwargs: Any,
@@ -1135,8 +1276,6 @@ def evaluate(
     Pass the returned reference to metrics.load() to read the measurement.
     A compiled plan already binds its inputs.
     """
-    from . import _metric_records as records  # noqa: PLC0415
-
     if (
         callable(fn)
         and getattr(getattr(fn, "__viper_metric__", None), "specification", None)
@@ -1148,6 +1287,8 @@ def evaluate(
         if result is None:
             raise MetricError("undefined metric has no measurement to reference")
         return result.ref
+    if _methods.registered(fn) or isinstance(fn, RegisteredPlan):
+        raise MetricError("call directly or use context.evaluate for a stage result")
     reuse = isinstance(fn, _Preview)
     if reuse:
         if args or kwargs:
@@ -1162,16 +1303,14 @@ def evaluate(
     return answer if isinstance(answer, ArtifactRef) else records.native(answer)
 
 
-def load(ref: ArtifactRef) -> MetricResult:
+def load(ref: ArtifactRef) -> Result:
     """Read a saved measurement without calling the original function.
 
     Use result.value for a scalar or result["score"] for a named output.
     For a certified result, result.exact("score") returns the exact field
     value before rounding.
     """
-    from ._metric_records import load as resolve  # noqa: PLC0415
-
-    return resolve(ref)
+    return _metric_records.load(ref)
 
 
 def audit(ref: ArtifactRef) -> VerificationResult:
@@ -1179,9 +1318,7 @@ def audit(ref: ArtifactRef) -> VerificationResult:
 
     A logged scalar has no expression to replay.
     """
-    from ._metric_records import audit as verify  # noqa: PLC0415
-
-    return verify(ref)
+    return _metric_records.audit(ref)
 
 
 def select_rows(

@@ -106,7 +106,7 @@ def test_public_metric_reads(local, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ArtifactStore, "resolve", locate)
     for _ in range(10):
         loaded = portable.load(ref)
-        assert isinstance(loaded, portable.MetricResult)
+        assert isinstance(loaded, portable.Result)
         assert portable.value(ref.select("separation")) == 1 / 3
     assert not opened and not checks
     result = portable.audit(ref)

@@ -14,11 +14,15 @@ from typing import cast
 import viper._subprocess as subprocess
 
 from .._config.validation import config_type_path, instantiate_config
+from .._metric_numpy import check_registered_evaluator, stage_service
+from .._metric_records import stage_results
 from .._metric_signature import ArraySignature
+from .._registered import RegisteredPlan
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
+from .._verification.attempt import require_stage_measurements
 from .._verification.paths import experiment_spec_path, run_root
-from ..artifact_values import _ArtifactObject
+from ..artifact_values import StageArtifactRef, _ArtifactObject
 from ..config import MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
 from ..experiments import ExperimentSpec
@@ -29,6 +33,7 @@ from ..metrics import (
     _MetricInputs,
     bind_stage_metrics,
     is_recomputed_metric,
+    validate_metric_definitions,
 )
 from ..references import mismatch, same_git_repository
 from ..repository import read_source, resolve_path
@@ -381,8 +386,10 @@ def main(argv: list[str] | None = None) -> int:
                 run.reproducibility,
                 backend_kind(effective_environment.compute),
             )
-            from .._metric_records import stage_results  # noqa: PLC0415
 
+            sinks = {h._sink.metric_id: h._sink for h in context.metrics.values()}
+            observer = None
+            service = nullcontext()
             if stage.file_access == "declared":
                 measurement_paths = tuple(
                     root / f"experiments/{run.experiment_id}/runs/{run.variant_id}/"
@@ -402,24 +409,67 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 # A stage cannot launch child processes. Prepare only the typed
                 # metric service before entering the existing file boundary.
-                service = nullcontext()
                 if any(
                     m.metric_id in binding.metric_ids
                     and not is_recomputed_metric(m)
                     and isinstance(m.signature, ArraySignature)
                     for m in experiment.metrics
                 ):
-                    from .._metric_numpy import stage_service  # noqa: PLC0415
-
                     service = stage_service()
-                try:
-                    with stage_results(root), service, observer:
-                        function(context)
-                finally:
+            pinned = {
+                h._proof.checker
+                for h in context.metrics.values()
+                if isinstance(h._proof, RegisteredPlan)
+            }
+            ids = {
+                key
+                for streams in worker_context.result_streams.values()
+                for key in streams
+            }
+            specs = [spec for spec in experiment.metrics if spec.metric_id in ids]
+            declarations = validate_metric_definitions(
+                root, *specs, stage_function=function
+            )
+            functions = {
+                spec.metric_id: fn for spec, fn in zip(specs, declarations, strict=True)
+            }
+            upstream = {
+                name: (
+                    source.stage_id,
+                    {
+                        functions[key]: refs
+                        for key, refs in worker_context.result_streams[
+                            source.stage_id
+                        ].items()
+                    },
+                )
+                for name, source in stage.inputs.items()
+                if isinstance(source, StageArtifactRef)
+                and source.stage_id in worker_context.result_streams
+            }
+            try:
+                with stage_results(
+                    root,
+                    scope=(run.run_id, binding.attempt_id, binding.stage_id),
+                    upstream=upstream,
+                ):
+                    with service:
+                        if pinned:
+                            for expected in pinned:
+                                check_registered_evaluator(expected)
+                        with observer if observer is not None else nullcontext():
+                            function(context)
+                    require_stage_measurements(
+                        binding.stage_id,
+                        stage,
+                        {
+                            name: sink._position if sink.path.is_file() else 0
+                            for name, sink in sinks.items()
+                        },
+                    )
+            finally:
+                if observer is not None:
                     file_access = observer.receipt()
-            else:
-                with stage_results(root):
-                    function(context)
     except Exception as exc:
         return finish(f"{type(exc).__name__}: {exc}")
     else:

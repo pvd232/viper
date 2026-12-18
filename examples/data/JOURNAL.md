@@ -14,7 +14,7 @@ Held constant: Dataset, update rule, CPU device, thread count, and seed 7
 
 ## Observations
 ID: training-loss
-Metric: mean_squared_error
+Metric: training_mse
 Stage: train
 Epoch: 20
 The final training loss is available in the linked measurement file.

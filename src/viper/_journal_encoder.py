@@ -7,16 +7,15 @@ import json
 import platform
 import sys
 from importlib.metadata import version
+from importlib.util import find_spec
 from pathlib import Path
 
-try:
-    import torch
-    from huggingface_hub import snapshot_download
-    from transformers import AutoModel, AutoTokenizer
-except ModuleNotFoundError as error:
-    if error.name not in {"torch", "huggingface_hub", "transformers"}:
-        raise
-    raise RuntimeError("journal encoding requires viper-provenance[journal]") from error
+if any(find_spec(pkg) is None for pkg in ("torch", "huggingface_hub", "transformers")):
+    raise RuntimeError("journal encoding requires viper-provenance[journal]")
+
+import torch
+from huggingface_hub import snapshot_download
+from transformers import AutoModel, AutoTokenizer
 
 from .journals import JournalEncodingResult
 from .knowledge import JournalEncoderSpec, JournalEncoding

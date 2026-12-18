@@ -218,7 +218,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
                         "dataset": data_run.outputs["dataset"]
                     },
                     outputs=training.spec.outputs,
-                    metrics=(mse,),
+                    computations=(mse,),
                     objective=min(mse),
                 )
                 evaluation = evaluation_stage(training, test_data, test_split)
@@ -301,7 +301,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
                         ),
                     ),
                     outputs=training.spec.outputs,
-                    metrics=(mse,),
+                    computations=(mse,),
                     objective=min(mse),
                     reuse="never",
                 )

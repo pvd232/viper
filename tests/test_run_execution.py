@@ -670,15 +670,15 @@ def test_train_stage_captures_local_external_input(
         {"epochs": 1, "batch_size": 1, "learning_rate": 0.1}
     )
     metric_source = (
-        b"from viper.metrics import metric\n\n"
-        b"@metric\n"
+        b"from viper.metrics import observation\n\n"
+        b"@observation\n"
         b"def parameter_bytes(model, prior, *, config):\n"
         b"    assert config.unit == 'bytes'\n"
         b"    return float(len(model.read_bytes()) + len(prior.read_bytes()))\n"
     )
     stateful_metric_source = (
-        b"from viper.metrics import StatefulMetric, metric\n\n"
-        b"@metric\n"
+        b"from viper.metrics import StatefulMetric, observation\n\n"
+        b"@observation\n"
         b"class EpochMean(StatefulMetric):\n"
         b"    def __init__(self, *, config):\n"
         b"        assert config.window == 2\n"
@@ -1501,6 +1501,7 @@ def _freeze_retry_plan(
     loader = "json.loads(path.read_text())" if numeric_model else "path.read_bytes()"
     source.write_text(
         "import json\n"
+        "from hashlib import sha256\n"
         "from pathlib import Path\n"
         "from viper import config\n"
         "from viper.stages import StageContext, build, embed\n\n"
@@ -1532,7 +1533,6 @@ def _freeze_retry_plan(
         "    target = context.outputs['embedding']\n"
         "    value = context.inputs['features']\n"
         "    assert not hasattr(value, 'path')\n"
-        "    from hashlib import sha256\n"
         "    assert not hasattr(value, 'identity')\n"
         "    Path('encode_features_input_sha256.txt').write_text(\n"
         "        sha256(value.read_bytes()).hexdigest(), encoding='utf-8'\n"
@@ -1725,9 +1725,9 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
         "from viper import config\n"
         "from hashlib import sha256\n"
         "from viper.artifact_values import Readable\n"
-        "from viper.metrics import metric\n"
+        "from viper.metrics import observation\n"
         "from viper.stages import StageContext, train\n\n"
-        "@metric\n"
+        "@observation\n"
         "def model_bytes(model: Readable):\n"
         "    value = model\n"
         "    assert not hasattr(value, 'identity')\n"
@@ -1801,7 +1801,7 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
                 data_role=DataRole.TRAIN,
             ),
         },
-        metrics=(model_bytes,),
+        computations=(model_bytes,),
         objective=minimize(model_bytes),
     )
     authored = experiment(
@@ -3289,9 +3289,9 @@ def test_verified_reuse_skips_stage_process(
     source.write_text(
         "from pathlib import Path\n"
         "from viper import config\n"
-        "from viper.metrics import metric\n"
+        "from viper.metrics import observation\n"
         "from viper.stages import StageContext, train\n\n"
-        "@metric\n"
+        "@observation\n"
         "def loss(values):\n"
         "    return sum(values) / len(values)\n\n"
         "@train(config=config.TrainConfig)\n"
@@ -3346,7 +3346,7 @@ def test_verified_reuse_skips_stage_process(
                 data_role=DataRole.TRAIN,
             ),
         },
-        metrics=(loss,),
+        computations=(loss,),
         objective=minimize(loss),
     )
     assert isinstance(trained.spec, ComputationDraft)
@@ -3486,9 +3486,7 @@ def test_verified_reuse_skips_stage_process(
         assert row.attempt_id == first_verified.attempts[-1].attempt_id
         assert row.citation.selector == () and row.position == 0
         catalog = Catalog(root)
-        assert row.citation and isinstance(
-            catalog.resolve(row.citation), o.MetricResult
-        )
+        assert row.citation and isinstance(catalog.resolve(row.citation), o.Result)
         citations = [
             a.citation for a in catalog.artifacts().items if a.stage_id == "train"
         ]

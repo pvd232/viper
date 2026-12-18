@@ -24,6 +24,7 @@ from tests.test_verification_acceptance import build_complete_fixture, fetch_att
 from viper import Artifact, artifact
 from viper._cloud import (
     GcsRepository,
+    HuggingFaceRepository,
     SnapshotInventory,
     SnapshotSources,
     ViperCloudError,
@@ -950,14 +951,12 @@ def test_restore_preserves_concurrent_destination(tmp_path: Path) -> None:
 
 def test_publication_identity_requires_a_complete_gcs_target() -> None:
     """Keep quota project and attached identity together at construction."""
-    from viper import cloud  # noqa: PLC0415
-
-    dest = cloud.ViperCloudDestination(owner="owner", workspace="models")
+    dest = ViperCloudDestination(owner="owner", workspace="models")
     for repository in (
-        cloud.GcsRepository(bucket="saved"),
-        cloud.HuggingFaceRepository(repository="owner/data", repo_type="dataset"),
+        GcsRepository(bucket="saved"),
+        HuggingFaceRepository(repository="owner/data", repo_type="dataset"),
     ):
         with pytest.raises(ValueError, match="service account"):
-            cloud.PublicationTarget(
+            PublicationTarget(
                 repository=repository, destination=dest, google_project_id="project"
             )

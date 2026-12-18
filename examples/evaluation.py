@@ -92,7 +92,7 @@ def evaluation_stage(
                 data_role=DataRole.BENCHMARK,
             )
         },
-        metrics=(rmse,),
+        computations=(rmse,),
         objective=min(rmse),
     )
 
@@ -107,7 +107,7 @@ if __name__ == "__main__":
         file_access="declared",
         inputs={"dataset": data_run.outputs["dataset"]},
         outputs=quickstart_training.spec.outputs,
-        metrics=(mse,),
+        computations=(mse,),
         objective=min(mse),
     )
     evaluation = evaluation_stage(training, test_data, test_split)

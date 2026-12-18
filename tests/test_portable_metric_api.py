@@ -39,7 +39,7 @@ from viper.metrics import (
     bind_stage_metric,
     load_metric_object,
     measure,
-    metric,
+    observation,
     recorded_observation,
     recorded_value,
 )
@@ -49,7 +49,7 @@ from viper.stages import StageContext
 checker = test_portable_plan.checker
 
 
-@metric(metric_id="restart_separation")
+@observation(metric_id="restart_separation")
 def restart_separation(a_r, b_r, a_s, b_s):
     """Use the four documented products and the framework's own reductions."""
     a = a_r.mean(dim=0)
@@ -61,7 +61,7 @@ def restart_separation(a_r, b_r, a_s, b_s):
     return (same - swapped) / 2
 
 
-SOURCE = "import torch\nfrom viper.metrics import metric\n" + inspect.getsource(
+SOURCE = "import torch\nfrom viper.metrics import observation\n" + inspect.getsource(
     restart_separation
 )
 NAMES = ("a_r", "b_r", "a_s", "b_s")
@@ -152,7 +152,7 @@ def test_ordinary_stage_and_direct_calls(tmp_path: Path, workspace: bool) -> Non
         8,
         "certified",
     )
-    assert obs and len(obs.sources) == 4
+    assert obs and obs.route == "portable" and len(obs.sources) == 4
     assert obs.framework == "PyTorch" and obs.reason is None
 
 
@@ -160,6 +160,7 @@ def _stage_source() -> str:
     return (
         SOURCE
         + """
+import hashlib
 from pathlib import Path
 from viper import execution, runs
 from viper._metric_call import Group
@@ -186,7 +187,7 @@ selected=stage(measure_groups,stage_id="measure",file_access="declared",
     inputs=(input("groups",path="groups.bin",data_role=DataRole.TRAIN),),
     outputs={"score":output(relative_path="score.txt",loader=load_text,
                             data_role=DataRole.TRAIN)},
-    metrics=(measure(restart_separation),))
+    computations=(measure(restart_separation),))
 """
     )
 
@@ -199,7 +200,7 @@ assert result.status=="succeeded"
 assert runs.resolve(result.path)==result.reference
 ref,=result.latest_attempt.measurement_files
 raw=Path(ref.stored_at.path).read_bytes()
-assert __import__("hashlib").sha256(raw).hexdigest()==ref.sha256
+assert hashlib.sha256(raw).hexdigest()==ref.sha256
 row=RecordedMetric.model_validate_json(raw)
 obs=recorded_observation(row)
 assert obs.status=="certified"
@@ -223,12 +224,12 @@ def test_decorator_wraps_function() -> None:
         return x
 
     code = original.__code__
-    decorated = metric(metric_id="identity")(original)
+    decorated = observation(metric_id="identity")(original)
     assert decorated is original and decorated.__code__ is code
     x = torch.tensor(2.0, requires_grad=True)
     assert decorated(x) is x
     with pytest.raises(MetricError, match="duplicate"):
-        metric(metric_id="again")(original)
+        observation(metric_id="again")(original)
 
 
 @pytest.mark.usefixtures("metric_workspace")
@@ -306,7 +307,10 @@ def test_standalone_and_managed_agree(tmp_path: Path) -> None:
     observations = (direct.evidence, compiled.evidence, obs)
     assert len({o.owner for o in observations}) == 3
     assert all(
-        o.sources == preview.sources and o.status == "certified" for o in observations
+        o.route == "portable"
+        and o.sources == preview.sources
+        and o.status == "certified"
+        for o in observations
     )
 
     def plain(x):
@@ -973,9 +977,9 @@ def test_numpy_execution_run(tmp_path: Path, checker: Path, framework: str) -> N
             SOURCE,
             """
 import numpy as np
-from viper.metrics import metric
+from viper.metrics import observation
 
-@metric(metric_id="restart_separation")
+@observation(metric_id="restart_separation")
 def restart_separation(a_r,b_r,a_s,b_s):
     a,b=a_r.mean(axis=0),b_r.mean(axis=0)
     c,d=a_s.mean(axis=0),b_s.mean(axis=0)
@@ -1003,7 +1007,7 @@ result=execution.run(plan(stage=selected))
 assert result.status=="succeeded"
 ref,=result.latest_attempt.measurement_files
 raw=Path(ref.stored_at.path).read_bytes()
-assert __import__("hashlib").sha256(raw).hexdigest()==ref.sha256
+assert hashlib.sha256(raw).hexdigest()==ref.sha256
 row=RecordedMetric.model_validate_json(raw)
 obs=recorded_observation(row)
 assert obs.status=="certified"

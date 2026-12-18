@@ -3,9 +3,10 @@
 import json
 from html import escape
 
+from . import diagnostics, metrics
 from . import ontology as o
-from ._diagnostic import digest
-from .diagnostics import DiagnosticRecord
+from ._deferred import _metric_records, _portable_results
+from ._diagnostic import DiagnosticRecord, digest
 from .evidence import VerificationError
 from .storage import ArtifactStore
 
@@ -62,8 +63,6 @@ def diagnostic_svg(
     statistic to plot for each group.
     """
     if isinstance(record, o.ArtifactRef):
-        from . import diagnostics, metrics  # noqa: PLC0415
-
         if not field:
             raise ValueError("select one named diagnostic statistic")
         result = diagnostics.load(record)
@@ -215,9 +214,7 @@ def _plot(
 
 def load(ref):
     """Read the ordered output references of a saved report."""
-    from ._metric_records import read_references  # noqa: PLC0415
-
-    return read_references(ref, "report")
+    return _metric_records.read_references(ref, "report")
 
 
 def sources(ref):
@@ -268,13 +265,11 @@ def views(ref):
 
 def report(*, title, kind, field, diagnostics):
     """Save a projection over verified summary references."""
-    from ._portable_results import report as save  # noqa: PLC0415
-
-    return save(title=title, kind=kind, field=field, diagnostics=diagnostics)
+    return _portable_results.report(
+        title=title, kind=kind, field=field, diagnostics=diagnostics
+    )
 
 
 def project(ref):
     """Recover ordered field references from a saved projection."""
-    from ._portable_results import project as read  # noqa: PLC0415
-
-    return read(ref)
+    return _portable_results.project(ref)

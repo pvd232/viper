@@ -111,6 +111,9 @@ private def m__config__validation : Module :=
     ⟨"ConfigValidationError", .failure, ["RuntimeError"], [], []⟩
   ], ["verify_config_type_bytes", "load_config_type", "instantiate_config", "config_type_path", "_installed_config_type"]⟩
 
+private def m__deferred : Module :=
+  ⟨"_deferred.py", [], ["_module"]⟩
+
 private def m__diagnostic : Module :=
   ⟨"_diagnostic.py", [
     ⟨"Runtime", .execution, ["ProtocolModel"], [
@@ -250,7 +253,7 @@ private def m__file_identity : Module :=
 private def m__framework : Module :=
   ⟨"_framework.py", [
 
-  ], ["jax_module", "torch_runtime"]⟩
+  ], ["jax_module", "torch_module", "torch_runtime"]⟩
 
 private def m__gcs_progress : Module :=
   ⟨"_gcs_progress.py", [
@@ -313,9 +316,19 @@ private def m__measurement : Module :=
 
   ], ["citations", "metric_evidence_path", "metric_evidence", "metric_snapshot", "display", "observations"]⟩
 
+private def m__methods : Module :=
+  ⟨"_methods.py", [
+    ⟨"Computation", .definition, [], [
+      ⟨"name", .definition, (.name "str"), none⟩,
+      ⟨"version", .context, (.name "str"), none⟩,
+      ⟨"specification", .definition, (.name "str"), none⟩,
+      ⟨"sha256", .evidence, (.name "str"), none⟩
+    ], ["inputs", "source", "__signature__", "bind", "encode", "execute_packet", "replay", "__call__", "__deepcopy__"]⟩
+  ], ["_natural", "_coordinate", "_vector", "_matrix", "_kmeans", "_mse", "_silhouette", "_dump", "_fraction", "lookup", "registered", "check_name"]⟩
+
 private def m__metric_access : Module :=
   ⟨"_metric_access.py", [
-    ⟨"MetricAccess", .view, [], [], ["__getitem__", "value", "bits", "_issued_ref", "ref", "status", "metric_id", "epoch", "step", "reason", "operation", "line", "exact"]⟩,
+    ⟨"MetricAccess", .view, [], [], ["__getitem__", "value", "bits", "assignments", "centers", "inertia", "iterations", "converged", "lower", "upper", "bounds", "_issued_ref", "ref", "status", "metric_id", "epoch", "step", "reason", "operation", "line", "exact", "field"]⟩,
     ⟨"VerificationAccess", .view, [], [], ["subject"]⟩
   ], []⟩
 
@@ -381,7 +394,8 @@ private def m__metric_call : Module :=
     ⟨"SpecificationObservation", .observation, ["ProtocolModel"], [
       ⟨"route", .context, (.specialize "Literal" [(.name "'specification'")]), (some "'specification'")⟩,
       ⟨"status", .context, (.specialize "Literal" [(.name "'certified'")]), (some "'certified'")⟩,
-      ⟨"kind", .definition, (.specialize "Literal" [(.name "'boolean-rates'"), (.name "'rational'")]), none⟩,
+      ⟨"kind", .definition, (.specialize "Literal" [(.name "'boolean-rates'"), (.name "'rational'"), (.name "'registered'")]), none⟩,
+      ⟨"dependencies", .source, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "str"), (.name "str")]), (.name "...")]), (some "()")⟩,
       ⟨"definition", .definition, (.name "str"), (some "Field(min_length=1)")⟩,
       ⟨"specification_sha256", .definition, (.name "SHA256"), none⟩,
       ⟨"checker_sha256", .evidence, (.name "SHA256"), none⟩,
@@ -414,7 +428,7 @@ private def m__metric_call : Module :=
       ⟨"reason", .behavior, (.either (.name "Reason") (.name "None")), none⟩,
       ⟨"operation", .behavior, (.either (.name "str") (.name "None")), none⟩,
       ⟨"line", .context, (.either (.name "int") (.name "None")), none⟩,
-      ⟨"expression", .definition, (.either (.name "Admission") (.name "None")), (some "field(repr=False)")⟩,
+      ⟨"expression", .definition, (.either (.name "_metric_numpy.Admission") (.name "None")), (some "field(repr=False)")⟩,
       ⟨"sources", .source, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "field(repr=False)")⟩,
       ⟨"digest", .value, (.name "str"), (some "field(repr=False)")⟩,
       ⟨"_fn", .value, (.specialize "Callable" [(.name "..."), (.name "Any")]), (some "field(repr=False)")⟩,
@@ -477,13 +491,24 @@ private def m__metric_numpy : Module :=
       ⟨"job", .producer, (.name "SHA256"), none⟩,
       ⟨"checker", .evidence, (.name "SHA256"), none⟩,
       ⟨"value", .fields, (.either (.specialize "tuple" [(.name "str"), (.name "str"), (.name "str")]) (.name "None")), none⟩
+    ], []⟩,
+    ⟨"_RegisteredCall", .application, ["ProtocolModel"], [
+      ⟨"checker", .evidence, (.name "_FileIdentity"), none⟩,
+      ⟨"invocation", .producer, (.name "str"), none⟩,
+      ⟨"name", .definition, (.name "str"), none⟩,
+      ⟨"packet", .arguments, (.name "str"), none⟩
+    ], []⟩,
+    ⟨"_RegisteredReply", .result, ["ProtocolModel"], [
+      ⟨"job", .producer, (.name "SHA256"), none⟩,
+      ⟨"checker", .evidence, (.name "SHA256"), none⟩,
+      ⟨"output", .fields, (.name "str"), none⟩
     ], []⟩
-  ], ["admit", "run_worker", "_validate_trace", "_dispatch", "_uses", "_verify", "_operand", "_program", "_validate_source", "validate_traces", "_checker_pin", "stage_service", "rational_values", "serve", "execute", "replay_call", "execute_call", "_calculate"]⟩
+  ], ["admit", "run_worker", "_validate_trace", "_dispatch", "_uses", "_verify", "_operand", "_program", "_validate_source", "validate_traces", "_checker_pin", "stage_service", "rational_values", "check_registered_evaluator", "registered_values", "serve", "execute", "replay_call", "execute_call", "_calculate"]⟩
 
 private def m__metric_records : Module :=
   ⟨"_metric_records.py", [
 
-  ], ["require_workspace", "_records", "stage_results", "_coordinates", "_recording", "issue_stage_batch", "_issued_call", "_specification_record", "publish_stage_batch", "_native_observation", "validate_recording", "_verdict", "publish", "native", "native", "native", "_check", "_bind", "load", "audit", "read_references", "expression", "checked_fields"]⟩
+  ], ["require_workspace", "_records", "stage_results", "upstream_result", "_coordinates", "_recording", "issue_stage_batch", "_issued_call", "_verified_run", "verification_session", "_membership", "require_stage_membership", "_specification_record", "selected_parent", "_certificate", "publish_stage_batch", "_native_observation", "validate_recording", "_verdict", "publish", "native", "native", "native", "_check", "_bind", "load", "audit", "read_references", "expression", "checked_fields"]⟩
 
 private def m__metric_signature : Module :=
   ⟨"_metric_signature.py", [
@@ -495,7 +520,7 @@ private def m__metric_signature : Module :=
       ⟨"joint", .constraints, (.name "JointRule"), none⟩
     ], ["validate_roles", "wire"]⟩,
     ⟨"SpecificationBinding", .signature, ["ProtocolModel"], [
-      ⟨"kind", .constraints, (.specialize "Literal" [(.name "'boolean-rates'"), (.name "'rational'")]), none⟩,
+      ⟨"kind", .constraints, (.specialize "Literal" [(.name "'boolean-rates'"), (.name "'rational'"), (.name "'registered'")]), none⟩,
       ⟨"definition", .definition, (.name "str"), (some "Field(pattern='^[A-Za-z][A-Za-z0-9_]*(\\\\.[A-Za-z][A-Za-z0-9_]*)+$')")⟩,
       ⟨"specification_sha256", .definition, (.name "SHA256"), none⟩,
       ⟨"plan", .definition, (.name "SHA256"), none⟩
@@ -509,13 +534,18 @@ private def m__metric_signature : Module :=
       ⟨"annotated", .value, (.name "bool"), (some "Field(strict=True)")⟩,
       ⟨"specification", .definition, (.either (.name "SpecificationBinding") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩
     ], ["check_layout"]⟩
-  ], ["_array_annotation", "_direct_parameters", "_array_shape", "_annotation", "_function", "_context_role", "_metric_decorator", "check_source", "derive", "check_assignments"]⟩
+  ], ["registered_reference", "registered_implementation", "registered_signature", "_array_annotation", "_direct_parameters", "_array_shape", "_annotation", "_function", "_context_role", "_metric_decorator", "check_source", "derive", "check_assignments"]⟩
 
 private def m__modules : Module :=
   ⟨"_modules.py", [
     ⟨"_SourceLoader", .implementation, ["SourceFileLoader"], [], ["get_code"]⟩,
     ⟨"_WorkspaceImports", .implementation, [], [], ["__init__", "find_spec"]⟩
   ], ["verify_artifact_loader_bytes", "execute_source", "load_module"]⟩
+
+private def m__mse : Module :=
+  ⟨"_mse.py", [
+
+  ], ["check"]⟩
 
 private def m__occurrence : Module :=
   ⟨"_occurrence.py", [
@@ -608,15 +638,15 @@ private def m__ontology : Module :=
       ⟨"step", .producer, (.either (.name "Position") (.name "None")), (some "None")⟩,
       ⟨"evidence", .evidence, (.either (.name "NonEmptyStr") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩
     ], []⟩,
-    ⟨"Result", .result, ["ProtocolModel", "Generic[Producer, Fields]"], [
+    ⟨"_Result", .result, ["ProtocolModel", "Generic[Producer, Fields]"], [
       ⟨"producer", .producer, (.name "Producer"), none⟩,
       ⟨"fields", .fields, (.name "Fields"), none⟩
     ], ["validate_recording"]⟩,
-    ⟨"MetricResult", .result, ["MetricAccess", "Result[ArtifactRef, MetricFields]"], [], []⟩,
-    ⟨"VerificationResult", .result, ["VerificationAccess", "Result[ArtifactRef, Verdict]"], [], []⟩,
+    ⟨"Result", .result, ["MetricAccess", "_Result[ArtifactRef[Any, Any], MetricFields]", "Generic[Payload]"], [], ["payload"]⟩,
+    ⟨"VerificationResult", .result, ["VerificationAccess", "_Result[ArtifactRef, Verdict]"], [], []⟩,
     ⟨"History", .representation, ["ProtocolModel"], [
       ⟨"scope", .producer, (.name "NonEmptyStr"), none⟩,
-      ⟨"observations", .value, (.specialize "tuple" [(.either (.name "MetricResult") (.name "ArtifactRef")), (.name "...")]), none⟩
+      ⟨"observations", .value, (.specialize "tuple" [(.either (.name "Result") (.name "ArtifactRef")), (.name "...")]), none⟩
     ], []⟩
   ], []⟩
 
@@ -629,6 +659,11 @@ private def m__packed_diagnostics : Module :=
       ⟨"lengths", .selector, (.name "np.ndarray"), none⟩
     ], ["__init__"]⟩
   ], ["_load", "frozen", "signed", "words", "_ptr", "_wide", "projection", "_project", "summarize", "resident", "project_shared", "project_values"]⟩
+
+private def m__paper_build : Module :=
+  ⟨"_paper_build.py", [
+
+  ], ["_digest", "_paths", "_inputs", "_receipt", "_publish", "build", "verify"]⟩
 
 private def m__plan_formulas : Module :=
   ⟨"_plan_formulas.py", [
@@ -1365,9 +1400,39 @@ private def m__rational_spec : Module :=
       ⟨"proof", .evidence, (.name "str"), none⟩,
       ⟨"identity", .definition, (.name "str"), none⟩,
       ⟨"checker", .evidence, (.name "str"), none⟩,
+      ⟨"source_digest", .source, (.name "str"), none⟩,
+      ⟨"bindings", .constraints, (.name "_Bindings"), none⟩,
+      ⟨"same_result", .constraints, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
       ⟨"arguments", .arguments, (.either (.specialize "tuple" [(.name "Fraction"), (.name "...")]) (.name "None")), (some "None")⟩
-    ], ["_bind", "_definition", "_scope", "_exact", "_replay", "evaluate", "evaluate_stage", "_evaluate"]⟩
-  ], ["_scalar", "_checked_source", "_prove", "check"]⟩
+    ], ["parents", "policy", "_bind", "_definition", "_scope", "_exact", "replay", "evaluate", "evaluate_stage", "_evaluate"]⟩
+  ], ["_identity", "_selected_scalar", "resolve_inputs", "validate", "_scalar", "_checked_source", "_prove", "check"]⟩
+
+private def m__registered : Module :=
+  ⟨"_registered.py", [
+    ⟨"RegisteredPlan", .definition, [], [
+      ⟨"spec", .definition, (.name "_methods.Computation"), none⟩,
+      ⟨"identity", .definition, (.name "str"), none⟩,
+      ⟨"checker", .evidence, (.name "str"), none⟩,
+      ⟨"source", .source, (.name "str"), none⟩
+    ], ["compile", "fields", "_definition", "evaluate_stage", "replay"]⟩
+  ], ["_json", "_identity", "summary", "_scope", "_unpack", "restore", "_selected_field", "_inputs", "validate"]⟩
+
+private def m__result : Module :=
+  ⟨"_result.py", [
+    ⟨"Clustering", .value, [], [
+      ⟨"assignments", .fields, (.specialize "tuple" [(.name "int"), (.name "...")]), none⟩,
+      ⟨"centers", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "Fraction"), (.name "...")]), (.name "...")]), none⟩,
+      ⟨"inertia", .fields, (.name "Fraction"), none⟩,
+      ⟨"iterations", .fields, (.name "int"), none⟩,
+      ⟨"converged", .fields, (.name "bool"), none⟩
+    ], []⟩,
+    ⟨"Bounded", .value, [], [
+      ⟨"lower", .fields, (.name "Fraction"), none⟩,
+      ⟨"upper", .fields, (.name "Fraction"), none⟩,
+      ⟨"bits", .constraints, (.name "int"), none⟩
+    ], []⟩,
+    ⟨"Selected", .view, ["tuple"], [], ["__new__", "__setattr__", "__delattr__", "ref", "__copy__", "__deepcopy__", "__reduce__"]⟩
+  ], ["_fraction", "encode", "decode", "words", "select", "attach", "direct", "payload", "scalar_ref"]⟩
 
 private def m__schema : Module :=
   ⟨"_schema.py", [
@@ -1424,7 +1489,7 @@ private def m__verification____init__ : Module :=
 private def m__verification__attempt : Module :=
   ⟨"_verification/attempt.py", [
 
-  ], ["_verify_effective_env", "_verify_declared_file_access", "_verify_invocations", "verify_download_retrieval", "verify_download_identities", "verify_input_application", "verify_producer_binding", "verify_stage_application", "verify_attempt_stages", "verify_attempt_journal", "interrupted_metric_stage", "stage_metric_records", "_verify_measurement_stream", "verify_attempt_files", "verify_measurement_stage_times", "verify_external_inputs"]⟩
+  ], ["_verify_effective_env", "_verify_declared_file_access", "_verify_invocations", "verify_download_retrieval", "verify_download_identities", "verify_input_application", "verify_producer_binding", "verify_stage_application", "verify_attempt_stages", "verify_attempt_journal", "interrupted_metric_stage", "stage_metric_records", "_verify_measurement_stream", "require_stage_measurements", "_verify_stage_dependencies", "verify_attempt_files", "verify_measurement_stage_times", "verify_external_inputs"]⟩
 
 private def m__verification__diagnostic : Module :=
   ⟨"_verification/diagnostic.py", [
@@ -1617,7 +1682,7 @@ private def m_api : Module :=
       ⟨"preference", .fields, (.name "RetentionPreference"), none⟩
     ], []⟩,
     ⟨"_Operation", .signature, ["Protocol"], [], ["__call__", "__call__"]⟩
-  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "export_run", "_policy", "_verify_document", "_verify_run", "verify_run", "lineage", "compare_runs", "verify_benchmark", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
+  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "export_run", "_paper", "build_paper", "verify_paper", "_policy", "_verify_document", "_verify_run", "verify_run", "lineage", "compare_runs", "verify_benchmark", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
 
 private def m_artifact_loaders : Module :=
   ⟨"artifact_loaders.py", [
@@ -1661,7 +1726,7 @@ private def m_artifact_values : Module :=
       ⟨"_opener", .evidence, (.specialize "Callable" [(.name "[]"), (.specialize "AbstractContextManager" [(.name "BinaryIO")])]), (some "field(repr=False, compare=False)")⟩
     ], ["open", "read_bytes", "read_text"]⟩,
     ⟨"Artifact", .view, [], [
-      ⟨"_input", .source, (.name "_SavedInput"), (some "field(repr=False)")⟩,
+      ⟨"_input", .source, (.name "benchmark._SavedInput"), (some "field(repr=False)")⟩,
       ⟨"_run_id", .producer, (.name "RunId"), (some "field(repr=False)")⟩,
       ⟨"_value", .value, (.name "InputValue"), (some "field(repr=False, compare=False)")⟩
     ], ["name", "stage_id", "run_id", "data_role", "members", "open", "read_bytes", "read_text", "__repr__"]⟩,
@@ -1978,6 +2043,11 @@ private def m_compiler : Module :=
 
   ], ["mean_products", "evaluate_groups", "batch_evidence", "exact_batch"]⟩
 
+private def m_computations : Module :=
+  ⟨"computations.py", [
+
+  ], []⟩
+
 private def m_config : Module :=
   ⟨"config.py", [
     ⟨"Config", .implementation, ["BaseModel"], [
@@ -2117,7 +2187,7 @@ private def m_execution___export : Module :=
   ⟨"execution/_export.py", [
     ⟨"_RecordingFetcher", .implementation, [], [], ["__init__", "__call__", "read_executable_source", "read", "_retain_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩,
     ⟨"_BundleFetcher", .implementation, [], [], ["__init__", "__call__", "read", "read_executable_source", "_read_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩
-  ], ["_canonical_json", "_source_key", "_host_source", "_entry", "_manifest_bytes", "_source_repository", "export", "_load_manifest", "verify"]⟩
+  ], ["_canonical_json", "_source_key", "_host_source", "_entry", "_manifest_bytes", "_source_repository", "export", "_load_manifest", "verify", "verify_bundle"]⟩
 
 private def m_execution___materialization : Module :=
   ⟨"execution/_materialization.py", [
@@ -2235,6 +2305,7 @@ private def m_execution___stage : Module :=
       ⟨"result_path", .context, (.name "Path"), none⟩,
       ⟨"physical_inputs", .context, (.specialize "dict" [(.name "str"), (.name "RelPath")]), (some "Field(default_factory=dict)")⟩,
       ⟨"input_identities", .context, (.specialize "tuple" [(.name "ReuseInputIdentity"), (.name "...")]), (some "()")⟩,
+      ⟨"result_streams", .context, (.specialize "dict" [(.name "str"), (.specialize "dict" [(.name "str"), (.specialize "tuple" [(.name "SHA256"), (.name "...")])])]), (some "Field(default_factory=dict)")⟩,
       ⟨"producer_inputs", .context, (.specialize "dict" [(.name "str"), (.specialize "tuple" [(.specialize "tuple" [(.name "ResolvedFileRef"), (.either (.name "ObservedPath") (.name "None"))]), (.name "...")])]), (some "Field(default_factory=dict)")⟩,
       ⟨"targets", .context, (.specialize "tuple" [(.name "PublicationTarget"), (.name "...")]), (some "()")⟩,
       ⟨"reader_store", .context, (.name "RelPath"), (some "'.viper/store'")⟩
@@ -2560,15 +2631,19 @@ private def m_inspection : Module :=
     ], ["next_states", "terminal"]⟩,
     ⟨"LineageNode", .provenance, ["BaseModel"], [
       ⟨"node_id", .evidence, (.name "str"), none⟩,
-      ⟨"kind", .context, (.specialize "Literal" [(.name "'stage'"), (.name "'input'"), (.name "'artifact'"), (.name "'promoted_selection'"), (.name "'source_run'")]), none⟩,
+      ⟨"kind", .context, (.specialize "Literal" [(.name "'stage'"), (.name "'input'"), (.name "'artifact'"), (.name "'metric_result'"), (.name "'promoted_selection'"), (.name "'source_run'")]), none⟩,
       ⟨"data_role", .evidence, (.either (.name "str") (.name "None")), (some "None")⟩,
       ⟨"path", .storage, (.either (.name "str") (.name "None")), (some "None")⟩,
-      ⟨"reuse_key_sha256", .evidence, (.either (.name "SHA256") (.name "None")), (some "None")⟩
+      ⟨"reuse_key_sha256", .evidence, (.either (.name "SHA256") (.name "None")), (some "None")⟩,
+      ⟨"metric_id", .definition, (.either (.name "MetricId") (.name "None")), (some "None")⟩,
+      ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "None")⟩
     ], []⟩,
     ⟨"LineageEdge", .provenance, ["BaseModel"], [
       ⟨"source", .source, (.name "str"), none⟩,
       ⟨"target", .evidence, (.name "str"), none⟩,
-      ⟨"relation", .evidence, (.specialize "Literal" [(.name "'produces'"), (.name "'selects'"), (.name "'consumes'"), (.name "'reuses'")]), none⟩
+      ⟨"relation", .evidence, (.specialize "Literal" [(.name "'produces'"), (.name "'selects'"), (.name "'consumes'"), (.name "'reuses'")]), none⟩,
+      ⟨"field", .selector, (.either (.name "str") (.name "None")), (some "None")⟩,
+      ⟨"argument", .arguments, (.either (.name "str") (.name "None")), (some "None")⟩
     ], []⟩,
     ⟨"RunLineage", .provenance, ["BaseModel"], [
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
@@ -2762,6 +2837,11 @@ private def m_mcp : Module :=
     ⟨"MCPAdapter", .implementation, [], [], ["__init__", "list_tools", "call_tool"]⟩
   ], ["_operations", "tool_registry", "_workspace_path", "_check_references", "_bind_request", "call_tool", "build_server", "_run_stdio", "serve_stdio", "main"]⟩
 
+private def m_methods : Module :=
+  ⟨"methods.py", [
+
+  ], []⟩
+
 private def m_metrics : Module :=
   ⟨"metrics.py", [
     ⟨"FloatComparator", .verification, ["ProtocolModel"], [
@@ -2805,7 +2885,9 @@ private def m_metrics : Module :=
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"mode", .definition, (.name "MetricMode"), none⟩,
       ⟨"joint", .definition, (.either (.name "JointRule") (.name "None")), none⟩,
-      ⟨"specification", .definition, (.either (.either (.name "BooleanRates") (.name "RationalSpec")) (.name "None")), (some "None")⟩
+      ⟨"specification", .definition, (.either (.either (.either (.name "BooleanRates") (.name "RationalSpec")) (.name "_methods.Computation")) (.name "None")), (some "None")⟩,
+      ⟨"requires", .constraints, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.specialize "Callable" [(.name "..."), (.name "Any")]), (.name "str")]), (.name "...")]), (some "()")⟩,
+      ⟨"same_result", .constraints, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "()")⟩
     ], []⟩,
     ⟨"StatefulMetric", .implementation, ["ABC", "Generic[MetricConfigT]"], [], ["__init__", "update", "compute"]⟩,
     ⟨"MetricHandle", .implementation, [], [], ["__init__", "update", "log", "evaluate", "_publish_native"]⟩,
@@ -2829,7 +2911,7 @@ private def m_metrics : Module :=
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"direction", .definition, (.name "ObjectiveDirection"), none⟩
     ], []⟩
-  ], ["_validate_metric_lifecycle", "validate_dependencies", "_finite", "stage_recording", "recorded_id", "recorded_value", "recorded_observation", "check_recording", "metric", "metric", "metric", "load_metric_object", "_load_metric_source", "load_metric", "metric_definition", "_constructor_kind", "_proof_binding", "_compile_specification", "verify_metric_projects", "freeze_signature", "validate_assignments", "validate_metric_definition", "_stage_declaration", "_validated_metric", "validate_metric_definitions", "_load_declaration", "_with_config", "bind_stage_metric", "bind_stage_metrics", "_bind_validated_metric", "compare_metric_values", "recording_coordinates", "measure", "is_recomputed_metric", "min", "max", "invoke_metric", "compile", "compile_many", "evaluate", "load", "audit", "select_rows"]⟩
+  ], ["_validate_metric_lifecycle", "validate_dependencies", "_finite", "stage_recording", "recorded_id", "recorded_value", "recorded_observation", "check_recording", "observation", "observation", "observation", "metric", "_declare", "load_metric_object", "_load_metric_source", "load_metric", "metric_definition", "_constructor_kind", "_proof_binding", "_compile_specification", "verify_metric_projects", "freeze_signature", "validate_assignments", "validate_metric_definition", "_stage_declaration", "_validated_metric", "validate_metric_definitions", "_load_declaration", "_with_config", "bind_stage_metric", "bind_stage_metrics", "_bind_validated_metric", "compare_metric_values", "recording_coordinates", "measure", "is_recomputed_metric", "min", "max", "invoke_metric", "compile", "compile_many", "evaluate", "load", "audit", "select_rows"]⟩
 
 private def m_ontology : Module :=
   ⟨"ontology.py", [
@@ -2882,13 +2964,15 @@ private def m_preflight : Module :=
 private def m_publication : Module :=
   ⟨"publication.py", [
     ⟨"_Claim", .view, [], [
-      ⟨"plan", .definition, (.either (.name "RatePlan") (.name "RationalPlan")), none⟩,
-      ⟨"result", .source, (.name "MetricResult"), none⟩,
+      ⟨"plan", .definition, (.either (.either (.name "RatePlan") (.name "RationalPlan")) (.name "RegisteredPlan")), none⟩,
+      ⟨"scope", .evidence, (.name "o.Data"), none⟩,
+      ⟨"result", .source, (.name "Result"), none⟩,
       ⟨"verification", .evidence, (.name "str"), none⟩,
       ⟨"origin_checker", .evidence, (.name "str"), none⟩,
-      ⟨"rows", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Fraction")]), (.name "...")]), none⟩
-    ], []⟩
-  ], ["_claim", "_method", "_figure", "figure", "table", "method", "document", "_document", "_record_replay", "verify_result", "verify"]⟩
+      ⟨"rows", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.either (.name "Fraction") (.name "str"))]), (.name "...")]), none⟩
+    ], []⟩,
+    ⟨"Paper", .implementation, [], [], ["__init__", "bind", "_format", "_render", "build", "verify"]⟩
+  ], ["_claim", "_origin", "_replay", "_title", "_method", "_figure", "figure", "table", "method", "document", "_document", "_record_replay", "verify_result", "verify"]⟩
 
 private def m_randomness : Module :=
   ⟨"randomness.py", [
@@ -3398,7 +3482,7 @@ private def m_stages : Module :=
       ⟨"metrics", .context, (.specialize "Mapping" [(.name "DecoratedMetric"), (.name "MetricHandle")]), none⟩,
       ⟨"numpy_generators", .context, (.specialize "Mapping" [(.name "HumanId"), (.name "np.random.Generator")]), none⟩,
       ⟨"jax_keys", .context, (.specialize "Mapping" [(.name "HumanId"), (.name "JaxKey")]), (some "field(default_factory=dict)")⟩
-    ], ["__post_init__", "input_file", "input_dir"]⟩,
+    ], ["__post_init__", "evaluate", "result", "input_file", "input_dir"]⟩,
     ⟨"StageImplementationRef", .reference, ["CallableRef"], [
       ⟨"dependencies", .arguments, (.specialize "tuple" [(.name "SnapshotFileRef"), (.name "...")]), (some "()")⟩
     ], ["validate_dependencies"]⟩,
@@ -3589,6 +3673,7 @@ def library : List Module := [
   m__cloud,
   m__config____init__,
   m__config__validation,
+  m__deferred,
   m__diagnostic,
   m__diagnostic_history,
   m__diagnostic_session,
@@ -3605,6 +3690,7 @@ def library : List Module := [
   m__lean_replay,
   m__local_scope,
   m__measurement,
+  m__methods,
   m__metric_access,
   m__metric_bank,
   m__metric_batch,
@@ -3613,10 +3699,12 @@ def library : List Module := [
   m__metric_records,
   m__metric_signature,
   m__modules,
+  m__mse,
   m__occurrence,
   m__offload,
   m__ontology,
   m__packed_diagnostics,
+  m__paper_build,
   m__plan_formulas,
   m__portable_bank,
   m__portable_batch,
@@ -3653,6 +3741,8 @@ def library : List Module := [
   m__progress,
   m__rate_compiler,
   m__rational_spec,
+  m__registered,
+  m__result,
   m__schema,
   m__source,
   m__source_closure,
@@ -3689,6 +3779,7 @@ def library : List Module := [
   m_cli,
   m_cloud,
   m_compiler,
+  m_computations,
   m_config,
   m_diagnostics,
   m_evidence,
@@ -3724,6 +3815,7 @@ def library : List Module := [
   m_keys,
   m_knowledge,
   m_mcp,
+  m_methods,
   m_metrics,
   m_ontology,
   m_outputs,

@@ -119,6 +119,10 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("execution/_stage.py", "StageWorkerContext"): (
+                    "derived",
+                    "Project completed result streams through declared stage inputs",
+                ),
                 ("workspace.py", "AttemptWorkspace"): (
                     "derived",
                     "Derive local paths from root. The run owns its lock",
@@ -257,6 +261,14 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
                 ("inspection.py", "AttemptJournalStatus"): (
                     "derived",
                     "Use path. The state determines termination and successors.",
+                ),
+                ("inspection.py", "LineageEdge"): (
+                    "derived",
+                    "Identify the input argument and selected result field",
+                ),
+                ("inspection.py", "LineageNode"): (
+                    "derived",
+                    "Identify the stage metric and its verified result occurrence",
                 ),
                 ("_portable_execution.py", "Record"): (
                     "derived",
@@ -869,9 +881,17 @@ def review(
         ("_rate_compiler.py", "RatePlan"),
         ("_rational_spec.py", "RationalPlan"),
         ("publication.py", "_Claim"),
+        ("publication.py", "Paper"),
         ("specifications.py", "BooleanRates"),
         ("specifications.py", "_Contract"),
         ("specifications.py", "RationalSpec"),
+        ("_methods.py", "Computation"),
+        ("_result.py", "Clustering"),
+        ("_result.py", "Bounded"),
+        ("_result.py", "Selected"),
+        ("_metric_numpy.py", "_RegisteredCall"),
+        ("_metric_numpy.py", "_RegisteredReply"),
+        ("_registered.py", "RegisteredPlan"),
     }
     previous = behavior[: -len(specification_keys)]
     if {(p, n) for p, n, *_ in behavior[len(previous) :]} != specification_keys:
@@ -954,7 +974,7 @@ def index(modules: list[Module], schema: Schema, evidence: Evidence) -> str:
 
 
 def emit(output: Path, generated: dict[str, str]) -> None:
-    """Install a fresh import tree including every native kernel source."""
+    """Install a fresh import tree including typing stubs and native kernel sources."""
     destination = output / "viper"
     if destination.exists():
         raise ValueError("choose a fresh output directory")
@@ -965,6 +985,10 @@ def emit(output: Path, generated: dict[str, str]) -> None:
         target.write_text(content)
     for p in [PACKAGE / "py.typed", *PACKAGE.glob("*.c"), *PACKAGE.glob("*.cu")]:
         shutil.copyfile(p, destination / p.name)
+    for stub in PACKAGE.rglob("*.pyi"):
+        target = destination / stub.relative_to(PACKAGE)
+        target.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(stub, target)
 
 
 def _stage_sources(root: Path) -> None:
@@ -1015,6 +1039,24 @@ def _validate_archive(archive: Path, expected: dict[str, bytes]) -> None:
                 raise ValueError(f"source archive differs at {name}")
 
 
+def _proof_assets(lean: Path) -> set[str]:
+    """Derive the wheel's local proof imports independently of the build output."""
+    pending = {"Portable.Certification.Specification"}
+    assets: set[str] = set()
+    while pending:
+        module = pending.pop()
+        path = Path(*module.split("."))
+        source = lean / path.with_suffix(".lean")
+        member = "viper/_native/lean/" + path.with_suffix(".olean").as_posix()
+        if member in assets or not source.is_file():
+            continue
+        assets.add(member)
+        for line in source.read_text().splitlines():
+            if line.startswith(("import ", "public import ")):
+                pending.add(line.removeprefix("public ").split()[1])
+    return assets
+
+
 def build(wheel: Path, generated: dict[str, str], *, sdist: bool = False) -> None:
     """Build in isolation from the emitted package and compare all shipped bytes."""
     with TemporaryDirectory() as staging:
@@ -1050,6 +1092,9 @@ def build(wheel: Path, generated: dict[str, str], *, sdist: bool = False) -> Non
                 "LICENSES",
             )
         }
+        sources = ("VerifyModules.lean", "Methods/KMeans.lean", "Methods/Metrics.lean")
+        native.update(_proof_assets(root / "lean"))
+        native.update("viper/_native/" + name for name in sources)
         if distribution.name.endswith("-any.whl"):
             raise ValueError("native wheel lacks a platform tag")
         with ZipFile(distribution) as package:
@@ -1058,6 +1103,12 @@ def build(wheel: Path, generated: dict[str, str], *, sdist: bool = False) -> Non
                 set(members)
             ):
                 raise ValueError("unexpected wheel inventory")
+            for name in sources:
+                if (
+                    package.read("viper/_native/" + name)
+                    != (root / "lean" / name).read_bytes()
+                ):
+                    raise ValueError(f"wheel differs from the Lean source at {name}")
             for name in native:
                 info = package.getinfo(name)
                 if not info.file_size or (

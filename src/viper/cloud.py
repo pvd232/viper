@@ -7,7 +7,7 @@ import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, overload
+from typing import overload
 
 from pydantic import Field, model_validator
 
@@ -25,6 +25,15 @@ from ._cloud import (
     ViperCloudRepository,
     copy_version_digest,
     validate_snapshot_copy,
+)
+from ._deferred import (
+    _graph,
+    _promotion,
+    _terminal,
+    execution_errors,
+    gcs,
+    huggingface,
+    storage,
 )
 from ._gcs_progress import GcsProgressSink
 from ._schema import SHA256, ProtocolModel, RelPath
@@ -46,38 +55,31 @@ from .references import (
     snapshot_location,
 )
 
-if TYPE_CHECKING:
-    from .gcs import GcsProvider
-    from .huggingface import HuggingFaceProvider
-    from .storage import TransferLimits
-
 CloudReference = CloudFileRef | CloudStageResultSnapshotRef
 
 
-def _gcs_type() -> type[GcsProvider]:
+def _gcs_type() -> type[gcs.GcsProvider]:
     """Load the GCS implementation at provider selection."""
     try:
-        from .gcs import GcsProvider  # noqa: PLC0415
+        return gcs.GcsProvider
     except ModuleNotFoundError as error:
         if (error.name or "").split(".")[0] not in {"google", "requests"}:
             raise
         raise ViperCloudError(
             "GCS provider requires the viper-provenance[gcs] extra"
         ) from error
-    return GcsProvider
 
 
-def _hub_type() -> type[HuggingFaceProvider]:
+def _hub_type() -> type[huggingface.HuggingFaceProvider]:
     """Load the Hub implementation at provider selection."""
     try:
-        from .huggingface import HuggingFaceProvider  # noqa: PLC0415
+        return huggingface.HuggingFaceProvider
     except ModuleNotFoundError as error:
         if (error.name or "").split(".")[0] not in {"huggingface_hub", "requests"}:
             raise
         raise ViperCloudError(
             "Hugging Face provider requires the viper-provenance[hf] extra"
         ) from error
-    return HuggingFaceProvider
 
 
 class PublicationTarget(ProtocolModel):
@@ -314,7 +316,7 @@ def publish(
     *,
     root: Path | None = None,
     hosts: tuple[ViperCloudRepository, ...],
-    limits: TransferLimits,
+    limits: storage.TransferLimits,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
         RunFile | BenchmarkFile | StageResultRef | ResolvedFileRef,
@@ -330,7 +332,7 @@ def publish(
     *,
     root: Path | None = None,
     hosts: tuple[ViperCloudRepository, ...] | None = None,
-    limits: TransferLimits | None = None,
+    limits: storage.TransferLimits | None = None,
     required_files: Mapping[str, ResolvedFileRef] | None = None,
     supporting_roots: tuple[
         RunFile | BenchmarkFile | StageResultRef | ResolvedFileRef,
@@ -349,17 +351,10 @@ def publish(
     Publication preserves the original references and workspace settings.
     Progress and verification records live under .viper/promotion.
     """
-    # Load the execution machinery only when publishing. Storage itself uses ViperCloud.
-    from ._graph import PromotionInventory  # noqa: PLC0415
-    from ._terminal import resolve_run_reference, run_key  # noqa: PLC0415
-    from .execution._promotion import CopyRequest, promote_run_to_cloud  # noqa: PLC0415
-    from .execution.errors import RunPromotionError  # noqa: PLC0415
-    from .storage import storage_root  # noqa: PLC0415
-
     if isinstance(source, tuple):
-        root = storage_root(root)
+        root = storage.storage_root(root)
     else:
-        root, source = run_key(source, root)
+        root, source = _terminal.run_key(source, root)
     if hosts is None:
         if (
             isinstance(source, tuple)
@@ -368,17 +363,17 @@ def publish(
             or supporting_roots
         ):
             raise ValueError("multiple roots and copy limits require destination hosts")
-        return promote_run_to_cloud(root, source, destination)
+        return _promotion.promote_run_to_cloud(root, source, destination)
     if limits is None:
         raise ValueError("additional graph publications require transfer limits")
     roots = (
         source
         if isinstance(source, tuple)
-        else (resolve_run_reference(source, root=root),)
+        else (_terminal.resolve_run_reference(source, root=root),)
     )
-    request = CopyRequest(
+    request = _promotion.CopyRequest(
         repository_root=root,
-        inventory=PromotionInventory(
+        inventory=_graph.PromotionInventory(
             roots=roots,
             supporting_roots=supporting_roots,
             required_files=dict(required_files or {}),
@@ -405,7 +400,7 @@ def publish(
     try:
         completed.check_returncode()
     except subprocess.CalledProcessError as error:
-        raise RunPromotionError(
+        raise execution_errors.RunPromotionError(
             f"additional publication worker failed: {completed.stderr.strip() or error}"
         ) from error
     try:
@@ -442,7 +437,9 @@ def publish(
                 published.append(copied)
         return tuple(published)
     except (ValueError, KeyError, IndexError, TypeError) as error:
-        raise RunPromotionError("publication result is invalid") from error
+        raise execution_errors.RunPromotionError(
+            "publication result is invalid"
+        ) from error
 
 
 __all__ = [

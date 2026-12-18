@@ -55,7 +55,7 @@ reuse.py,ReusedStageCompletion,kind receipt lockfile,receipt,Follow the verified
 reuse.py,StageReuseCandidate,key source_run source_attempt attempt_id source_stage completed_at,attempt_id,Resolve a candidate against the selected source attempt before publication,1,2
 execution/_stage.py,StageExecutionError,message invocation stdout stderr,__init__,Preserve available invocation evidence on failure,"""failed""",null
 execution/_stage.py,StageProcessInterrupted,outcome,__init__,Distinguish preemption from explicit cancellation,"""preempted""","""cancelled"""
-execution/_stage.py,StageWorkerContext,schema_version repository_root run_spec_path binding implementation plan_identity experiment_identity result_path physical_inputs input_identities producer_inputs targets reader_store,input_identities,Verify the materialized input set at worker admission,"[""dataset""]",[]
+execution/_stage.py,StageWorkerContext,schema_version repository_root run_spec_path binding implementation plan_identity experiment_identity result_path physical_inputs input_identities result_streams producer_inputs targets reader_store,input_identities,Verify the materialized input set at worker admission,"[""dataset""]",[]
 execution/_stage.py,StageWorkerResult,execution_context python_env startup invocation error,error,Decide whether the worker returned a failure,"""missing output""",null
 execution/_stage.py,StageProcessResult,command artifacts publication_sources execution_context python_env startup invocation stdout stderr,stderr,Retain diagnostics emitted independently of the worker result,"""warning""",""""""
 references.py,StageResultRef,stage_id snapshot resolved_spec,snapshot,Authenticate the snapshot of the published computation,"""commit-a""","""commit-b"""

@@ -6,6 +6,7 @@ failures. Use dispatch() for a protocol response with the operation name.
 
 from __future__ import annotations
 
+import runpy
 import sqlite3
 import warnings
 from collections.abc import Callable, Iterator, Mapping
@@ -42,7 +43,9 @@ from pydantic import (
 )
 from pydantic_core import core_schema
 
+from . import publication
 from ._artifact_selection import select_artifact
+from ._local_scope import scoped_local_resolution
 from ._offload import PublicationError, PublicationRetryError
 from ._projections import WIRE_NAMES as _WIRE_NAMES
 from ._schema import ArtifactName
@@ -135,6 +138,7 @@ from .repository import (
     InitConflict,
     InitError,
     PathError,
+    resolve_execution_path,
     resolve_path,
     resolve_root,
     workspace_package_name,
@@ -166,6 +170,7 @@ from .storage import (
     LocalStoreError,
     PublicationStatus,
     StorageConfigurationError,
+    storage_root,
     workflow,
 )
 from .storage import publication_status as observe_publication
@@ -192,6 +197,8 @@ OperationName = Literal[
     "retry",
     "execute_benchmark",
     "export_run",
+    "build_paper",
+    "verify_paper",
     "env_doctor",
     "restore",
     "artifact_policy",
@@ -509,6 +516,8 @@ CompareRunsSuccess = Response[Literal["compare_runs"], Comparison]
 EnvDoctorSuccess = Response[Literal["env_doctor"], PythonEnvironmentDiagnosis]
 ExecuteStageSuccess = RunCompletion[Literal["execute_stage"]]
 ExportRunSuccess = Response[Literal["export_run"], RunExportResult]
+BuildPaperSuccess = Response[Literal["build_paper"], Path]
+VerifyPaperSuccess = Response[Literal["verify_paper"], Path]
 KnowledgeRefreshSuccess = Response[Literal["knowledge_refresh"], CatalogRefreshResult]
 KnowledgeSearchSuccess = Response[
     Literal["search_knowledge"],
@@ -1354,6 +1363,54 @@ def export_run(
             trusted_source_repositories=trusted_source_repositories,
         )
     return ExportRunSuccess(operation="export_run", result=result)
+
+
+def _paper(
+    operation: Literal["build_paper", "verify_paper"], bindings: Path, root: Path | None
+) -> Path:
+    """Execute a trusted local bindings script in the selected storage scope."""
+    with _errors(operation, bindings=bindings):
+        workspace, script = resolve_execution_path(
+            bindings, root if root is not None else storage_root(), require_git=False
+        )
+        if script.suffix != ".py":
+            raise _application_error(
+                operation, "invalid_request", "expected a local Python bindings file"
+            )
+        with scoped_local_resolution(workspace):
+            try:
+                paper = runpy.run_path(str(script)).get("paper")
+            except (ImportError, SyntaxError, SystemExit) as exc:
+                raise _application_error(
+                    operation, "invalid_document", "could not load paper bindings"
+                ) from exc
+            if not isinstance(paper, publication.Paper):
+                raise _application_error(
+                    operation,
+                    "invalid_document",
+                    "bindings must define paper as a Paper",
+                )
+            return paper.build() if operation == "build_paper" else paper.verify()
+
+
+@_operation("build_paper", "excluded")
+def build_paper(
+    *, bindings: Path = Path("paper/bindings.py"), root: Path | None = None
+) -> BuildPaperSuccess:
+    """Run trusted local Python bindings and build the paper PDF."""
+    return BuildPaperSuccess(
+        operation="build_paper", result=_paper("build_paper", bindings, root)
+    )
+
+
+@_operation("verify_paper", "excluded")
+def verify_paper(
+    *, bindings: Path = Path("paper/bindings.py"), root: Path | None = None
+) -> VerifyPaperSuccess:
+    """Run trusted local Python bindings and verify the existing paper PDF."""
+    return VerifyPaperSuccess(
+        operation="verify_paper", result=_paper("verify_paper", bindings, root)
+    )
 
 
 def _policy(repositories: frozenset[str]) -> VerificationPolicy:

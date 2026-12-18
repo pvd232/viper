@@ -27,6 +27,7 @@ from . import _plan_formulas as formulas
 from . import _portable_expression as expr
 from . import _portable_plan as plans
 from . import _portable_tree as tree
+from ._deferred import _portable_tensors as tensors
 from ._entity_resolution import EntitySource, selected_rows
 from ._file_identity import open_file
 from ._portable_types import Axis, Rational
@@ -514,7 +515,6 @@ def capture(
     functions = _FUNCTIONS
     version = np.__version__
     specialization = ""
-    from . import _portable_tensors as tensors  # noqa: PLC0415
 
     if framework != "NumPy":
         module, functions, version, specialization = tensors.profile(framework)

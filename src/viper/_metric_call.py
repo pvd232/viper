@@ -18,18 +18,17 @@ import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import Any, Literal, get_args
 
 import numpy as np
 from pydantic import Field, model_validator
 
+from ._deferred import _metric_numpy, _portable_numpy, evidence, metrics
+from ._framework import jax_module, torch_module
 from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
 from .artifact_values import _FileObject, _Reader
 from .references import _FileIdentity
-
-if TYPE_CHECKING:
-    from ._metric_numpy import Admission
 
 Reason = Literal[
     "unsupported_operation",
@@ -187,7 +186,8 @@ class SpecificationObservation(ProtocolModel):
 
     route: Literal["specification"] = "specification"
     status: Literal["certified"] = "certified"
-    kind: Literal["boolean-rates", "rational"]
+    kind: Literal["boolean-rates", "rational", "registered"]
+    dependencies: tuple[tuple[str, str, str], ...] = ()
     definition: str = Field(min_length=1)
     specification_sha256: SHA256
     checker_sha256: SHA256
@@ -371,7 +371,7 @@ class BoundPlan:
     reason: Reason | None
     operation: str | None
     line: int | None
-    expression: Admission | None = field(repr=False)
+    expression: _metric_numpy.Admission | None = field(repr=False)
     sources: tuple[str, ...] = field(repr=False)
     digest: str = field(repr=False)
     _fn: Callable[..., Any] = field(repr=False)
@@ -757,8 +757,6 @@ def _limit(
     fn: types.FunctionType, source: str, line: int
 ) -> tuple[Reason, str | None, int | None] | None:
     """Locate the first explicit capability limit before missing optional evidence."""
-    from ._portable_numpy import OPERATION_NAMES  # noqa: PLC0415
-
     if not source:
         return "unavailable_source", None, None
     try:
@@ -817,7 +815,7 @@ def _limit(
                 return "unsupported_operation", op, where
             if isinstance(n.func, ast.Name) and not _library_function(fn, name):
                 return "unsupported_operation", op, where
-            if name not in OPERATION_NAMES:
+            if name not in _portable_numpy.OPERATION_NAMES:
                 return "unsupported_operation", op, where
             for kw in n.keywords:
                 if kw.arg in ("out", "where", "dtype", "mask") or (
@@ -948,8 +946,6 @@ def prepare(
         and groups
         and len(groups) == len(bindings)
     ):
-        from . import _metric_numpy  # noqa: PLC0415
-
         try:
             decision = _metric_numpy.admit(
                 fn, dict(groups), snapshots, sources, frontend
@@ -1055,11 +1051,12 @@ def execute_bound(
     if current.expression is not None:
         if publish is not None:
             return publish(current, owner)
-        from ._metric_numpy import execute  # noqa: PLC0415
 
         if scalar and current.expression.trace.named:
             raise ValueError("VR-ENTRY: expected a scalar metric")
-        return execute(current.expression, current.digest, current.sources, owner)
+        return _metric_numpy.execute(
+            current.expression, current.digest, current.sources, owner
+        )
     if plan.reason is None:
         raise _failure("VR-NATIVE missing capability decision")
     raw = plan._fn(
@@ -1088,9 +1085,7 @@ def execute_bound(
 
 def _failure(message: str) -> ValueError:
     """Load the verification exception after the metric schema is initialized."""
-    from .evidence import VerificationError  # noqa: PLC0415
-
-    return VerificationError(message)
+    return evidence.VerificationError(message)
 
 
 def observed_scalar(value: Any) -> Result:
@@ -1159,13 +1154,11 @@ def stateful_observation(
 
 def inspect_metric(fn: Any) -> None:
     """Accept ordinary stateless callables and preserve entity-only restrictions."""
-    from .metrics import MetricDefinition  # noqa: PLC0415
-
     if type(fn) is not types.FunctionType:
         raise TypeError("VR-TOOLS: expected an ordinary stateless function")
     definition = vars(fn).get("__viper_metric__")
     if definition is not None and (
-        type(definition) is not MetricDefinition
+        type(definition) is not metrics.MetricDefinition
         or definition.mode != "stateless"
         or definition.joint is not None
     ):
@@ -1186,11 +1179,11 @@ def _selected_value(value: np.ndarray, backend: str, shape: str) -> Any:
             raise _failure("vectors need one row and scalars need one cell")
         value = value[0] if shape == "vector" else value.reshape(())
     if backend == "torch":
-        import torch  # noqa: PLC0415
+        torch = torch_module()
 
         return torch.from_numpy(value)
     if backend == "jax":
-        import jax.numpy as jnp  # noqa: PLC0415
+        jnp = jax_module().numpy
 
         return jnp.asarray(value)
     return value

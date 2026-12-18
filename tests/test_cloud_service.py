@@ -263,19 +263,19 @@ space = TransferSpace(
     storage.TransferLimits(staging_bytes=1024, cache_bytes=1024, connections=1),
 )
 if "google" not in blocked:
-    from viper.gcs import GcsProvider
     with patch("viper.gcs.storage.Client", return_value=Mock()):
         cloud = ViperCloud(Path.cwd(), GcsRepository(bucket="unused"))
-    assert isinstance(cloud.provider, GcsProvider)
+    assert isinstance(cloud.provider, sys.modules["viper.gcs"].GcsProvider)
     space.configure_cloud(cloud)
     assert cloud.provider.max_workers == 1
     assert "huggingface_hub" not in sys.modules
 elif "huggingface_hub" not in blocked:
-    from viper.huggingface import HuggingFaceProvider
     with patch("viper.huggingface.HfApi", return_value=Mock()):
         cloud = ViperCloud(Path.cwd(), HuggingFaceRepository(
             repository="owner/unused", repo_type="dataset"))
-    assert isinstance(cloud.provider, HuggingFaceProvider)
+    assert isinstance(
+        cloud.provider, sys.modules["viper.huggingface"].HuggingFaceProvider
+    )
     space.configure_cloud(cloud)
     assert cloud.provider.upload_threads == 1
     assert "google.cloud.storage" not in sys.modules

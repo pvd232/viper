@@ -9,7 +9,6 @@ from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import (
-    TYPE_CHECKING,
     Annotated,
     BinaryIO,
     Literal,
@@ -23,6 +22,7 @@ from pydantic import (
     model_validator,
 )
 
+from ._deferred import benchmark
 from ._file_identity import FileObservation, open_file  # noqa: F401
 from ._ontology import ArtifactRef
 from ._schema import (
@@ -39,9 +39,6 @@ from .references import (
     _FileIdentity,
 )
 from .roles import DataRole
-
-if TYPE_CHECKING:
-    from .benchmark import _SavedInput
 
 
 class StageArtifactRef(ProtocolModel):
@@ -192,7 +189,7 @@ class Artifact:
     Both retrieve verified bytes on demand.
     """
 
-    _input: _SavedInput = field(repr=False)
+    _input: benchmark._SavedInput = field(repr=False)
     _run_id: RunId = field(repr=False)
     _value: InputValue = field(repr=False, compare=False)
 

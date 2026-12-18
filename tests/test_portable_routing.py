@@ -30,13 +30,13 @@ from viper.metrics import (
     RecordedMetric,
     StatefulMetric,
     _MetricInputs,
-    metric,
+    observation,
     recorded_observation,
     recorded_value,
 )
 
 
-@metric(metric_id="entropy")
+@observation(metric_id="entropy")
 def entropy(p):
     """Use the original PyTorch logarithm on positive probabilities."""
     return -(p * torch.log(p)).sum()
@@ -74,6 +74,7 @@ def test_log_and_control_flow_run(tmp_path: Path) -> None:
     assert evidence is not None
     assert evidence and RecordedMetric.model_validate_json(path.read_bytes()) == row
     for obs in (evidence, result.evidence):
+        assert obs.route == "native"
         assert (obs.status, obs.framework, obs.reason, obs.operation) == (
             "native",
             "PyTorch",
@@ -100,6 +101,7 @@ def test_log_and_control_flow_run(tmp_path: Path) -> None:
         (jnp.array([1.0, 2.0]), "JAX"),
     ):
         live = portable.evaluate(total, x=x)
+        assert live.evidence.route == "native"
         assert live.evidence.framework == framework
         assert live.evidence.reason == "unbound_inputs"
         assert live.value == float(x.sum())
@@ -110,7 +112,7 @@ def test_double_invocation(tmp_path: Path) -> None:
     """Count updates and computes across scheduled repetitions, including effects."""
     events: list[tuple[str] | tuple[str, float]] = []
 
-    @metric(metric_id="running")
+    @observation(metric_id="running")
     class Running(StatefulMetric):
         def __init__(self):
             events.append(("init",))

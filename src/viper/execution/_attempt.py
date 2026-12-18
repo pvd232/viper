@@ -12,13 +12,15 @@ from threading import current_thread, main_thread
 from typing import Literal, overload
 
 from .._graph import enroll_plan_inputs, register_stage_artifacts
+from .._measurement import citations
+from .._metric_signature import ArraySignature
 from .._offload import PublicationSession
 from .._progress import reporting
 from .._source import RunFetcher, resolve_git_file
 from .._terminal import read_local_run_terminal
 from .._verification.paths import experiment_spec_path, stage_invocation_path
 from .._verification.paths import run_root as canonical_run_root
-from ..artifact_values import artifact_members
+from ..artifact_values import StageArtifactRef, artifact_members
 from ..catalog import Catalog, CatalogRunSource
 from ..evidence import (
     VerificationError,
@@ -36,7 +38,7 @@ from ..inputs import (
 )
 from ..journal import DurableJournal
 from ..journals import capture_completed_journal
-from ..metrics import is_recomputed_metric
+from ..metrics import RecordedMetric, is_recomputed_metric
 from ..preflight import preflight_plan
 from ..references import (
     GcsStageResultSnapshotRef,
@@ -632,6 +634,14 @@ def execute_attempt(
                 storage_file(plan_location, experiment_spec_path(run.experiment_id))
             )
             experiment = ExperimentSpec.model_validate(parse_yaml_bytes(experiment_raw))
+            producers = {
+                source.stage_id
+                for consumer in allocation.stages.values()
+                if isinstance(consumer, ComputationApplication)
+                for source in consumer.inputs.values()
+                if isinstance(source, StageArtifactRef)
+            }
+            result_streams: dict[str, dict[str, tuple[str, ...]]] = {}
             metric_specs = {metric.metric_id: metric for metric in experiment.metrics}
             plan_identity = _FileIdentity(sha256=plan.sha256, bytes=plan.bytes)
             experiment_identity = _FileIdentity._from_bytes(experiment_raw)
@@ -836,6 +846,12 @@ def execute_attempt(
                             input_paths=input_paths,
                             input_identities=reuse_input_identities,
                             producer_inputs=producer_input_references,
+                            result_streams={
+                                source.stage_id: result_streams[source.stage_id]
+                                for source in stage.inputs.values()
+                                if isinstance(source, StageArtifactRef)
+                                and source.stage_id in result_streams
+                            },
                             fetcher=fetcher,
                             targets=publication.targets,
                             reader_store=store.store,
@@ -897,6 +913,23 @@ def execute_attempt(
                             and measurement_path not in measurement_paths
                         ):
                             measurement_paths.append(measurement_path)
+                            # Capture identities immediately after a successful worker.
+                            # A later worker cannot redirect them by editing a file.
+                            spec = metric_specs[metric_id]
+                            if (
+                                active_stage_id in producers
+                                and isinstance(spec.signature, ArraySignature)
+                                and spec.signature.specification is not None
+                            ):
+                                with measurement_path.open("rb") as lines:
+                                    stream = tuple(
+                                        RecordedMetric.model_validate_json(line)
+                                        for line in lines
+                                    )
+                                refs = citations(stream, spec)
+                                result_streams.setdefault(active_stage_id, {})[
+                                    metric_id
+                                ] = tuple(ref.digest for ref in refs)
                 resolved_path = (
                     f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
                     f"/stages/{stage_reference.stage_id}/resolved.yaml"

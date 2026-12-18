@@ -1,0 +1,515 @@
+{
+  "date": "2026-12-18",
+  "scope": "Working previews. Targeted exercise only. Formal acceptance remains open.",
+  "host": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "checker_sha256": "75c14c9d418dd9c8c2661946a4cc9de09d3adcc9a83a455f14ffb90a606cc9a5",
+  "inputs": "Use the fixture definitions at the recorded source digests. Each checkout uses its own virtual environment. PYTHONPATH uses VIPER src first, then BAMI src for BAMI tests.",
+  "contracts": {
+    "contracts/field-provenance.toml": "ccacacf1958bbc8666db7e3f041f87e2d3c57a41633d51d7dd9318281b07dfca",
+    "checklists/field-provenance.toml": "3e60ac142a436cde75f352246ce5ec0bc76634db25ee48eb0bd016687b198f30",
+    "evidence/field-provenance/review/initial/review.json": "1405c38c9b61692d306a5940353a4d8ccccf47fda10ac184317d89ae2167188e"
+  },
+  "case_evidence": [
+    {
+      "id": "FP-T01",
+      "checks": [
+        "VIPER"
+      ],
+      "observation": "`test_registered_computation_chain` keeps ordered points and the assignments-to-labels edge"
+    },
+    {
+      "id": "FP-T02",
+      "checks": [
+        "BAMI adversarial"
+      ],
+      "observation": "`test_exact_scalar_chain` recovers a scalar from a whole issued Result"
+    },
+    {
+      "id": "FP-T03",
+      "checks": [
+        "BAMI transfer"
+      ],
+      "observation": "`test_spec_stage` and the transferred ratio produce exactly 2"
+    },
+    {
+      "id": "FP-T04",
+      "checks": [
+        "BAMI adversarial",
+        "BAMI transfer"
+      ],
+      "observation": "`test_stage_lineage` and `test_mixed_occurrences` distinguish fields from the same occurrence"
+    },
+    {
+      "id": "FP-T05",
+      "checks": [
+        "VIPER",
+        "BAMI adversarial",
+        "BAMI transfer"
+      ],
+      "observation": "`test_exact_field_selection_preserves_occurrences` and `test_replay_rejects_substitution` preserve separate citations"
+    },
+    {
+      "id": "FP-T06",
+      "checks": [
+        "BAMI adversarial"
+      ],
+      "observation": "`test_exact_scalar_chain` obtains exactly 3 for its reciprocal"
+    },
+    {
+      "id": "FP-T07",
+      "checks": [
+        "VIPER",
+        "BAMI adversarial"
+      ],
+      "observation": "`test_bounded_result_has_no_exact_scalar` and `test_required_sources` reject precision upgrades"
+    },
+    {
+      "id": "FP-T08",
+      "checks": [
+        "BAMI adversarial"
+      ],
+      "observation": "`test_exact_scalar_chain` rejects True"
+    },
+    {
+      "id": "FP-T09",
+      "checks": [
+        "VIPER"
+      ],
+      "observation": "`test_registered_computation_chain` rejects swapped labels and shifted points"
+    },
+    {
+      "id": "FP-T10",
+      "checks": [
+        "BAMI adversarial"
+      ],
+      "observation": "`test_required_sources` rejects mismatched and forged selectors"
+    },
+    {
+      "id": "FP-T11",
+      "checks": [
+        "VIPER"
+      ],
+      "observation": "`test_registered_computation_must_run` rejects an unused declaration"
+    },
+    {
+      "id": "FP-T12",
+      "checks": [
+        "VIPER",
+        "BAMI adversarial"
+      ],
+      "observation": "`test_stage_dependencies_reject_detached_and_ambiguous_edges` and `test_failed_stage_publication` reject detached citations and a simulated failed producing run"
+    },
+    {
+      "id": "FP-T13",
+      "checks": [
+        "VIPER"
+      ],
+      "observation": "`test_stage_dependencies_reject_cycles` rejects self and multi-node cycles"
+    },
+    {
+      "id": "FP-T14",
+      "checks": [
+        "BAMI adversarial"
+      ],
+      "observation": "`test_verify_shared_parent_once` counts two fields from one parent. `test_diamond_replay` checks one replay of a shared ancestor through two intermediate results on a synthetic run index"
+    },
+    {
+      "id": "FP-T15",
+      "checks": [
+        "BAMI adversarial"
+      ],
+      "observation": "`test_missing_parent_proof` must fail even if the definition was previously cached"
+    },
+    {
+      "id": "FP-T16",
+      "checks": [
+        "BAMI transfer"
+      ],
+      "observation": "`test_document_workspace_transfer` verifies the original result and rejects changed evidence"
+    },
+    {
+      "id": "FP-T17",
+      "checks": [
+        "VIPER"
+      ],
+      "observation": "`test_field_dependency_correspondence` compares 47 Lean and Python decisions on types, required sources, selectors, groups, scope and graph order"
+    }
+  ],
+  "checks": {
+    "VIPER": {
+      "command": "python -m pytest -q --tb=short tests/test_store_records.py tests/test_metric_stage_public.py tests/test_verification.py tests/test_validation_architecture.py tests/test_diagnostic_imports.py -k 'store_records or registered or unused or stage_dependencies or direct_eval_measurements or stage_receipts_require_the_original_occurrences or imports_are_module_level or fresh_diagnostic_worker or field_dependency_correspondence or discovery or project_parent'",
+      "output_sha256": "311fc2e928c82c1760117b2986e2e0398b058c3480cd81bb538d4bb2fb15abba",
+      "output": "....................                                                     [100%]\n20 passed, 68 deselected in 66.97s (0:01:06)"
+    },
+    "VIPER edges": {
+      "command": "python -m pytest -q --tb=short tests/test_verification.py -k 'trust_on_each_project_edge'",
+      "output_sha256": "843fbf13d919e9ef95090c32ff7d301da057299dcb763365ab610210c0fa0f68",
+      "output": "....                                                                     [100%]\n4 passed, 55 deselected in 2.07s"
+    },
+    "BAMI adversarial": {
+      "command": "python -m pytest -vs --tb=short tests/programs/test_field_provenance.py",
+      "output_sha256": "1c13f3b763e67593da2092483b3a28593d258c72bd834f11f7ab254e9e507a49",
+      "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.14.6, pytest-9.2.0, pluggy-1.7.0 -- $PROJECTS/bami-schema-compiler/.venv/bin/python\ncachedir: .pytest_cache\nrootdir: $PROJECTS/bami-schema-compiler\nconfigfile: pyproject.toml\nplugins: platformdirs-4.14.10, fast-array-utils-1.6.0, zarr-3.4.2, anyio-4.16.0\ncollecting ... collected 10 items\n\ntests/programs/test_field_provenance.py::test_invalid_argument_policies PASSED\ntests/programs/test_field_provenance.py::test_required_sources PASSED\ntests/programs/test_field_provenance.py::test_mixed_occurrences PASSED\ntests/programs/test_field_provenance.py::test_zero_exclusion PASSED\ntests/programs/test_field_provenance.py::test_exact_scalar_chain PASSED\ntests/programs/test_field_provenance.py::test_verify_shared_parent_once PASSED\ntests/programs/test_field_provenance.py::test_failed_stage_publication PASSED\ntests/programs/test_field_provenance.py::test_replay_rejects_substitution PASSED\ntests/programs/test_field_provenance.py::test_missing_parent_proof PASSED\ntests/programs/test_field_provenance.py::test_diamond_replay Single replay 1 in 0.205745 s, calls {'check_rates': 1, '_replay': 1, 'run': 1}\nSingle replay 2 in 0.204724 s, calls {'check_rates': 1, '_replay': 1, 'run': 1}\nChain replay 1 in 0.450547 s, calls {'check_rational': 1, 'check_rates': 1, '_replay': 1, 'replay': 1, 'run': 1}\nChain replay 2 in 0.443809 s, calls {'check_rational': 1, 'check_rates': 1, '_replay': 1, 'replay': 1, 'run': 1}\nDiamond replay 1 in 0.841440 s, calls {'check_rational': 2, 'check_rates': 1, '_replay': 1, 'replay': 3, 'run': 1}\nDiamond replay 2 in 0.944919 s, calls {'check_rational': 2, 'check_rates': 1, '_replay': 1, 'replay': 3, 'run': 1}\nPASSED\n\n======================== 10 passed in 71.93s (0:01:11) ========================="
+    },
+    "BAMI transfer": {
+      "command": "python -m pytest -q --tb=short --durations=5 tests/programs/test_metric_document_transfer.py tests/programs/test_spec_stage.py tests/programs/test_proof_document.py tests/programs/test_publication_evidence.py",
+      "output_sha256": "78840e248d6f7330e81107f358e19e6918acf047135818edbdb73ecd68b11e4b",
+      "output": ".........                                                                [100%]\n============================= slowest 5 durations ==============================\n71.57s call     tests/programs/test_metric_document_transfer.py::test_document_workspace_transfer\n47.92s call     tests/programs/test_spec_stage.py::test_spec_stage\n26.45s setup    tests/programs/test_spec_stage.py::test_spec_stage\n8.72s call     tests/programs/test_proof_document.py::test_expected_reference_in_fresh_process\n2.81s call     tests/programs/test_publication_evidence.py::test_replay_rejects_false_exact_values[rational]\n9 passed in 167.57s (0:02:47)"
+    },
+    "VIPER Lean": {
+      "command": "python tools/verify_lean.py Ontology.Library Ontology.Passive Ontology.Behavior Ontology.Publication Methods.CheckDependency Methods.CheckResult",
+      "output_sha256": "4552a5782db99b39b470133b39d3b6f2f8144ed96b8f1ab14ee83371f908f4c6",
+      "output": "ℹ [70/71] Replayed Methods.CheckDependency\ninfo: Methods/CheckDependency.lean:460:0: Field provenance axiom audit passed for 19 theorems\ninfo: Methods/CheckDependency.lean:499:0: VIPER_FIELD_CASES [[\"third\",true],[\"rounded\",false],[\"required_literal\",false],[\"wrong_selector\",false],[\"wrong_plan\",false],[\"wrong_attempt\",false],[\"mixed\",false],[\"shared\",true],[\"wrong_group_order\",false],[\"order\",true],[\"missing\",false],[\"cycle\",false],[\"kmeans.points.assignments\",false],[\"kmeans.points.centers\",true],[\"kmeans.points.iterations\",false],[\"kmeans.points.converged\",false],[\"kmeans.points.inertia\",false],[\"kmeans.initial_centers.assignments\",false],[\"kmeans.initial_centers.centers\",true],[\"kmeans.initial_centers.iterations\",false],[\"kmeans.initial_centers.converged\",false],[\"kmeans.initial_centers.inertia\",false],[\"kmeans.max_iterations.assignments\",false],[\"kmeans.max_iterations.centers\",false],[\"kmeans.max_iterations.iterations\",true],[\"kmeans.max_iterations.converged\",false],[\"kmeans.max_iterations.inertia\",false],[\"silhouette_score.points.assignments\",false],[\"silhouette_score.points.centers\",true],[\"silhouette_score.points.iterations\",false],[\"silhouette_score.points.converged\",false],[\"silhouette_score.points.inertia\",false],[\"silhouette_score.labels.assignments\",true],[\"silhouette_score.labels.centers\",false],[\"silhouette_score.labels.iterations\",false],[\"silhouette_score.labels.converged\",false],[\"silhouette_score.labels.inertia\",false],[\"mean_squared_error.predictions.assignments\",true],[\"mean_squared_error.predictions.centers\",false],[\"mean_squared_error.predictions.iterations\",false],[\"mean_squared_error.predictions.converged\",false],[\"mean_squared_error.predictions.inertia\",false],[\"mean_squared_error.targets.assignments\",true],[\"mean_squared_error.targets.centers\",false],[\"mean_squared_error.targets.iterations\",false],[\"mean_squared_error.targets.converged\",false],[\"mean_squared_error.targets.inertia\",false]]\nBuild completed successfully (71 jobs).\nreplaying Ontology.Passive\nreplaying Ontology.Library\nreplaying Ontology.Publication\nreplaying Methods.CheckResult\nreplaying Methods.CheckDependency\nreplaying Ontology.Behavior"
+    },
+    "BAMI Lean": {
+      "command": "Bami.Metrics.CheckRetention, Bami.Metrics.PopulationRate, Bami.Metrics.CellRetention (parallel project replay)",
+      "output_sha256": "bf4d79e4d0caa99a5f490cd82a0f3d25336e816f87ffb79e013751cb22e429f7",
+      "output": "ℹ [3/8] Replayed Bami.Metrics.CellRetention\ninfo: Bami/Metrics/CellRetention.lean:536:0: 'Bami.Metrics.CellRetention.counts_add_up' depends on axioms: [propext, Classical.choice, Quot.sound]\ninfo: Bami/Metrics/CellRetention.lean:537:0: 'Bami.Metrics.CellRetention.rejected_by_subtraction' depends on axioms: [propext, Classical.choice, Quot.sound]\ninfo: Bami/Metrics/CellRetention.lean:538:0: 'Bami.Metrics.CellRetention.rates_correct' depends on axioms: [propext, Classical.choice, Quot.sound]\ninfo: Bami/Metrics/CellRetention.lean:539:0: 'Bami.Metrics.CellRetention.rates_add_up' depends on axioms: [propext, Classical.choice, Quot.sound]\nℹ [7/8] Built Bami.Metrics.CheckRetention (3.2s)\ninfo: Bami/Metrics/CheckRetention.lean:7:0: Bami.Metrics.CellRetention.rates_correct axioms [propext, Classical.choice, Quot.sound]\ninfo: Bami/Metrics/CheckRetention.lean:7:0: Bami.Metrics.CellRetention.rates_add_up axioms [propext, Classical.choice, Quot.sound]\ninfo: Bami/Metrics/CheckRetention.lean:7:0: Bami.Metrics.PopulationRate.agrees axioms [propext, Classical.choice, Quot.sound]\ninfo: Bami/Metrics/CheckRetention.lean:7:0: Bami.Metrics.PopulationRate.sample_retention_ratio axioms [propext, Classical.choice, Quot.sound]\ninfo: Bami/Metrics/CheckRetention.lean:7:0: Bami.Metrics.PopulationRate.no_exclusion axioms [propext, Classical.choice, Quot.sound]\nBuild completed successfully (8 jobs).\nreplaying Bami.Metrics.CheckRetention\nreplaying Bami.Metrics.PopulationRate\nreplaying Bami.Metrics.CellRetention"
+    },
+    "VIPER library": {
+      "command": "python tools/generate_library.py",
+      "output_sha256": "739267a41348578764e0807c96b64ad29082e03d6811da3b7461e455dc841d30",
+      "output": "{\"audited_declarations\": 259, \"classes\": 539, \"concepts\": {\"application\": 34, \"authorization\": 8, \"definition\": 76, \"evidence\": 33, \"execution\": 34, \"failure\": 45, \"implementation\": 78, \"locator\": 26, \"observation\": 11, \"policy\": 18, \"provenance\": 13, \"reference\": 10, \"representation\": 22, \"result\": 45, \"selector\": 9, \"signature\": 12, \"value\": 27, \"verification\": 6, \"view\": 32}, \"fields\": 1930, \"functions\": 1406, \"methods\": 818, \"modules\": 176, \"regenerated_aliases\": 51, \"regenerated_carriers\": 200}"
+    },
+    "VIPER schema": {
+      "command": "python tools/generate_lean_models.py",
+      "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output": ""
+    },
+    "imports": {
+      "command": "AST walk over both source trees, tests and tools. Require each import to occur at module scope.",
+      "output_sha256": "755f92cef9f4935ab3cef04091d6d29844246864e40474eb32c10209a9c1f6be",
+      "output": ". 379 5546 imports, zero nested\n../bami-schema-compiler 74 610 imports, zero nested"
+    },
+    "structural audit": {
+      "command": "python ~/.agents/skills/contract-traceability/scripts/audit.py evidence/field-provenance/review/initial/review.json --root .",
+      "output_sha256": "6c02743b3d9e856e8c2a2fcce45f265b069abc08ed9b0611ce965e9a2f6d65e0",
+      "output": "{\n  \"counts\": {\n    \"obligations\": 106,\n    \"requirements\": 7,\n    \"verifiers\": 0,\n    \"blocks\": 0,\n    \"test_references\": 0\n  },\n  \"issues\": []\n}"
+    }
+  },
+  "benchmark": {
+    "command": "python tools/benchmark_field_provenance.py \"$scratch/pytest\"",
+    "scope": "Local sealed stage, three independent verifications per mode under concurrent load. One extra producer replay. No performance threshold.",
+    "output_sha256": "9d2194cfcb88b7bd346002d8d4f0b6d7d3bda4122e732e5db32042fbbee8df6e",
+    "observations": [
+      {
+        "base": "e916a29d376caa25edee35164bfd90d7ce0a8a5d",
+        "source_sha256": "2fdfe8b49cbc2f605ea8b43b19e7f6ea15383f22494efb60823736adcd290f8f",
+        "host": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+        "python": "3.14.10",
+        "fixture": "tests/test_metric_stage_public.py::test_registered_computation_chain",
+        "inputs": {
+          "points": [
+            [
+              0
+            ],
+            [
+              1
+            ],
+            [
+              4
+            ],
+            [
+              5
+            ]
+          ],
+          "centers": [
+            [
+              0
+            ],
+            [
+              5
+            ]
+          ]
+        },
+        "repetitions": 3
+      },
+      {
+        "index": 0,
+        "mode": "literal",
+        "elapsed_ms": 926.87625,
+        "verified_runs": 1,
+        "nodes": 1,
+        "edges": 0,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 0,
+        "mode": "selected",
+        "elapsed_ms": 1111.16775,
+        "verified_runs": 1,
+        "nodes": 2,
+        "edges": 1,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "kmeans",
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 1,
+        "mode": "selected",
+        "elapsed_ms": 1145.129208,
+        "verified_runs": 1,
+        "nodes": 2,
+        "edges": 1,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "kmeans",
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 1,
+        "mode": "literal",
+        "elapsed_ms": 907.040167,
+        "verified_runs": 1,
+        "nodes": 1,
+        "edges": 0,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 2,
+        "mode": "literal",
+        "elapsed_ms": 1003.918667,
+        "verified_runs": 1,
+        "nodes": 1,
+        "edges": 0,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "silhouette_score"
+        ]
+      },
+      {
+        "index": 2,
+        "mode": "selected",
+        "elapsed_ms": 1383.627083,
+        "verified_runs": 1,
+        "nodes": 2,
+        "edges": 1,
+        "compiles": [
+          "silhouette_score",
+          "kmeans"
+        ],
+        "replays": [
+          "kmeans",
+          "silhouette_score"
+        ]
+      },
+      {
+        "median_ms": {
+          "literal": 926.87625,
+          "selected": 1145.129208
+        }
+      }
+    ]
+  },
+  "limitations": [
+    "Finite fixture comparison covers 47 decisions. General host correspondence remains open.",
+    "Failed terminal state injected at verified-run boundary. Diamond uses synthetic stage index and real numerical replay.",
+    "Recovery uses a second local workspace with trusted code, source history, registry and bundle. Cross-host verification remains open."
+  ],
+  "VIPER": {
+    "base": "e916a29d376caa25edee35164bfd90d7ce0a8a5d",
+    "python": "Python 3.14.10",
+    "lean": "leanprover/lean4:v4.37.0",
+    "source_and_test_changes_sha256": "1292f8f103303c92f27bfe98f0eb4bccedb6dad3b7e4c4e2a70aa50b8a94321e",
+    "file_digests": {
+      "examples/cpu_quickstart.py": "6700657f3fbcf5d00a6db9edada7c63e87f7f5ad20cab7543bbb18f02f077f9a",
+      "examples/download_training.py": "45be46af0ba5501d61484de2ab4677f04cd141505bcf82cbe122b2d4e199046b",
+      "examples/evaluation.py": "376ddd91a857ad325c55d00ec4565a98f91bb4792cdba52744f3f2700da8db22",
+      "examples/inspect_results.py": "8df830a72f0acc6d38265638523632c8c779e23ac2fd583a7589b1225ce50eb8",
+      "examples/jax_training.py": "bbf981202d7849c66f13f26585c288128e042ad53092fd8046bd7669a84b2d29",
+      "examples/knowledge_search.py": "b60ad63f551096814f51651a08368ee261ec415ec07b15a20c3963d8b6d995fc",
+      "examples/recovery.py": "df881143f3ca3e064f04945c50624a809efe38fffe947d6a30e2b0086a8580fd",
+      "examples/reuse.py": "1d9a3bf26a753d2de1481eea09f316454c54b1ea8fca95c43a09523cbe29d545",
+      "examples/stages.py": "16fab8024b2b565a5a2446d5f48119643ece4e121f47b65a9700b2e8bec0b8d4",
+      "examples/variants.py": "45bb68ed8e457cfe22657f7e8533e7469256714115cdf1efb4db8f7d8168acb7",
+      "examples/workflow_functions.py": "f4aa19b9f21d1e7dcb794205bf9d830a872a23e2f1ce79bba97a76abcaf7819a",
+      "lean/GenerateLibrary.lean": "57931bb99d05aa732f7a62a403679329a98da7058201a0dd0749618c53e0f9d9",
+      "lean/Methods/CheckDependency.lean": "fd8df9c40b2fa88b8666d953744b36a89df4464c84a6eaf6c1ca788f1f7bd2ec",
+      "lean/Methods/CheckMetrics.lean": "4a46df428948be0c806ca5fb24e57c275f30993bd76ae4543876f49e208479c3",
+      "lean/Methods/CheckResult.lean": "f9521c0330da02b599120b777eb5dde0ff3f41c5641a8162dc85310594a4a926",
+      "lean/Methods/KMeans.lean": "c4b8e064985e512abb75e06d0e26aa14eaa978c76b1a2536d1963735fd5e760e",
+      "lean/Methods/KMeansJSON.lean": "55fdcab253f2451ce57bca88f852aef0bf1995b0695498f7d2924f319a3a8f81",
+      "lean/Methods/Metrics.lean": "e78cc0f3f5185afbb86de1f74eb79929c97ce79720f53548f3c5309bf688f89b",
+      "lean/Methods/MetricsJSON.lean": "037a9e00413b26733b10c0cb887589bef595446ddce0a327c78f01a448ccd0ef",
+      "lean/Ontology/Behavior.lean": "2a9cf2aa3a1de0c96a0c9735fbf18e039ece15f497279d2124ce306cac1b277c",
+      "lean/Ontology/Library.lean": "84674f2a1fb76ae49c1289f22dd36613952a18b7fb27796db6a2c214be610ee1",
+      "lean/Ontology/Passive.lean": "1142a28eefc8ca11082b0207d2e1d1b1d0216f6c8456e34708b4303037cedd3a",
+      "lean/Ontology/Publication.lean": "5045e4164713aa798d637c49bef223599b44c2d4983a0ba5287e9536c2ddccd2",
+      "lean/Ontology/Reduction.lean": "dd7a354531c706102e5f192064acbe4943f4064b1052822fb3beeeb3ac25cf33",
+      "lean/VerifyAxioms.lean": "5e91c346c8d7888b8ebf747d52df8a2d9fa6e7863b9bcb7987d1c94011a279f9",
+      "lean/VerifyPortableOutput.lean": "a3482217bff9dc4feb2b911c4f856679aff7cd45cd07e972bc51bff0fe34e9e3",
+      "lean/lakefile.toml": "b11aef771ade1f6f9cf953e9f2638512f98dd53048a79a456abcb643869c8860",
+      "pyproject.toml": "d81d5fda5c887ca4c1155d6fc20bba571e504bbd8ab23f1f564b9fb1b964395d",
+      "setup.py": "a6e9c3f73941564585a87effad59b894fbbf7f9b2bd5d00212bfce300a973745",
+      "src/viper/__init__.py": "6e96f496e9d55f4a9cd20913eb99787dabcb150506332c67217f7d0704c4598a",
+      "src/viper/__init__.pyi": "274b06023bef498e166a50fa61c65f31020ed12480092c795abee046b0a69c04",
+      "src/viper/_batch_publication.py": "018d458cb46e7a8a635bc4d70fe247cd31200df458c07d0057d633f5db1ff733",
+      "src/viper/_deferred.py": "a5a3696f68714687d80e693d20151dc64f0996d5ace6b6a83f5f6e0563a975f0",
+      "src/viper/_deferred.pyi": "e229fab4a0745d0c11b0131b19481e6e27bb35a113f493b7c997ddbdca56815f",
+      "src/viper/_diagnostic.py": "4a891d24961cf87324b622781f446a61232cedd4bf1614fc9b19f8a6429b8ffc",
+      "src/viper/_diagnostic_history.py": "40aec2ddaac2d3ec37a28515c23332530e8377803517f9e7c2a9e66978669601",
+      "src/viper/_framework.py": "45a884e7043ab5f37128fd00a78eb9d27df4205d6e80571e7e52e12974984776",
+      "src/viper/_graph.py": "b65a62e8ae6a5f7a3c610aa3ba2808806a83a1ee4a4a4ce202ce218c52bc7aee",
+      "src/viper/_jax_runtime.py": "d784902a9aa0bde88f15bf9d30de2802f34bc0cf30956ed4ae8d533847129b7a",
+      "src/viper/_journal_encoder.py": "c3bbffea299324971f2b0e55e56301c880f090f1f23a0fed063abce84cbb1c9e",
+      "src/viper/_measurement.py": "ee3bd23a630b0a8621048b983bbb522478d9f2668098f27b5f49d08aca8bbd78",
+      "src/viper/_methods.py": "4ce96c7c8e7c7fb84a0a225af1c7204cbc3ebb3ad367e26c2b4051faa10c142e",
+      "src/viper/_metric_access.py": "eabd2e0f2952a1e1e736476749b9a501c37134fb65d0c81ca44438c26d3e03be",
+      "src/viper/_metric_bank.py": "e3142afd54d0b2b57718acc95039522e31eb23836da97d9547ebae9b1e6ee418",
+      "src/viper/_metric_batch.py": "f5b89b8c6dad99573680afd25417ec4bac9a4d81775588586df1747ae5b75ad9",
+      "src/viper/_metric_call.py": "5eb299441b8a78b83f09ec5ba0809f82556bea98a6c89199562f5e717ed274bf",
+      "src/viper/_metric_numpy.py": "20db7913150ac10c706a3fd481a3c108bba7c2350cb02dba3e6f179a8e95afa2",
+      "src/viper/_metric_records.py": "a3298297de246f83e5c5c030788f98747182fa76f649c85f9184e3dd00391f27",
+      "src/viper/_metric_signature.py": "d62a26f71496ecb71d87fb61e44060f978a17f7c7e3790072b5d61181ecc693c",
+      "src/viper/_modules.py": "0935b1834663603ec49dbe49873acb35094211873116f330e55351cf953e7a0a",
+      "src/viper/_mse.py": "17bb8d14885f4cc4d719bbcf3c0157eb3815b379a46a497a2c45da92401cbe00",
+      "src/viper/_ontology.py": "63e692417349c355c276c1ca3779a71c1da03e401a3dc16a6452fcf28d9d6b5c",
+      "src/viper/_portable_checker.py": "6ab0ae3c5d0c86b683ee9db5c38a92fbb94c3463223c9ff94c573b79491d97cb",
+      "src/viper/_portable_numpy.py": "fabaa69d4b175e9212a9e1cb9b1d7f1a6dae00efa32329cd7feebd19fd5e06c3",
+      "src/viper/_portable_plan.py": "aab66372e59c43c8ec0eb62935c5f0a13d0f2798179e7d7ba9689780cf76098a",
+      "src/viper/_portable_results.py": "5dee662267fd657940fbf14399235deb6facce9fc003faabe159b1a67682da09",
+      "src/viper/_portable_run.py": "a2c9db4df5ead536d3861dfe582b50fed452d5435f72a6c6b8af575fa1f3f1d5",
+      "src/viper/_portable_tensors.py": "5f81a2a1c8edd6a6f7917ca70ff9de9d5bdbfe31095ae0433dd7c8902cbd64f6",
+      "src/viper/_projections.py": "23ccfdb5161abf7104e4040501678de5eefaf4dcb46d708dc0b2a992c77a5a76",
+      "src/viper/_rate_compiler.py": "d40ed60e361846facc17f06673c101866f83fe9d26c6c6cc350b5da86f9bb31c",
+      "src/viper/_rational_spec.py": "2edca055ee8556e755b58e93842dbe06c4af257904ac9c46c35722c129299bec",
+      "src/viper/_registered.py": "7f9d1fbc0138829f3788641117aeb7cf9ef54bad1511aa54c7fe6c0650ce9e4e",
+      "src/viper/_result.py": "2021e4b16b29d7ae15f8e2772189acb129a339007bab097375f2acc960d6ef2e",
+      "src/viper/_spec_compiler.py": "00b58db784379d3be7ff84cfb67313ca32743a2f4d2abc3d9736d6d3494e7baa",
+      "src/viper/_terminal.py": "1c06dfb0dfab48d1c2bedcbfe04c704d5b1d3f74fb48a14f1bf059491f52d333",
+      "src/viper/_verification/attempt.py": "b310756958e36bcb632ef9d4380f9bd58a4e13c53212611561c5acae89269286",
+      "src/viper/_verification/metrics.py": "b3c74c9bb82b4a5a8a345c4f5da4427aff2a627cb1e9ae8b421d8b5199db098e",
+      "src/viper/_verification/paths.py": "cc3e06d18c5b82bf63a4c12335981f7dca77b37111fe72ecf4264d6cf698d656",
+      "src/viper/_verification/plan.py": "0ab2f9f1ab7fbbddc8c0e8966fbb9d27ce842573d5e2597c70b009b207c0016d",
+      "src/viper/_workers/diagnostic.py": "8d91c2dbb8841d15166a97f81d828b953bfdcd5195ace4a07dfa679206bd021a",
+      "src/viper/_workers/stages.py": "432e011755fb78b3f018502f0ce06698df6d76755b9a96b47b8a2cdd25a10fa9",
+      "src/viper/artifact_values.py": "2ddd0a2a29bf8700c7aa30405a5236c56f247f727ef7d8171d63c2bd025698c3",
+      "src/viper/authoring.py": "cd24bba1caf25ab5c699c8d23448466d1ed1df0ead7bf296d2cd6154c80ebf03",
+      "src/viper/cli.py": "ebd2e9b06bde7eafd3cec953fcfc297796d96e560f39057b53c2876a3fd64343",
+      "src/viper/cloud.py": "3def8fe4d7daa2aa17c4ebf4e587dfcfcf7e722458fea80035654a2b2d18ffff",
+      "src/viper/compiler.py": "58bdec75590b025f50c2e28c2ca84b9044957e6dfef653fa0f775b3e8469ba07",
+      "src/viper/computations.py": "6acd8dd61e207394d399051435a580b3610ce9d0b041187be256f4834340960b",
+      "src/viper/diagnostics.py": "a72bc18c8c22323a4527a34c15dc179e6fceb6d13565ae60019487d98f84411b",
+      "src/viper/execution/_export.py": "e5f2f24f01ffcf186fad4f9ba8ef02c5905a107f08d6d0cb1b20377bd0c7dce5",
+      "src/viper/execution/results.py": "b41ca800f2d4e270e8eab80f4ac7c9ed2ac24f91f787554d4321aa31d12a4f20",
+      "src/viper/inspection.py": "2e26912e78706abf06208bee2927757901977d880259a3b6859e3fbafedc96f6",
+      "src/viper/methods.py": "e8a1967e7cce255bf0368a726b4767d036a89d7438d63f1a423617201c5bb1fd",
+      "src/viper/metrics.py": "d95d47f70663b795ef92122ee0861abc9b937c9b2f3bf883b555f83b379969ab",
+      "src/viper/ontology.py": "689026c53332a009c89b7bbb9c51cc47993ace5b57d6ce7a42624bb018affa6b",
+      "src/viper/publication.py": "caad582f0c7fa700152a487a66461a78279311c22ec7426d113475898b624125",
+      "src/viper/randomness.py": "02346d3b5ceb8053789cedb627d7a284215f8f62d8d0564a2cb13b086e3e5b3e",
+      "src/viper/repository.py": "0cf4101b4a76d65d1ea7612f4a112bbe24731476436bacf440789dcc60b3ed51",
+      "src/viper/resume.py": "720e3397546809da426e5dd344a3793f674c7f2db33f559e157477e01418af9a",
+      "src/viper/runs.py": "ea8aa8ddb1ee3df9f5c91d393030094843591a05adb2fb19695d2fd066149835",
+      "src/viper/specifications.py": "a3d3fb487033f4fd9699b29aa5acf489431f55ddeb13c5a1f74064901740db7f",
+      "src/viper/stages.py": "38caa87503ea39e9b0c009a94c494c797b8ad19c95cbfc040023931799fdfb61",
+      "src/viper/visualization.py": "d0627c23ee6c0e372ecb0513bf0c88197650136fe762fb4432edbe0dc028a4a1",
+      "tests/_compiler.py": "d4b903b7bb45fca89c44e1cc9390de7109ba3362f424ba22134894589bbd0981",
+      "tests/conftest.py": "21c13f1b315b8bcdaed17c68202ee1ccee0aff4bcd8a24f97c9f2f3b0a127548",
+      "tests/fixtures.py": "63092c00a9a257301b9aef3ed0fa4fb688a3a40ed4a3d2d3599c39bc1909d09c",
+      "tests/test_authoring.py": "5b726318068a4f304de6491f991d7cf9f1c38cd8eac8be273c8a41bbe2ccb6fb",
+      "tests/test_bound_measurement.py": "edaba50e3ebcb4211356337d4038b56fd37255c06591e43c49ed8f00a20e1930",
+      "tests/test_callable_metrics.py": "df80c56c13021001d87c256caec186ffca4a63fa3e20d31690dcd07c1ba17366",
+      "tests/test_cloud_service.py": "c5be4c517709b938c88a4a120db69757e156ea3a0f9ecdff448a663adacd56f4",
+      "tests/test_config_validation.py": "7680a9e45122de1da41d325bff2ba8f03fd129d9a42ca3d35c655dcb536662e8",
+      "tests/test_diagnostic_visualization.py": "05a41b4ae45228055d4b8d24b4063e6d41d8838ca2cbfb0d5ec7458b80ff7c40",
+      "tests/test_direct_metric_inputs.py": "0eee87ef7118fc2eb5744e3b0a6c1e79f10c8db07a1c509bc4748470eac93bb0",
+      "tests/test_distribution_contents.py": "9ea2c30105a07c90eb3d1afd5787e4de66537f5ada78d9248ec05d440fc069c9",
+      "tests/test_documentation_commands.py": "d65ba87563b4a1ecda12b5be10b2847ff184fa72d07d9fc2d62543dbc647743d",
+      "tests/test_documentation_reference.py": "286d724db02dee6cffa97a25dd5190e2bcbcc718887c19c14d58a62e9197b10e",
+      "tests/test_documentation_workflows.py": "4ff4089756c1de563d4df4be6f6754b4d47d6fdb75dee2947ccf973ce5e76563",
+      "tests/test_execution_signals.py": "db51b09cb618cd1e2acc4bd33b38a85e9b9031aaff33c49fb878eb610c84ba7d",
+      "tests/test_export.py": "13c91ea4a0859f59e8c649f15ba039ef47b5dee4798b1a169e83e15f8236d6d8",
+      "tests/test_generated_project_acceptance.py": "590da60164eeb3daf68d81e8d748b2f0a435ce16fcd7223b054fba192c79beab",
+      "tests/test_inspection.py": "18b59a008db50d1e577442bb4b8cda80107a7056b9a2ff73f1586efb8082186e",
+      "tests/test_mcp_transport.py": "eee15fe2571988cb9e4ad8555c1835a832dfda57565fef2e980a632c65d000f9",
+      "tests/test_metric_batch.py": "b2a032087da16e13c7eeccd633a2afd47eefa8f5b250459cfad7f721aac12e63",
+      "tests/test_metric_interface.py": "29fa6071ae57ba9d2671666de99322545b379f9c34d49a6ff58816863dd2201d",
+      "tests/test_metric_signature.py": "5c2e6239f4396cda8f6895e2a6f4105210832946e950b7b2d1078c04fb38d3b5",
+      "tests/test_metric_stage_public.py": "b593c433f3a5283c999265cb4c67a4c8508fb1f7b470fae7745f92c406ed1999",
+      "tests/test_offload_workflow.py": "342b94ae48e6bd8c65a18b2d9215db5f1e45cc90ae890aed05e2fba88c1fb3ab",
+      "tests/test_portable_metric_api.py": "ae3973cda1c3f039930904c7de944d2979022f53a9a94c4a98d9c7e227842073",
+      "tests/test_portable_metric_reuse.py": "d2a1ac247da61907d52487cf5e930770bd5bc5650b4a37c672829248c7ef22e6",
+      "tests/test_portable_ontology_routing.py": "03b5c1233624d73a80202093e630a33868f990e642c43c1fb61733538f9c006a",
+      "tests/test_portable_retention.py": "eb37a6b432c379b0cca646f320fc834e1356128671db046e32457b3109551d43",
+      "tests/test_portable_routing.py": "884328a2ea19436ca84b03d02b092afc631716bd57a6974b37054bcf2a4cb477",
+      "tests/test_portable_scientific.py": "e04efd3f6c1ca01e65dcdfced706cdfb4922355d84558265a7c373b8c14f5524",
+      "tests/test_protocol.py": "ce014055ad66019f51acbd94592dcb250f69c2646625cece8d817ce93851eece",
+      "tests/test_readme_workflow.py": "c88d4a4aa2d66cd79433166d0b163e86b375555a08f07faf4aac7180f9997d0d",
+      "tests/test_run_execution.py": "5c29fdd64552b14c24708b30e5382de5ab36f6592cd018f88098e94d6e3b2cfa",
+      "tests/test_store_records.py": "775085d16031c5f3469ded94ada3e4062abcc7afd44014b805bf0a1f2a77fbc9",
+      "tests/test_validation_architecture.py": "7c88473319010bccc933b7413a82b6dda7c9e51f6e975f9dec5a26e39ec3e366",
+      "tests/test_verification.py": "59bc7d5ae129c964f93c707e429f38c3285d76be6a44430db9f59d1025011909",
+      "tests/wheel_smoke.py": "a5cfc02bc0099fa9784e88608661d822588993af99b45ad37bdee08170ee52d6",
+      "tools/benchmark_field_provenance.py": "13acbeea0587966566110fc75c1f552aa39351d92ae207541668a11bf1b589a9",
+      "tools/generate_lean_models.py": "f496a841172c6634c80a84faf777ed792775810fa27e1b496850310297c8fbf5",
+      "tools/generate_library.py": "e39c2c9afd77c56fdecab5ddabac6fa498f25e24d8179e3a8cf867d93a778b57",
+      "tools/verify_field_provenance.py": "354d089b67887d3e10a62f08ecf26c491f047031112f185ea80c5ba4c58ba742"
+    }
+  },
+  "BAMI": {
+    "base": "49cddb780b0456d820887b1bb718d6acf9eb731d",
+    "python": "Python 3.14.6",
+    "lean": "leanprover/lean4:v4.37.0",
+    "source_and_test_changes_sha256": "907c910302aa2f57ebb16da39dd2a3f5d797febac5c05a1b7cb46d4e6b43102e",
+    "file_digests": {
+      "lean/Bami/Metrics/CheckRetention.lean": "6c535b80d97826ac4ba6bfdde45e9d852d7bf980c4e42199c17a36c560bd3c37",
+      "lean/Bami/Metrics/PopulationRate.lean": "642ea6534228c550ed0652b5ffacbb25ab2ad5063ee02d1025d0d449d58d3f57",
+      "reports/pipeline-2026-12-14/atlas_check.py": "0c2b586b44f8a1ab0b3bfaa06af710bbea854917fbf8372a83c6ff3e89974be8",
+      "scripts/check_cell_retention.py": "89a030a9cbb05d0a08ea236d186ce25e9951e4f07e0f262c649ac53830bdf413",
+      "scripts/data/select_cells.py": "44337af4c46288a86a2f3cac8cab3af1085c440f00ff7a0a4e82e2f1585d00bd",
+      "scripts/dev_preview.sh": "a421ca2d482d394e30c165f7ca85405a8d7b3cc877ee3828c2ef7c4fa0889444",
+      "scripts/export_metrics.py": "3614cfaa04bb797a44ca818023f419a8e7b76f1978b35d52e7710a6738d69b4d",
+      "scripts/paper_metrics.py": "ae678a5901ac28102afa00ea6114d36b9bfedfa7db0870538bd6eb11d7d5d47d",
+      "scripts/replay_metric_documents.py": "3756c1907b07a54a2a7c80d46f06986c7d524f5215e7960ad154cc5c526cdce1",
+      "src/bami/data/qc.py": "abc5bf58ed6d36d997814fce791b687558e73cbf98cb8ecf3a10bc9eeae56277",
+      "src/bami/diagnostics/cell_retention.py": "b8826cacff617fadd4bc914c1833e6630e8c0f478df68372c06551f14171f722",
+      "src/bami/diagnostics/center_cosine.py": "be6562a30b3a88a031cc7bac6fdace278fb6587a7179b13a2ba183d0ddb657af",
+      "src/bami/diagnostics/checked_cosine.py": "9e104399a09bee78054f582b0d2282629ad6a7f2927c9793db129bed818f9512",
+      "src/bami/diagnostics/compiled_restart.py": "041be297519c4adf0760e69fb874d18056503fff2270406fb6cf5f46f84068c2",
+      "src/bami/diagnostics/restart_panel.py": "c80ff20b6ecc173e331011bd8cc81c7d7bf6323efe89ec7224c0528c3eb9a942",
+      "src/bami/diagnostics/restart_projection.py": "d0bf856dbe6bf1e184d40bf5cd72fb657b860c6536266aed90e43337ec240f67",
+      "src/bami/diagnostics/restart_report.py": "1a04fdc544c5d210693b1ff2aa19f256af150976ba9607cfd188b0a8f4735756",
+      "src/bami/diagnostics/restart_scores.py": "8ad2a6e6bcf9d2564ce3764a3402a8a186489ca12b83aa4a09a6d272d0331ca1",
+      "src/bami/diagnostics/scientific.py": "2ab528dbc8bdf3b10331054dbec9ab67d8532bc904460e1b11848fe80e267c49",
+      "src/bami/pipeline.py": "42d7d6e35e4f21c2d6aa226d479596b0eaafcbb3075d8c5a42b2df60954c23a8",
+      "src/bami/proofs.py": "67763fe52a859d87fcc119e0e269de80792ba541107d95c41b386a613e5f483c",
+      "tests/data/test_qc_retention.py": "20e5625c5ace1d97a640f4faa692b35c7df092eec7c08a24a57370a65c0ef57a",
+      "tests/programs/conftest.py": "f058efa634e7fb292d886b045a828d88671b5ecb3ade6c6f95d5c1b63e8159fa",
+      "tests/programs/test_cell_retention_proof.py": "e910f9e203e826a7a76aa8fe6b9b1da387bec34ed02f0245e650a4b5f4077592",
+      "tests/programs/test_compiled_restart.py": "f2efacc6ccd2da8fa084ab0e33c0bf1bb0d565f1938cf7c4356552f4840966da",
+      "tests/programs/test_field_provenance.py": "96d646ebb692850c9168f93ae8b61d7f6466006fd5d032cbddd7f87cb3d60429",
+      "tests/programs/test_metric_document_transfer.py": "da23044c72aab1b21111cf82eeaedc30450c19c9308622bdc662e20110406354",
+      "tests/programs/test_portable_selection.py": "b3a99b642f562903447d2047c6fefdb24342831356060cbf8b93ffe3d3a93644",
+      "tests/programs/test_proof_document.py": "cf1d6c5d4328bf207b70199e770c631eac8afac7505baadb20e8b432a51e43f8",
+      "tests/programs/test_publication_evidence.py": "6c9d05dc44026bc1cd99505cb5341c0bb93bd679c233d218ca7d05e475cff282",
+      "tests/programs/test_rational_specification.py": "250d12e39dc6cd79941af3d9d250dc3d3f79512e39e5df20a0c91490c070b814",
+      "tests/programs/test_scientific.py": "5a6fcd0e52bd4b9009e73bcb6440e775878fde43dd5b470cf51a18b151cbbf9c",
+      "tests/programs/test_spec_stage.py": "0c52a4bfa239e87192244fc0f0dc92a84624cea9b59b07f2197a1f2338b1de84"
+    }
+  }
+}

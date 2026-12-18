@@ -15,15 +15,20 @@ Choose the operation that matches where your value comes from.
 
 ## Declare a metric
 
-Use `@metric` on a function to compute a value from its arguments. For a
+Use `@metric(specification=...)` for a Lean-backed calculation. The
+[publication workflow](../reference/api.md) uses a result from a successful
+stage. For training history or calculations without a publication specification,
+use `@observation`. Each declared direct measurement must produce a result.
+
+Use `@observation` on a function to compute a value from its arguments. For a
 calculation that accumulates observations, decorate a `StatefulMetric` subclass.
 VIPER infers the lifecycle from the declaration. The function name supplies
 the default ID in saved results. An explicit `metric_id` keeps that ID stable
 across a rename.
 
-Attach the configured metric with `stage(metrics=...)`. Inside the stage,
+Attach the configured metric with `stage(computations=...)`. Inside the stage,
 select the metric with the decorated function or class itself. For example,
-`context.metrics[mean_squared_error]` selects the function defined below.
+`context.metrics[training_mse]` selects the function defined below.
 The [stage context](stages.md#use-the-stage-context) keeps track of the run,
 attempt and stage for each recorded value.
 
@@ -39,32 +44,32 @@ The training function passes predictions and targets to `evaluate()`.
 The same metric function accepts those two arguments in an ordinary Python call.
 
 ```python
-from viper.metrics import measure, metric, min, max
+from viper.metrics import measure, min, max, observation
 
 
-@metric
-def mean_squared_error(
+@observation
+def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
     if not targets:
-        raise ValueError("mean_squared_error requires at least one target")
+        raise ValueError("training_mse requires at least one target")
     return sum(
         (prediction - target) ** 2
         for prediction, target in zip(predictions, targets, strict=True)
     ) / len(targets)
 
 
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 ```
 
-Set `metrics=(mse,)` in the stage declaration, as in the
+Set `computations=(mse,)` in the stage declaration, as in the
 [complete training example](../../examples/cpu_quickstart.py). Inside that
 stage's function, use the decorated function to choose the metric.
 
 ```python
-result = context.metrics[mean_squared_error].evaluate(
-    predictions=(1.0, 3.0),
+result = context.evaluate(
+    training_mse, predictions=(1.0, 3.0),
     targets=(2.0, 5.0),
     epoch=1,
     step=1,
@@ -73,17 +78,17 @@ print(result.value)  # 2.5
 ref = result.ref
 ```
 
-`evaluate()` computes and saves a `MetricResult`. Here the squared errors
+`evaluate()` computes and saves a `Result`. Here the squared errors
 are 1 and 4, so their mean is 2.5. The function rejects empty inputs and
 unequal sequence lengths. The `epoch` and `step` arguments label the saved
 measurement. Read `result.value` immediately or reload the same measurement
 later with `metrics.load(ref)`. For named outputs, use `result["name"]`.
 
 If the training loop already computed the loss, use
-`context.metrics[mean_squared_error].log(loss, step=step)`. For a scalar
-PyTorch tensor, use `context.metrics[mean_squared_error].log(loss.detach(), step=step)`.
+`context.metrics[training_mse].log(loss, step=step)`. For a scalar
+PyTorch tensor, use `context.metrics[training_mse].log(loss.detach(), step=step)`.
 This saves the supplied value as a native observation without calling the
-metric again. The returned `MetricResult` also has `.value` and `.ref`.
+metric again. The returned `Result` also has `.value` and `.ref`.
 Logging a value supplies no certificate for its calculation.
 
 To require a certified calculation, pass `require_certified=True` to
@@ -118,11 +123,11 @@ from viper.metrics import (
     FloatComparator,
     MetricDependency,
     measure,
-    metric,
+    observation,
 )
 
 
-@metric
+@observation
 def root_mean_squared_error(predictions: Readable) -> float:
     """Read predict's saved [prediction, target] pairs and return their RMSE."""
     pairs = json.loads(predictions.read_text(encoding="utf-8"))
@@ -145,7 +150,7 @@ rmse = measure(
 )
 ```
 
-Set `metrics=(rmse,)` on the evaluation stage. VIPER computes RMSE after
+Set `computations=(rmse,)` on the evaluation stage. VIPER computes RMSE after
 `predict` returns and repeats it from the saved file during verification.
 
 Supply `dependencies` and `comparator` together. The dependency name must match
@@ -250,10 +255,10 @@ dependencies and comparators apply only to stateless metrics.
 
 ```python
 from viper.config import MetricConfig
-from viper.metrics import StatefulMetric, measure, metric
+from viper.metrics import StatefulMetric, measure, observation
 
 
-@metric(metric_id="mean_absolute_error")
+@observation(metric_id="mean_absolute_error")
 class MeanAbsoluteError(StatefulMetric[MetricConfig]):
     def __init__(self) -> None:
         self.total = 0.0
@@ -274,7 +279,7 @@ mae = measure(MeanAbsoluteError)
 
 Attach `mae` to the stage. Call
 `context.metrics[MeanAbsoluteError].update(prediction, target)` for each pair,
-then call `result = context.metrics[MeanAbsoluteError].evaluate(step=step)`.
+then call `result = context.evaluate(MeanAbsoluteError, step=step)`.
 Read the mean absolute error from `result.value`. Evaluation saves the current
 value and leaves the accumulated state intact for the next update.
 
@@ -288,7 +293,7 @@ coordinate differences and `order=2` computes Euclidean distance.
 from typing import Literal
 
 from viper.config import MetricConfig
-from viper.metrics import measure, metric
+from viper.metrics import measure, observation
 
 
 class DistanceConfig(MetricConfig):
@@ -297,7 +302,7 @@ class DistanceConfig(MetricConfig):
     order: Literal[1, 2] = 2
 
 
-@metric
+@observation
 def vector_distance(
     left: tuple[float, ...],
     right: tuple[float, ...],
@@ -315,6 +320,6 @@ def vector_distance(
 distance = measure(vector_distance, config=DistanceConfig(order=2))
 ```
 
-Attach `distance` with `stage(metrics=(distance,))`. Inside that stage,
-`context.metrics[vector_distance].evaluate((0.0, 0.0), (3.0, 4.0)).value`
+Attach `distance` with `stage(computations=(distance,))`. Inside that stage,
+`context.evaluate(vector_distance, (0.0, 0.0), (3.0, 4.0)).value`
 is `5.0`. Changing the configured order to `1` gives `7.0` for the same vectors.

@@ -15,12 +15,15 @@ from unittest.mock import patch
 import pytest
 
 from tests.test_entity_resolution import KEYS, ROOT, _fit
+from viper import _diagnostic as model
+from viper import _diagnostic_session as live
 from viper import _entity_resolution as er
 from viper import _subprocess as subprocess
 from viper import diagnostics as d
 from viper._diagnostic import Authorization, Job, Outcome, digest, executions_json
 from viper._entity_probe import Probe, ResolutionError
 from viper._file_identity import identify_path
+from viper._verification import plan as checks
 from viper._verification.diagnostic import verify_record
 from viper._workers import diagnostic as worker
 from viper.evidence import VerificationError
@@ -31,7 +34,7 @@ from viper.roles import DataRole
 FIXTURE = """from dataclasses import dataclass
 import numpy as np
 from viper.diagnostics import ZeroNorm
-from viper.metrics import metric
+from viper.metrics import observation
 
 @dataclass(frozen=True,slots=True,init=False)
 class Center:
@@ -55,7 +58,7 @@ def decode(file):
         return Bank(tuple(a["genes"].tolist()), a["keys"], a["rows"])
 
 entries=[]
-@metric(metric_id="probe",joint="distinct_keys")
+@observation(metric_id="probe",joint="distinct_keys")
 def score(left: Center,right: Center)->float:
     entries.append((left,right))
     if not left.weights.any() or not right.weights.any():
@@ -580,8 +583,6 @@ def test_lockstep_counter_cannot_pass_as_stateless(tmp_path: Path) -> None:
 
 def test_version_tracks_distribution_replacement() -> None:
     """Only an exact metadata match can reuse a parsed version."""
-    from viper import _diagnostic as model  # noqa: PLC0415
-
     with patch.object(model, "distribution") as dist:
         dist.return_value.read_text.side_effect = [
             "Version: 1.1",
@@ -758,8 +759,6 @@ def test_session_attribution_preserves_changed_words(tmp_path: Path) -> None:
 @pytest.mark.parametrize("failure", ["crash", "replay", "timeout"])
 def test_worker_failure_invalidates_session(tmp_path: Path, failure: str) -> None:
     """A worker may never serve another request after a failed reply."""
-    from viper import _diagnostic_session as live  # noqa: PLC0415
-
     job = make_job(tmp_path)
     paths = {
         "root": tmp_path,
@@ -838,8 +837,6 @@ def test_bitwise_session_anchor_on_reload(tmp_path: Path) -> None:
 
 def test_session_signature_depends_on_declaration_and_source(tmp_path: Path) -> None:
     """Reparse changed inputs, and never carry an acceptance into another session."""
-    from viper._verification import plan as checks  # noqa: PLC0415
-
     job = make_job(tmp_path)
     plan = job.plan
     with patch.object(

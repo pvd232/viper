@@ -8,12 +8,12 @@ from typing import Any
 from viper._metric_call import (
     BoundPlan,
     Group,
-    Result,
     execute_bound,
     inspect_metric,
     prepare,
 )
-from viper._ontology import MetricResult
+from viper._metric_call import Result as _Evaluation
+from viper._ontology import Result
 from viper._plan_formulas import add, dot, input, mean, scale, sub, vsub
 from viper._portable_plan import InputUse, Plan, plan, verify
 from viper._portable_results import audit, diagnose, load, project, report, selections
@@ -26,7 +26,7 @@ __all__ = [
     "Group",
     "InputUse",
     "MetricEvidence",
-    "MetricResult",
+    "Result",
     "Plan",
     "Rational",
     "add",
@@ -60,7 +60,7 @@ def compile(fn: Callable[..., Any], /, **inputs: Any) -> BoundPlan:
     return prepare(fn, (), inputs, reusable=True)
 
 
-def evaluate(fn: Callable[..., Any] | BoundPlan, /, **inputs: Any) -> Result:
+def evaluate(fn: Callable[..., Any] | BoundPlan, /, **inputs: Any) -> _Evaluation:
     """Execute one bound request with a fresh owner and no automatic retries."""
     if isinstance(fn, BoundPlan):
         if inputs:

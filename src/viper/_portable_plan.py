@@ -13,6 +13,7 @@ from pydantic import ConfigDict, Field, model_validator
 from . import _portable_expression as expr
 from . import _subprocess as subprocess
 from ._cloud import canonical_json_bytes
+from ._deferred import _portable_run
 from ._entity_resolution import EntitySource, selected_rows
 from ._file_identity import file_observation, identify_path, open_file
 from ._occurrence import Natural
@@ -119,9 +120,7 @@ class Plan(ProtocolModel):
 
     def measure(self, *, artifact: Path, checker: Path) -> ArtifactRef:
         """Execute the declared fields once and publish a new verified result."""
-        from ._portable_run import measure  # noqa: PLC0415
-
-        return measure(self, artifact, checker)
+        return _portable_run.measure(self, artifact, checker)
 
     def to_bytes(self) -> bytes:
         """Save the plan separately from the proposed answers."""

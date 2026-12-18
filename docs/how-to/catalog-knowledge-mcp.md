@@ -84,7 +84,7 @@ can change. Keep the filters unchanged when requesting the next page:
 ```python
 from viper.catalog import MeasurementQuery
 
-query = MeasurementQuery(metric_ids=("mean_squared_error",), limit=7)
+query = MeasurementQuery(metric_ids=("training_mse",), limit=7)
 while True:
     page = index.measurements(query)
     for measurement in page.items:
@@ -264,7 +264,7 @@ and retain the filters. Select assertions by kind, status or evidence kind, then
 After the knowledge-search example, call `search_knowledge` with:
 
 ```json
-{"query": {"kind": "diagnostics", "metric_ids": ["mean_squared_error", "slope_error"], "limit": 20}}
+{"query": {"kind": "diagnostics", "metric_ids": ["training_mse", "slope_error"], "limit": 20}}
 ```
 
 Copy the two actual `record.value.components[].value` values in their recorded

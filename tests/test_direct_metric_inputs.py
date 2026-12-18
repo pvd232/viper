@@ -23,7 +23,7 @@ from viper.metrics import (
     invoke_metric,
     load_metric_object,
     measure,
-    metric,
+    observation,
 )
 
 
@@ -47,13 +47,13 @@ def _sink(root: Path) -> MeasurementSink:
 def test_direct_values_with_frozen_config(tmp_path: Path) -> None:
     """Bind one frozen keyword-only config independently of ordinary arguments."""
     path = tmp_path / "study.py"
-    path.write_text("""from viper.metrics import metric
+    path.write_text("""from viper.metrics import observation
 from viper.config import MetricConfig
 
 class Scale(MetricConfig):
     factor: float
 
-@metric
+@observation
 def score(a: tuple[float, ...], b: list[float], offset: float = 0.0, *, config: Scale):
     return (sum(a) + sum(b)) * config.factor + offset
 """)
@@ -72,7 +72,7 @@ def score(a: tuple[float, ...], b: list[float], offset: float = 0.0, *, config: 
 def test_configured_stateful_constructor(tmp_path: Path) -> None:
     """Provide only the declared config to an accumulator, exactly once."""
 
-    @metric
+    @observation
     class Running(StatefulMetric):
         def __init__(self, *, config: Scale):
             self.factor = config.factor
@@ -93,11 +93,11 @@ def test_configured_stateful_constructor(tmp_path: Path) -> None:
 def test_file_bindings_checked_before_entry(tmp_path: Path) -> None:
     """Input and artifact bindings share one unambiguous Python namespace."""
     path = tmp_path / "study.py"
-    path.write_text("""from viper.metrics import metric
+    path.write_text("""from viper.metrics import observation
 from viper.artifact_values import Readable
 from viper.config import MetricConfig
 
-@metric
+@observation
 def score(prior: Readable, model: Readable, *, config: MetricConfig):
     return (float(model.read_text()) - float(prior.read_text())) * config.factor
 """)
@@ -138,9 +138,9 @@ def score(prior: Readable, model: Readable, *, config: MetricConfig):
 def test_context_import_is_removed(tmp_path: Path) -> None:
     """Workspace code cannot import the removed metric context."""
     path = tmp_path / "legacy.py"
-    path.write_text("""from viper.metrics import MetricContext, metric
+    path.write_text("""from viper.metrics import MetricContext, observation
 
-@metric
+@observation
 def score(c: MetricContext):
     return c.config.factor
 """)
@@ -168,7 +168,7 @@ def test_no_injected_context_for_new_declarations(tmp_path: Path, source: str) -
     """Reject old calling conventions before entering a new metric."""
     path = tmp_path / "study.py"
     path.write_text(
-        f"from viper.metrics import StatefulMetric, metric\n@metric\n{source}"
+        f"from viper.metrics import StatefulMetric, observation\n@observation\n{source}"
     )
     fn = load_metric_object(path, "score")
     with pytest.raises(MetricError, match="signature"):

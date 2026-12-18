@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from . import _subprocess as subprocess
+from ._deferred import _metric_numpy, _portable_run
 from ._file_identity import file_observation, identify_path
 from .evidence import VerificationError
 from .references import _FileIdentity
@@ -153,15 +154,12 @@ def confirm(
 
 def specification(packet: object, *, rational: bool = False) -> tuple[object, str]:
     """Compile the supplied program with the trusted VIPER Lean binary."""
-    from ._metric_numpy import _checker_pin  # noqa: PLC0415
-    from ._portable_run import installed_checker  # noqa: PLC0415
-
-    pin = _checker_pin()
+    pin = _metric_numpy._checker_pin()
     if pin is None:
         raise VerificationError("missing VIPER Lean compiler")
     reply = _run(
         "VR-RATIONAL-SPEC" if rational else "VR-SPEC",
-        installed_checker(),
+        _portable_run.installed_checker(),
         pin,
         packet,
         None,

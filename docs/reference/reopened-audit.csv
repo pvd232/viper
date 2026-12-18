@@ -39,6 +39,7 @@ _git_proof.py,GitFileProof,evidence,,independent observation,Require the next Gi
 _graph.py,_ReadBudget,implementation,,independent observation,Fail discovery once the read budget is exceeded via check
 _graph.py,PromotionInventory,evidence,PromotionInventory,independent observation,Ensure all dependencies are present at publication via required_files
 _graph.py,RunGraphReader,implementation,,independent observation,Reject a second identity for a previously discovered file of the same size via _record_file
+_methods.py,Computation,definition,,independent observation,Reject a changed implementation of a registered computation via sha256
 _metric_access.py,MetricAccess,view,,independent observation,Require authenticated exact evidence before exposing a rational value via exact
 _metric_access.py,VerificationAccess,view,,independent observation,Resolve the occurrence selected by the verification via subject
 _metric_call.py,NativeObservation,observation,,independent observation,Distinguish an unsupported operator from an unsupported shape via reason
@@ -59,6 +60,8 @@ _metric_numpy.py,_Reply,result,,independent observation,Bind a reply to the curr
 _metric_numpy.py,_Call,application,,independent observation,Require the second use of a repeated operand in the checked request via program
 _metric_numpy.py,_RationalCall,application,,independent observation,Bind identical scalar inputs to distinct worker invocations via invocation
 _metric_numpy.py,_RationalReply,result,,independent observation,Reject a reply copied from another rational evaluation via job
+_metric_numpy.py,_RegisteredCall,application,,independent observation,Select the intended registered method for the same input packet via name
+_metric_numpy.py,_RegisteredReply,result,,independent observation,Reject a registered service reply from another invocation via job
 _metric_signature.py,MetricSignature,signature,,independent observation,Reject a positional prefix longer than the declared argument list via validate_roles
 _metric_signature.py,SpecificationBinding,signature,,independent observation,Reject a changed compiled plan under the same Lean definition via plan
 _metric_signature.py,ArraySignature,signature,,independent observation,Determine whether the first argument can be supplied by keyword via positional_only
@@ -80,8 +83,8 @@ _ontology.py,Execution,execution,Execution,wire distinction witnessed,Identify w
 _ontology.py,Data,representation,,wire distinction witnessed,Decode bytes 01 00
 _ontology.py,Verdict,verification,Verdict,wire distinction witnessed,May the subject pass?
 _ontology.py,Recording,provenance,Recording,wire distinction witnessed,Select step 3
-_ontology.py,Result,result,Result,wire distinction witnessed,Authenticate the result of the first call
-_ontology.py,MetricResult,result,,wire distinction witnessed,Select the named score
+_ontology.py,_Result,result,Result,wire distinction witnessed,Authenticate the result of the first call
+_ontology.py,Result,result,,wire distinction witnessed,Select the named score
 _ontology.py,VerificationResult,result,,wire distinction witnessed,Identify the verdict's producing call
 _ontology.py,History,representation,History,wire distinction witnessed,Follow a previously published owner
 _packed_diagnostics.py,Grouping,selector,,independent observation,Use a complement for a strict majority of four observations via __init__
@@ -188,6 +191,10 @@ _portable_wide.py,Dot,implementation,,independent observation,Charge a second re
 _progress.py,Reporter,implementation,,independent observation,With changing detail emit after ten elapsed seconds via tick
 _rate_compiler.py,RatePlan,definition,,independent observation,Replay both masks in input order even when their lengths agree via columns
 _rational_spec.py,RationalPlan,definition,,independent observation,Preserve a denominator guard when a quotient simplifies to one via packet
+_registered.py,RegisteredPlan,definition,,independent observation,Bind a registered evaluator to the selected implementation via identity
+_result.py,Clustering,value,,independent observation,Recover the assigned cluster for each input in order via assignments
+_result.py,Bounded,value,,independent observation,Require the entire certified interval to lie below the threshold via upper
+_result.py,Selected,view,,independent observation,Retain the producing result when two selections agree in value via ref
 _schema.py,ProtocolModel,representation,,independent observation,Reject an unexpected protocol field via @base
 _source.py,RunFetcher,implementation,,independent observation,Route local reads without invoking the cloud service via _route
 _storage_locks.py,PayloadLocks,implementation,,independent observation,Deny exclusive cleanup when a reader retains the payload via exclusive
@@ -418,6 +425,7 @@ outputs.py,OutputSpec,signature,,independent observation,Pin the output to its d
 preflight.py,PreflightCheck,verification,,independent observation,Classify a blocking preflight failure via status
 preflight.py,PreflightReport,view,,independent observation,Admit the plan only when every blocking check passed via ready
 publication.py,_Claim,view,,independent observation,Reject a different result reference with identical displayed numbers via result
+publication.py,Paper,implementation,,independent observation,Keep a macro bound to its chosen field even when two fields display the same value via bind
 randomness.py,PythonRNGState,value,,independent observation,Return a cached Python Gaussian without advancing the stream via gaussian_cache
 randomness.py,PCG64GeneratorState,value,PCG64InternalState PCG64GeneratorState,independent observation,Read the buffered low bit with a pending 32-bit draw via uinteger
 randomness.py,LegacyNumPyRNGState,value,LegacyNumPyRNGState,independent observation,Twist the MT19937 array before the next draw via position

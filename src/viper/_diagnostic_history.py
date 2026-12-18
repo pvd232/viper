@@ -79,7 +79,7 @@ def _history(record: DiagnosticRecord) -> tuple[o.Execution, o.History]:
     )
     owner = o.reference(execution)
     rows = tuple(
-        o.MetricResult(
+        o.Result(
             producer=owner.select(row.ordinal),
             fields=(
                 (

@@ -145,7 +145,7 @@ def changes : List Reduction := [
   (("api.py", "KnowledgeSearchSuccess"), ("api.py", "Response"), .response_erasure, "Response[Literal['search_knowledge'], CatalogPage[CatalogKnowledgeRecord] | CatalogPage[SimilarityMatch]]"),
   (("api.py", "PublishKnowledgeRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to publish_knowledge"),
   (("api.py", "PublishKnowledgeSuccess"), ("api.py", "Response"), .response_erasure, "Response[Literal['publish_knowledge'], KnowledgePublicationResult]"),
-  (("_portable_results.py", "DiagnosticResult"), ("_ontology.py", "Result"), .diagnostic_erasure, "A producer and ordered group references recover the authorized selections"),
+  (("_portable_results.py", "DiagnosticResult"), ("_ontology.py", "_Result"), .diagnostic_erasure, "A producer and ordered group references recover the authorized selections"),
   (("_portable_results.py", "Report"), ("_ontology.py", "Application"), .report_erasure, "Bind title, kind, field and ordered diagnostic references once. Project fields on demand"),
   (("_portable_results.py", "Finding"), ("_ontology.py", "ArtifactRef"), .registered_context, "An ordered summary reference resolves the issued plan and exact statistics"),
   (("_portable_results.py", "Cell"), ("_ontology.py", "ArtifactRef"), .group_address_derived, "Select the field at the original diagnostic and group positions"),
@@ -174,7 +174,7 @@ def changes : List Reduction := [
   (("_portable_scalar_inputs.py", "ScalarPlan"), ("_portable_scalar_inputs.py", "ExpressionPlan"), .derived, "One tree with scalar result checked by Lean"),
   (("_portable_summary.py", "Diagnostic"), ("_ontology.py", "Definition"), .question_erasure, "Exact aggregate behavior with metadata and selected fields bound by the application"),
   (("_portable_summary.py", "Observation"), ("_ontology.py", "Application"), .observation_erasure, "The group and ordered subject bindings retain the original value and local exclusion"),
-  (("_portable_summary.py", "Statistics"), ("_ontology.py", "Result"), .statistics_erasure, "Four selectable metric fields with exact evidence and two nullable ratios"),
+  (("_portable_summary.py", "Statistics"), ("_ontology.py", "_Result"), .statistics_erasure, "Four selectable metric fields with exact evidence and two nullable ratios"),
   (("_portable_summary.py", "Member"), ("_ontology.py", "Application"), .classification_erasure, "Derive the decision from exclusion and the exact selected operand"),
   (("_portable_summary.py", "SummaryPlan"), ("_ontology.py", "Application"), .summary_plan_erasure, "Bind metadata, partition key and ordered occurrences to the metric definition"),
   (("catalog.py", "RunPage"), ("catalog.py", "CatalogPage"), .derived, "CatalogRun"),
@@ -186,7 +186,7 @@ def changes : List Reduction := [
   (("knowledge.py", "KnowledgePage"), ("catalog.py", "CatalogPage"), .derived, "CatalogKnowledgeRecord"),
   (("knowledge.py", "SimilarityPage"), ("catalog.py", "CatalogPage"), .derived, "SimilarityMatch"),
   (("metrics.py", "MeasurementAddress"), ("_ontology.py", "ArtifactRef"), .citation_minimal, "Registered producer and original selector"),
-  (("metrics.py", "Measurement"), ("_ontology.py", "Result"), .registered_context, "Result[Recording, ordered finite binary64 fields] and the original stage occurrence when issued"),
+  (("metrics.py", "Measurement"), ("_ontology.py", "_Result"), .registered_context, "_Result[Recording, ordered finite binary64 fields] and the original stage occurrence when issued"),
   (("references.py", "ArtifactPointerRef"), ("references.py", "Document"), .role_required, "PointerFile with required digest and length"),
   (("references.py", "ResolvedStageInvocationRef"), ("references.py", "Document"), .role_required, "InvocationFile"),
   (("references.py", "ResolvedArtifactPointerRef"), ("references.py", "Document"), .role_required, "PointerFile"),
@@ -269,20 +269,35 @@ def compiler : List Qualified := [
   ("_rate_compiler.py", "RatePlan"),
   ("_rational_spec.py", "RationalPlan"),
   ("publication.py", "_Claim"),
+  ("publication.py", "Paper"),
   ("specifications.py", "BooleanRates"),
   ("specifications.py", "_Contract"),
-  ("specifications.py", "RationalSpec")
+  ("specifications.py", "RationalSpec"),
+  ("_methods.py", "Computation"),
+  ("_result.py", "Clustering"),
+  ("_result.py", "Bounded"),
+  ("_result.py", "Selected"),
+  ("_metric_numpy.py", "_RegisteredCall"),
+  ("_metric_numpy.py", "_RegisteredReply"),
+  ("_registered.py", "RegisteredPlan")
 ]
 
 theorem compiler_distinct : compiler.Nodup := by decide +kernel
 
+/-- The original generic result moves to a private carrier. Its old spelling is
+now a distinct public specialization, so it is not a retired source name. -/
+def reductions : List Reduction := changes ++ [
+  (("_ontology.py", "Result"), ("_ontology.py", "_Result"), .derived,
+    "Keep the generic producer and fields carrier private")
+]
+
 def destination (x : Qualified) : Qualified :=
-  match changes.find? (fun r => r.1 == x) with
+  match reductions.find? (fun r => r.1 == x) with
   | some r => r.2.1
   | none => x
 
 set_option maxHeartbeats 10000000 in
-theorem deterministic : (changes.map Prod.fst).Nodup := by decide +kernel
+theorem deterministic : (reductions.map Prod.fst).Nodup := by decide +kernel
 
 def covers (baseline emitted : List Qualified) : Bool :=
   baseline.all (fun x => emitted.contains (destination x)) &&
@@ -328,7 +343,7 @@ def layouts (source : Qualified) : List Qualified :=
   else if source == ("execution/results.py", "RunExecutionResult") then
     [destination source, ("execution/results.py", "_RunOutputs")]
   else if source == ("metrics.py", "Measurement") then
-    [destination source, ("_ontology.py", "Recording"), ("_ontology.py", "MetricResult"), ("_ontology.py", "VerificationResult")]
+    [destination source, ("_ontology.py", "Recording"), ("_ontology.py", "Result"), ("_ontology.py", "VerificationResult")]
   else if source == ("_portable_summary.py", "Diagnostic") then
     [destination source, ("_ontology.py", "Application"), ("_ontology.py", "Data")]
   else [destination source]
@@ -402,10 +417,10 @@ def bindings : List (Qualified × Term) :=
    (("storage.py","StorageDestination"),
       .either (.specialize "Literal" [.name "'local'"]) (.name "ViperCloudDestination")),
    (("_diagnostic.py","Observation"), .specialize "ObservationModel" [.name "Outcome"]),
-   (("metrics.py","RecordedMetric"), .specialize "Result"
+   (("metrics.py","RecordedMetric"), .specialize "_Result"
      [.name "Recording", .specialize "Annotated" [
         .specialize "tuple" [.specialize "tuple" [.name "str", .name "FiniteBinary64"], .name "..."],
         .name "Field(min_length=1)"]]),
-   (("_ontology.py","ReferenceResult"), .specialize "Result" [.name "ArtifactRef", .name "ReferenceFields"])]
+   (("_ontology.py","ReferenceResult"), .specialize "_Result" [.name "ArtifactRef", .name "ReferenceFields"])]
 
 end Ontology.Reduction

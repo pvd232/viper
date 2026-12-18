@@ -37,8 +37,8 @@ def _start(c: StorageRegistry, assignment: o.ArtifactRef) -> o.ArtifactRef:
         return r.start(o.Execution(assignment=assignment, starts=("measure", "check")))
 
 
-def _row(e: o.ArtifactRef, i: int, bit: int = 1) -> o.MetricResult:
-    return o.MetricResult(producer=e.select(i), fields=(("x", bit), ("y", 2)))
+def _row(e: o.ArtifactRef, i: int, bit: int = 1) -> o.Result:
+    return o.Result(producer=e.select(i), fields=(("x", bit), ("y", 2)))
 
 
 def test_issued_positions(tmp_path: Path) -> None:
@@ -62,7 +62,7 @@ def test_issued_positions(tmp_path: Path) -> None:
             records.resolve(o.reference(_row(e, 0, 3)))
         for fields in [(("x", 0),), (("x", None), ("y", 1)), (("y", 2), ("x", 1))]:
             with pytest.raises(o.PublicationError):
-                records.complete(o.MetricResult(producer=e.select(1), fields=fields))
+                records.complete(o.Result(producer=e.select(1), fields=fields))
         with pytest.raises(o.PublicationError):
             records.complete(
                 o.VerificationResult(
@@ -74,7 +74,7 @@ def test_issued_positions(tmp_path: Path) -> None:
         assert r.lookup("result", a.digest, 1) == y
         assert r.resolve(x.select("x")) == r.resolve(y.select("x")) == 1
         with pytest.raises(o.PublicationError):
-            r.read(y, o.MetricResult, producer=e.select(0))
+            r.read(y, o.Result, producer=e.select(0))
         with pytest.raises(o.PublicationError):
             r.resolve(x.select(0))
         with pytest.raises(o.PublicationError):
@@ -164,9 +164,9 @@ def test_mapping() -> None:
     result = _row(ref, 0)
     projected = o.project(result)
     assert [key for _, key, _ in projected[2]] == ["producer", "fields"]
-    assert o.recover(o.MetricResult, projected) == result
+    assert o.recover(o.Result, projected) == result
     with pytest.raises(o.PublicationError):
-        o.recover(o.MetricResult, (projected[0], projected[1], projected[2][::-1]))
+        o.recover(o.Result, (projected[0], projected[1], projected[2][::-1]))
     assert o.recover(o.ArtifactRef, o.project(ref)) == ref
 
 
@@ -212,8 +212,8 @@ def test_independent_observation(tmp_path: Path) -> None:
         assert r.lookup("result", a.digest, 0) == early
         assert r.lookup("result", a.digest, 1) == sealed.select(1)
         assert r.resolve(sealed.select(0)) == early
-        assert r.read(early, o.MetricResult, producer=e.select(0)) == _row(e, 0)
-        assert r.read(sealed.select(1), o.MetricResult, producer=e.select(1)) == late
+        assert r.read(early, o.Result, producer=e.select(0)) == _row(e, 0)
+        assert r.read(sealed.select(1), o.Result, producer=e.select(1)) == late
         assert r.resolve(early.select("x")) == r.resolve(sealed.select(1).select("x"))
 
 
@@ -243,7 +243,7 @@ def test_the_lean_product_inventory_has_no_nominal_index() -> None:
             for row in csv.reader(file)
             if row[0] == "_portable_results.py"
         }
-    for name, target in (("DiagnosticResult", "Result"), ("Report", "Application")):
+    for name, target in (("DiagnosticResult", "_Result"), ("Report", "Application")):
         assert retired[name] == ["_ontology.py", target]
         for module in ("viper.compiler", "viper._portable_results"):
             assert not hasattr(importlib.import_module(module), name)
@@ -297,7 +297,7 @@ def test_computation_projections() -> None:
 def test_projection_keeps_the_interpretation() -> None:
     """An empty output tuple still has a precise type."""
     ref = o.ArtifactRef(digest="b" * 64)
-    numbers = o.MetricResult(producer=ref, fields=())
+    numbers = o.Result(producer=ref, fields=())
     links = o.ReferenceResult(producer=ref, fields=())
     assert o.project(numbers)[1:] == o.project(links)[1:]
     with pytest.raises(o.PublicationError):
@@ -356,7 +356,7 @@ def test_publication_matrix(tmp_path: Path, purpose: str, payload: str) -> None:
             o.Execution(assignment=grant, starts=("first", "second"))
         ).select(0)
         proposals: dict[str, Any] = {
-            "metric": o.MetricResult(producer=producer, fields=(("verdict", 0),)),
+            "metric": o.Result(producer=producer, fields=(("verdict", 0),)),
             "verification": o.VerificationResult(
                 producer=producer, fields=o.Verdict(decision="passed", reason="test")
             ),
@@ -437,15 +437,28 @@ def test_complete_library_has_consumer_evidence() -> None:
     }
     with (directory / "counterexamples.csv").open(newline="", encoding="utf-8") as file:
         cases = [r for r in csv.DictReader(file) if r["scope"] == "behavior"]
-    # Original library, compiler and readers, saved artifact views, specifications.
-    assert len(cases) == len({r["name"] for r in cases}) == 242 + 56 + 2 + 10
+    # Original library, compiler, saved views, specifications, registered computations.
+    assert len(cases) == len({r["name"] for r in cases}) == 242 + 56 + 2 + 10 + 7
     assert {
         "_metric_signature.SpecificationBinding",
         "_metric_call.SpecificationObservation",
         "publication._Claim",
+        "_methods.Computation",
+        "_result.Clustering",
+        "_result.Bounded",
+        "_result.Selected",
+        "_metric_numpy._RegisteredCall",
+        "_metric_numpy._RegisteredReply",
+        "_registered.RegisteredPlan",
     } <= {r["name"] for r in cases}
     for owner in ("metrics.MetricDefinition", "_metric_signature.ArraySignature"):
         assert ("definition", "specification") in PROJECTIONS["viper." + owner][1]
+    assert ("source", "dependencies") in PROJECTIONS[
+        "viper._metric_call.SpecificationObservation"
+    ][1]
+    assert {("selector", "field"), ("arguments", "argument")} <= set(
+        PROJECTIONS["viper.inspection.LineageEdge"][1]
+    )
     assert {
         "artifact_values.Artifact",
         "execution.results._RunOutputs",

@@ -7,6 +7,7 @@ import re
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 from .._measurement import (
@@ -15,6 +16,7 @@ from .._measurement import (
     metric_evidence_path,
     metric_snapshot,
 )
+from .._metric_call import SpecificationObservation
 from .._storage_registry import StorageRegistryError
 from ..artifact_values import (
     ResolvedSingleFileArtifact,
@@ -33,7 +35,7 @@ from ..http import (
     HttpRetrievalError,
     validate_request_policy,
 )
-from ..ids import InputName, OutputName, StageId
+from ..ids import InputName, MetricId, OutputName, StageId
 from ..inputs import (
     ExternalInputRef,
     InputRef,
@@ -714,6 +716,86 @@ def _verify_measurement_stream(
         raise VerificationError("stage metric registry unavailable or invalid") from exc
 
 
+def require_stage_measurements(
+    stage_id: StageId,
+    stage: StageApplication,
+    counts: Mapping[MetricId, int],
+) -> None:
+    """Require a completed measurement for each declared stream, exactly one at eval."""
+    for metric_id, count in counts.items():
+        if isinstance(stage, EvalApplication) and count != 1:
+            raise VerificationError(
+                f"evaluation stage {stage_id!r} must record exactly one measurement "
+                f"for metric {metric_id!r}"
+            )
+        if count < 1:
+            raise VerificationError(
+                f"stage {stage_id!r} must record at least one measurement "
+                f"for metric {metric_id!r}"
+            )
+
+
+def _verify_stage_dependencies(
+    rows: list[RecordedMetric],
+    links: frozenset[tuple[StageId, StageId]] = frozenset(),
+) -> None:
+    """Require one feasible ordering of the sealed streams and cited results."""
+    parents = {}
+    positions = {}
+    for row in rows:
+        entry = stage_recording(row)
+        if entry is None or not isinstance(entry.observation, SpecificationObservation):
+            continue
+        if entry.ref.digest in parents:
+            raise VerificationError("repeated stage result citation")
+        stream = (
+            row.producer.run_id,
+            row.producer.attempt_id,
+            row.producer.stage_id,
+            entry.metric_id,
+        )
+        if (stream, entry.position) in positions:
+            raise VerificationError("repeated stage stream position")
+        positions[stream, entry.position] = entry.ref.digest
+        parents[entry.ref.digest] = (
+            stream,
+            entry.position,
+            entry.observation.dependencies,
+        )
+    # Each verified stream is dense. Add its adjacent pairs only to the
+    # schedule, keeping these constraints out of scientific lineage.
+    graph: TopologicalSorter[str] = TopologicalSorter()
+    for digest, (stream, position, dependencies) in parents.items():
+        arguments: set[str] = set()
+        sources: set[str] = set()
+        if position:
+            predecessor = positions.get((stream, position - 1))
+            if predecessor is None:
+                raise VerificationError("missing stage stream predecessor")
+            sources.add(predecessor)
+        for argument, parent, field in dependencies:
+            if not argument or not field or argument in arguments:
+                raise VerificationError("invalid or repeated stage dependency argument")
+            arguments.add(argument)
+            previous = parents.get(parent)
+            if (
+                previous is None
+                or previous[0][:2] != stream[:2]
+                or (
+                    previous[0][2] != stream[2]
+                    and (previous[0][2], stream[2]) not in links
+                )
+            ):
+                raise VerificationError("missing or detached stage dependency")
+            # Separate arguments may select different fields of one parent.
+            sources.add(parent)
+        graph.add(digest, *sources)
+    try:
+        graph.prepare()
+    except CycleError as exc:
+        raise VerificationError("cyclic stage result dependencies") from exc
+
+
 def verify_attempt_files(
     attempt: RunAttempt,
     run: RunPlan,
@@ -733,6 +815,7 @@ def verify_attempt_files(
     ):
         permitted_log_stage_ids.add(planned_stage_ids[len(completed_stage_ids)])
     measurements: list[RecordedMetric] = []
+    counts: dict[tuple[StageId, MetricId], int] = {}
     metrics = {metric.metric_id: metric for metric in metric_specs}
     root = run_root(run)
     for reference in attempt.measurement_files:
@@ -803,34 +886,67 @@ def verify_attempt_files(
         metric = metrics.get(recorded_id(stream[0]))
         if metric is None:
             raise VerificationError("measurement metric has no definition")
+        stage_id = stream[0].producer.stage_id
+        if isinstance(
+            getattr(resolved_stages.get(stage_id), "completion", None),
+            ReusedStageCompletion,
+        ):
+            raise VerificationError("reused stage cannot record fresh measurements")
+        key = (stage_id, metric.metric_id)
+        if key in counts:
+            raise VerificationError("duplicate stage measurement stream")
         _verify_measurement_stream(tuple(stream), metric, reference.stored_at, fetcher)
+        counts[key] = len(stream)
         measurements.extend(stream)
         # Keep a source per row, only after authenticating the complete stream.
         if measurement_references is not None:
             measurement_references.extend([reference] * len(stream))
 
-    if attempt.status == "succeeded":
-        for stage_id in completed_stage_ids:
-            stage_spec = stage_specs[stage_id]
-            if not isinstance(stage_spec, EvalApplication):
-                continue
-            if isinstance(
-                getattr(resolved_stages[stage_id], "completion", None),
-                ReusedStageCompletion,
+    # Rebuild permissions from the frozen plan and completed prefix. Never
+    # take a claim about the producing stage from a consumer's evidence.
+    earlier: set[StageId] = set()
+    links = set()
+    for child in planned_stage_ids:
+        # A failed attempt may include the final worker's partial stream.
+        if child not in permitted_log_stage_ids:
+            break
+        application = stage_specs[child]
+        if not isinstance(application, ComputationApplication):
+            continue
+        links.update(
+            (source.stage_id, child)
+            for source in application.inputs.values()
+            if isinstance(source, StageArtifactRef) and source.stage_id in earlier
+        )
+        if child in completed_stage_ids and not isinstance(
+            getattr(resolved_stages.get(child), "completion", None),
+            ReusedStageCompletion,
+        ):
+            earlier.add(child)
+    _verify_stage_dependencies(measurements, frozenset(links))
+
+    # Completed stages can supply reuse evidence even when a later stage failed.
+    # Reuse receipts and independent recomputation have their own verifiers.
+    for completed in attempt.resolved_stages:
+        stage_id = completed.stage_id
+        stage_spec = stage_specs[stage_id]
+        if isinstance(
+            getattr(resolved_stages.get(stage_id), "completion", None),
+            ReusedStageCompletion,
+        ):
+            continue
+        required = {}
+        for metric_id in stage_spec.metric_ids:
+            metric = metrics.get(metric_id)
+            if metric is None:
+                raise VerificationError("stage metric has no definition")
+            if is_recomputed_metric(metric) and not (
+                isinstance(stage_spec, EvalApplication)
+                and attempt.status == "succeeded"
             ):
                 continue
-            for metric_id in stage_spec.metric_ids:
-                matches = [
-                    measurement
-                    for measurement in measurements
-                    if measurement.producer.stage_id == stage_id
-                    and recorded_id(measurement) == metric_id
-                ]
-                if len(matches) != 1:
-                    raise VerificationError(
-                        f"successful evaluation stage {stage_id!r} must record "
-                        f"exactly one measurement for metric {metric_id!r}"
-                    )
+            required[metric_id] = counts.get((stage_id, metric_id), 0)
+        require_stage_measurements(stage_id, stage_spec, required)
 
     for reference in attempt.log_files:
         if not isinstance(reference.stored_at, StoredFile):

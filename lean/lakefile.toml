@@ -22,6 +22,9 @@ roots = ["Delivery", "CertifiedEntry", "MetricSignature", "Bridge", "Diagnostic"
 name = "Portable"
 
 [[lean_lib]]
+name = "Methods"
+
+[[lean_lib]]
 name = "Probe"
 
 [[lean_exe]]

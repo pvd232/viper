@@ -26,8 +26,8 @@ wire,Execution,execution,Identify whether worker B participated,"Same request, d
 wire,Data,representation,Decode bytes 01 00,Same payload with two byte orders,1,256
 wire,Verdict,verification,May the subject pass?,Failed and passed checks can cite the same evidence,1,0
 wire,Recording,provenance,Select step 3,Two training observations in the same epoch,1,0
-wire,Result,result,Authenticate the result of the first call,Two equal scores from different positions,1,0
-wire,MetricResult,result,Select the named score,One value at two different field names,1,0
+wire,_Result,result,Authenticate the result of the first call,Two equal scores from different positions,1,0
+wire,Result,result,Select the named score,One value at two different field names,1,0
 wire,VerificationResult,result,Identify the verdict's producing call,An equal verdict from two different checks,1,0
 wire,History,representation,Follow a previously published owner,"Same scope and row, inline versus independently issued",0,1
 api,SuccessModel,warnings,Display a partial publication warning on success,vary warnings,[],[publication pending]
@@ -547,6 +547,14 @@ behavior,_metric_signature.SpecificationBinding,plan,Reject a changed compiled p
 behavior,_rate_compiler.RatePlan,columns,Replay both masks in input order even when their lengths agree,"[0,1] / [1,0]",True,False
 behavior,_rational_spec.RationalPlan,packet,Preserve a denominator guard when a quotient simplifies to one,"""x/x"" / ""1""",True,False
 behavior,publication._Claim,result,Reject a different result reference with identical displayed numbers,"""expected"" / ""other""",True,False
+behavior,publication.Paper,bind,Keep a macro bound to its chosen field even when two fields display the same value,"[""Retention"",""retention"",""50%""] / [""Retention"",""exclusion"",""50%""]",True,False
 behavior,specifications.BooleanRates,definition,Select the intended rate declaration in a module with several definitions,"""QC.retain"" / ""QC.exclude""",True,False
 behavior,specifications._Contract,tables,Detect disagreement on a single Boolean input combination,"[0,0,1,1] / [0,1,1,1]",True,False
 behavior,specifications.RationalSpec,inputs,Preserve operand order for noncommutative expressions,"[""x"",""y""] / [""y"",""x""]",True,False
+behavior,_methods.Computation,sha256,Reject a changed implementation of a registered computation,"""pinned"" / ""changed""",True,False
+behavior,_result.Clustering,assignments,Recover the assigned cluster for each input in order,"[0,1] / [1,0]",True,False
+behavior,_result.Bounded,upper,Require the entire certified interval to lie below the threshold,1 / 2,True,False
+behavior,_result.Selected,ref,Retain the producing result when two selections agree in value,"""first"" / ""second""",True,False
+behavior,_metric_numpy._RegisteredCall,name,Select the intended registered method for the same input packet,"""mse"" / ""silhouette""",True,False
+behavior,_metric_numpy._RegisteredReply,job,Reject a registered service reply from another invocation,"""expected"" / ""other""",True,False
+behavior,_registered.RegisteredPlan,identity,Bind a registered evaluator to the selected implementation,"""expected"" / ""changed""",True,False

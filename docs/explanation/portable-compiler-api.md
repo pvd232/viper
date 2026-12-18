@@ -17,10 +17,10 @@ Each input is a matrix of selected rows. The columns represent the same features
 
 ```text
 import torch
-from viper.metrics import measure, metric
+from viper.metrics import measure, observation
 
 
-@metric
+@observation
 def restart_separation(a_r, b_r, a_s, b_s):
     a = a_r.mean(dim=0)
     b = b_r.mean(dim=0)
@@ -39,10 +39,10 @@ Calling `restart_separation(a_r, b_r, a_s, b_s)` directly on tensors always uses
 
 **Managed experiment**
 
-Attach the measured metric to the existing stage with `metrics=(separation,)`. Inside that stage, the following call records a scalar. Here `groups` maps the four parameter names to the corresponding groups supplied by the dataset adapter.
+Attach the measured metric to the existing stage with `computations=(separation,)`. Inside that stage, the following call records a scalar. Here `groups` maps the four parameter names to the corresponding groups supplied by the dataset adapter.
 
 ```text
-result = context.metrics[restart_separation].evaluate(**groups)
+result = context.evaluate(restart_separation, **groups)
 print(result.value, result.status)
 ref = result.ref
 ```
@@ -151,7 +151,7 @@ the result and create a separately addressable check.
 The [publisher](../../src/viper/_metric_records.py) registers the ordered
 calculation before dispatch. A successful verification commits the result and
 verdict together. Each source occurrence stays tied to its producer and
-selector. Stage evaluations and logged scalars return a `MetricResult`.
+selector. Stage evaluations and logged scalars return a `Result`.
 Its `.ref` identifies the saved occurrence. The catalog keeps the original
 position, epoch and step. Run verification authenticates the ordered result references
 against the producing registry before catalog indexing. For transfer, use
@@ -160,19 +160,19 @@ verification on another machine. Keep the expected manifest digest separately.
 
 ### Which result owns the numbers?
 
-One call to a metric produces one `MetricResult`. A metric can return a single scalar or an ordered set of named scalars. Preserve the names and positions even if a framework sorts keys. A scalar objective selects one field explicitly.
+One call to a metric produces one `Result`. A metric can return a single scalar or an ordered set of named scalars. Preserve the names and positions even if a framework sorts keys. A scalar objective selects one field explicitly.
 
 | Object | Responsibility | Restart example |
 |---|---|---|
-| Metric function | Define the calculation and output order in the function. Use `@metric` and `measure(fn)` for a managed study. | Four products, two averages and their difference. |
-| `MetricResult` | Bind one application to its inputs, ordered values and evidence. | One comparison of programs 13 and 9 across restarts r and s. |
+| Metric function | Define the calculation and output order in the function. Use `@observation` and `measure(fn)` for a managed study. | Four products, two averages and their difference. |
+| `Result` | Bind one application to its inputs, ordered values and evidence. | One comparison of programs 13 and 9 across restarts r and s. |
 | `diagnose` | Partition observations by their group and reduce the eligible exact values. | How often do the programs exchange identities across restarts? |
 | `ReferenceResult` | Keep ordered summary references. Each summary resolves its selection and exact statistics. | Which comparisons reversed, with references to the mean separation and reversal fraction. |
 | `Application` | Bind presentation parameters and diagnostic inputs once. | A heatmap and a table can use the same diagnostic result. |
 
 Two diagnostics can select fields from the same stored metric result without another evaluation. Each reference keeps the producing measurement address. A diagnostic records its own grouping and selection separately. Multiple reports can in turn reuse one diagnostic result.
 
-A mean or reversal fraction is a metric calculation. Save the resulting certified `MetricResult` with the ordered source references, selection policy and denominator. Multiple summaries can belong to one result when the metric requests them together. Record failed or excluded comparisons separately. A group with no valid comparisons has an undefined mean and reversal fraction.
+A mean or reversal fraction is a metric calculation. Save the resulting certified `Result` with the ordered source references, selection policy and denominator. Multiple summaries can belong to one result when the metric requests them together. Record failed or excluded comparisons separately. A group with no valid comparisons has an undefined mean and reversal fraction.
 
 A reversal uses the exact predicate `same_minus_swapped < 0`. A tie contributes zero reversals. Retain verified sign evidence for that decision because a negative rational can round to zero. For an exact mean across comparisons, retain the exact operands or compute the summary before rounding. An average of previously rounded fields is a different metric. A report can format stored numbers. Any new numerical claim needs its own metric definition and verification.
 
@@ -272,7 +272,7 @@ Sharing the four products avoids repeating them in the averages and gap. VIPER s
 ## 2. What happens when an operation lacks support?
 
 ```text
-@metric
+@observation
 def entropy(p):
     return -(p * torch.log(p)).sum()
 ```
@@ -333,17 +333,17 @@ import numpy as np
 import jax.numpy as jnp
 
 
-@metric
+@observation
 def distance_torch(x, y):
     return torch.sum((x - y) ** 2)
 
 
-@metric
+@observation
 def distance_numpy(x, y):
     return np.sum((x - y) ** 2)
 
 
-@metric
+@observation
 def distance_jax(x, y):
     return jnp.sum((x - y) ** 2)
 ```

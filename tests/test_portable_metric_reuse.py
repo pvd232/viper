@@ -85,8 +85,8 @@ def test_one_result_two_questions(
     # select different fields of the same observation.
     separation = portable.load(result_id)
     similarity = portable.load(result_id)
-    assert isinstance(separation, portable.MetricResult)
-    assert isinstance(similarity, portable.MetricResult)
+    assert isinstance(separation, portable.Result)
+    assert isinstance(similarity, portable.Result)
     assert not opened
     assert separation == similarity
     expected = [

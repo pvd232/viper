@@ -13,7 +13,7 @@ from viper._portable_run import installed_checker
 from viper.runtime import resolve_plan_policy
 
 
-def mean_squared_error(predictions, targets):
+def training_mse(predictions, targets):
     """A small exact expression that must succeed without a developer checkout."""
     return ((predictions - targets) ** 2).mean()
 
@@ -40,7 +40,7 @@ def main() -> None:
             source="wheel-smoke",
             shape="vector",
         )
-        ref = metrics.evaluate(mean_squared_error, **rows)
+        ref = metrics.evaluate(training_mse, **rows)
         result = metrics.load(ref)
         assert result.status == "certified" and result.exact("value") == 5
         assert metrics.audit(ref).fields.decision == "passed"

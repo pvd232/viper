@@ -16,6 +16,7 @@ import numpy as np
 from numpy import __config__ as config
 from pydantic import Field, TypeAdapter, model_validator
 
+from ._deferred import evidence
 from ._entity_resolution import EntitySource
 from ._file_identity import FileObservation
 from ._metric_signature import MetricSignature
@@ -200,9 +201,7 @@ def check_authorizations(
         or len({a.origin.file for a in group}) != len(group)
         or len(ids) != 2 * len(group)
     ):
-        from .evidence import VerificationError  # noqa: PLC0415
-
-        raise VerificationError("diagnostic binding or invocation differs")
+        raise evidence.VerificationError("diagnostic binding or invocation differs")
 
 
 class Outcome(ProtocolModel):
@@ -276,9 +275,7 @@ class Job(ProtocolModel):
         """Admit one plan with distinct owners and fresh execution identities."""
         check_authorizations(self.plan, self.authorizations)
         if Runtime.current() != self.plan.runtime:
-            from .evidence import VerificationError  # noqa: PLC0415
-
-            raise VerificationError("diagnostic binding or runtime changed")
+            raise evidence.VerificationError("diagnostic binding or runtime changed")
 
 
 authorizations_json = TypeAdapter(tuple[Authorization, ...])

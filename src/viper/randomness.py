@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import random
 from collections.abc import Mapping, MutableMapping
-from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import numpy as np
 from pydantic import Field, model_validator
 
+from ._deferred import jax
 from ._framework import jax_module, torch_runtime
 from ._schema import ProtocolModel, RNGSeed
 from .ids import HumanId
 
 if TYPE_CHECKING:
-    from jax import Array as JaxKey
-    from numpy.random._pcg64 import _PCG64State
+    JaxKey = jax.Array
 else:
     JaxKey = Any
 
@@ -165,15 +165,12 @@ def restore_pcg64_generator(
     if not isinstance(generator.bit_generator, np.random.PCG64):
         raise ValueError("named NumPy generators must use PCG64")
 
-    generator.bit_generator.state = cast(
-        "_PCG64State",
-        {
-            "bit_generator": "PCG64",
-            "state": {"state": saved.state, "inc": saved.inc},
-            "has_uint32": saved.has_uint32,
-            "uinteger": saved.uinteger,
-        },
-    )
+    generator.bit_generator.state = {
+        "bit_generator": "PCG64",
+        "state": {"state": saved.state, "inc": saved.inc},
+        "has_uint32": saved.has_uint32,
+        "uinteger": saved.uinteger,
+    }
 
 
 def capture_legacy_numpy_state() -> LegacyNumPyRNGState:

@@ -22,7 +22,7 @@ validated `BuildConfig` as `context.config`.
 | `config` | Validated settings from `stage(config=...)`, using the config class named in the decorator. |
 | `inputs` | Read-only mapping from declared input names to `Readable` values or mappings of bundle-member names to `Readable` values. A source-and-config stage receives an empty mapping. |
 | `outputs` | Mapping from the names in the stage's output declaration to destination `Path` objects. VIPER creates the parent directories; your function writes the files. |
-| `metrics` | Select a metric by its decorated function or class. Use `context.metrics[loss].evaluate(values)` to compute a result or `context.metrics[loss].log(value)` for a scalar you already computed. Both return a `MetricResult`. Metrics configured for recomputation run separately. |
+| `metrics` | Select a metric by its decorated function or class. Use `context.evaluate(loss, values)` to compute a result or `context.metrics[loss].log(value)` for a scalar you already computed. Both return a `Result`. Metrics configured for recomputation run separately. |
 | `numpy_generators` | Mapping from generator names in the run's reproducibility settings to initialized NumPy generators. Use these generators for random sampling and checkpoint their state when saving training progress. |
 | `jax_keys` | Mapping from declared JAX key names to initialized typed PRNG keys. Copy or split keys in the stage and checkpoint the next unused keys. |
 
@@ -229,7 +229,7 @@ The returned stage connects the model to its metric:
 | --- | --- |
 | `training.outputs["model"]` in `inputs` | Supplies the training stage's model to `predict`. |
 | `predictions` in the output mapping | Names the file where `predict` writes `[prediction, target]` pairs. |
-| `metrics=(rmse,)` | Attaches RMSE to this evaluation stage. |
+| `computations=(rmse,)` | Attaches RMSE to this evaluation stage. |
 | `name="predictions"` in `MetricDependency` | Binds this output to the metric’s `predictions` parameter. |
 
 The variant contains both stages. Each has a `stage_id`; output names such as
@@ -250,8 +250,8 @@ from viper.metrics import (
     FloatComparator,
     MetricDependency,
     measure,
-    metric,
     min,
+    observation,
 )
 from viper.outputs import output
 from viper.stages import StageContext, eval
@@ -271,7 +271,7 @@ def predict(context: StageContext[EvalConfig]) -> None:
     destination.write_text(json.dumps(pairs), encoding="utf-8")
 
 
-@metric
+@observation
 def root_mean_squared_error(predictions: Readable) -> float:
     """Read predict's saved [prediction, target] pairs and return their RMSE."""
     pairs = json.loads(load_text(predictions))
@@ -312,7 +312,7 @@ def evaluation_stage(
                 data_role=DataRole.BENCHMARK,
             )
         },
-        metrics=(rmse,),
+        computations=(rmse,),
         objective=min(rmse),
     )
 ```

@@ -12,6 +12,7 @@ from typing import Any, get_type_hints
 
 import numpy as np
 
+from .._deferred import _metric_numpy, _portable_execution, _portable_rational_replay
 from .._diagnostic import (
     Execution,
     Job,
@@ -227,21 +228,15 @@ def _serve() -> None:
 if __name__ == "__main__" and sys.argv[1:] == ["--serve"]:
     _serve()
 elif __name__ == "__main__" and sys.argv[1:] == ["--serve-numpy"]:
-    from .._metric_numpy import serve as serve_numpy
-
-    serve_numpy()
+    _metric_numpy.serve()
 elif __name__ == "__main__" and sys.argv[1:] == ["--numpy-metric"]:
-    from .._metric_numpy import run_worker as run_numpy_worker
-
-    sys.stdout.buffer.write(run_numpy_worker(sys.stdin.buffer.read()))
+    sys.stdout.buffer.write(_metric_numpy.run_worker(sys.stdin.buffer.read()))
 elif __name__ == "__main__" and sys.argv[1:] == ["--portable-v2"]:
-    from .._portable_rational_replay import run_worker as run_rational_worker
-
-    sys.stdout.buffer.write(run_rational_worker(sys.stdin.buffer.read()))
+    sys.stdout.buffer.write(
+        _portable_rational_replay.run_worker(sys.stdin.buffer.read())
+    )
 elif __name__ == "__main__" and sys.argv[1:] == ["--portable"]:
-    from .._portable_execution import run_worker
-
-    sys.stdout.buffer.write(run_worker(sys.stdin.buffer.read()))
+    sys.stdout.buffer.write(_portable_execution.run_worker(sys.stdin.buffer.read()))
 elif __name__ == "__main__":
     sys.stdout.buffer.write(
         executions_json.dump_json(

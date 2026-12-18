@@ -1,5 +1,7 @@
 """Exercise the public workflow through the actual declared-access worker."""
 
+import json
+import shutil
 from collections import Counter
 from pathlib import Path
 
@@ -7,10 +9,54 @@ import numpy as np
 import pytest
 
 from tests.test_documentation_workflows import run_documented_script
-from viper import _metric_numpy, _metric_records, metrics
+from viper import _metric_numpy, _metric_records, bundles, metrics
 from viper import _portable_rational_graph as graph
+from viper._metric_call import _Preview
 from viper.config import MetricConfig
 from viper.evidence import VerificationError
+
+
+def test_stage_rejects_unused_observation(tmp_path: Path) -> None:
+    """Writing the stage output alone cannot satisfy a declared measurement."""
+    run_documented_script(
+        tmp_path,
+        "missing_measurement",
+        """
+from viper import execution, metrics
+from viper.authoring import plan, stage
+from viper.config import BuildConfig
+from viper.execution.errors import RunError
+from viper.outputs import output
+from viper.roles import DataRole
+from viper.stages import StageContext, build
+
+@metrics.observation
+def score(value):
+    return value
+
+@build(config=BuildConfig)
+def calculate(context: StageContext[BuildConfig]) -> None:
+    context.outputs["summary"].write_text("done")
+
+selected = stage(
+    calculate, stage_id="measure", file_access="declared",
+    outputs={"summary": output(relative_path="summary.txt", data_role=DataRole.TRAIN)},
+    computations=(score,),
+)
+""",
+        """
+try:
+    execution.run(plan(stage=selected, framework="numpy"))
+except RunError as exc:
+    outcome = exc.result
+else:
+    raise AssertionError("stage with an unused declaration succeeded")
+assert outcome is not None and outcome.status == "failed"
+failure = outcome.latest_attempt.failure
+assert "at least one measurement for metric 'score'" in failure.message
+assert not outcome.latest_attempt.measurement_files
+""",
+    )
 
 
 def test_named_stage_and_catalog(tmp_path: Path) -> None:
@@ -19,22 +65,26 @@ def test_named_stage_and_catalog(tmp_path: Path) -> None:
         tmp_path,
         "named_stage",
         """
+from pathlib import Path
 import numpy as np
+import pytest
 from numpy.typing import NDArray
 from viper import execution, metrics
 from viper.authoring import stage, plan, input
+from viper.catalog import Catalog
+from viper.metrics import RecordedMetric, stage_recording
 from viper.config import BuildConfig
 from viper.outputs import output
 from viper.roles import DataRole
 from viper.stages import build, StageContext
 from examples.workflow_functions import load_text
 
-@metrics.metric
+@metrics.observation
 def pair_score(x: NDArray[np.float32], y: NDArray[np.float32]):
     a, b = x.mean(axis=0), y.mean(axis=0)
     return {"dot": a @ b, "twice": (a @ b) * 2}
 
-@metrics.metric
+@metrics.observation
 def scalar_score(x: NDArray[np.float32], y: NDArray[np.float32]):
     return x.mean(axis=0) @ y.mean(axis=0)
 
@@ -45,10 +95,10 @@ def calculate(context: StageContext[BuildConfig]) -> None:
     data=source.read_bytes()
     groups=metrics.select_rows((data[:4],data[4:]),columns=("x",),
         selections={"x":(0,),"y":(1,)},source="matrix")
-    result=context.metrics[pair_score].evaluate(**groups,epoch=1,step=2,require_certified=True)
+    result=context.evaluate(pair_score,**groups,epoch=1,step=2,require_certified=True)
     assert result["dot"]==4 and result.exact("twice")==8
     assert (result.metric_id, result.epoch, result.step)==("pair_score",1,2)
-    repeated=[context.metrics[scalar_score].evaluate(**groups,epoch=1,step=2)
+    repeated=[context.evaluate(scalar_score,**groups,epoch=1,step=2)
               for _ in range(2)]
     assert repeated[0].ref!=repeated[1].ref
     assert all(r.exact("value")==4 for r in repeated)
@@ -57,18 +107,9 @@ def calculate(context: StageContext[BuildConfig]) -> None:
 selected=stage(calculate,stage_id="measure",file_access="declared",
     inputs=(input("matrix",path="matrix.bin",data_role=DataRole.TRAIN),),
     outputs={"score":output(relative_path="score.txt",loader=load_text,data_role=DataRole.TRAIN)},
-    metrics=(metrics.measure(pair_score),metrics.measure(scalar_score)))
+    computations=(pair_score,scalar_score))
 """,
         """
-from viper.catalog import Catalog
-from viper.metrics import RecordedMetric, stage_recording
-from pathlib import Path
-
-import pytest
-from collections import Counter
-import numpy as np
-from viper import metrics, _metric_records, _portable_rational_graph as graph
-from viper.evidence import VerificationError
 outcome=execution.run(plan(stage=selected))
 assert outcome.status=="succeeded",str(outcome.latest_attempt)[-2200:]
 files=outcome.latest_attempt.measurement_files
@@ -107,6 +148,393 @@ assert changed.status=="unverified"
 assert (changed.metric_id,changed.epoch,changed.step)==(None,None,None)
 """,
         files={"matrix.bin": "\x00\x00\x00@" * 2},
+    )
+
+
+_CLUSTER_STAGE = """
+import json
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+from viper import api, artifact, execution, methods, metrics, publication
+from viper.authoring import input, plan, stage
+from viper.catalog import Catalog
+from viper.evidence import VerificationError
+from viper.execution.errors import RunError
+from viper.ontology import ArtifactRef
+from viper.config import BuildConfig
+from viper.outputs import output
+from viper.roles import DataRole
+from viper.stages import StageContext, build
+
+@build(config=BuildConfig)
+def cluster(context: StageContext[BuildConfig]) -> None:
+    data = json.loads(context.input_file("samples").read_bytes())
+    points = data["points"]
+    centers = data["centers"]
+    refs = []
+    for step in (1, 3):
+        fit = context.evaluate(
+            methods.kmeans, points, centers, max_iterations=3, step=step
+        )
+        assert tuple(fit.assignments) == (0, 0, 1, 1)
+        assert fit.assignments.ref == fit.ref.select("assignments")
+        refs.append(fit.ref.digest)
+        if data.get("skip_score"):
+            break
+        if step == 1:
+            # Translation preserves labels, distances and score, but changes the input.
+            shifted = [[x + 1] for (x,) in points]
+            # Swapping label IDs preserves the score but changes the selected field.
+            swapped = type(fit.assignments)((1, 1, 0, 0), fit.assignments.ref)
+            for matrix, labels in ((shifted, fit.assignments), (points, swapped)):
+                try:
+                    context.evaluate(metrics.silhouette_score, matrix, labels)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("accepted an inconsistent assignment citation")
+        score = context.evaluate(
+            metrics.silhouette_score, points, fit.assignments, step=step + 1
+        )
+        assert score.exact("value") == Fraction(47, 63)
+        refs.append(score.ref.digest)
+    if not data.get("skip_score"):
+        # A copy is a literal input. Equal numbers cannot establish provenance.
+        raw = context.evaluate(
+            metrics.silhouette_score, points, tuple(fit.assignments), step=5
+        )
+        refs.append(raw.ref.digest)
+    context.outputs["results"].write_text(json.dumps(refs))
+
+selected = stage(
+    cluster, stage_id="cluster", file_access="declared",
+    inputs=(input("samples", path="samples.json", data_role=DataRole.TRAIN),),
+    outputs={"results": output(relative_path="results.json", data_role=DataRole.TRAIN)},
+    computations=(methods.kmeans, metrics.silhouette_score),
+)
+"""
+
+
+def test_cross_stage_result_bundle(tmp_path: Path) -> None:
+    """Replay a selected field from a different worker in an isolated reader."""
+    run_documented_script(
+        tmp_path,
+        "cross_stage",
+        _CLUSTER_STAGE
+        + """
+from viper.authoring import experiment, replicate, variant
+
+@build(config=BuildConfig)
+def refine(context: StageContext[BuildConfig]) -> None:
+    digests = json.loads(context.input_file("results").read_bytes())
+    with pytest.raises(ValueError, match="specify position"):
+        context.result("results", methods.kmeans)
+    for invalid in (-1, True, 2):
+        with pytest.raises(ValueError, match="invalid upstream"):
+            context.result("results", methods.kmeans, position=invalid)
+    with pytest.raises(ValueError, match="does not provide"):
+        context.result("unknown", methods.kmeans)
+    first = context.result("results", methods.kmeans, position=0)
+    fit = context.result("results", methods.kmeans, position=1)
+    assert first.ref.digest == digests[0] and fit.ref.digest == digests[2]
+    assert first.assignments == fit.assignments
+    refined = context.evaluate(
+        methods.kmeans, [[0], [1], [4], [5]], fit.centers,
+        max_iterations=fit.field("iterations"),
+    )
+    refs = [fit.ref.digest, refined.ref.digest]
+    context.outputs["model"].write_text(json.dumps(refs))
+
+refined = stage(
+    refine, stage_id="refine", file_access="declared",
+    inputs=(selected.outputs["results"],),
+    outputs={"model": output(relative_path="fit.json", data_role=DataRole.TRAIN)},
+    computations=(methods.kmeans,),
+)
+
+@build(config=BuildConfig)
+def score_fit(context: StageContext[BuildConfig]) -> None:
+    origin, parent = json.loads(context.input_file("model").read_bytes())
+    fit = context.result("model", methods.kmeans)
+    assert fit.ref.digest == parent
+    points = [[0], [1], [4], [5]]
+    ancestor = ArtifactRef(digest=origin)
+    # Even an equal-valued grandparent present in the proof closure is private.
+    with pytest.raises(ValueError, match="declared stage input"):
+        metrics.load(ancestor)
+    labels = type(fit.assignments)(fit.assignments, ancestor.select("assignments"))
+    with pytest.raises(ValueError, match="declared stage input"):
+        context.evaluate(metrics.silhouette_score, points, labels)
+    score = context.evaluate(metrics.silhouette_score, points, fit.assignments)
+    refs = [origin, parent, score.ref.digest]
+    context.outputs["quality"].write_text(json.dumps(refs))
+
+scored = stage(
+    score_fit, stage_id="score", file_access="declared",
+    inputs=(refined.outputs["model"],),
+    outputs={"quality": output(relative_path="quality.json", data_role=DataRole.TRAIN)},
+    computations=(metrics.silhouette_score,),
+)
+study = experiment(
+    experiment_id="cross_stage",
+    variants=(variant(
+        "baseline", stages=(selected, refined, scored),
+        estimator=scored.outputs["quality"],
+    ),),
+    replicates=(replicate(seed=7),),
+)
+""",
+        """
+outcome = execution.run(plan(experiment=study, framework="numpy"))
+assert outcome.status == "succeeded", str(outcome.latest_attempt)[-3500:]
+origin, parent, child = json.loads(artifact(outcome.reference).read_text())
+score = metrics.load(ArtifactRef(digest=child))
+checked = publication.verify_result(computation=metrics.silhouette_score, result=score)
+assert checked.exact("value") == Fraction(47, 63)
+graph = api.lineage(run=outcome.run_id)
+nodes = {n.citation.digest: n.node_id for n in graph.nodes if n.kind == "metric_result"}
+assert {(e.source, e.field, e.argument) for e in graph.edges
+        if e.relation == "consumes" and e.target == nodes[parent]} == {
+    (nodes[origin], "centers", "initial_centers"),
+    (nodes[origin], "iterations", "max_iterations"),
+}
+assert [(edge.source, edge.field, edge.argument) for edge in graph.edges
+        if edge.relation == "consumes" and edge.target == nodes[child]] == [
+    (nodes[parent], "assignments", "labels")
+]
+exported = execution.export(outcome.run_id, Path("../transfer").resolve())
+Path("digest").write_text(exported.manifest_sha256)
+""",
+        files={"samples.json": '{"points":[[0],[1],[4],[5]],"centers":[[0],[5]]}'},
+    )
+    writer = tmp_path / "cross_stage"
+    reader = tmp_path / "reader"
+    digest = (writer / "digest").read_text()
+    shutil.copytree(writer / ".git", reader / ".git")
+    shutil.copyfile(writer / "viper.toml", reader / "viper.toml")
+    writer.rename(tmp_path / "archived")
+    verified = bundles.verify(
+        tmp_path / "transfer", root=reader, expected_manifest_sha256=digest
+    )
+    assert verified.manifest_sha256 == digest
+    assert not (reader / ".viper").exists()
+
+
+def test_registered_computation_chain(tmp_path: Path) -> None:
+    """Retain the exact selected field across worker exit, replay and publication."""
+    run_documented_script(
+        tmp_path,
+        "registered_chain",
+        _CLUSTER_STAGE,
+        """
+outcome = execution.run(plan(stage=selected, framework="numpy"))
+assert outcome.status == "succeeded", str(outcome.latest_attempt)[-3500:]
+digests = json.loads(artifact(outcome.reference).read_text())
+assert len(set(digests)) == len(digests) == 5
+refs = [ArtifactRef(digest=value) for value in digests]
+entries = sorted(Catalog().measurements().items, key=lambda item: item.step)
+assert [item.citation for item in entries] == refs
+assert [item.step for item in entries] == [1, 2, 3, 4, 5]
+fit, score, other_fit, other_score, raw = (metrics.load(ref) for ref in refs)
+assert raw.exact("value") == score.exact("value")
+graph = api.lineage(run=outcome.run_id)
+nodes = {n.citation.digest: n.node_id for n in graph.nodes if n.kind == "metric_result"}
+assert set(nodes) == set(digests)
+assert {
+    (edge.source, edge.target, edge.field, edge.argument)
+    for edge in graph.edges
+    if edge.relation == "consumes" and edge.source in nodes.values()
+} == {
+    (nodes[fit.ref.digest], nodes[score.ref.digest], "assignments", "labels"),
+    (nodes[other_fit.ref.digest], nodes[other_score.ref.digest],
+     "assignments", "labels"),
+}
+for model, quality in ((fit, score), (other_fit, other_score)):
+    checked = publication.verify_result(computation=methods.kmeans, result=model)
+    assert checked.ref == model.ref
+    assert checked.assignments.ref == model.ref.select("assignments")
+    assert checked.centers.ref == model.ref.select("centers")
+    assert tuple(checked.assignments) == (0, 0, 1, 1)
+    assert checked.centers == ((Fraction(1, 2),), (Fraction(9, 2),))
+    assert checked.inertia == 1 and checked.converged and checked.iterations == 1
+    verified = publication.verify_result(
+        computation=metrics.silhouette_score, result=quality
+    )
+    assert verified.ref == quality.ref
+    # Within each pair the distance is 1. The other-cluster means are 9/2 and 7/2.
+    expected = (Fraction(7, 9) + Fraction(5, 7)) / 2
+    assert verified.exact("value") == verified.value == expected
+
+assert score.ref != other_score.ref and score.value == other_score.value
+content = publication.document(computation=metrics.silhouette_score, result=score)
+assert publication.verify(content, computation=metrics.silhouette_score, result=score)
+with pytest.raises(VerificationError):
+    publication.verify(
+        content, computation=metrics.silhouette_score, result=other_score
+    )
+with pytest.raises(VerificationError):
+    publication.verify_result(computation=metrics.mean_squared_error, result=score)
+""",
+        files={"samples.json": '{"points":[[0],[1],[4],[5]],"centers":[[0],[5]]}'},
+    )
+
+
+def test_registered_computation_must_run(tmp_path: Path) -> None:
+    """Producing a valid fit cannot satisfy the separate score declaration."""
+    run_documented_script(
+        tmp_path,
+        "missing_score",
+        _CLUSTER_STAGE,
+        """
+try:
+    execution.run(plan(stage=selected, framework="numpy"))
+except RunError as exc:
+    outcome = exc.result
+else:
+    raise AssertionError("stage omitted its declared silhouette score")
+assert outcome is not None and outcome.status == "failed"
+message = outcome.latest_attempt.failure.message
+assert "at least one measurement" in message and "silhouette_score" in message, message
+""",
+        files={
+            "samples.json": (
+                '{"points":[[0],[1],[4],[5]],"centers":[[0],[5]],"skip_score":true}'
+            )
+        },
+    )
+
+
+def test_registered_dependency_bundle(tmp_path: Path) -> None:
+    """Verify selected fields and literal labels with no access to the writer."""
+    run_documented_script(
+        tmp_path,
+        "registered_export",
+        _CLUSTER_STAGE,
+        """
+outcome = execution.run(plan(stage=selected, framework="numpy"))
+assert outcome.status == "succeeded", str(outcome.latest_attempt)[-3500:]
+digests = json.loads(artifact(outcome.reference).read_text())
+exported = execution.export(outcome.run_id, Path("../transfer").resolve())
+Path("index.json").write_text(json.dumps([exported.manifest_sha256, digests]))
+""",
+        files={"samples.json": '{"points":[[0],[1],[4],[5]],"centers":[[0],[5]]}'},
+    )
+    writer = tmp_path / "registered_export"
+    reader = tmp_path / "reader"
+    bundle = tmp_path / "transfer"
+    digest, results = json.loads((writer / "index.json").read_bytes())
+    shutil.copytree(writer / ".git", reader / ".git")
+    shutil.copyfile(writer / "viper.toml", reader / "viper.toml")
+    writer.rename(tmp_path / "archived")
+    verified = bundles.verify(bundle, root=reader, expected_manifest_sha256=digest)
+    assert verified.manifest_sha256 == digest
+    assert not (reader / ".viper").exists()
+    manifest = json.loads((bundle / "manifest.json").read_bytes())
+    streams = [
+        entry["source"]["results"]
+        for entry in manifest["entries"]
+        if entry["source"].get("kind") == "metric_evidence"
+    ]
+    first_fit, first_score, second_fit, second_score, literal = results
+    assert sorted(streams) == sorted(
+        [[first_fit, second_fit], [first_score, second_score, literal]]
+    )
+
+
+def test_registered_and_project_mse(tmp_path: Path) -> None:
+    """Check two implementations of one specification without conflating them."""
+    run_documented_script(
+        tmp_path,
+        "stage_mse",
+        """
+import json
+from fractions import Fraction
+
+import pytest
+from viper import api, artifact, execution, methods, metrics, publication
+from viper.authoring import plan, stage
+from viper.evidence import VerificationError
+from viper.ontology import ArtifactRef
+from viper.config import BuildConfig
+from viper.outputs import output
+from viper.roles import DataRole
+from viper.stages import StageContext, build
+
+@metrics.metric(specification=metrics.mean_squared_error)
+def prediction_error(predictions, targets):
+    return ((predictions - targets) ** 2).mean()
+
+@build(config=BuildConfig)
+def compare(context: StageContext[BuildConfig]) -> None:
+    fit = context.evaluate(
+        methods.kmeans, [[0], [1], [4]], [[0], [4]], max_iterations=3
+    )
+    # Neither a Boolean flag nor an inertia can supply a natural count.
+    for invalid in (fit.field("converged"), fit.field("inertia"), fit.ref):
+        with pytest.raises(ValueError, match="invalid selected computation field"):
+            context.evaluate(methods.kmeans, [[0]], [[0]], max_iterations=invalid)
+    with pytest.raises(TypeError, match="whole argument"):
+        context.evaluate(
+            methods.kmeans, [fit.assignments], [[0, 0, 1]], max_iterations=1
+        )
+    repeated = context.evaluate(
+        methods.kmeans, [[0], [1], [4]], fit.field("centers"),
+        max_iterations=fit.field("iterations"),
+    )
+    assert repeated.assignments == fit.assignments
+    # Python cannot subtract these sequences. Both calls must use Lean.
+    predictions, targets = fit.assignments, [0, 1, 1]
+    reference = context.evaluate(metrics.mean_squared_error, predictions, targets)
+    project = context.evaluate(
+        prediction_error, targets=targets, predictions=fit.field("assignments")
+    )
+    assert reference.exact("value") == project.exact("value") == Fraction(1, 3)
+    assert reference.ref != project.ref
+    context.outputs["results"].write_text(
+        json.dumps([fit.ref.digest, reference.ref.digest, project.ref.digest,
+                    repeated.ref.digest])
+    )
+
+selected = stage(
+    compare, stage_id="measure", file_access="declared",
+    outputs={"results": output(relative_path="results.json", data_role=DataRole.TRAIN)},
+    computations=(methods.kmeans, metrics.mean_squared_error, prediction_error),
+)
+""",
+        """
+outcome = execution.run(plan(stage=selected, framework="numpy"))
+assert outcome.status == "succeeded", str(outcome.latest_attempt)[-3500:]
+digests = json.loads(artifact(outcome.reference).read_text())
+fit, reference, project, repeated = (
+    metrics.load(ArtifactRef(digest=d)) for d in digests
+)
+checked = publication.verify_result(computation=methods.kmeans, result=repeated)
+assert checked.assignments == fit.assignments
+assert tuple(fit.assignments) == (0, 0, 1)
+assert reference.fields == project.fields and reference.ref != project.ref
+graph = api.lineage(run=outcome.run_id)
+nodes = {n.citation.digest: n.node_id for n in graph.nodes if n.kind == "metric_result"}
+assert {
+    (edge.target, edge.field, edge.argument)
+    for edge in graph.edges
+    if edge.relation == "consumes" and edge.source == nodes[fit.ref.digest]
+} == {
+    (nodes[repeated.ref.digest], "centers", "initial_centers"),
+    (nodes[repeated.ref.digest], "iterations", "max_iterations"),
+    (nodes[reference.ref.digest], "assignments", "predictions"),
+    (nodes[project.ref.digest], "assignments", "predictions"),
+}
+for fn, result, other in (
+    (metrics.mean_squared_error, reference, project),
+    (prediction_error, project, reference),
+):
+    checked = publication.verify_result(computation=fn, result=result)
+    assert checked.ref == result.ref and checked.exact("value") == Fraction(1, 3)
+    with pytest.raises(VerificationError):
+        publication.verify_result(computation=fn, result=other)
+""",
     )
 
 
@@ -256,6 +684,7 @@ def test_public_results_and_sharing(tmp_path, monkeypatch):
         not hasattr(x, "file") and not hasattr(x, "identity") for x in groups.values()
     )
     plan = metrics.compile(_comparison, **groups)
+    assert isinstance(plan, _Preview)
     assert plan.eligible and plan.fields[-1] == "gap"
     assert not any(hasattr(plan, x) for x in ("expression", "route", "sources"))
     assert plan._plan.expression is not None
@@ -337,6 +766,7 @@ def test_public_results_and_sharing(tmp_path, monkeypatch):
 
     monkeypatch.setattr(_metric_numpy, "_checker_pin", lambda: None)
     blocked = metrics.compile(_comparison, **groups)
+    assert isinstance(blocked, _Preview)
     assert not blocked.eligible and blocked.reason == "unavailable_checker"
     with pytest.raises(VerificationError, match="checker"):
         metrics.evaluate(blocked)

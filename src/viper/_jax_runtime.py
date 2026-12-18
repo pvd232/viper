@@ -5,22 +5,12 @@ from __future__ import annotations
 import csv
 import importlib.metadata
 import os
-from typing import TYPE_CHECKING
 
 from . import _subprocess as subprocess
+from . import runtime
 from ._framework import jax_module
 
-if TYPE_CHECKING:
-    from .runtime import (
-        ComputeSpec,
-        CUDABackendContext,
-        JaxReproducibilitySpec,
-        JaxRuntimeControlsReceipt,
-        StartupVariable,
-    )
-
-
-STARTUP_VARIABLES: tuple[StartupVariable, ...] = (
+STARTUP_VARIABLES: tuple[runtime.StartupVariable, ...] = (
     "JAX_PLATFORMS",
     "JAX_DEFAULT_MATMUL_PRECISION",
     "JAX_ENABLE_X64",
@@ -35,8 +25,8 @@ STARTUP_VARIABLES: tuple[StartupVariable, ...] = (
 
 
 def process_environment(
-    reproducibility: JaxReproducibilitySpec, compute: ComputeSpec
-) -> dict[StartupVariable, str]:
+    reproducibility: runtime.JaxReproducibilitySpec, compute: runtime.ComputeSpec
+) -> dict[runtime.StartupVariable, str]:
     """Select the compiler and JAX configuration before worker import."""
     flags = [
         "--xla_cpu_enable_fast_math=false",
@@ -63,7 +53,7 @@ def process_environment(
     }
 
 
-def apply_controls(reproducibility: JaxReproducibilitySpec) -> None:
+def apply_controls(reproducibility: runtime.JaxReproducibilitySpec) -> None:
     """Apply the JAX controls before initializing named keys."""
     jax = jax_module()
     # Compiler flags must be fixed by the launcher, not changed after import.
@@ -79,16 +69,14 @@ def apply_controls(reproducibility: JaxReproducibilitySpec) -> None:
         jax.config.update(name, value)
 
 
-def observe_controls() -> JaxRuntimeControlsReceipt:
+def observe_controls() -> runtime.JaxRuntimeControlsReceipt:
     """Read the actual configured JAX runtime at invocation."""
-    from .runtime import JaxRuntimeControlsReceipt  # noqa: PLC0415
-
     jax = jax_module()
     config = jax.config
     platform = jax.default_backend()
     if platform not in ("cpu", "gpu", "cuda"):
         raise ValueError("startup.backend: unsupported JAX platform")
-    return JaxRuntimeControlsReceipt(
+    return runtime.JaxRuntimeControlsReceipt(
         backend="cpu" if platform == "cpu" else "cuda",
         matmul_precision=config.jax_default_matmul_precision,
         enable_x64=config.jax_enable_x64,
@@ -100,7 +88,7 @@ def observe_controls() -> JaxRuntimeControlsReceipt:
     )
 
 
-def observe_versions(compute: ComputeSpec) -> tuple[str, str]:
+def observe_versions(compute: runtime.ComputeSpec) -> tuple[str, str]:
     """Read the JAX versions and require its CPU platform when requested."""
     jax = jax_module()
     if compute == "cpu" and not jax.devices("cpu"):
@@ -133,10 +121,8 @@ def _nvidia_devices() -> list[list[str]]:
     return list(csv.reader(raw.splitlines(), skipinitialspace=True))
 
 
-def observe_cuda() -> CUDABackendContext:
+def observe_cuda() -> runtime.CUDABackendContext:
     """Observe one actual JAX CUDA device and its matching hardware record."""
-    from .runtime import CUDABackendContext, CUDADeviceContext  # noqa: PLC0415
-
     devices = jax_module().devices("cuda")
     if len(devices) != 1:
         raise RuntimeError("the JAX CUDA child must expose exactly one device")
@@ -151,9 +137,9 @@ def observe_cuda() -> CUDABackendContext:
         raise RuntimeError("cannot identify the observed JAX CUDA device")
     _, model, capability, memory, driver = matches[0]
     major, minor = capability.split(".")
-    return CUDABackendContext(
+    return runtime.CUDABackendContext(
         gpu_devices=(
-            CUDADeviceContext(
+            runtime.CUDADeviceContext(
                 ordinal=0,
                 model=model,
                 compute_capability_major=int(major),

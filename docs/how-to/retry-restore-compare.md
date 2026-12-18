@@ -280,7 +280,7 @@ using a mutable key mapping. VIPER checks the saved names and implementations.
 Mixed-framework PyTorch training retains its existing resume helpers.
 
 After the final update, the example computes the full-dataset loss once.
-`context.metrics[mean_squared_error].log(loss, step=int(state.step))` saves
+`context.metrics[training_mse].log(loss, step=int(state.step))` saves
 that JAX scalar as a native observation at the same step as the checkpoint.
 
 The example serializes application-owned parameters, momentum, sampler

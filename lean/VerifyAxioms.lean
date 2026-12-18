@@ -1,3 +1,4 @@
+import Methods.CheckDependency
 import Portable.Certification.Specification
 import Ontology.Behavior
 import Ontology.Lifecycle
@@ -77,7 +78,7 @@ Run `lake -q lean VerifyAxioms.lean` from the Lean project directory. -/
 open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
-  let claims := #[
+  let claims := Methods.CheckDependency.fieldClaims ++ #[
     ``Ontology.Basis.rejects_erasure,
     ``Ontology.Basis.separation_required,
     ``Ontology.Basis.complete,
@@ -846,6 +847,25 @@ run_cmd do
     ``Portable.total
   ]
   let required := #[
+    ``Methods.CheckResult.asRat_iff,
+    ``Methods.CheckResult.select_iff,
+    ``Methods.CheckResult.unique_selection,
+    ``Methods.CheckResult.exclude_verdict,
+    ``Methods.CheckResult.exclude_links,
+    ``Methods.CheckResult.accepts_iff,
+    ``Methods.CheckResult.unique_result,
+    ``Methods.CheckDependency.accepts_iff,
+    ``Methods.CheckDependency.same_result,
+    ``Methods.CheckDependency.scalar_iff,
+    ``Methods.CheckDependency.labels_iff,
+    ``Methods.CheckDependency.matrix_iff,
+    ``Methods.CheckDependency.iterations_iff,
+    ``Methods.CheckDependency.vector_iff,
+    ``Methods.CheckDependency.selected_source,
+    ``Methods.CheckDependency.required_source,
+    ``Methods.CheckDependency.checked_iff,
+    ``Methods.CheckDependency.closure,
+    ``Methods.CheckDependency.strict_descent,
     ``Ontology.Reduction.compiler_distinct,
     ``Portable.Certification.PlanReplay.rename_roles,
     ``Portable.Certification.PlanReplay.rename_outputs,

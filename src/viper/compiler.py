@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from ._array_formula import input, literal, rows, scalar
+from ._deferred import _metric_bank, _metric_batch, _portable_radix
 
 __all__ = [
     "batch_evidence",
@@ -25,8 +26,6 @@ def mean_products(matrix, pairs):
     symmetric products share arithmetic while every requested use is retained.
     The application owns validation of study membership and independent replay.
     """
-    from ._portable_radix import prepare32  # noqa: PLC0415
-
     groups = {}
     edges = {}
     uses = []
@@ -46,7 +45,7 @@ def mean_products(matrix, pairs):
         uses.append(edges.setdefault((min(a, b), max(a, b)), len(edges)))
     if not edges:
         raise ValueError("expected group pairs")
-    bank = prepare32(
+    bank = _portable_radix.prepare32(
         matrix,
         [(group, None) for group in groups],
         np.array(list(edges), np.int64),
@@ -63,20 +62,14 @@ def evaluate_groups(metric, matrix, *, axis, roles, selections):
     numerators. Use this kernel inside a verified workload. The caller provides
     authorized row selections and independently validates the entire result.
     """
-    from ._metric_bank import evaluate  # noqa: PLC0415
-
-    return evaluate(metric, matrix, axis, roles, selections)
+    return _metric_bank.evaluate(metric, matrix, axis, roles, selections)
 
 
 def batch_evidence(records, execution, rows):
     """Retain exact field sets for one execution before linking its verdict."""
-    from ._metric_batch import evidence  # noqa: PLC0415
-
-    return evidence(records, execution, rows)
+    return _metric_batch.evidence(records, execution, rows)
 
 
 def exact_batch(records, execution, proof):
     """Recover all exact fields from a registered, independently checked batch."""
-    from ._metric_batch import exact  # noqa: PLC0415
-
-    return exact(records, execution, proof)
+    return _metric_batch.exact(records, execution, proof)

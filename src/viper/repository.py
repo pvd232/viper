@@ -19,6 +19,8 @@ from pydantic import Field, ValidationError
 
 import viper._subprocess as subprocess
 
+from ._deferred import _offload, storage
+from ._local_scope import local_scope_root
 from ._schema import ProtocolModel, RelPath
 from .references import (
     GitFileRef,
@@ -90,9 +92,7 @@ def _require_git_work_tree(root: Path) -> None:
 def resolve_root(root: Path | None = None, *, require_git: bool = True) -> Path:
     """Choose an explicit workspace, active workflow, scope or nearest marker."""
     if root is None:
-        from .storage import storage_root  # noqa: PLC0415
-
-        resolved = storage_root()
+        resolved = storage.storage_root()
     else:
         resolved = find_root(root)
     marker = resolved / "viper.toml"
@@ -119,12 +119,9 @@ def resolve_execution_path(
     # Ordinary paths can also name a manifest in a different checkout.
     relative_to_workspace = root is not None
     if root is None and not path.is_absolute():
-        from ._local_scope import local_scope_root  # noqa: PLC0415
-        from ._offload import current_session  # noqa: PLC0415
-
         relative_to_workspace = (
             path.parts[:1] == ("experiments",)
-            or current_session() is not None
+            or _offload.current_session() is not None
             or local_scope_root() is not None
         )
     workspace = resolve_root(
@@ -493,10 +490,10 @@ import json
 from {package}.artifact_loaders.bytes_file import load
 
 from viper.artifact_values import Readable
-from viper.metrics import metric
+from viper.metrics import observation
 
 
-@metric
+@observation
 def rmse(predictions: Readable) -> float:
     """Return root mean squared error for saved prediction-target pairs."""
     pairs = json.loads(load(predictions))["pairs"]
@@ -700,7 +697,7 @@ if __name__ == "__main__":
                     data_role=DataRole.TRAIN,
                 ),
             }},
-            metrics=(loss,),
+            computations=(loss,),
             objective=min(loss),
         )
         evaluation = stage(
@@ -721,7 +718,7 @@ if __name__ == "__main__":
                     data_role=DataRole.BENCHMARK,
                 )
             }},
-            metrics=(error,),
+            computations=(error,),
             objective=min(error),
         )
         report = stage(
@@ -880,7 +877,7 @@ import json
 from {package}.artifact_loaders.bytes_file import load
 from {package}.config import TrainConfig
 
-from viper.metrics import metric
+from viper.metrics import observation
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
     DataLoaderConfiguration,
@@ -891,7 +888,7 @@ from viper.resume import (
 from viper.stages import StageContext, train
 
 
-@metric
+@observation
 def training_loss(values: list[float]) -> float:
     """Return the mean squared training error."""
     return sum(values) / len(values)
@@ -909,8 +906,8 @@ def train(context: StageContext[TrainConfig]) -> None:
             sum(w * x for w, x in zip(weights, row, strict=True)) - target
             for row, target in zip(matrix, targets, strict=True)
         ]
-        context.metrics[training_loss].evaluate(
-            [e * e for e in errors], epoch=epoch, step=epoch
+        context.evaluate(
+            training_loss, [e * e for e in errors], epoch=epoch, step=epoch
         )
         weights = [
             w

@@ -13,6 +13,7 @@ from . import _portable_numpy as frontend
 from . import _portable_tree as tree
 from ._metric_call import inspect_metric
 from ._portable_types import Axis
+from .compiler import mean_products
 from .evidence import VerificationError
 
 _Group = tuple[int, ...]
@@ -27,8 +28,6 @@ def evaluate(
     selections: Iterable[tuple[_Group, ...]],
 ) -> tuple[tuple[str, ...], int, list[list[int]]]:
     """Fuse exact roots across a workload whose only vector leaves are row means."""
-    from .compiler import mean_products  # noqa: PLC0415
-
     inspect_metric(metric)
     rows = tuple(selections)
     if (

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -9,12 +10,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict
 
 from ._measurement import display, observations
+from ._metric_call import SpecificationObservation
+from ._ontology import ArtifactRef
 from ._schema import SHA256
 from .artifact_values import StageArtifactRef
 from .evidence import VerifiedRunResult
-from .ids import RunId
+from .ids import MetricId, RunId
 from .inputs import ExternalInputRef, StoredInputRef
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
+from .metrics import recorded_id, stage_recording
 from .repository import PathError, resolve_execution_path, resolve_path
 from .reuse import stage_reuse_key_sha256
 from .runs import RunPlan
@@ -79,7 +83,7 @@ class AttemptJournalStatus(BaseModel):
 
 
 class LineageNode(BaseModel):
-    """Identify one stage, input, artifact, or promoted selection in a run."""
+    """Identify a run dependency or output, including an exact metric occurrence."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -88,12 +92,15 @@ class LineageNode(BaseModel):
         "stage",
         "input",
         "artifact",
+        "metric_result",
         "promoted_selection",
         "source_run",
     ]
     data_role: str | None = None
     path: str | None = None
     reuse_key_sha256: SHA256 | None = None
+    metric_id: MetricId | None = None
+    citation: ArtifactRef | None = None
 
 
 class LineageEdge(BaseModel):
@@ -104,6 +111,8 @@ class LineageEdge(BaseModel):
     source: str
     target: str
     relation: Literal["produces", "selects", "consumes", "reuses"]
+    field: str | None = None
+    argument: str | None = None
 
 
 class RunLineage(BaseModel):
@@ -293,7 +302,7 @@ def compare_runs(
 
 
 def lineage(verified: VerifiedRunResult) -> RunLineage:
-    """Build a stable lineage graph from one completely verified run result."""
+    """Build a stable graph. Match metric results by their complete citation."""
     planned_stage_ids = {stage.stage_id for stage in verified.plan.run.stages}
     if set(verified.reuse) - planned_stage_ids:
         raise InspectionError("reuse receipt selects an absent stage")
@@ -391,6 +400,64 @@ def lineage(verified: VerifiedRunResult) -> RunLineage:
                 )
             )
 
+    # Reuse receipts identify source files. Only authenticated rows can supply
+    # the exact digest and selector of an individual result.
+    if len(verified.measurements) != len(verified.measurement_references):
+        raise InspectionError("each measurement needs its verified source file")
+    for row, reference, citation in observations(
+        verified.measurements,
+        verified.measurement_references,
+        verified.plan.experiment.metrics,
+    ):
+        producer = row.producer
+        if producer.stage_id not in planned_stage_ids:
+            raise InspectionError("measurement selects an absent stage")
+        metric_id = recorded_id(row)
+        reuse = verified.attempt_reuse.get(producer.attempt_id, {})
+        if producer.attempt_id == verified.result.successful_attempt_id:
+            reuse = verified.reuse
+        receipt = reuse.get(producer.stage_id)
+        if receipt is not None:
+            if not any(
+                item.metric_id == metric_id and item.measurement == reference
+                for item in receipt.metrics
+            ):
+                raise InspectionError("measurement differs from its reuse receipt")
+        elif producer.run_id != verified.plan.run.run_id:
+            raise InspectionError("measurement belongs to a different run")
+        selector = json.dumps(citation.selector, separators=(",", ":"))
+        result_node = f"metric-result:{citation.digest}:{selector}"
+        if result_node in nodes:
+            raise InspectionError("duplicate metric result citation")
+        nodes[result_node] = LineageNode(
+            node_id=result_node,
+            kind="metric_result",
+            metric_id=metric_id,
+            citation=citation,
+            path=str(reference.stored_at.path),
+        )
+        edges.append(
+            LineageEdge(
+                source=f"stage:{producer.stage_id}",
+                target=result_node,
+                relation="reuses" if receipt is not None else "produces",
+            )
+        )
+
+        detail = stage_recording(row)
+        if detail and isinstance(detail.observation, SpecificationObservation):
+            for argument, digest, field in detail.observation.dependencies:
+                edges.append(
+                    LineageEdge(
+                        source=f"metric-result:{digest}:[]",
+                        target=result_node,
+                        relation="consumes",
+                        field=field,
+                        argument=argument,
+                    )
+                )
+    if any(e.field is not None and e.source not in nodes for e in edges):
+        raise InspectionError("selected field belongs to an absent computation")
     return RunLineage(
         run_id=verified.plan.run.run_id,
         nodes=tuple(nodes[node_id] for node_id in sorted(nodes)),

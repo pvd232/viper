@@ -28,6 +28,7 @@ from pydantic import (
 
 from . import keys
 from ._graph import enroll_plan_inputs
+from ._metric_signature import registered_reference
 from ._offload import current_session
 from ._schema import RelPath, RNGSeed
 from ._source import RunFetcher, run_git
@@ -100,11 +101,13 @@ from .inputs import (
     StoredInputRef,
 )
 from .metrics import (
+    DecoratedMetric,
     MetricDraft,
     MetricObjectiveDraft,
     MetricObjectiveSpec,
     MetricSpec,
     freeze_signature,
+    measure,
     metric_definition,
     verify_metric_projects,
 )
@@ -1146,7 +1149,7 @@ def stage(
     inputs: tuple[StageInputDraft | InputBinding, ...]
     | Mapping[InputName, StageInputDraft] = (),
     outputs: dict[OutputName, OutputDraft],
-    metrics: tuple[MetricDraft[Any], ...] = (),
+    computations: tuple[MetricDraft[Any] | DecoratedMetric, ...] = (),
     objective: MetricObjectiveDraft | None = None,
     env: EnvSpec | None = None,
     eval_id: EvalId | None = None,
@@ -1162,6 +1165,8 @@ def stage(
     Tuple inputs use each file or artifact's name. input(name, source=artifact)
     assigns a different name for this function. Duplicate names are rejected.
     Omit inputs when frozen source and config fully determine the outputs.
+    Pass each registered method, decorated function or configured measurement
+    in computations. Invoke each direct computation with context.evaluate().
     Training and evaluation require an objective. Evaluation also requires
     eval_id and named split_inputs. An embedding objective is optional.
     Diagnostic outputs are terminal.
@@ -1194,7 +1199,10 @@ def stage(
                 "config": definition.config_type() if config is None else config,
                 "inputs": selected_inputs,
                 "outputs": outputs,
-                "metrics": metrics,
+                "metrics": tuple(
+                    item if isinstance(item, MetricDraft) else measure(item)
+                    for item in computations
+                ),
                 "env": env,
                 "reuse": reuse,
                 "file_access": file_access,
@@ -1214,14 +1222,15 @@ def _compile_metric(root: Path, draft: MetricDraft[Any]) -> MetricSpec:
     definition = metric_definition(draft.implementation)
     missing = "metric callable or config type has no Python source"
     config_type = type(draft.config)
-    implementation_path = _python_source(draft.implementation, missing)
     config_path = _python_source(config_type, missing)
-    implementation = _callable_reference(
-        root,
-        draft.implementation,
-        implementation_path,
-        outside="metric callable is outside the workspace root",
-    )
+    implementation = registered_reference(draft.implementation)
+    if implementation is None:
+        implementation = _callable_reference(
+            root,
+            draft.implementation,
+            _python_source(draft.implementation, missing),
+            outside="metric callable is outside the workspace root",
+        )
     config_reference = _config_reference(root, config_type, config_path, "metric")
     return MetricSpec(
         signature=freeze_signature(root, implementation, draft.implementation),

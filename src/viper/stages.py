@@ -19,7 +19,9 @@ from pydantic import (
 )
 
 from . import keys
+from ._deferred import _metric_records
 from ._modules import load_module
+from ._ontology import Result
 from ._schema import (
     SHA256,
     ArtifactName,
@@ -122,7 +124,7 @@ class StageContext(Generic[ConfigT]):
     Read declared files with context.input_file(name) and directories with
     context.input_dir(name). Write results to context.outputs[name].
 
-    Use context.metrics[loss].evaluate(predictions, targets) to compute and
+    Use context.evaluate(loss, predictions, targets) to compute and
     save a metric, or context.metrics[loss].log(value) to save an observation
     you already computed. The key is the decorated function.
 
@@ -141,6 +143,26 @@ class StageContext(Generic[ConfigT]):
         """Expose callable metric keys and read-only stage inputs."""
         object.__setattr__(self, "metrics", _StageMetrics(self.metrics))
         object.__setattr__(self, "inputs", ReadInputs(self.inputs))
+
+    def evaluate(
+        self, computation: DecoratedMetric, /, *args: Any, **kwargs: Any
+    ) -> Result:
+        """Evaluate a declared computation and record its result in this stage."""
+        return self.metrics[computation].evaluate(*args, **kwargs)
+
+    def result(
+        self,
+        name: InputName,
+        computation: DecoratedMetric,
+        *,
+        position: int | None = None,
+    ) -> Result:
+        """Load a certified result from the stage producing this declared input.
+
+        Supply the zero-based position when the computation ran more than once.
+        Pass a field of this result to evaluate() to preserve its source.
+        """
+        return _metric_records.upstream_result(name, computation, position)
 
     def input_file(self, name: InputName) -> Readable:
         """Return the declared single-file input, rejecting directory inputs."""

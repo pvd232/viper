@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ontology as o
+from ._deferred import _metric_records, storage
 from ._metric_call import SpecificationObservation
 from ._metric_signature import ArraySignature
 from ._schema import ProtocolModel
@@ -91,9 +92,7 @@ def citations(
             ):
                 raise o.PublicationError("mixed history scope")
             if records is not None:
-                from ._metric_records import validate_recording  # noqa: PLC0415
-
-                validate_recording(records, row, detail)
+                _metric_records.validate_recording(records, row, detail)
             refs.append(ref)
         if len(set(refs)) != len(refs):
             raise o.PublicationError("repeated metric occurrence")
@@ -140,7 +139,7 @@ def citations(
     request = o.Assignment(scope=scope, calls=tuple(calls))
     assignment = records.issue(request) if records else o.reference(request)
     rows = tuple(
-        o.MetricResult(producer=assignment.select(i), fields=row.fields)
+        o.Result(producer=assignment.select(i), fields=row.fields)
         for i, row in enumerate(stream)
     )
     archive = records._archive if records else o.reference
@@ -167,7 +166,7 @@ def metric_evidence(records: o.Records, refs: tuple[o.ArtifactRef, ...]) -> byte
 
     def outcome(ref: o.ArtifactRef, subject: o.ArtifactRef | None = None) -> None:
         result = (
-            records.read(ref, o.MetricResult)
+            records.read(ref, o.Result)
             if subject is None
             else records.read(ref, o.VerificationResult)
         )
@@ -193,6 +192,20 @@ def metric_evidence(records: o.Records, refs: tuple[o.ArtifactRef, ...]) -> byte
                 raise o.PublicationError("metric audit belongs to another result")
             arguments = arguments[1:]
         for key, data in arguments:
+            if data.selector:
+                if (
+                    subject is not None
+                    or len(data.selector) != 1
+                    or type(data.selector[0]) is not str
+                    or not data.selector[0]
+                ):
+                    raise o.PublicationError("invalid computation dependency")
+                # Validate the selector, then retain its whole issuing result.
+                # Only the consuming plan interprets the exact scientific value.
+                records.resolve(data)
+                if o.ArtifactRef(digest=data.digest) not in included:
+                    raise o.PublicationError("unresolved computation dependency")
+                continue
             item = records.read(data, o.Data)
             if (
                 subject is not None
@@ -212,18 +225,42 @@ def metric_evidence(records: o.Records, refs: tuple[o.ArtifactRef, ...]) -> byte
         include(execution)
         include(result)
 
-    for ref in refs:
+    included = set()
+
+    # Preserve argument order and emit each parent before the consuming call.
+    # An iterative traversal also supports chains deeper than Python's stack.
+    pending = [(ref, False) for ref in reversed(refs)]
+    visiting = set()
+    while pending:
+        ref, ready = pending.pop()
+        if ref in included:
+            continue
+        result = records.read(ref, o.Result)
+        if not ready:
+            if ref in visiting:
+                raise o.PublicationError("cyclic computation dependency")
+            visiting.add(ref)
+            pending.append((ref, True))
+            call = records.read(result.producer, o.Application)
+            for _, arg in reversed(call.arguments):
+                if arg.selector:
+                    pending.append((o.ArtifactRef(digest=arg.digest), False))
+            continue
+        visiting.remove(ref)
         outcome(ref)
-        result = records.read(ref, o.MetricResult)
+        included.add(ref)
         owner = o.ArtifactRef(digest=result.producer.digest)
         for check in records.checks(owner):
             outcome(check, owner)
         for check in records.checks(ref):
             outcome(check, ref)
+
     return b"\n".join(documents)
 
 
-def metric_snapshot(db: sqlite3.Connection, raw: bytes) -> o.Records:
+def metric_snapshot(
+    db: sqlite3.Connection, raw: bytes, *, writable: bool = False
+) -> o.Records:
     """Rebuild trusted bindings through the same publication checks as a live run."""
     records = o.Records(db, initialize=True)
     for document in raw.split(b"\n"):
@@ -234,7 +271,7 @@ def metric_snapshot(db: sqlite3.Connection, raw: bytes) -> o.Records:
             records.issue(record)
         elif isinstance(record, o.Execution):
             records.start(record)
-        elif isinstance(record, o.MetricResult):
+        elif isinstance(record, o.Result):
             records.complete(record)
         elif isinstance(record, o.VerificationResult):
             check = records.complete(record)
@@ -251,7 +288,8 @@ def metric_snapshot(db: sqlite3.Connection, raw: bytes) -> o.Records:
             records.link_check(subject, check)
         else:
             raise o.PublicationError("unexpected record in metric evidence")
-    db.execute("PRAGMA query_only = ON")
+    if not writable:
+        db.execute("PRAGMA query_only = ON")
     return records
 
 
@@ -285,17 +323,12 @@ def observations(
         stream = tuple(row for row, _ in rows)
         spec = definitions.get(recorded_id(stream[0]))
         if records is not None and stage_recording(stream[0]):
-            from .storage import ArtifactStore  # noqa: PLC0415
-
             # The catalog is a derived index. Authenticate an occurrence in
             # the producing registry before copying its immutable value.
-            with o.Records.transaction(ArtifactStore(root).registry) as source:
+            with o.Records.transaction(storage.ArtifactStore(root).registry) as source:
                 refs = citations(stream, spec, source)
                 for citation in refs:
-                    if (
-                        records._register(source.read(citation, o.MetricResult))
-                        != citation
-                    ):
+                    if records._register(source.read(citation, o.Result)) != citation:
                         raise o.PublicationError("different indexed result")
         else:
             refs = citations(stream, spec, records)

@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel
 
+from ._deferred import _registered, _result
 from ._ontology import (
     Application,
     ArtifactRef,
@@ -25,12 +26,12 @@ from ._ontology import (
     Definition,
     Execution,
     History,
-    MetricResult,
     Purpose,
     ReferenceResult,
     Result,
     Verdict,
     VerificationResult,
+    _Result,
 )
 from ._projections import OUTPUT_KIND, PRODUCTS, PROJECTIONS, RECORDS, WIRE_SHAPES
 from ._schema import ProtocolModel
@@ -44,7 +45,6 @@ __all__ = [
     "Definition",
     "Execution",
     "History",
-    "MetricResult",
     "PublicationError",
     "Records",
     "ReferenceResult",
@@ -63,7 +63,7 @@ _TAGS: dict[str, type[ProtocolModel]] = {
     "assignment": Assignment,
     "execution": Execution,
     "data": Data,
-    "metric": MetricResult,
+    "metric": Result,
     "references": ReferenceResult,
     "verification": VerificationResult,
     "history": History,
@@ -81,6 +81,8 @@ def _digest(raw: bytes) -> str:
 
 
 def _encode(value: ProtocolModel) -> bytes:
+    if isinstance(value, Result) and value.producer is None:
+        raise PublicationError("a direct calculation has no issued producer")
     tag = _KINDS.get(type(value))
     if tag is None:
         raise PublicationError("unknown record type")
@@ -337,13 +339,22 @@ class Records:
                 if not 0 <= step < len(rows):
                     raise PublicationError("position outside source")
                 value = rows[step]
-            elif isinstance(value, (Application, MetricResult, ReferenceResult)):
+            elif isinstance(value, (Application, Result, ReferenceResult)):
                 fields = (
                     value.arguments if isinstance(value, Application) else value.fields
                 )
                 try:
                     value = dict(fields)[step]
                 except KeyError as exc:
+                    if isinstance(value, Result) and len(ref.selector) == 1:
+                        restored = _registered.restore(
+                            self, ArtifactRef(digest=ref.digest)
+                        )
+                        if restored is not None:
+                            try:
+                                return _result.select(restored, step, ref)
+                            except KeyError:
+                                pass
                     raise PublicationError("undeclared field") from exc
             else:
                 raise PublicationError("unexpected selector for this source")
@@ -361,7 +372,7 @@ class Records:
         if not isinstance(value, expected):
             raise PublicationError("unexpected selected type")
         if producer is not None and (
-            not isinstance(value, Result) or value.producer != producer
+            not isinstance(value, _Result) or value.producer != producer
         ):
             raise PublicationError("substituted producer")
         return value
@@ -444,10 +455,12 @@ class Records:
             *(("worker", token, 0) for token in execution.starts),
         )
 
-    def _validate(self, result: Result, *, archived: bool = False) -> tuple[str, int]:
+    def _validate(self, result: _Result, *, archived: bool = False) -> tuple[str, int]:
         ref = result.producer
         _check(
-            len(ref.selector) == 1 and type(ref.selector[0]) is int,
+            isinstance(ref, ArtifactRef)
+            and len(ref.selector) == 1
+            and type(ref.selector[0]) is int,
             "expected an execution position",
         )
         owner = ArtifactRef(digest=ref.digest)
@@ -491,7 +504,7 @@ class Records:
                 self.resolve(target)
         return assignment.digest, int(ref.selector[0])
 
-    def complete(self, result: Result) -> ArtifactRef:
+    def complete(self, result: _Result) -> ArtifactRef:
         """Publish exactly one immutable outcome per issued position."""
         owner, i = self._validate(result)
         return self._register(result, ("result", owner, i))
@@ -500,7 +513,7 @@ class Records:
         """Preserve positions without publishing a separate owner for each row."""
         return self._seal(history, archived=False)
 
-    def _archive(self, record: History | ReferenceResult | MetricResult) -> ArtifactRef:
+    def _archive(self, record: History | ReferenceResult | Result) -> ArtifactRef:
         """Import only terminal records admitted by the native run verifier."""
         if isinstance(record, History):
             return self._seal(record, archived=True)
@@ -519,7 +532,7 @@ class Records:
                     not entry.selector and self.lookup(*key) == entry,
                     "unbound observation",
                 )
-                row = self.read(entry, MetricResult)
+                row = self.read(entry, Result)
             else:
                 row = entry
                 pending.append(key)

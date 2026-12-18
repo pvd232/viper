@@ -28,7 +28,7 @@ producer and the registry binding.
   Historical imports retain the verified assignment and its occurrence.
   Worker-start evidence is available only when recorded.
 - For a [metric](../../src/viper/metrics.py), use
-  `result = context.metrics[loss].evaluate(values)` with the decorated
+  `result = context.evaluate(loss, values)` with the decorated
   function `loss`. Read a scalar with `result.value` or a named field with
   `result["gap"]`. For an existing scalar, `context.metrics[loss].log(value)`
   saves a native result. Both stage calls expose `result.ref`.
@@ -130,13 +130,18 @@ its replacement exists. The converse check, `exact_inventory`, rejects
 any emitted class outside the declared inventory. The 556-class column
 describes the earlier derived branch. The current model links the 624
 baseline declarations to 461 distinct primary destinations. Three more
-declarations express the recording context and the metric and verification
-specializations of `Result`. Two views expose a selected `Artifact` and the
-outputs of a completed run. A further 56 declarations cover the compiler,
+declarations express the recording context and the `Result` and
+`VerificationResult` specializations of the private `_Result` carrier.
+Two views expose a selected `Artifact` and the outputs of a completed run.
+A further 56 declarations cover the compiler,
 Python operation signatures, metric access, publication, input readers and
 source loading. Ten more connect Lean specifications to stage bindings,
 compiled plans, worker calls and replies, observations and document claims.
-Together they account for all 532 current Python classes.
+Seven cover registered computations, their plans, worker calls and replies,
+clustering and interval values, and selections that retain the parent
+result reference.
+The paper binding keeps the selected result field distinct from its formatted
+display. Together these account for all 540 current Python classes.
 
 The [library](../../lean/Ontology/Library.lean) gives each class a concept
 and each field an ordered role. The [publication checks](../../lean/Ontology/Publication.lean)

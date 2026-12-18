@@ -9,10 +9,11 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
+from . import _metric_batch, diagnostics
 from . import _portable_run as run
 from . import _portable_summary as summary
-from . import diagnostics
 from . import ontology as o
+from ._deferred import _metric_records
 from ._portable_run import MetricEvidence
 from ._portable_summary import Members, summarize
 from ._projections import SUMMARY_FIELDS, SummaryField
@@ -33,7 +34,7 @@ Summaries = dict[
     ],
 ]
 Selections = tuple[str, dict[str, str], dict[str, Members]]
-Subject = o.MetricResult | o.ReferenceResult | o.Application
+Subject = o.Result | o.ReferenceResult | o.Application
 
 
 @contextmanager
@@ -63,7 +64,7 @@ def _groups(
             raise VerificationError("mixed or repeated diagnostic groups")
         common = field, metadata
         groups[group] = members
-        arguments.append((f"producer_{i}", records.read(ref, o.MetricResult).producer))
+        arguments.append((f"producer_{i}", records.read(ref, o.Result).producer))
         arguments.append((f"evidence_{i}", evidence))
     if common is None:
         raise VerificationError("empty diagnostic result")
@@ -210,7 +211,6 @@ class _Session:
         self.local_checker = None
 
     def expression(self, ref):
-        from . import _metric_records  # noqa: PLC0415
 
         if ref not in self.expressions:
             with _catalog() as records:
@@ -354,8 +354,6 @@ def _replay(cache: Summaries) -> None:
 
 def selections(ref: o.ArtifactRef, *, verify: bool = False) -> Selections:
     """Read the field, descriptive metadata and ordered groups of observations."""
-    from . import _metric_batch  # noqa: PLC0415
-
     cache: Summaries = {}
     with _catalog() as records:
         batch = _metric_batch.selections(records, ref, verify=verify)
@@ -377,7 +375,7 @@ def _read(ref: o.ArtifactRef, cache: Summaries) -> Subject:
             return value
         if isinstance(value, o.ReferenceResult):
             return _diagnostic(records, ref, cache)[0]
-        if not isinstance(value, o.MetricResult):
+        if not isinstance(value, o.Result):
             raise VerificationError("unexpected scientific result type")
     return run.read_result(ref)
 
@@ -391,7 +389,7 @@ def audit(result_id: o.ArtifactRef) -> Subject:
     """Reproduce the dependency chain once per distinct measurement per call."""
     cache: Summaries = {}
     result = _read(result_id, cache)
-    if isinstance(result, o.MetricResult):
+    if isinstance(result, o.Result):
         saved = run.evidence(result_id)
         with ExitStack() as stack:
             _Session(stack, verify=True).check(saved)

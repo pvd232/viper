@@ -23,11 +23,12 @@ from pydantic import StrictBool, StrictInt, TypeAdapter
 from . import _portable_checker as checker
 from . import _portable_numpy as numpy
 from . import _portable_rational_graph as graph
+from . import _portable_tensors, diagnostics
 from . import _portable_tree as tree
 from . import _subprocess as subprocess
-from . import diagnostics
 from ._cloud import canonical_json_bytes
 from ._file_identity import identify_path
+from ._methods import lookup
 from ._metric_call import (
     Arithmetic,
     Group,
@@ -395,8 +396,6 @@ _service: ContextVar[tuple[_FileIdentity | None, subprocess.Popen[bytes]] | None
 @contextmanager
 def stage_service() -> Iterator[None]:
     """Start the fixed evaluator before the stage enters its declared file scope."""
-    from . import _portable_tensors  # noqa: PLC0415
-
     _portable_tensors.preload()
     pin = _checker_pin()
     with subprocess.Popen(
@@ -466,12 +465,79 @@ def rational_values(packet: dict[str, Any], expected: str) -> object:
     return list(answer.value) if answer.value is not None else None
 
 
+class _RegisteredCall(ProtocolModel):
+    """Select an installed evaluator and bind one canonical packet."""
+
+    checker: _FileIdentity
+    invocation: str
+    name: str
+    packet: str
+
+
+class _RegisteredReply(ProtocolModel):
+    """Keep the exact Lean output bound to the caller's invocation."""
+
+    job: SHA256
+    checker: SHA256
+    output: str
+
+
+def check_registered_evaluator(expected: str) -> None:
+    """Require the stage checker to match the plan compiled on this host."""
+    active = _service.get()
+    pin = active[0] if active is not None else _checker_pin()
+    if pin is None or pin.sha256 != expected:
+        raise VerificationError("VR-STOP registered plan checker changed")
+
+
+def registered_values(name: str, packet: bytes) -> bytes | None:
+    """Run a registered evaluator outside the stage's declared file boundary."""
+    active = _service.get()
+    if active is None:
+        return None
+    pin, child = active
+    if pin is None:
+        raise VerificationError("VR-STOP registered evaluator unavailable")
+    request = canonical_json_bytes(
+        _RegisteredCall(
+            checker=pin, invocation=uuid.uuid4().hex, name=name, packet=packet.decode()
+        )
+    )
+    assert child.stdin and child.stdout
+    child.stdin.write(request)
+    child.stdin.flush()
+    raw = child.stdout.readline()
+    if not raw:
+        raise VerificationError("VR-STOP registered evaluator failed")
+    answer = _RegisteredReply.model_validate_json(raw, strict=True)
+    if (
+        answer.job != hashlib.sha256(request).hexdigest()
+        or answer.checker != pin.sha256
+        or canonical_json_bytes(answer) != raw
+    ):
+        raise VerificationError("VR-STOP stale registered reply")
+    return answer.output.encode()
+
+
 def serve() -> None:
     """Process typed data with fixed worker commands and checker paths."""
-    requests = TypeAdapter(_Call | _RationalCall)
+    requests = TypeAdapter(_Call | _RationalCall | _RegisteredCall)
     for line in sys.stdin.buffer:
         call = requests.validate_json(line)
-        if isinstance(call, _RationalCall):
+        if isinstance(call, _RegisteredCall):
+            if call.checker != _checker_pin() or canonical_json_bytes(call) != line:
+                raise VerificationError("VR-STOP registered evaluator changed")
+            output = lookup(call.name).execute_packet(call.packet.encode())
+            if call.checker != _checker_pin():
+                raise VerificationError("VR-STOP registered evaluator changed")
+            answer = canonical_json_bytes(
+                _RegisteredReply(
+                    job=hashlib.sha256(line).hexdigest(),
+                    checker=call.checker.sha256,
+                    output=output.decode(),
+                )
+            )
+        elif isinstance(call, _RationalCall):
             if call.checker != _checker_pin():
                 raise VerificationError("VR-STOP stage checker changed")
             packet = call.model_dump(mode="json", exclude={"checker", "invocation"})

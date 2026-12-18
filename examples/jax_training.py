@@ -27,7 +27,7 @@ from viper.authoring import (
     variant,
 )
 from viper.config import TrainConfig
-from viper.metrics import measure, metric, min
+from viper.metrics import measure, min, observation
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.references import GitFileRef
@@ -151,8 +151,8 @@ def save_state(
     checkpoint_path.write_text(saved.model_dump_json() + "\n", encoding="utf-8")
 
 
-@metric(metric_id="jax_mse")
-def mean_squared_error(weight: jax.Array, x: jax.Array, y: jax.Array) -> jax.Array:
+@observation(metric_id="jax_mse")
+def training_mse(weight: jax.Array, x: jax.Array, y: jax.Array) -> jax.Array:
     """Compute mean squared prediction error for the selected observations."""
     return jnp.mean(jnp.square(weight * x - y))
 
@@ -162,7 +162,7 @@ def update(state: TrainingState, x: jax.Array, y: jax.Array) -> TrainingState:
     """Split the key, sample one row and apply one momentum SGD update."""
     next_key, sample_key = jax.random.split(state.key)
     row = jax.random.randint(sample_key, (), 0, x.shape[0])
-    gradient = jax.grad(mean_squared_error)(state.weight, x[row], y[row])
+    gradient = jax.grad(training_mse)(state.weight, x[row], y[row])
     velocity = 0.9 * state.velocity + gradient
     return TrainingState(
         weight=state.weight - 0.01 * velocity,
@@ -197,8 +197,8 @@ def fit(context: StageContext[JaxTrainConfig]) -> None:
         )
     for _ in range(context.config.steps):
         state = update(state, x, y)
-    loss = mean_squared_error(state.weight, x, y)
-    context.metrics[mean_squared_error].log(loss, step=int(state.step))
+    loss = training_mse(state.weight, x, y)
+    context.metrics[training_mse].log(loss, step=int(state.step))
     save_state(
         state,
         context.outputs["model"],
@@ -207,7 +207,7 @@ def fit(context: StageContext[JaxTrainConfig]) -> None:
     )
 
 
-mse = measure(mean_squared_error)
+mse = measure(training_mse)
 
 
 def training_stage(
@@ -235,7 +235,7 @@ def training_stage(
                 data_role=DataRole.TRAIN,
             ),
         },
-        metrics=(mse,),
+        computations=(mse,),
         objective=min(mse),
         reuse="never",
     )

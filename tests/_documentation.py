@@ -31,6 +31,7 @@ import viper.journals as journals
 import viper.knowledge as knowledge
 import viper.metrics as metrics
 import viper.outputs as outputs
+import viper.publication as publication
 import viper.randomness as randomness
 import viper.references as references
 import viper.repository as repository
@@ -70,6 +71,7 @@ DOCUMENTED_MODULES = {
         knowledge,
         metrics,
         outputs,
+        publication,
         randomness,
         references,
         repository,

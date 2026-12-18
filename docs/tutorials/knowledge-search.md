@@ -23,7 +23,7 @@ The two coordinates have these meanings:
 
 | Coordinate | Source |
 | --- | --- |
-| `mean_squared_error` | Last training measurement before the final gradient update. |
+| `training_mse` | Last training measurement before the final gradient update. |
 | `slope_error` | Absolute difference between the saved model's slope and the simulated true slope, 2. |
 
 `DiagnosticVectorView` fixes the coordinate order, dimension, cosine distance,
@@ -99,15 +99,15 @@ from viper.metrics import (
     FloatComparator,
     MetricDependency,
     measure,
-    metric,
     min,
+    observation,
 )
 from viper.outputs import output
 from viper.repository import resolve_root
 from viper.roles import DataRole
 
 
-@metric
+@observation
 def slope_error(model: Readable) -> float:
     """Compare the saved model's slope with the simulated data's true slope."""
     fitted = json.loads(model.read_text(encoding="utf-8"))
@@ -131,7 +131,7 @@ training = stage(
             relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
         ),
     },
-    metrics=(mse, slope),
+    computations=(mse, slope),
     objective=min(mse),
     reuse="never",
 )
@@ -151,7 +151,7 @@ if __name__ == "__main__":
     index = catalog(root=root)
     rows = index.measurements(MeasurementQuery(run_ids=(draft.run_id,))).items
     components = []
-    for metric_id in ("mean_squared_error", "slope_error"):
+    for metric_id in ("training_mse", "slope_error"):
         selected = max(
             (row for row in rows if row.metric_id == metric_id),
             key=lambda row: (row.step or 0, row.measured_at),

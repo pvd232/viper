@@ -68,8 +68,8 @@ def Domain : String → Type
   | "Data" => Wire.Data
   | "Verdict" => Wire.Verdict
   | "Recording" => Wire.Recording
+  | "_Result" => Wire.Result Wire.ArtifactRef Wire.Words
   | "Result" => Wire.Result Wire.ArtifactRef Wire.Words
-  | "MetricResult" => Wire.Result Wire.ArtifactRef Wire.Words
   | "VerificationResult" => Wire.Result Wire.ArtifactRef Wire.Verdict
   | "History" => Wire.History
   | _ => Empty
@@ -142,11 +142,11 @@ def core : List Test := [
     (fun r => (r.run_id, r.attempt_id, r.stage_id, r.measured_at, r.epoch))
     ⟨⟨"r", ⟨1, by decide⟩, "s", "2026-12-17T00:00:00Z", some 2, some 3, none⟩,
      ⟨"r", ⟨1, by decide⟩, "s", "2026-12-17T00:00:00Z", some 2, some 8, none⟩, rfl, by decide +kernel⟩,
-  test "Result" .result "Authenticate the result of the first call" "Two equal scores from different positions"
+  test "_Result" .result "Authenticate the result of the first call" "Two equal scores from different positions"
     (fun r : Wire.Result Wire.ArtifactRef Wire.Words => if r.producer = selected 0 then 1 else 0)
     Wire.Result.fields
     ⟨⟨selected 0, [("score", some 0)]⟩, ⟨selected 1, [("score", some 0)]⟩, rfl, by decide +kernel⟩,
-  test "MetricResult" .result "Select the named score" "One value at two different field names"
+  test "Result" .result "Select the named score" "One value at two different field names"
     (fun r : Wire.Result Wire.ArtifactRef Wire.Words => if (r.fields.map Prod.fst).contains "loss" then 1 else 0)
     (fun r => (r.producer, r.fields.map Prod.snd))
     ⟨⟨selected 0, [("loss", some 0)]⟩, ⟨selected 0, [("score", some 0)]⟩, rfl, by decide +kernel⟩,

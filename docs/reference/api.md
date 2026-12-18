@@ -250,15 +250,15 @@ Input-root verification establishes provenance origin.
 
 ## Metrics and benchmarks
 
-Apply `@metric` to a function or a `StatefulMetric` subclass. VIPER infers
+Apply `@observation` to a function or a `StatefulMetric` subclass. VIPER infers
 the lifecycle. The function name supplies the default saved ID. Set
-`@metric(metric_id="stable_id")` when a rename should preserve that ID.
+`@observation(metric_id="stable_id")` when a rename should preserve that ID.
 
 `measure()` supplies configuration and optional recomputation dependencies.
-Pass the resulting draft to `stage(metrics=...)`. Inside the stage, select
+Pass the resulting draft to `stage(computations=...)`. Inside the stage, select
 the metric with its decorated function or class.
 
-- `context.metrics[loss].evaluate(*args, epoch=epoch, step=step)` computes
+- `context.evaluate(loss, *args, epoch=epoch, step=step)` computes
   and saves the result. The default `require_certified=False` allows native
   results. Set `require_certified=True` to reject uncertifiable calls.
 - `context.metrics[loss].log(value, epoch=epoch, step=step)` saves a finite
@@ -266,10 +266,10 @@ the metric with its decorated function or class.
   It carries no certificate for the calculation. You can pass a Python float
   or a floating-point scalar from NumPy, PyTorch or JAX.
 - For an accumulator, call `context.metrics[Average].update(value)` for each
-  input, then `context.metrics[Average].evaluate()` to save its current value
+  input, then `context.evaluate(Average)` to save its current value
   and retain the accumulated state.
 
-Both `evaluate()` and `log()` return a `MetricResult`. Use `result.value` for
+Both `evaluate()` and `log()` return a `Result`. Use `result.value` for
 a scalar or `result["name"]` for a named field. Keep `result.ref` to reopen
 the same occurrence later with `metrics.load(ref)`.
 `result.bits` returns the scalar’s original binary64 encoding, preserving
@@ -296,7 +296,11 @@ VIPER rejects earlier records that omit it.
 
 ### Verify a measurement and its document
 
-Use `@metric(specification=...)` for standalone or stage measurements.
+Use `@metric(specification=...)` to bind a calculation to a Lean definition.
+Standalone calls support exploration. Publication requires the exact occurrence
+in a successful stage. Declare each direct measurement you intend to use and
+evaluate it at least once. An evaluation stage requires exactly one per declaration.
+An ordinary `@observation` can track training history without a publication claim.
 Start from a trusted project and a local Lean 4.37 toolchain. The preview
 wheel includes the checker and its compiled definitions. For a source checkout,
 run `lake build verifyPortableOutput` in VIPER's `lean` directory.
@@ -320,11 +324,8 @@ def population_rate(kept: Fraction, total: Fraction) -> Fraction:
 
 
 plan = metrics.compile(population_rate)
-ref = metrics.evaluate(plan, 2, 3)
-result = metrics.load(ref)
-report = publication.document(metric=population_rate, result=result)
-Path("rate.html").write_bytes(report)
-publication.verify(Path("rate.html").read_bytes(), metric=population_rate, result=result)
+sample = metrics.load(metrics.evaluate(plan, 2, 3))
+assert sample.exact("value") == Fraction(2, 3)
 ```
 
 Save the declared function in a Python source file. Select the expected metric and
@@ -353,15 +354,15 @@ VIPER batches project modules through its parallel Lean kernel executor and
 returns the plans in argument order. Stage authoring groups them automatically.
 An unsupported expression or failed proof stops compilation.
 An undefined result yields `None` from `plan.evaluate(...)`.
-`metrics.evaluate(...)` requires a publishable reference and raises for that case.
+`metrics.evaluate(...)` requires a defined value and raises for that case.
 Project Lean modules may use the standard library.
 
-Declare `metrics=(metrics.measure(population_rate),)` on the stage. Inside its
+Declare `computations=(metrics.measure(population_rate),)` on the stage. Inside its
 implementation, evaluate the declared function once and use the returned value.
 
 ```python
-result = context.metrics[population_rate].evaluate(
-    kept, total, epoch=epoch, step=step, require_certified=True
+result = context.evaluate(
+    population_rate, kept, total, epoch=epoch, step=step, require_certified=True
 )
 rate = result.exact("value")
 ```
@@ -370,8 +371,25 @@ The stage binds the compiled plan and specification before evaluation. Calling
 `.log()` on this declaration raises `MetricError`. A later reader can load the
 same occurrence with `metrics.load(result.ref)` and use it for publication.
 
-To verify on a second host, transfer the document and its evidence store,
-including the hidden `.viper` directory. Use the same project sources and an
+After the run succeeds, select its result from the public lineage graph.
+Use the exact citation to distinguish repeated measurements of the same value.
+
+```python
+from viper import api
+
+graph = api.lineage(run=run_id)
+node, = (n for n in graph.nodes
+         if n.kind == "metric_result" and n.metric_id == "population_rate")
+ref = node.citation
+result = metrics.load(ref)
+report = publication.document(computation=population_rate, result=result)
+Path("rate.html").write_bytes(report)
+publication.verify(Path("rate.html").read_bytes(), computation=population_rate, result=result)
+```
+
+This example assumes one occurrence. For a second host, transfer the document,
+the evidence store and the verified run or exported bundle under
+`.viper/bundles/<run_id>`. Use the same project sources and an
 independently trusted result reference. The reader compiles the metric locally,
 replays the saved inputs, and compares every byte of the document. If the local
 checker differs, a successful `publication.verify` writes a separate receipt
@@ -381,13 +399,93 @@ verification and HTML stay intact.
 For a paper with your own layout, verify the data independently of any renderer.
 
 ```python
-verified = publication.verify_result(metric=population_rate, result=metrics.load(ref))
+verified = publication.verify_result(computation=population_rate, result=metrics.load(ref))
 ratio = verified.exact("value")
 ```
 
 The returned result supplies the exact values for LaTeX, plotting libraries or
 any other renderer. This verdict covers the result. A custom renderer is
 responsible for the displayed values, transformations, axes and labels.
+
+### Cite a verified result in LaTeX
+
+Place a trusted Python script at `paper/bindings.py`. Import `Paper` from
+`viper.publication` and the computation from your project. Declare
+`paper = Paper("paper/latex/main.tex")` and call
+`paper.bind("RestartCoverage", computation=population_rate, result=ref, format=".1%")`.
+Pin `ref` to the original stage result digest in this script. A whole result or
+its reference also works. Use `field="retention"` for a named field. The
+default field is `value`. Omitting the format preserves an exact integer or
+fraction. Decimal and percent formats round the exact value to nearest,
+breaking ties toward the even digit.
+
+Include `\input{metrics.tex}` in the preamble and write `\RestartCoverage{}`
+in the text. Keep the TeX sources and figures together in a dedicated
+directory. Run `viper paper build` locally with `latexmk` and pdfLaTeX installed.
+VIPER replays the cited computations, creates the macros and checks that TeX
+read the generated file. A successful build publishes `metrics.tex`,
+`main.pdf` and `main.viper.json` beside the source. Reserve these paths for VIPER.
+
+Run `viper paper verify` to replay the claims and compare the current local
+sources, generated commands and PDF with the receipt. Both commands execute
+the trusted bindings script. Keep the receipt in independently trusted
+version history. The recorder establishes that TeX opened the file. Authors
+remain responsible for macro placement, captions and interpretation.
+
+### Run a registered computation
+
+Import `Computation` and `Result` from `viper.computations` for type annotations.
+Use the registered callable directly to explore data in memory.
+
+```python
+from fractions import Fraction
+from viper import methods, metrics
+
+points = [[0], [1], [4], [5]]
+initial_centers = [[0], [5]]
+fit = methods.kmeans(points, initial_centers, max_iterations=3)
+score = metrics.silhouette_score(points, fit.assignments)
+assert score.value == Fraction(47, 63)
+```
+
+Inspect `methods.kmeans.specification`, `.version`, `.source` and `.sha256` to
+identify the [Lean implementation](../../lean/Methods/KMeans.lean). The first
+center wins a tie. Empty clusters keep their centers. The reported labels and
+inertia refer to the final centers, including at the iteration limit.
+
+For a citable result declare `computations=(methods.kmeans, metrics.silhouette_score)`
+on the stage. Inside the stage use the same ordered points for both calls.
+
+```python
+fit = context.evaluate(methods.kmeans, points, initial_centers, max_iterations=3)
+score = context.evaluate(metrics.silhouette_score, points, fit.assignments)
+assert fit.assignments.ref == fit.ref.select("assignments")
+```
+
+A stage issues a distinct result reference for each call. The selected
+assignments retain the producer and field name. The lineage graph records a
+`consumes` edge from that result to the score with `field="assignments"` and
+`argument="labels"`. Passing a plain tuple supplies new literal data and loses
+the selection. Scalar projections such as `fit.inertia` yield ordinary numbers.
+After success, `publication.verify_result(computation=metrics.silhouette_score,
+result=score)` checks the score and replays the cited clustering.
+
+[Euclidean silhouette](../../lean/Methods/Metrics.lean) requires at least two
+occupied clusters and fewer occupied clusters than rows. Singleton scores are
+zero. For an irrational distance, VIPER refines rational bounds and accepts a
+binary64 value when both endpoints round to it. Read `score.bounds` for an
+interval result. Only exact results support `score.exact("value")`. An unresolved
+rounding decision raises an error.
+
+```python
+@metrics.metric(specification=metrics.mean_squared_error)
+def prediction_error(predictions, targets):
+    return ((predictions - targets) ** 2).mean()
+```
+
+The compiler checks this specific expression against the registered vector MSE
+form and evaluates it in Lean on aligned, nonempty vectors. Native array library
+rounding and arbitrary Python operators remain outside that guarantee.
 
 ### Compare programs from one saved file
 
@@ -408,7 +506,7 @@ floating-point result type.
 The [signature checker](../../lean/MetricSignature.lean) checks program IDs.
 Two programs can have identical weights and still satisfy `distinct_keys`.
 
-| Argument to `metric()` | Rule for `(left, right)` | Example |
+| Argument to `observation()` | Rule for `(left, right)` | Example |
 | --- | --- | --- |
 | `joint="allow_aliases"` (default for these inputs) | An ID can appear twice. | `(13, 13)` passes. |
 | `joint="distinct_keys"` | All IDs must differ. | `(13, 9)` passes and `(13, 13)` fails. |
@@ -925,6 +1023,8 @@ which Python computes on access.
 | `retry` | `retry.request` | `RetrySuccess` | `retry` |
 | `execute_benchmark` | `execute_benchmark.request` | `ExecuteBenchmarkSuccess` | `execute-benchmark` |
 | `export_run` | `export_run.request` | `ExportRunSuccess` | `export-run` |
+| `build_paper` | `build_paper.request` | `BuildPaperSuccess` | `paper build` |
+| `verify_paper` | `verify_paper.request` | `VerifyPaperSuccess` | `paper verify` |
 | `env_doctor` | `env_doctor.request` | `EnvDoctorSuccess` | `env doctor` |
 | `restore` | `restore.request` | `RestoreSuccess` | `restore` |
 | `artifact_policy` | `artifact_policy.request` | `ArtifactPolicySuccess` | `artifact-policy` |

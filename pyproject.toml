@@ -128,6 +128,7 @@ where = ["src"]
 include = ["viper*"]
 
 [tool.setuptools.package-data]
+"*" = ["*.pyi"]
 viper = ["py.typed", "_portable_energy.c", "_portable_radix.c", "_portable_moments.cu", "_packed_words.c"]
 
 [tool.pyrefly]

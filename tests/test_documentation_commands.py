@@ -381,7 +381,7 @@ def test_documented_journal_template_preserves_its_scientific_fields() -> None:
     ]
     observation = passages[2]
     assert observation.fields["id"] == "obs-final-loss"
-    assert observation.fields["metric"] == "mean_squared_error"
+    assert observation.fields["metric"] == "training_mse"
     assert observation.fields["epoch"] == "20"
     assert passages[3].fields["supports"] == "obs-final-loss"
     for passage in passages:

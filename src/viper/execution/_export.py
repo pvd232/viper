@@ -26,7 +26,7 @@ from .._verification.attempt import stage_metric_records
 from .._verification.storage import fetch_git_file_bytes
 from .._verified_cache import verify_resolved_file_bytes
 from ..config import Config, ConfigTypeRef
-from ..evidence import VerificationError, VerificationPolicy
+from ..evidence import VerificationError, VerificationPolicy, VerifiedRunResult
 from ..http import ExternalExecutableSpec
 from ..references import (
     GitFileRef,
@@ -494,6 +494,23 @@ def verify(
     Pass the original export's manifest digest to authenticate the complete set
     and order of audit records, including later replays.
     """
+    summary, _ = verify_bundle(
+        bundle_path,
+        trusted_source_repositories=trusted_source_repositories,
+        expected_manifest_sha256=expected_manifest_sha256,
+        root=root,
+    )
+    return summary
+
+
+def verify_bundle(
+    bundle_path: Path,
+    *,
+    trusted_source_repositories: frozenset[str] | None = None,
+    expected_manifest_sha256: SHA256 | None = None,
+    root: Path | None = None,
+) -> tuple[RunExportResult, VerifiedRunResult]:
+    """Keep the authenticated run available for checks on its measurements."""
     bundle = bundle_path.resolve()
     if not bundle.is_dir() or bundle_path.is_symlink():
         raise RunExportError("bundle path is not a regular directory")
@@ -539,7 +556,7 @@ def verify(
         fetcher = _BundleFetcher(bundle, manifest, root, local_only=local_only)
         with closing(sqlite3.connect(":memory:")) as db:
             fetcher.metric_db = db
-            verify_run_result(
+            verified = verify_run_result(
                 resolved_run,
                 policy=VerificationPolicy(
                     trusted_source_repositories=trusted_source_repositories
@@ -556,9 +573,10 @@ def verify(
         TypeError,
     ) as exc:
         raise RunExportError("bundle evidence graph is invalid") from exc
-    return RunExportResult(
+    summary = RunExportResult(
         bundle_path=bundle,
         manifest_sha256=manifest_sha256,
         file_count=len(manifest.entries),
         total_bytes=sum(item.bytes for item in manifest.entries),
     )
+    return summary, verified

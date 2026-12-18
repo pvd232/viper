@@ -22,6 +22,13 @@ from . import diagnostics
 from . import ontology as o
 from ._binaries import checker
 from ._cloud import canonical_json_bytes
+from ._deferred import (
+    _artifact_selection,
+    _materialization,
+    _metric_records,
+    storage,
+    verification,
+)
 from ._diagnostic import Authorization, Origin
 from ._file_identity import identify_path, open_file
 from ._portable_plan import Plan
@@ -290,25 +297,20 @@ def _match_output(
 
 def _from_pointer(pointer: ArtifactPointer) -> ResolvedFileRef:
     """Use the same verified producer and snapshot inventory as artifact reads."""
-    from ._artifact_selection import artifact_producer  # noqa: PLC0415
-    from .execution._materialization import _bound_members  # noqa: PLC0415
-    from .storage import workflow  # noqa: PLC0415
-    from .verification import select_artifact_in_run  # noqa: PLC0415
-
     root = ArtifactStore().repository_root
-    with workflow(root):
-        fetcher, policy, selection, producer = artifact_producer(
+    with storage.workflow(root):
+        fetcher, policy, selection, producer = _artifact_selection.artifact_producer(
             root, pointer.run, pointer.artifact, pointer.benchmark_result, frozenset()
         )
         if producer.result.status != "succeeded":
             raise VerificationError("no successful metric attempt")
         with fetcher:
-            attempt, stage, _, _, output = select_artifact_in_run(
+            attempt, stage, _, _, output = verification.select_artifact_in_run(
                 selection, verified_run=producer, policy=policy, fetcher=fetcher
             )
             if output.kind != "file":
                 raise VerificationError("metric result must be one artifact file")
-            selected = _bound_members(stage, output, fetcher)[None]
+            selected = _materialization._bound_members(stage, output, fetcher)[None]
             return _match_output(producer.plan.run, attempt, stage.stage_id, selected)
 
 
@@ -448,7 +450,7 @@ def _plan(saved: MetricEvidence) -> Plan | o.Application:
     raise VerificationError("invalid summary source")
 
 
-def _result(saved: MetricEvidence) -> tuple[o.Execution, o.MetricResult]:
+def _result(saved: MetricEvidence) -> tuple[o.Execution, o.Result]:
     auth = saved.authorization
     request = _request(_plan(saved), auth)
     producer = o.Execution(
@@ -467,9 +469,7 @@ def _result(saved: MetricEvidence) -> tuple[o.Execution, o.MetricResult]:
             for name, value in saved.fields.items()
         )
     )
-    return producer, o.MetricResult(
-        producer=o.reference(producer).select(0), fields=fields
-    )
+    return producer, o.Result(producer=o.reference(producer).select(0), fields=fields)
 
 
 _summary_payload = TypeAdapter(tuple[ResolvedFileRef, summary.Fields])
@@ -486,7 +486,7 @@ def _operands(
     if data.format != "viper/portable-evidence/2":
         raise VerificationError("expected original measurement")
     locator, exact = _locator.validate_json(data.content)
-    result = records.read(ref, o.MetricResult)
+    result = records.read(ref, o.Result)
     rounded = tuple(
         (k, int.from_bytes(struct.pack(">d", float(q)), "big")) for k, q in exact
     )
@@ -523,7 +523,7 @@ def summary_evidence(
     """Recover a group and check exact statistics against its selected sources."""
     if ref.selector:
         raise VerificationError("expected a whole summary")
-    logical = records.read(ref, o.MetricResult)
+    logical = records.read(ref, o.Result)
     producer = records.read(o.ArtifactRef(digest=logical.producer.digest), o.Execution)
     app = records.read(logical.producer, o.Application)
     field, metadata, group, members = summary.unbind(records, app)
@@ -531,7 +531,6 @@ def summary_evidence(
     for _, source, *reason in members:
         if source is None:
             continue
-        from . import _metric_records  # noqa: PLC0415
 
         observed = _metric_records.expression(records, source)
         if observed is None:
@@ -609,12 +608,12 @@ def cite(locator: ResolvedFileRef | ArtifactPointer) -> o.ArtifactRef:
     return _publish(store, saved, locator)
 
 
-def read_result(ref: o.ArtifactRef) -> o.MetricResult:
+def read_result(ref: o.ArtifactRef) -> o.Result:
     """Load the original two-field result without reopening numerical inputs."""
     if ref.selector:
         raise VerificationError("expected a whole metric result")
     with o.Records.transaction(ArtifactStore().registry) as records:
-        result = records.read(ref, o.MetricResult)
+        result = records.read(ref, o.Result)
         if records.lookup("portable", ref.digest) is None:
             raise VerificationError("unregistered portable measurement")
         return result
