@@ -28,7 +28,6 @@ import pytest
 from pydantic import ValidationError
 
 import viper.api as run_api
-import viper.artifacts as artifact_access
 import viper.config as current_config
 import viper.execution as execution_module
 from tests.fixtures import (
@@ -45,9 +44,9 @@ from tests.fixtures import (
 )
 from tests.git_repository import REPOSITORY, run_git
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
+from viper import Artifact, artifact, config, keys, runs
 from viper import _subprocess as subprocess
 from viper import cloud as cloud_api
-from viper import config, keys, runs
 from viper import ontology as o
 from viper._cloud import (
     GcsRepository,
@@ -69,7 +68,6 @@ from viper._verification.storage import read_attempt_reference
 from viper._workers.objects import reference_object
 from viper.artifact_values import (
     ArtifactPointer,
-    Readable,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
     _FileObject,
@@ -77,16 +75,15 @@ from viper.artifact_values import (
 from viper.authoring import (
     ComputationDraft,
     FrozenPlanFiles,
-    RunArtifactDraft,
     RunPlanDraft,
     _compile_plan,
     _save_compiled_plan,
     download,
     experiment,
     freeze_run_plan,
+    input,
     plan,
     replicate,
-    run_artifact,
     stage,
     variant,
 )
@@ -1491,7 +1488,7 @@ def _freeze_retry_plan(
     cloud_native: bool = False,
     download_source: tuple[str, int] | None = None,
     unpinned_download: bool = False,
-    stored_prior: RunArtifactDraft | None = None,
+    stored_prior: Artifact | None = None,
 ) -> FrozenPlanFiles:
     """Freeze a retry graph with an optional HTTP Download root."""
     root.mkdir(exist_ok=True)
@@ -1593,7 +1590,7 @@ def _freeze_retry_plan(
     prepared = stage(
         module.prepare,
         inputs=(
-            {"prior": stored_prior}
+            (input("prior", source=stored_prior, path="inputs/raw/prior.bin"),)
             if stored_prior is not None
             else {}
             if downloaded is None
@@ -2069,13 +2066,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     root = tmp_path / "consumer"
     frozen = _freeze_retry_plan(
         root,
-        stored_prior=run_artifact(
-            producer.path,
-            "prepare",
-            "features",
-            path="inputs/raw/prior.bin",
-            data_role=DataRole.TRAIN,
-        ),
+        stored_prior=artifact(producer.path, "features", stage="prepare"),
     )
     run_git(root, "fetch", "--quiet", str(producer_root), "HEAD")
     with pytest.raises(RunError):
@@ -2416,22 +2407,18 @@ def test_transitive_source_admission_precedes_payload_access(
             yield plan(
                 stage=stage(
                     module.consume,
-                    inputs={
-                        "atlas": run_artifact(
-                            producer.path,
-                            "build",
+                    inputs=(
+                        input(
                             "atlas",
+                            source=producer.outputs["atlas"],
                             path="inputs/atlas.bin",
-                            data_role=DataRole.TRAIN,
                         ),
-                        "bundle": run_artifact(
-                            producer.path,
-                            "build",
+                        input(
                             "bundle",
+                            source=producer.outputs["bundle"],
                             path="inputs/bundle",
-                            data_role=DataRole.TRAIN,
                         ),
-                    },
+                    ),
                     outputs={
                         "qc": output(
                             relative_path="qc.bin",
@@ -2832,38 +2819,47 @@ def test_stage_runs_are_complete_independent_runs(
             fetcher=fetcher,
         )
     assert tuple(verified.resolved_stages) == ("prepare",)
-    selected = run_artifact(build.path)
-    assert selected.run == build.reference
-    assert selected.artifact.artifact_name == "features"
+    selected = artifact(build.path)
+    assert selected._input.run == build.reference
+    assert selected.name == "features"
+    assert selected.stage_id == "prepare"
+    assert selected.run_id == build.run_id
+    assert selected == build.output == build.outputs["features"]
+    alias = input("renamed", source=selected, path="inputs/copy.bin")
+    assert alias.source == selected._input.model_copy(
+        update={"path": "inputs/copy.bin"}
+    )
+    assert selected._input.path != "inputs/copy.bin"
     # The same key selects the producer in lookup, consumption and authoring.
     run_id = build.run_id
     assert run_id == verified.plan.run.run_id
     assert runs.resolve(str(build.path)) == build.reference
     assert runs.resolve(run_id, root=root) == build.reference
-    assert run_artifact(run_id, root=root) == selected
-    reader = artifact_access.artifact(run_id, "prepare", "features", root=root)
-    assert isinstance(reader, Readable)
+    assert artifact(run_id, root=root) == selected
+    reader = artifact(run_id, "features", stage="prepare", root=root)
+    assert isinstance(reader, Artifact)
+    assert reader == artifact(run_id, "features", root=root) == selected
     assert reader.read_bytes() == b"features"
     assert not hasattr(reader, "identity")
     relative_manifest = build.path.relative_to(root)
     # An absolute manifest or local reference also works outside the project.
     assert runs.resolve(build.reference) == build.reference
-    assert run_artifact(build.reference) == selected
+    assert artifact(build.reference) == selected
     restored = execution_module.restore(build.reference, output=Path("lookup.bin"))
     assert restored.run == build.reference
     assert (root / "lookup.bin").read_bytes() == b"features"
     with scoped_local_resolution(root):
-        assert run_artifact(run_id) == selected
-        assert run_artifact(relative_manifest) == selected
+        assert artifact(run_id) == selected
+        assert artifact(relative_manifest) == selected
     with monkeypatch.context() as lookup:
         lookup.chdir(root / "project")
         assert runs.resolve(relative_manifest) == build.reference
-        assert run_artifact(str(relative_manifest)) == selected
+        assert artifact(str(relative_manifest)) == selected
         restored = execution_module.restore(run_id, output=Path("by-id.bin"))
         assert restored.run == build.reference
         assert (root / "by-id.bin").read_bytes() == b"features"
-        default = artifact_access.artifact(run_id)
-        assert isinstance(default, Readable)
+        default = artifact(run_id)
+        assert isinstance(default, Artifact)
         assert default.read_bytes() == b"features"
         assert runs.resolve(run_id) == build.reference
     selector = StageArtifactRef(stage_id="prepare", artifact_name="features")
@@ -4373,9 +4369,9 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     assert restored_mcp.structured_content["result"]["run"] == original_reference
     assert runs.resolve(Path(relative), root=fresh) == produced.reference
     for selected in (relative, produced.reference):
-        artifact = artifact_access.artifact(selected, root=fresh)
-        assert isinstance(artifact, Readable)
-        with artifact.open() as stream:
+        opened = artifact(selected, root=fresh)
+        assert isinstance(opened, Artifact)
+        with opened.open() as stream:
             assert stream.read() == b"features"
     store = ArtifactStore(fresh)
     assert store.registry.git_file_proof(source_reference.stored_at) is not None
@@ -4401,13 +4397,13 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     config_only = tmp_path / "config-only"
     config_only.mkdir()
     (config_only / "viper.toml").write_bytes((fresh / "viper.toml").read_bytes())
-    artifact = artifact_access.artifact(
+    opened = artifact(
         relative,
         root=config_only,
         trusted_source_repositories=frozenset({REPOSITORY}),
     )
-    assert isinstance(artifact, Readable)
-    with artifact.open() as stream:
+    assert isinstance(opened, Artifact)
+    with opened.open() as stream:
         assert stream.read() == b"features"
     # Commit the saved terminal and configuration, then perform a real clone.
     terminal = fresh / relative
@@ -4435,9 +4431,9 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     assert terminal.read_bytes() == terminal_bytes
     assert not (cloned / ".viper").exists()
     assert not ArtifactStore(cloned).registry.path.exists()
-    selected = run_artifact(relative, root=cloned)
-    assert selected.run == produced.reference
-    assert selected.artifact == frozen.run.estimator
+    selected = artifact(relative, root=cloned)
+    assert selected._input.run == produced.reference
+    assert selected._input.artifact == frozen.run.estimator
     restored = execution_module.restore(
         terminal,
         root=cloned,

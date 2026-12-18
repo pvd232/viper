@@ -118,6 +118,114 @@ theorem restoration {S R P D : Type} (s : S) (xs : List (R × P))
     (xs.map fun x => (s,x.1,resolve x.1 x.2)).map (fun y => (y.1,y.2.1)) =
       xs.map (fun x => (s,x.1)) := by simp [List.map_map, Function.comp_def]
 
+namespace SavedOutput
+
+/-- One authenticated producer supplies the declared estimator and the ordered
+(stage, output) inventory. A stage alone cannot designate an output. -/
+abbrev Key := String × String
+
+def acceptsKey (terminal : Key) (name stage : Option String) (key : Key) : Bool :=
+  match name, stage with
+  | none, none => key == terminal
+  | none, some _ => false
+  | some n, none => key.2 == n
+  | some n, some s => key == (s, n)
+
+/-- Keep the producer, including any benchmark evidence, on the selected
+stage and output. No tie breaking depends on declaration order. -/
+def resolve {Run : Type} (producer : Run) (inventory : List Key)
+    (terminal : Key) (name stage : Option String) : Option (Run × Key) :=
+  match inventory.filter (acceptsKey terminal name stage) with
+  | [key] => some (producer, key)
+  | _ => none
+
+variable {Run : Type} {producer source : Run} {inventory : List Key}
+    {terminal key : Key} {name stage : Option String}
+
+theorem selected :
+    resolve producer inventory terminal name stage = some (source,key) ↔
+      producer = source ∧ inventory.filter (acceptsKey terminal name stage) = [key] := by
+  unfold resolve
+  generalize inventory.filter _ = hits
+  match hits with
+  | [] | _ :: _ :: _ => simp
+  | [_] => simp
+
+/-- Reject missing and ambiguous selections, even a repeated identical pair. -/
+theorem rejected :
+    resolve producer inventory terminal name stage = none ↔
+      (inventory.filter (acceptsKey terminal name stage)).length ≠ 1 := by
+  unfold resolve
+  generalize inventory.filter _ = hits
+  match hits with
+  | [] | [_] | _ :: _ :: _ => simp
+
+private theorem singleton (p : Key → Bool) (distinct : inventory.Nodup) :
+    inventory.filter p = [key] ↔
+      key ∈ inventory ∧ p key = true ∧ ∀ k ∈ inventory, p k = true → k = key := by
+  constructor
+  · intro h
+    have incl : key ∈ inventory.filter p := h ▸ by simp
+    obtain ⟨mem, sat⟩ := List.mem_filter.mp incl
+    refine ⟨mem, sat, ?_⟩
+    intro k hk ok
+    have hit := List.mem_filter.mpr ⟨hk,ok⟩
+    rwa [h,List.mem_singleton] at hit
+  · rintro ⟨mem, sat, only⟩
+    induction inventory with
+    | nil => contradiction
+    | cons head tail ih =>
+      obtain ⟨fresh, nodup⟩ := List.nodup_cons.mp distinct
+      rw [List.filter_cons]
+      split
+      · next hit =>
+        have h := only head (by simp) hit
+        have empty : tail.filter p = [] := by
+          apply List.filter_eq_nil_iff.mpr
+          intro k hk ok
+          have same := only k (by simp [hk]) ok
+          exact fresh ((same.trans h.symm) ▸ hk)
+        rw [h,empty]
+      · next miss =>
+        apply ih nodup _ (fun k hk => only k (by simp [hk]))
+        exact (List.mem_cons.mp mem).resolve_left fun eq => miss (eq ▸ sat)
+
+theorem by_name (distinct : inventory.Nodup) (n : String) :
+    resolve producer inventory terminal (some n) none = some (source,key) ↔
+      producer = source ∧ key ∈ inventory ∧ key.2 = n ∧
+        ∀ k ∈ inventory, k.2 = n → k = key := by
+  rw [selected,singleton _ distinct]
+  simp [acceptsKey]
+
+theorem by_stage (distinct : inventory.Nodup) (s n : String) :
+    resolve producer inventory terminal (some n) (some s) = some (source,key) ↔
+      producer = source ∧ key ∈ inventory ∧ key = (s,n) := by
+  rw [selected,singleton _ distinct]
+  simp [acceptsKey]
+  grind
+
+theorem by_default (distinct : inventory.Nodup) :
+    resolve producer inventory terminal none none = some (source,key) ↔
+      producer = source ∧ key ∈ inventory ∧ key = terminal := by
+  rw [selected,singleton _ distinct]
+  simp [acceptsKey]
+  grind
+
+/-- Reading and binding a resolved output cannot disagree on origin or stage. -/
+theorem same_identity {source' : Run} {key' : Key} {name' stage' : Option String}
+    (read : resolve producer inventory terminal name stage = some (source, key))
+    (bind : resolve producer inventory terminal name' stage' = some (source', key'))
+    (matchesRead : acceptsKey terminal name stage key' = true) :
+    source = source' ∧ key = key' := by
+  obtain ⟨rfl,onlyRead⟩ := selected.mp read
+  obtain ⟨rfl,onlyBind⟩ := selected.mp bind
+  have hit : key' ∈ inventory.filter (acceptsKey terminal name' stage') := by simp [onlyBind]
+  have same := List.mem_filter.mpr ⟨(List.mem_filter.mp hit).1,matchesRead⟩
+  rw [onlyRead,List.mem_singleton] at same
+  exact ⟨rfl,same.symm⟩
+
+end SavedOutput
+
 theorem require_both_names {k a : Bool} : pairPresent k a = true ↔ k = a := by
   simp [pairPresent]
 
@@ -326,8 +434,17 @@ def group1 : List Boundary := [
     test 1 2 (· == 1)⟩,
   ⟨"authoring.py", "StageSelectionError", "@exception", "Reject an incomplete stage selection at the API boundary",
     test "invalid_request" "invalid_document" (exactKey "invalid_request")⟩,
-  ⟨"benchmark.py", "RunArtifactDraft", "artifact", "Choose the intended output in a saved run",
-    test "predictions" "model" (exactKey "predictions")⟩,
+  ⟨"benchmark.py", "_SavedInput", "artifact", "Retain the selected stage and output when binding a saved input",
+    test "train" "eval" (fun s =>
+      (SavedOutput.resolve "run" [("train","model"),("eval","model")]
+        ("train","model") (some "model") (some s)) == some ("run","train","model"))⟩,
+  ⟨"artifact_values.py", "Artifact", "run_id", "Identify the producer of a same-named output",
+    test "run-A" "run-B" (fun r =>
+      (SavedOutput.resolve r [("train","model")] ("train","model") none none) ==
+        some ("run-A","train","model"))⟩,
+  ⟨"execution/results.py", "_RunOutputs", "__getitem__", "Require one producer stage for an unqualified output name",
+    test [("train","model")] [("train","model"),("eval","model")] (fun xs =>
+      (SavedOutput.resolve "run" xs ("train","model") (some "model") none).isSome)⟩,
   ⟨"benchmark.py", "BenchmarkDraft", "validate_metrics", "Reject duplicate metric bindings in a benchmark",
     test ["a","b"] ["a","a"] unique⟩,
   ⟨"benchmark.py", "BenchmarkSpec", "validate_unique_metrics", "Require one frozen definition per metric identifier",

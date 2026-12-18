@@ -49,13 +49,19 @@ to look up the saved manifest. A full `resolved_run.run_id` selects a
 unique indexed run in the current workspace. A missing or ambiguous ID fails.
 Supply a `Path` to select a file even when its name looks like a run ID.
 
-Both [artifact](../../src/viper/artifacts.py) and
-[run_artifact](../../src/viper/authoring.py) accept either lookup. For example,
-`artifact(resolved_run.run_id, "train", keys.MODEL)` opens the selected
-model through a read-only interface. Use
-`run_artifact(resolved_run.path, "train", keys.MODEL)` to declare that model
-as an input to another run. The [reserved names](../../src/viper/keys.py)
-supply the output key. Omitting both names selects the run's default output.
+The [artifact selector](../../src/viper/artifacts.py) accepts either lookup.
+For example, `artifact(resolved_run.run_id, keys.MODEL, stage="train")`
+identifies the training stage's model. Use the same selection for reading
+and as an input to another run. The [reserved names](../../src/viper/keys.py)
+supply the output key. Omitting the output name selects the declared estimator.
+
+[SavedOutput](../../lean/Ontology/Behavior.lean) starts with an authenticated
+producer, its declared estimator and its stage and output names. The model
+requires exactly one match. It rejects an unknown name or a name shared
+by several stages unless a stage identifies one match. When a read and an
+input binding select the same output, `same_identity` shows that both preserve
+the producer and the exact stage and output pair. Python verifies the producer
+at selection and retrieves the payload when the reader opens it.
 
 The [registry](../../src/viper/ontology.py) hashes versioned, tagged UTF-8 JSON
 with sorted object keys and ordered arrays. It verifies a canonical re-encoding
@@ -125,9 +131,10 @@ any emitted class outside the declared inventory. The 556-class column
 describes the earlier derived branch. The current model links the 624
 baseline declarations to 461 distinct primary destinations. Three more
 declarations express the recording context and the metric and verification
-specializations of `Result`. The separate 56-declaration inventory covers
+specializations of `Result`. Two views expose a selected `Artifact` and the
+outputs of a completed run. The separate 56-declaration inventory covers
 the compiler, Python operation signatures, metric access, publication, input
-readers and source loading. Together they account for all 520 current
+readers and source loading. Together they account for all 522 current
 Python classes.
 
 The [library](../../lean/Ontology/Library.lean) gives each class a concept

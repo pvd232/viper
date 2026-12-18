@@ -1,7 +1,8 @@
 # VIPER Python API
 
-Use the domain modules to declare and execute experiments. Import each public
-object from the module that defines it. For inspection, `api.search_runs()`
+Use the domain modules to declare and execute experiments. Import the saved
+artifact selector and its result type with `from viper import artifact, Artifact`.
+For inspection, `api.search_runs()`
 returns a page, `api.lineage(run=run_id)` returns a graph, and
 `api.compare_runs(left=first.path, right=second.path)` returns a comparison.
 
@@ -41,7 +42,8 @@ omitting an ambiguous selection raises `ValueError`.
 compiles a draft into protocol files, executes the selected stages, checks the
 completed run, and returns `RunExecutionResult`. Read `.status` and `.path` directly;
 `.record` contains the saved run record and `.reference` identifies its
-immutable bytes. See [execution results](../how-to/execution.md).
+immutable bytes. Use `.output` for the declared estimator and `.outputs["name"]`
+for a named output. See [execution results](../how-to/execution.md).
 
 Omit `source=` in `plan()` or `expand()` to capture the current workspace's
 Git repository and HEAD during authoring. An explicit `GitSource` overrides
@@ -102,7 +104,6 @@ notes from the completed result. Run completion invokes capture automatically;
 | --- | --- | --- |
 | `input()` | `ExternalInputDraft` or `InputBinding` | Name a local file with `path=`, or an upstream artifact with `source=`. |
 | `download()` | `StageDraft` | Declare a runner-owned HTTP retrieval stage. |
-| `run_artifact()` | `RunArtifactDraft` | Select an output by manifest, run ID, URI or run reference. |
 | `stage()` | `StageDraft` | Connect a decorated function to config, inputs, outputs, metrics, an objective, and an optional input-root policy. |
 | `factor()` | `FactorDraft` | Declare the permitted levels of one experimental factor. |
 | `FactorDraft.level()` | `tuple[FactorId, LevelId]` | Select a permitted level while retaining its factor's name. |
@@ -532,10 +533,14 @@ restrictions of their inputs.
 
 ### Reopen a run or select a saved output
 
-Import `artifact` from `viper.artifacts` for immediate reads. Use
-`run_artifact` from `viper.authoring` to declare an input. Both accept the same
-run key as `runs.resolve(run)`, which returns an immutable `RunFile`. The type alias
-`viper.references.RunKey` covers the key forms below. Pass the value directly.
+Use `from viper import artifact`. The selector returns one `Artifact` for
+reading or reuse in a later stage. For instance, `model = artifact(run_id)`
+lets you read the model with `model.open()` and pass it to a prediction
+stage with `inputs={"model": model}`. VIPER selects the output without loading
+its contents.
+
+`artifact()` accepts the same run keys as `runs.resolve()`, plus a selected
+catalog row. The type alias `viper.references.RunKey` covers these run keys.
 
 | Run key | How VIPER finds the result |
 | --- | --- |
@@ -551,19 +556,23 @@ looks like an ID.
 
 | Call | Selection |
 | --- | --- |
-| `artifact(result.run_id)` | The run's frozen estimator. |
-| `artifact(result.path, "train", keys.MODEL)` | The model from the training stage. |
+| `result.output` or `artifact(result.run_id)` | The run's declared estimator. |
+| `result.outputs["resume_state"]` or `artifact(result.path, "resume_state")` | The unique output with that name. |
+| `artifact(result.run_id, "model", stage="train")` | The model from the training stage. |
 | `artifact(selected_catalog_row)` | The exact output identified by a catalog row. |
-| `run_artifact(result.run_id, "train", keys.RESUME_STATE)` | The saved checkpoint as an input to a later stage. |
 
-Import standard output names with `from viper import keys`. Supply both the
-stage and output names for a specific output. A benchmarked estimator requires
-passed benchmark evidence. VIPER discovers the registered canonical result
-when available. You may also supply its exact reference.
+If a name occurs in several stages, specify `stage=` to disambiguate it.
+The output's `.name`, `.stage_id`, `.run_id` and `.data_role` come from the saved
+producer. Renaming an input in the consuming stage preserves these values.
+For a single file, use `model.open()` as a context manager or read its
+contents with `model.read_bytes()` or `model.read_text()`. For a bundle, open
+an exact member with `bundle.members["weights.bin"].open()`. VIPER restores
+missing payloads when the reader opens them.
 
-Open a file with `.open()` or read it with `.read_bytes()` or `.read_text()`.
-Select bundle members by their exact relative names. Stage contexts and
-metric readers expose the same read operations. Output sinks remain paths.
+A benchmarked estimator requires passed benchmark evidence. VIPER discovers
+the registered canonical result when available. You can also supply its exact
+reference with `benchmark_result=`. Diagnostic outputs remain terminal.
+
 The advanced `artifact_reference()` and `artifact_path()` helpers live in
 `viper.artifacts`. The path helper requires an active storage workflow.
 

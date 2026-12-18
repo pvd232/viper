@@ -120,7 +120,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 
 | File | Responsibility |
 | --- | --- |
-| [__init__.py](../../src/viper/__init__.py) | Mark the package root. Public definitions live in their domain modules. |
+| [__init__.py](../../src/viper/__init__.py) | Expose the saved artifact selector and its result type. |
 | [api.py](../../src/viper/api.py) | Map typed operation requests to handlers and public success or failure records. |
 | [cli.py](../../src/viper/cli.py) | Expose VIPER API operations through the installed command. |
 | [_cli_render.py](../../src/viper/_cli_render.py) | Format existing run and file records for the terminal. The caller reads the files. |
@@ -200,8 +200,8 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | --- | --- |
 | [artifact_loaders.py](../../src/viper/artifact_loaders.py) | Use the project's loader to check that a saved file can be read as its declared type. |
 | [_workers/artifacts.py](../../src/viper/_workers/artifacts.py) | Run one workspace-owned artifact loader and write its validation result. |
-| [artifact_values.py](../../src/viper/artifact_values.py) | Describe expected outputs, saved output files, and references to those files. |
-| [artifacts.py](../../src/viper/artifacts.py) | Select and read artifacts from saved runs. |
+| [artifact_values.py](../../src/viper/artifact_values.py) | Describe saved outputs and expose their identity, readable content and bundle members. |
+| [artifacts.py](../../src/viper/artifacts.py) | Select saved artifacts for reading or reuse as stage inputs. |
 | [_artifact_selection.py](../../src/viper/_artifact_selection.py) | Find a selected output and verify the run that produced it. |
 | [storage.py](../../src/viper/storage.py) | Save and read files through the local Viper store or cloud storage. |
 | [_storage_locks.py](../../src/viper/_storage_locks.py) | Prevent Viper from deleting files while workflows still need them. |
@@ -428,6 +428,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_prior_run_inputs.py](../../tests/test_prior_run_inputs.py) | Verify prior-run artifact pointers created during plan compilation. |
 | [test_process_startup.py](../../tests/test_process_startup.py) | Test process startup settings and the recorded random generator state. |
 | [test_resume.py](../../tests/test_resume.py) | Runtime tests for exact training-resume state. |
+| [test_saved_artifacts.py](../../tests/test_saved_artifacts.py) | Verify artifact selection, reading and reuse across completed runs. |
 | [test_run_execution.py](../../tests/test_run_execution.py) | Acceptance test for a complete two-stage trusted-local VIPER run. |
 | [test_runtime.py](../../tests/test_runtime.py) | Check how VIPER identifies the active Python environment and reports problems. |
 | [test_runtime_boundary.py](../../tests/test_runtime_boundary.py) | Check measurement persistence and runtime policy defaults, validation and overrides. |

@@ -17,6 +17,7 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("benchmark.py", "RunArtifactDraft"), ("benchmark.py", "_SavedInput"), .derived, "Bind the verified output from the artifact view with its producer, role, path and benchmark evidence"),
   (("execution/results.py", "EnrolledRun"), ("execution/results.py", "RunRegistration"), .derived, "Keep the publication operation and admitted snapshots together as the run registration"),
   (("metrics.py", "MetricContext"), ("metrics.py", "_MetricInputs"), .registered_context, "Bind config and named dependencies internally before invoking the declared callable"),
   (("artifact_values.py", "FileObject"), ("artifact_values.py", "_FileObject"), .derived, "Resolve a read-only input through its private verified file opener"),
@@ -312,6 +313,10 @@ def layouts (source : Qualified) : List Qualified :=
     [destination source, ("runtime.py", "GCEEnvironment")]
   else if source == ("evidence.py", "VerifiedRunResult") then
     [destination source, ("evidence.py", "VerifiedProducerRun")]
+  else if source == ("benchmark.py", "RunArtifactDraft") then
+    [destination source, ("artifact_values.py", "Artifact")]
+  else if source == ("execution/results.py", "RunExecutionResult") then
+    [destination source, ("execution/results.py", "_RunOutputs")]
   else if source == ("metrics.py", "Measurement") then
     [destination source, ("_ontology.py", "Recording"), ("_ontology.py", "MetricResult"), ("_ontology.py", "VerificationResult")]
   else if source == ("_portable_summary.py", "Diagnostic") then

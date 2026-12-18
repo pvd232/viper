@@ -69,19 +69,19 @@ Author former same-run inputs before execution. For example, after
 independently executing a preparation stage:
 
 ```python
-from viper.authoring import freeze_stage_plan, input, run_artifact
+from viper.authoring import freeze_stage_plan, input
 
 frozen = freeze_stage_plan(
     embed_spec_path,
-    inputs=(input("features", source=run_artifact(prepared.path)),),
+    inputs=(input("features", source=prepared.output),),
 )
 result = execution.stage(frozen.stage_path)
 ```
 
-Here `prepared` is the completed preparation run. `run_artifact()` selects
-its frozen terminal artifact, including its role and immutable identity.
-Supply stage and artifact names to select another output. If the stage has
-several outputs without an unambiguous default, select `output` during authoring.
+Here `prepared` is the completed preparation run. `prepared.output` selects
+its declared estimator, including its role and immutable identity.
+Use `prepared.outputs["features"]` to select a specific output by name. If the
+stage has several outputs and no clear default, choose `output` during authoring.
 
 For CLI use, freeze the stage first and execute the returned `stage_spec`:
 
@@ -128,6 +128,10 @@ Runs and benchmarks expose the same result attributes:
 | `record` | The parsed `RunResult` or `BenchmarkResult`. |
 | `reference` | Immutable location, byte count, and digest of the saved record. |
 | `publication_path` | Existing background publication operation, or `None` for a local run. |
+
+For a completed run, `resolved_run.output` selects the declared estimator.
+`resolved_run.outputs["model"]` selects the unique output called `model`.
+Both return an [artifact](../reference/api.md#reopen-a-run-or-select-a-saved-output).
 
 A run also exposes `journal_path`, the attempt's state-change log. For example:
 

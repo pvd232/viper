@@ -15,8 +15,9 @@ For agents using VIPER to run or inspect experiments, start with the
   changes.
 - Keep public entities in the domain modules listed in
   `docs/reference/api.md`.
-- Keep `src/viper/__init__.py` docstring-only. Import each public object from
-  its defining module.
+- Keep `src/viper/__init__.py` limited to its docstring and the public
+  `artifact` and `Artifact` exports. Import other objects from their defining
+  modules.
 - Keep serialized protocol fields and discriminators stable during Python
   module refactors.
 - Mark the first private package or module boundary with a leading underscore.

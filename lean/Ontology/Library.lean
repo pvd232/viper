@@ -9,7 +9,7 @@ set_option maxHeartbeats 8000000
 private def m___init__ : Module :=
   ⟨"__init__.py", [
 
-  ], []⟩
+  ], ["__getattr__"]⟩
 
 private def m__array_algebra : Module :=
   ⟨"_array_algebra.py", [
@@ -1579,6 +1579,11 @@ private def m_artifact_values : Module :=
       ⟨"identity", .source, (.name "_FileIdentity"), none⟩,
       ⟨"_opener", .evidence, (.specialize "Callable" [(.name "[]"), (.specialize "AbstractContextManager" [(.name "BinaryIO")])]), (some "field(repr=False, compare=False)")⟩
     ], ["open", "read_bytes", "read_text"]⟩,
+    ⟨"Artifact", .view, [], [
+      ⟨"_input", .source, (.name "_SavedInput"), (some "field(repr=False)")⟩,
+      ⟨"_run_id", .producer, (.name "RunId"), (some "field(repr=False)")⟩,
+      ⟨"_value", .value, (.name "InputValue"), (some "field(repr=False, compare=False)")⟩
+    ], ["name", "stage_id", "run_id", "data_role", "members", "open", "read_bytes", "read_text", "__repr__"]⟩,
     ⟨"_Reader", .view, [], [
       ⟨"_file", .source, (.name "_FileObject"), (some "field(repr=False)")⟩
     ], ["open", "read_bytes", "read_text"]⟩,
@@ -1619,7 +1624,7 @@ private def m_authoring : Module :=
     ], []⟩,
     ⟨"InputBinding", .application, ["BaseModel"], [
       ⟨"name", .arguments, (.name "InputName"), (some "Field(description='Key used to read this input in context.inputs.')")⟩,
-      ⟨"source", .source, (.either (.name "RunArtifactDraft") (.name "StageDraftOutputRef")), (some "Field(description='Artifact selected from an earlier stage or completed run.')")⟩
+      ⟨"source", .source, (.either (.name "_SavedInput") (.name "StageDraftOutputRef")), (some "Field(description='Artifact selected from an earlier stage or completed run.')")⟩
     ], []⟩,
     ⟨"BaseSpecDraft", .definition, ["BaseModel"], [
       ⟨"kind", .context, (.name "str"), none⟩,
@@ -1639,7 +1644,7 @@ private def m_authoring : Module :=
       ⟨"metrics", .definition, (.specialize "tuple" [(.specialize "MetricDraft" [(.name "Any")]), (.name "...")]), (some "()")⟩,
       ⟨"reuse", .definition, (.name "StageReuseMode"), (some "Field(default='verified', description='Reuse a fully verified matching stage result by default; never forces computation in a new run.')")⟩,
       ⟨"file_access", .definition, (.name "StageFileAccessMode"), (some "'unrestricted'")⟩,
-      ⟨"inputs", .arguments, (.specialize "dict" [(.name "InputName"), (.name "StageInputDraft")]), (some "Field(default_factory=dict)")⟩,
+      ⟨"inputs", .arguments, (.specialize "dict" [(.name "InputName"), (.name "_BoundStageInput")]), (some "Field(default_factory=dict)")⟩,
       ⟨"input_roots", .definition, (.specialize "Literal" [(.name "'any'"), (.name "'download'")]), (some "'any'")⟩,
       ⟨"objective", .definition, (.either (.name "MetricObjectiveDraft") (.name "None")), (some "None")⟩,
       ⟨"eval_id", .definition, (.either (.name "EvalId") (.name "None")), (some "None")⟩,
@@ -1684,7 +1689,7 @@ private def m_authoring : Module :=
       ⟨"publication_path", .value, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Durable publication operation for the saved plan.')")⟩
     ], ["stage_path"]⟩,
     ⟨"StageSelectionError", .failure, ["ValueError"], [], []⟩
-  ], ["_python_source", "_callable_reference", "_config_reference", "_freeze_http", "_new_run_id", "factor", "matrix", "variant", "replicate", "experiment_version_id", "_named_drafts", "experiment", "_resolve_plan_environment", "plan", "_spec_path", "_freeze_input", "_freeze_output", "_freeze_stage", "input", "input", "input", "_stage_inputs", "run_artifact", "download", "stage", "_compile_metric", "_compile_metrics", "_compile_variant", "_compile_plan", "_compile_graph", "freeze_run_plan", "_save_compiled_plan", "_stage_output", "freeze_stage_plan", "expand"]⟩
+  ], ["_python_source", "_callable_reference", "_config_reference", "_freeze_http", "_new_run_id", "factor", "matrix", "variant", "replicate", "experiment_version_id", "_named_drafts", "experiment", "_resolve_plan_environment", "plan", "_spec_path", "_freeze_input", "_freeze_output", "_freeze_stage", "input", "input", "input", "input", "_stage_inputs", "download", "stage", "_compile_metric", "_compile_metrics", "_compile_variant", "_compile_plan", "_compile_graph", "freeze_run_plan", "_save_compiled_plan", "_stage_output", "freeze_stage_plan", "expand"]⟩
 
 private def m_benchmark : Module :=
   ⟨"benchmark.py", [
@@ -1693,7 +1698,7 @@ private def m_benchmark : Module :=
       ⟨"comparison", .definition, (.specialize "Literal" [(.name "'ge'"), (.name "'le'")]), none⟩,
       ⟨"threshold", .definition, (.name "float"), (some "Field(allow_inf_nan=False)")⟩
     ], []⟩,
-    ⟨"RunArtifactDraft", .definition, ["BaseModel"], [
+    ⟨"_SavedInput", .definition, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"artifact", .source, (.name "StageArtifactRef"), none⟩,
       ⟨"benchmark_result", .definition, (.either (.name "BenchmarkFile") (.name "None")), (some "None")⟩,
@@ -1703,8 +1708,8 @@ private def m_benchmark : Module :=
     ⟨"BenchmarkDraft", .definition, ["BaseModel"], [
       ⟨"benchmark_id", .definition, (.name "BenchmarkId"), none⟩,
       ⟨"eval_id", .definition, (.name "EvalId"), none⟩,
-      ⟨"test", .definition, (.name "RunArtifactDraft"), none⟩,
-      ⟨"splits", .definition, (.specialize "dict" [(.name "InputName"), (.name "RunArtifactDraft")]), (some "Field(min_length=1)")⟩,
+      ⟨"test", .definition, (.name "_SavedInput"), none⟩,
+      ⟨"splits", .definition, (.specialize "dict" [(.name "InputName"), (.name "_SavedInput")]), (some "Field(min_length=1)")⟩,
       ⟨"metrics", .definition, (.specialize "tuple" [(.specialize "MetricDraft" [(.name "Any")]), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"criteria", .definition, (.specialize "tuple" [(.name "MetricCriterionDraft"), (.name "...")]), (some "()")⟩,
       ⟨"execution_count", .definition, (.specialize "Literal" [(.name "2")]), (some "2")⟩
@@ -2188,6 +2193,12 @@ private def m_execution__results : Module :=
       ⟨"operation_path", .evidence, (.name "Path"), none⟩,
       ⟨"sources", .evidence, (.specialize "tuple" [(.name "StageResultSnapshotRef"), (.name "...")]), none⟩
     ], []⟩,
+    ⟨"_RunOutputs", .view, ["Mapping[OutputName, Artifact]"], [
+      ⟨"reference", .producer, (.name "RunFile"), none⟩,
+      ⟨"root", .storage, (.name "Path"), none⟩,
+      ⟨"trusted_source_repositories", .constraints, (.specialize "frozenset" [(.name "str")]), none⟩,
+      ⟨"names", .selector, (.specialize "tuple" [(.name "OutputName"), (.name "...")]), none⟩
+    ], ["_select", "__getitem__", "__iter__", "__len__"]⟩,
     ⟨"RunExecutionResult", .result, ["BaseModel"], [
       ⟨"record", .fields, (.name "RunResult"), (some "Field(description='Verified terminal record saved by the run.')")⟩,
       ⟨"reference", .fields, (.name "RunFile"), (some "Field(description='Immutable reference to the saved terminal record.')")⟩,
@@ -2195,8 +2206,9 @@ private def m_execution__results : Module :=
       ⟨"journal_path", .fields, (.name "Path"), (some "Field(description='Local journal for the completed attempt.')")⟩,
       ⟨"latest_attempt", .fields, (.name "RunAttempt"), (some "Field(description='Latest attempt recorded by this terminal run.')")⟩,
       ⟨"publication_path", .fields, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Durable publication operation, when cloud storage is configured.')")⟩,
-      ⟨"_run_id", .fields, (.either (.name "RunId") (.name "None")), (some "PrivateAttr(default=None)")⟩
-    ], ["run_id", "status", "completed_stage_ids", "failed_stage_id"]⟩,
+      ⟨"_run_id", .fields, (.either (.name "RunId") (.name "None")), (some "PrivateAttr(default=None)")⟩,
+      ⟨"_outputs", .context, (.either (.name "_RunOutputs") (.name "None")), (some "PrivateAttr(default=None)")⟩
+    ], ["outputs", "output", "run_id", "status", "completed_stage_ids", "failed_stage_id"]⟩,
     ⟨"RunBundleEntry", .representation, ["BaseModel"], [
       ⟨"path", .storage, (.name "RelPath"), none⟩,
       ⟨"bytes", .value, (.name "int"), (some "Field(ge=0)")⟩,

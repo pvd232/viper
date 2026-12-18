@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast, get_args
 from unittest.mock import patch
 
@@ -18,8 +19,8 @@ import viper.authoring as authoring
 import viper.config as config
 from examples.cpu_quickstart import training as example_training
 from tests.fixtures import write_spec_fixture
+from viper import Artifact, execution, keys
 from viper import _subprocess as subprocess
-from viper import execution, keys
 from viper._local_scope import scoped_local_resolution
 from viper._source_closure import workspace_dependency_refs
 from viper.artifact_values import Readable, StageArtifactRef
@@ -43,7 +44,7 @@ from viper.authoring import (
     variant,
 )
 from viper.authoring import input as external_input
-from viper.benchmark import RunArtifactDraft, at_least, benchmark
+from viper.benchmark import _SavedInput, at_least, benchmark
 from viper.config import ConfigTypeRef
 from viper.experiments import (
     ExperimentSpec,
@@ -1030,7 +1031,7 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
         ),
         comparator=FloatComparator(),
     )
-    prior = RunArtifactDraft(
+    prior_input = _SavedInput(
         run=RunFile.at(
             sha256="a" * 64,
             bytes=1,
@@ -1045,6 +1046,7 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
         path="inputs/datasets/holdout/test.bin",
         data_role=DataRole.BENCHMARK,
     )
+    prior = Artifact(prior_input, "01ARZ3NDEKTSV4RRFFQ69G5FAV", MappingProxyType({}))
     benchmark_draft = benchmark(
         benchmark_id="holdout",
         eval_id="eval",
@@ -1080,7 +1082,8 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
     assert selected.benchmark is not None
     assert selected.benchmark.benchmark_id == benchmark_draft.benchmark_id
     assert selected.benchmark.criteria[0].threshold == 0.9
-    selected.benchmark.splits["new"] = prior
+    assert selected.benchmark.test == prior_input
+    selected.benchmark.splits["new"] = prior_input
     assert "new" not in benchmark_draft.splits
 
 
@@ -1106,7 +1109,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
     training = existing.experiment.variants["baseline"].stages["train"]
     assert isinstance(training.spec, ComputationDraft)
     loss = training.spec.metrics[0]
-    dataset = RunArtifactDraft(
+    dataset_input = _SavedInput(
         run=RunFile.model_validate(
             ArtifactStore(tmp_path)
             .resolved_files({"runs/data/resolved.yaml": b"resolved run"})[0]
@@ -1116,7 +1119,14 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
         path="inputs/holdout.bin",
         data_role=DataRole.BENCHMARK,
     )
-    split = dataset.model_copy(update={"path": "inputs/split.bin"})
+    dataset = Artifact(
+        dataset_input, "01ARZ3NDEKTSV4RRFFQ69G5FAV", MappingProxyType({})
+    )
+    split = Artifact(
+        dataset_input.model_copy(update={"path": "inputs/split.bin"}),
+        dataset.run_id,
+        MappingProxyType({}),
+    )
     evaluation = stage(
         module.evaluate,
         config=config.EvalConfig(),
@@ -1815,12 +1825,20 @@ def test_download_input_roots_require_an_input_at_freezing() -> None:
         )
 
 
+def _quickstart_inputs() -> tuple[authoring.ExternalInputDraft]:
+    """Reuse the actual local input declared by the quickstart."""
+    assert isinstance(example_training.spec, ComputationDraft)
+    dataset = example_training.spec.inputs["dataset"]
+    assert isinstance(dataset, authoring.ExternalInputDraft)
+    return (dataset,)
+
+
 def test_stage_uses_the_decorators_config_defaults() -> None:
     """Omitting config preserves the decorator's config class and defaults."""
     assert isinstance(example_training.spec, ComputationDraft)
     selected = stage(
         example_training.spec.implementation,
-        inputs=example_training.spec.inputs,
+        inputs=_quickstart_inputs(),
         outputs=example_training.spec.outputs,
         metrics=example_training.spec.metrics,
         objective=example_training.spec.objective,
@@ -1834,7 +1852,7 @@ def test_stage_defaults_to_verified_reuse_with_explicit_opt_out() -> None:
     """Preserve default reuse and explicit recomputation in Python stage drafts."""
     assert isinstance(example_training.spec, ComputationDraft)
     arguments = {
-        "inputs": example_training.spec.inputs,
+        "inputs": _quickstart_inputs(),
         "outputs": example_training.spec.outputs,
         "metrics": example_training.spec.metrics,
         "objective": example_training.spec.objective,
@@ -2008,7 +2026,7 @@ def test_stage_requires_values_for_required_custom_config_fields() -> None:
     with pytest.raises(ValidationError, match="epochs"):
         stage(
             fit,
-            inputs=example_training.spec.inputs,
+            inputs=_quickstart_inputs(),
             outputs=example_training.spec.outputs,
             metrics=example_training.spec.metrics,
             objective=example_training.spec.objective,

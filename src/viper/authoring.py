@@ -27,7 +27,6 @@ from pydantic import (
 )
 
 from . import keys
-from ._artifact_selection import artifact_producer, saved_artifact_selection
 from ._graph import enroll_plan_inputs
 from ._offload import current_session
 from ._schema import RelPath, RNGSeed
@@ -46,13 +45,13 @@ from ._verification.plan import (
     verify_run_plan_relationships,
     verify_workspace_sources,
 )
-from .artifact_values import ArtifactPointer, StageArtifactRef
+from .artifact_values import Artifact, ArtifactPointer, StageArtifactRef
 from .benchmark import (
     BenchmarkDraft,
     BenchmarkSpec,
     MetricCriterion,
-    RunArtifactDraft,
     _check_metric_bindings,
+    _SavedInput,
 )
 from .config import (
     Config,
@@ -119,7 +118,6 @@ from .references import (
     GitSource,
     PlanFile,
     PointerFile,
-    RunKey,
     _FileIdentity,
     is_local_file,
     output_pointer_path,
@@ -175,7 +173,6 @@ from .storage import (
     local_artifact_store,
     workflow,
 )
-from .verification import select_artifact_in_run
 from .workspace import checked_plan_reference, checked_plan_stages
 
 
@@ -272,7 +269,8 @@ class ExternalInputDraft(BaseModel):
     data_role: DataRole
 
 
-StageInputDraft = ExternalInputDraft | RunArtifactDraft | StageDraftOutputRef
+_BoundStageInput = ExternalInputDraft | _SavedInput | StageDraftOutputRef
+StageInputDraft = ExternalInputDraft | Artifact | StageDraftOutputRef
 
 
 class InputBinding(BaseModel):
@@ -283,7 +281,7 @@ class InputBinding(BaseModel):
     name: InputName = Field(
         description="Key used to read this input in context.inputs."
     )
-    source: RunArtifactDraft | StageDraftOutputRef = Field(
+    source: _SavedInput | StageDraftOutputRef = Field(
         description="Artifact selected from an earlier stage or completed run."
     )
 
@@ -335,7 +333,7 @@ class ComputationDraft(BaseSpecDraft):
     )
     file_access: StageFileAccessMode = "unrestricted"
 
-    inputs: dict[InputName, StageInputDraft] = Field(default_factory=dict)
+    inputs: dict[InputName, _BoundStageInput] = Field(default_factory=dict)
     input_roots: Literal["any", "download"] = "any"
     objective: MetricObjectiveDraft | None = None
     eval_id: EvalId | None = None
@@ -806,7 +804,7 @@ def _spec_path(document: ExperimentSpec | VariantSpec | BenchmarkSpec) -> RelPat
 def _freeze_input(
     root: Path,
     stages: Mapping[StageId, StageDraft],
-    draft: StageInputDraft,
+    draft: _BoundStageInput,
     cache: dict[int, InputRef] | None = None,
     *,
     destination: StorageDestination | None = None,
@@ -984,8 +982,12 @@ def input(
 
 @overload
 def input(
-    name: InputName, *, source: RunArtifactDraft | StageDraftOutputRef
+    name: InputName, *, source: Artifact, path: RelPath | None = None
 ) -> InputBinding: ...
+
+
+@overload
+def input(name: InputName, *, source: StageDraftOutputRef) -> InputBinding: ...
 
 
 def input(
@@ -993,17 +995,29 @@ def input(
     *,
     path: RelPath | None = None,
     data_role: DataRole | None = None,
-    source: RunArtifactDraft | StageDraftOutputRef | None = None,
+    source: Artifact | StageDraftOutputRef | None = None,
 ) -> ExternalInputDraft | InputBinding:
     """Name a local file or upstream artifact for access through context.inputs.
 
     Local files require path and data_role. Upstream artifacts use source and
-    retain their producer's data role.
+    retain their producer's data role. For a saved artifact, path can override
+    the destination beneath inputs/ in this stage's workspace.
     """
     if source is not None:
-        if path is not None or data_role is not None:
-            raise ValueError("source inputs retain their existing path and data role")
-        return InputBinding(name=name, source=source)
+        if data_role is not None:
+            raise ValueError("source inputs retain their producer's data role")
+        bound = source._input if isinstance(source, Artifact) else source
+        if path is not None:
+            if not isinstance(bound, _SavedInput):
+                raise ValueError("only saved artifacts accept a destination path")
+            bound = _SavedInput(
+                run=bound.run,
+                artifact=bound.artifact,
+                benchmark_result=bound.benchmark_result,
+                path=path,
+                data_role=bound.data_role,
+            )
+        return InputBinding(name=name, source=bound)
     if path is None or data_role is None:
         raise ValueError("local inputs require path and data_role")
     return ExternalInputDraft(name=name, path=path, data_role=data_role)
@@ -1012,75 +1026,28 @@ def input(
 def _stage_inputs(
     inputs: tuple[StageInputDraft | InputBinding, ...]
     | Mapping[InputName, StageInputDraft],
-) -> dict[InputName, StageInputDraft]:
+) -> dict[InputName, _BoundStageInput]:
     """Resolve input names while preserving each selected artifact's producer."""
-    selected: dict[InputName, StageInputDraft] = {}
-    entries: (
-        tuple[tuple[InputName, StageInputDraft], ...]
-        | list[tuple[InputName, StageInputDraft]]
-    )
+    selected: dict[InputName, _BoundStageInput] = {}
+    entries: list[tuple[InputName, StageInputDraft | _SavedInput]]
     if isinstance(inputs, Mapping):
-        entries = tuple(inputs.items())
+        entries = list(inputs.items())
     else:
         entries = []
         for value in inputs:
             if isinstance(value, InputBinding):
                 entries.append((value.name, value.source))
-            elif isinstance(value, ExternalInputDraft):
-                entries.append((value.name, value))
             elif isinstance(value, StageDraftOutputRef):
                 entries.append((value.output_name, value))
             else:
-                entries.append((value.artifact.artifact_name, value))
+                entries.append((value.name, value))
     for name, value in entries:
         if isinstance(value, ExternalInputDraft) and value.name != name:
             raise ValueError("input name conflicts with its mapping key")
         if name in selected:
             raise ValueError(f"duplicate input name: {name!r}")
-        selected[name] = value
+        selected[name] = value._input if isinstance(value, Artifact) else value
     return selected
-
-
-def run_artifact(
-    run: RunKey,
-    stage_id: StageId | None = None,
-    artifact_name: OutputName | None = None,
-    *,
-    root: Path | None = None,
-    path: RelPath | None = None,
-    data_role: DataRole | None = None,
-    trusted_source_repositories: frozenset[str] = frozenset(),
-) -> RunArtifactDraft:
-    """Select a saved artifact without loading its payload.
-
-    Pass a resolved.yaml path, full indexed run ID, cloud URI or run reference.
-    Omit the names to select the run's terminal artifact. Use both names for
-    another output. The producer supplies the data role and default input path.
-    """
-    with saved_artifact_selection(run, stage_id, artifact_name, root) as (
-        root,
-        reference,
-        selection,
-    ):
-        fetcher, policy, pointer, producer = artifact_producer(
-            root, reference, selection, None, trusted_source_repositories
-        )
-        with fetcher:
-            _, _, _, declaration, _ = select_artifact_in_run(
-                pointer,
-                verified_run=producer,
-                policy=policy,
-                fetcher=fetcher,
-                expected_data_role=data_role,
-            )
-            default_path = f"inputs/{pointer.artifact.artifact_name}"
-            return RunArtifactDraft(
-                run=reference,
-                artifact=pointer.artifact,
-                benchmark_result=pointer.benchmark_result,
-                path=path or f"{default_path}/{declaration.relative_path}",
-                data_role=declaration.data_role,
-            )
 
 
 def download(
@@ -1369,7 +1336,7 @@ def _compile_plan(
         benchmark_draft = draft.benchmark
 
         def resolve_benchmark_input(
-            value: RunArtifactDraft,
+            value: _SavedInput,
         ) -> PointerFile:
             """Freeze one benchmark input as an exact completed-run pointer."""
             selected = _freeze_input(
@@ -1671,7 +1638,7 @@ def freeze_stage_plan(
         stage_payload = selected_stage.model_dump(mode="python")
         for name, dependency in future.items():
             draft = supplied[name]
-            if not isinstance(draft, RunArtifactDraft):
+            if not isinstance(draft, _SavedInput):
                 raise StageSelectionError(
                     "standalone inputs must select completed runs"
                 )

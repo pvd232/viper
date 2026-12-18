@@ -52,7 +52,8 @@ from ._terminal import (
 )
 from .artifact_values import ArtifactPointer, StageArtifactRef
 from .artifacts import ArtifactStorageStatus, artifact_storage, artifact_storage_many
-from .authoring import StageSelectionError, run_artifact
+from .artifacts import artifact as saved_artifact
+from .authoring import StageSelectionError
 from .authoring import freeze_stage_plan as freeze_saved_stage
 from .authoring import input as author_input
 from .benchmark import BenchmarkResult
@@ -885,10 +886,10 @@ def freeze_stage_plan(
             bindings = tuple(
                 author_input(
                     item.name,
-                    source=run_artifact(
+                    source=saved_artifact(
                         item.run_path,
-                        item.stage_id,
                         item.artifact_name,
+                        stage=item.stage_id,
                         root=root,
                         trusted_source_repositories=trusted_source_repositories,
                     ),

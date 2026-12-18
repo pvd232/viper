@@ -245,6 +245,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.artifact_values.ResolvedBundleArtifact': ('evidence', (('context', 'kind'), ('evidence', 'relative_path'), ('evidence', 'members'))),  # noqa: E501
     'viper.artifact_values.Readable': ('signature', ()),  # noqa: E501
     'viper.artifact_values._FileObject': ('evidence', (('source', 'identity'), ('evidence', '_opener'))),  # noqa: E501
+    'viper.artifact_values.Artifact': ('view', (('source', '_input'), ('producer', '_run_id'), ('value', '_value'))),  # noqa: E501
     'viper.artifact_values._Reader': ('view', (('source', '_file'),)),  # noqa: E501
     'viper.artifact_values.ReadInputs': ('view', ()),  # noqa: E501
     'viper.artifacts.ArtifactLocalCopy': ('locator', (('storage', 'location'), ('storage', 'state'))),  # noqa: E501
@@ -264,7 +265,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.authoring.FrozenPlanFiles': ('value', (('producer', 'run'), ('value', 'reference'), ('storage', 'files'), ('value', 'publication_path'))),  # noqa: E501
     'viper.authoring.StageSelectionError': ('failure', ()),  # noqa: E501
     'viper.benchmark.MetricCriterion': ('definition', (('definition', 'metric_id'), ('definition', 'comparison'), ('definition', 'threshold'))),  # noqa: E501
-    'viper.benchmark.RunArtifactDraft': ('definition', (('producer', 'run'), ('source', 'artifact'), ('definition', 'benchmark_result'), ('storage', 'path'), ('definition', 'data_role'))),  # noqa: E501
+    'viper.benchmark._SavedInput': ('definition', (('producer', 'run'), ('source', 'artifact'), ('definition', 'benchmark_result'), ('storage', 'path'), ('definition', 'data_role'))),  # noqa: E501
     'viper.benchmark.BenchmarkDraft': ('definition', (('definition', 'benchmark_id'), ('definition', 'eval_id'), ('definition', 'test'), ('definition', 'splits'), ('definition', 'metrics'), ('definition', 'criteria'), ('definition', 'execution_count'))),  # noqa: E501
     'viper.benchmark.BenchmarkSpec': ('definition', (('context', 'schema_version'), ('definition', 'benchmark_id'), ('definition', 'eval_id'), ('definition', 'test'), ('definition', 'splits'), ('definition', 'metric_ids'), ('definition', 'criteria'), ('definition', 'execution_count'))),  # noqa: E501
     'viper.benchmark.ArtifactComparisonReceipt': ('verification', (('source', 'artifact'), ('evidence', 'candidate_stage'), ('evidence', 'confirmation_stage'), ('evidence', 'candidate_digest'), ('evidence', 'confirmation_digest'))),  # noqa: E501
@@ -331,7 +332,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.execution.errors.BenchmarkExecutionError': ('failure', ()),  # noqa: E501
     'viper.execution.errors.RunExportError': ('failure', ()),  # noqa: E501
     'viper.execution.results.RunRegistration': ('evidence', (('evidence', 'operation_path'), ('evidence', 'sources'))),  # noqa: E501
-    'viper.execution.results.RunExecutionResult': ('result', (('fields', 'record'), ('fields', 'reference'), ('storage', 'path'), ('fields', 'journal_path'), ('fields', 'latest_attempt'), ('fields', 'publication_path'), ('fields', '_run_id'))),  # noqa: E501
+    'viper.execution.results._RunOutputs': ('view', (('producer', 'reference'), ('storage', 'root'), ('constraints', 'trusted_source_repositories'), ('selector', 'names'))),  # noqa: E501
+    'viper.execution.results.RunExecutionResult': ('result', (('fields', 'record'), ('fields', 'reference'), ('storage', 'path'), ('fields', 'journal_path'), ('fields', 'latest_attempt'), ('fields', 'publication_path'), ('fields', '_run_id'), ('context', '_outputs'))),  # noqa: E501
     'viper.execution.results.RunBundleEntry': ('representation', (('storage', 'path'), ('value', 'bytes'), ('source', 'sha256'), ('source', 'source'))),  # noqa: E501
     'viper.execution.results.RunBundleSnapshot': ('representation', (('source', 'source_sha256'), ('value', 'members'))),  # noqa: E501
     'viper.execution.results.RunBundleManifest': ('representation', (('context', 'schema_version'), ('value', 'root_run'), ('value', 'entries'), ('value', 'snapshots'))),  # noqa: E501

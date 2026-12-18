@@ -61,8 +61,8 @@ local or cloud storage layout.
 
 To obtain an immutable reference, use `from viper import runs` and call
 `runs.resolve(run_path)` or `runs.resolve(run_id)` for a uniquely indexed run.
-For a new plan, `run_artifact(run_path, "train", "model")` accepts the same
-key directly.
+For a new plan, use `from viper import artifact` and pass
+`artifact(run_path, "model", stage="train")` directly as a stage input.
 
 VIPER checks every selected source and existing destination before writing; it
 rejects overlapping paths or different existing bytes. Payloads are copied in
@@ -159,9 +159,9 @@ the [CPU quickstart](../../examples/cpu_quickstart.py) and select both output ha
 checkpoint_inputs = (training.outputs["model"], training.outputs["resume_state"])
 ```
 
-For a completed run, select both files with `run_artifact()` and pass them under
-those same input names. Include the dataset and any other inputs your function
-uses in the new stage's `inputs` tuple.
+For a completed run, pass `result.outputs["model"]` and
+`result.outputs["resume_state"]` under those same input names. Include the
+dataset and any other inputs your function uses in the new stage's `inputs` tuple.
 
 This complete PyTorch example performs one update, saves a checkpoint, and
 restores it into a new model, optimizer, and loader. It verifies that the next

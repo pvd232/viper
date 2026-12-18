@@ -511,7 +511,7 @@ configurations and stages. Each run records one variant and replicate.
 Edit the sample JOURNAL.md to record hypotheses and observations. The
 holdout_data experiment owns the fixed test dataset and split. VIPER manages
 the YAML evidence and physical artifact storage. Open a saved run's
-estimator through viper.artifacts.artifact().
+estimator through viper.artifact().
 """,
         "benchmarks/README.md": """# Benchmarks
 
@@ -549,13 +549,12 @@ from {package}.stages.embed import embed
 from {package}.stages.eval import eval
 from {package}.stages.train import train, training_loss
 
-from viper import execution
+from viper import artifact, execution
 from viper.authoring import (
     experiment,
     input,
     plan,
     replicate,
-    run_artifact,
     stage,
     variant,
 )
@@ -646,20 +645,14 @@ if __name__ == "__main__":
         )
 
         # The benchmark and eval require the immutable completed data reference.
-        test_data = run_artifact(
-            data_reference,
-            "build", "test_data",
-        )
-        test_split = run_artifact(
-            data_reference,
-            "build", "test_split",
-        )
+        test_data = artifact(data_reference, "test_data")
+        test_split = artifact(data_reference, "test_split")
         embedded = stage(
             embed,
             stage_id="embed",
             config=EmbedConfig(dimensions=1),
             file_access="declared",
-            inputs=(run_artifact(training_data.reference),),
+            inputs=(training_data.output,),
             outputs={{
                 'embedding': output(
                     relative_path="features.json",
@@ -761,7 +754,7 @@ if __name__ == "__main__":
 
 from argparse import ArgumentParser
 
-from viper.artifacts import artifact
+from viper import artifact
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)

@@ -21,6 +21,7 @@ import viper.execution._metric as metric_execution
 from tests.test_authoring import _compiled_plan
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
+from viper import Artifact, artifact
 from viper._cloud import (
     GcsRepository,
     SnapshotInventory,
@@ -74,6 +75,7 @@ from viper.references import (
     snapshot_location,
     storage_file,
 )
+from viper.roles import DataRole
 from viper.runs import RunAttempt, RunPlan, RunResult
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import ComputationApplication, ComputationResult, TrainApplication
@@ -378,7 +380,13 @@ def _reference_selection(
         estimator=selected,
     )
     spec = TrainApplication.model_construct(
-        outputs={"model": OutputSpec.model_construct(data_role="train")}
+        outputs={
+            "model": OutputSpec.model_construct(
+                kind="bundle" if bundle else "file",
+                relative_path="model" if bundle else "weights.bin",
+                data_role=DataRole.TRAIN,
+            )
+        }
     )
     artifact = (
         ResolvedBundleArtifact(
@@ -468,17 +476,21 @@ def test_artifact_object_binds_before_opening_selected_payload(
     )
     forbidden = Mock(side_effect=AssertionError("binding materialized the payload"))
     monkeypatch.setattr(fetcher, "path", forbidden)
-    value = artifact_access.artifact(pointer.run, "train", "model", root=tmp_path)
+    value = artifact(pointer.run, "model", stage="train", root=tmp_path)
     forbidden.assert_not_called()
     assert not (tmp_path / ".viper/store/objects").exists()
+    assert isinstance(value, Artifact)
+    assert value.data_role == DataRole.TRAIN
+    assert value.name == "model" and value.stage_id == "train"
+    assert value.run_id == producer.plan.run.run_id
     if bundle:
-        assert not isinstance(value, Readable)
-        assert tuple(value) == ("weights.bin", "z/config.json")
-        selected = value["weights.bin"]
+        assert tuple(value.members) == ("weights.bin", "z/config.json")
+        selected = value.members["weights.bin"]
+        assert isinstance(selected, Readable)
     else:
-        assert isinstance(value, Readable)
+        with pytest.raises(TypeError):
+            _ = value.members
         selected = value
-    assert isinstance(selected, Readable)
     assert not hasattr(selected, "identity")
     assert not hasattr(selected, "path")
     with pytest.raises(LocalStoreError, match="unavailable"), selected.open():
@@ -504,10 +516,9 @@ def test_artifact_object_binds_before_opening_selected_payload(
     with PayloadLocks(tmp_path).exclusive(identity) as acquired:
         assert acquired
     if bundle:
-        assert not isinstance(value, Readable)
         with (
             pytest.raises(LocalStoreError, match="unavailable"),
-            value["z/config.json"].open(),
+            value.members["z/config.json"].open(),
         ):
             pytest.fail("unopened bundle members must remain absent")
 
@@ -568,8 +579,8 @@ def test_cloud_checkpoint_inference_manages_local_lifetime(
     monkeypatch.chdir(tmp_path)
     model = torch.nn.Linear(2, 2, bias=False)
     assert not provider.fetch_to_path_calls
-    weights = artifact_access.artifact(pointer.run)
-    assert isinstance(weights, Readable)
+    weights = artifact(pointer.run)
+    assert isinstance(weights, Artifact)
     with weights.open() as stream:
         model.load_state_dict(torch.load(stream, map_location="cpu", weights_only=True))
         with torch.inference_mode():

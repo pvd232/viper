@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -9,8 +10,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from .._schema import SHA256, RelPath
+from ..artifact_values import Artifact
 from ..benchmark import BenchmarkResult
-from ..ids import ReplicateId, RunId, StageId, VariantId
+from ..ids import OutputName, ReplicateId, RunId, StageId, VariantId
 from ..references import (
     BenchmarkFile,
     RunFile,
@@ -25,6 +27,37 @@ class RunRegistration:
 
     operation_path: Path
     sources: tuple[StageResultSnapshotRef, ...]
+
+
+@dataclass(frozen=True)
+class _RunOutputs(Mapping[OutputName, Artifact]):
+    """Read saved outputs from the exact publication that completed execution."""
+
+    reference: RunFile
+    root: Path
+    trusted_source_repositories: frozenset[str]
+    names: tuple[OutputName, ...]
+
+    def _select(self, name: OutputName | None = None) -> Artifact:
+        from ..artifacts import artifact  # noqa: PLC0415
+
+        return artifact(
+            self.reference,
+            name,
+            root=self.root,
+            trusted_source_repositories=self.trusted_source_repositories,
+        )
+
+    def __getitem__(self, name: OutputName) -> Artifact:
+        if name not in self.names:
+            raise KeyError(name)
+        return self._select(name)
+
+    def __iter__(self) -> Iterator[OutputName]:
+        return iter(self.names)
+
+    def __len__(self) -> int:
+        return len(self.names)
 
 
 class RunExecutionResult(BaseModel):
@@ -50,6 +83,21 @@ class RunExecutionResult(BaseModel):
     # Populated only from independently verified run evidence, never from path
     # conventions or a deserialized adapter result.
     _run_id: RunId | None = PrivateAttr(default=None)
+    _outputs: _RunOutputs | None = PrivateAttr(default=None)
+
+    @property
+    def outputs(self) -> Mapping[OutputName, Artifact]:
+        """Select by name. Use artifact(..., stage=...) for repeated names."""
+        if self._outputs is None or self._outputs.reference != self.reference:
+            raise ValueError("verified output selection is unavailable")
+        return self._outputs
+
+    @property
+    def output(self) -> Artifact:
+        """Select the declared estimator, even when other outputs were produced."""
+        if self._outputs is None or self._outputs.reference != self.reference:
+            raise ValueError("verified output selection is unavailable")
+        return self._outputs._select()
 
     @property
     def run_id(self) -> RunId:

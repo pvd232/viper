@@ -350,14 +350,13 @@ def test_artifact_selection_preserves_defaults_names_and_ambiguity() -> None:
     assert select_artifact((first, second), "report") == second
     assert select_artifact((first, second), default=first) == first
     assert select_artifact((first, duplicate_name), duplicate_name) == duplicate_name
-    for candidates, selection in (
-        ((first, second), None),
-        ((first, duplicate_name), "model"),
-        ((first,), "missing"),
-        ((first,), second),
-    ):
-        with pytest.raises(ValueError, match="absent or ambiguous"):
-            select_artifact(candidates, selection)
+    with pytest.raises(ValueError, match="ambiguous.*evaluate, train.*stage="):
+        select_artifact((first, second))
+    with pytest.raises(ValueError, match="ambiguous.*other, train.*stage="):
+        select_artifact((first, duplicate_name), "model")
+    for selection in ("missing", second):
+        with pytest.raises(ValueError, match="absent"):
+            select_artifact((first,), selection)
 
 
 def test_storage_observes_each_shared_identity_once(

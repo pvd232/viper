@@ -139,6 +139,10 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
                     "derived",
                     "The executor fixes the local backend",
                 ),
+                ("execution/results.py", "RunExecutionResult"): (
+                    "derived",
+                    "Keep the verified output lookup in private execution context",
+                ),
                 ("execution/results.py", "RunExportResult"): (
                     "derived",
                     "Resolve manifest.json under the bundle path",
@@ -859,7 +863,18 @@ def review(
         "fd0d422b839b68cbb8729e6b34b8347593de255a6e3a0d8236a73f5eb4d28631"
     ):
         raise ValueError("changed compiler decision coverage")
-    reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(extra - compiler))
+    # The saved input retains its original inventory position. Its read view
+    # and the completed-run output lookup each require a separate witness.
+    artifact_keys = {
+        ("benchmark.py", "_SavedInput"),
+        ("artifact_values.py", "Artifact"),
+        ("execution/results.py", "_RunOutputs"),
+    }
+    historical = ("benchmark.py", "RunArtifactDraft")
+    if not artifact_keys <= extra or historical in extra:
+        raise ValueError("changed saved output decision coverage")
+    original = (extra - compiler - artifact_keys) | {historical}
+    reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(original))
     expected = "6cc327c4a8ba915a57c28848a55dcfa299e0d1ef88d500226b634a91bf78eb64"
     if hashlib.sha256(reviewed.encode()).hexdigest() != expected:
         raise ValueError("changed library decision coverage")

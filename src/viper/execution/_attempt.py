@@ -129,7 +129,7 @@ from ._stage import (
     execute_stage_process,
 )
 from .errors import RestoreError, RunAdmissionError, RunError
-from .results import ConfirmationRunResult, RunExecutionResult
+from .results import ConfirmationRunResult, RunExecutionResult, _RunOutputs
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1015,6 +1015,18 @@ def execute_attempt(
             )
             result = publish_terminal(resolved_run, attempt, terminal_raw)
             result._run_id = verified_run.plan.run.run_id
+            result._outputs = _RunOutputs(
+                result.reference,
+                root,
+                trusted_source_repositories,
+                tuple(
+                    dict.fromkeys(
+                        name
+                        for completed in verified_run.resolved_stages.values()
+                        for name in completed.artifacts
+                    )
+                ),
+            )
             _index_completed_run(root, result.reference, verified_run)
             capture_completed_journal(root, result.reference, verified_run)
             if progress:

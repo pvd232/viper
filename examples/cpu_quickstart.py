@@ -6,7 +6,6 @@ import json
 
 from viper import execution
 from viper.artifact_values import Readable
-from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import TrainConfig
 from viper.metrics import measure, metric, min
@@ -131,7 +130,5 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    model = artifact(resolved_run.reference)
-    assert isinstance(model, Readable)
-    print(f"model: {model.read_text().strip()}")
+    print(f"model: {resolved_run.output.read_text().strip()}")
     print(f"result: {resolved_run.path}")

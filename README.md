@@ -98,7 +98,6 @@ import json
 
 from viper import execution
 from viper.artifact_values import Readable
-from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import TrainConfig
 from viper.metrics import measure, metric, min
@@ -234,16 +233,18 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    model = artifact(resolved_run.reference)
-    assert isinstance(model, Readable)
-    print(f"model: {model.read_text().strip()}")
+    print(f"model: {resolved_run.output.read_text().strip()}")
     print(f"result: {resolved_run.path}")
 ```
 
-To reopen the model later, pass the saved manifest to
-`artifact(resolved_run.path)`. In the same workspace, you can also use
-`artifact(resolved_run.run_id)` for a uniquely indexed run. Use
-`artifact(resolved_run.run_id, "train", "model")` to select a specific output.
+The run's declared estimator is `resolved_run.output`. Select its checkpoint
+with `resolved_run.outputs["resume_state"]`. You can pass either artifact to
+a later stage or open it directly.
+
+To reopen an output later, use `from viper import artifact`. Pass a manifest
+to `artifact(resolved_run.path)` or a unique ID to `artifact(resolved_run.run_id)`.
+Use `artifact(run_id, "model", stage="train")` when several stages produced
+an output called `model`.
 The [catalog guide](docs/how-to/catalog-knowledge-mcp.md#inspect-artifact-storage)
 covers lookup by ID and reuse in another experiment.
 
@@ -281,7 +282,7 @@ after successful workflow completion and verified cloud publication. The default
 After training, copy the printed `resolved.yaml` path. The
 [cloud training and inference workflow](docs/how-to/cloud-storage.md#execute-with-cloud-publication)
 shows complete programs for publishing a model and opening it later with
-`viper.artifacts.artifact(run_path).open()`. The catalog provides another
+`viper.artifact(run_path).open()`. The catalog provides another
 selection route. VIPER restores missing payloads and automatically offloads
 eligible local copies. The saved YAML and catalog keep the identities required
 for later access.

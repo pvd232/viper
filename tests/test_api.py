@@ -27,6 +27,7 @@ from tests.test_verification_acceptance import POLICY, build_complete_fixture
 from viper import _subprocess as subprocess
 from viper import (
     api,
+    artifact,
     artifact_values,
     artifacts,
     authoring,
@@ -1873,6 +1874,7 @@ def _public_classes(entry: Any) -> set[type]:
                 members.append(member)
     # Deferred imports in these modules keep the worker dependency set small.
     imports = {
+        artifact_values.__name__: dict(_SavedInput=benchmark._SavedInput),
         cloud.__name__: dict(TransferLimits=TransferLimits),
         runs.__name__: dict(RunRegistration=RunRegistration),
         diagnostics.__name__: dict(
@@ -1918,13 +1920,15 @@ def test_public_run_operations() -> None:
 
 def test_no_storage_types_in_authoring() -> None:
     """Keep storage implementation types out of calls and directly reached objects."""
+    assert not hasattr(authoring, "run_artifact")
+    assert not hasattr(authoring, "RunArtifactDraft")
     assert not hasattr(artifact_values, "FileObject")
     assert not hasattr(artifact_values, "ArtifactObject")
     assert not hasattr(artifact_values, "artifact_value")
     assert not hasattr(references, "FileIdentity")
     entry_points = (
         authoring.input,
-        authoring.run_artifact,
+        artifact,
         authoring.download,
         authoring.stage,
         authoring.plan,

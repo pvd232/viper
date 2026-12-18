@@ -12,6 +12,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -20,24 +21,22 @@ import viper.artifacts as artifact_access
 from examples.cpu_quickstart import training as quickstart_training
 from tests._documentation import ROOT, code_blocks, python_blocks
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
+from viper import Artifact, api, artifact, execution
 from viper import _subprocess as subprocess
-from viper import api, execution
 from viper import metrics as public_metrics
 from viper import runs as saved_runs
 from viper._cloud import GcsRepository
 from viper._offload import load_operation
 from viper._source import RunFetcher
 from viper._workers.objects import LiveOutputObjects
-from viper.artifact_values import ArtifactPointer, Readable, StageArtifactRef
+from viper.artifact_values import ArtifactPointer, StageArtifactRef
 from viper.authoring import (
     InputBinding,
-    RunArtifactDraft,
     freeze_stage_plan,
     input,
     plan,
-    run_artifact,
 )
-from viper.benchmark import BenchmarkResult
+from viper.benchmark import BenchmarkResult, _SavedInput
 from viper.catalog import ArtifactQuery, catalog
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationPolicy
@@ -164,7 +163,7 @@ def _independent_stage(
         assert isinstance(spec, ComputationApplication)
         for binding in inputs:
             draft = binding.source
-            assert isinstance(draft, RunArtifactDraft)
+            assert isinstance(draft, _SavedInput)
             selected = spec.inputs[binding.name]
             assert isinstance(selected, StoredInputRef)
             assert isinstance(selected.pointer, PointerFile)
@@ -401,8 +400,8 @@ def test_extended_examples_execute_complete_workflows(
             assert [pair[1] for pair in pairs] == [8.0, 12.0]
             assert [pair[0] for pair in pairs] == pytest.approx([8.0, 12.0], abs=0.001)
             candidate = predictions[0]
-            model = run_artifact(candidate)
-            proof_ref = model.benchmark_result
+            model = artifact(candidate)
+            proof_ref = model._input.benchmark_result
             assert proof_ref is not None
             independent = _independent_stage(
                 root, candidate, "eval", inputs=(input("model", source=model),)
@@ -452,7 +451,7 @@ def test_extended_examples_execute_complete_workflows(
                 root,
                 models[0],
                 "train",
-                inputs=(input("dataset", source=run_artifact(retrieved.path)),),
+                inputs=(input("dataset", source=retrieved.output),),
             )
             assert json.loads(
                 _artifact(root, trained.path, "train", "model").read_text()
@@ -485,7 +484,7 @@ def test_extended_examples_execute_complete_workflows(
                 "report",
                 inputs=(
                     input(
-                        "dataset", source=run_artifact(runs[0], "prepare", "dataset")
+                        "dataset", source=artifact(runs[0], "dataset", stage="prepare")
                     ),
                 ),
             )
@@ -758,8 +757,8 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     assert isinstance(promotion["promoted"].stored_at, StoredFile)
     assert promotion["promoted"].stored_at.snapshot.kind == "gcs"
     assert promotion["stream"].closed
-    promoted_model = artifact_access.artifact(promotion["promoted"])
-    assert isinstance(promoted_model, Readable)
+    promoted_model = artifact(promotion["promoted"])
+    assert isinstance(promoted_model, Artifact)
     assert json.loads(promoted_model.read_text())["weight"] == pytest.approx(
         2, abs=1e-5
     )
@@ -848,8 +847,8 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
     )
     result_path = root / result_line.removeprefix("result: ")
     assert result_path.is_file()
-    model = artifact_access.artifact(result_path)
-    assert isinstance(model, Readable)
+    model = artifact(result_path)
+    assert isinstance(model, Artifact)
     assert not hasattr(model, "identity")
     weight = json.loads(model.read_text(encoding="utf-8"))["weight"]
     assert weight == pytest.approx(2, abs=1e-5)
@@ -861,8 +860,8 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
         .items
     )
     assert len(rows) == 1
-    selected = artifact_access.artifact(rows[0], root=root)
-    assert isinstance(selected, Readable)
+    selected = artifact(rows[0], root=root)
+    assert isinstance(selected, Artifact)
     assert not hasattr(selected, "identity")
     assert selected.read_text() == model.read_text()
     with workflow(root):
@@ -906,8 +905,8 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
             for line in repeated.stdout.splitlines()
             if line.startswith("result: ")
         )
-        repeated_model = artifact_access.artifact(repeated_path)
-        assert isinstance(repeated_model, Readable)
+        repeated_model = artifact(repeated_path)
+        assert isinstance(repeated_model, Artifact)
         assert not hasattr(repeated_model, "identity")
         assert repeated_model.read_bytes() == model.read_bytes()
 
@@ -992,11 +991,14 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
     )
     saved_inputs = {}
     for name in ("test_data", "test_split"):
-        saved_inputs[name] = RunArtifactDraft(
+        binding = _SavedInput(
             run=reference,
             artifact=StageArtifactRef(stage_id="build", artifact_name=name),
             path=f"inputs/{name}.json",
             data_role=DataRole.BENCHMARK,
+        )
+        saved_inputs[name] = Artifact(
+            binding, "01ARZ3NDEKTSV4RRFFQ69G5FAV", MappingProxyType({})
         )
     evaluation = namespace["evaluation_stage"](
         quickstart_training, saved_inputs["test_data"], saved_inputs["test_split"]

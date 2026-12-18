@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import (
@@ -15,7 +16,7 @@ from pydantic import (
 )
 
 from ._schema import SHA256, BenchmarkId, ProtocolModel, RelPath
-from .artifact_values import StageArtifactRef
+from .artifact_values import Artifact, StageArtifactRef
 from .ids import EvalId, InputName, MetricId
 from .inputs import validate_stored_input_path
 from .metrics import MetricCriterionDraft, MetricDraft, metric_definition
@@ -40,8 +41,8 @@ class MetricCriterion(ProtocolModel):
     threshold: float = Field(allow_inf_nan=False)
 
 
-class RunArtifactDraft(BaseModel):
-    """Select one artifact from a completed run."""
+class _SavedInput(BaseModel):
+    """Bind a verified saved output to a path in the consuming workspace."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -86,8 +87,8 @@ class BenchmarkDraft(BaseModel):
 
     benchmark_id: BenchmarkId
     eval_id: EvalId
-    test: RunArtifactDraft
-    splits: dict[InputName, RunArtifactDraft] = Field(min_length=1)
+    test: _SavedInput
+    splits: dict[InputName, _SavedInput] = Field(min_length=1)
     metrics: tuple[MetricDraft[Any], ...] = Field(min_length=1)
     criteria: tuple[MetricCriterionDraft, ...] = ()
     execution_count: Literal[2] = 2
@@ -235,8 +236,8 @@ def benchmark(
     *,
     benchmark_id: BenchmarkId,
     eval_id: EvalId,
-    test: RunArtifactDraft,
-    splits: dict[InputName, RunArtifactDraft],
+    test: Artifact,
+    splits: Mapping[InputName, Artifact],
     metrics: tuple[MetricDraft[Any], ...],
     criteria: tuple[MetricCriterionDraft, ...] = (),
 ) -> BenchmarkDraft:
@@ -244,8 +245,8 @@ def benchmark(
     return BenchmarkDraft(
         benchmark_id=benchmark_id,
         eval_id=eval_id,
-        test=test,
-        splits=splits,
+        test=test._input,
+        splits={key: value._input for key, value in splits.items()},
         metrics=metrics,
         criteria=criteria,
     )

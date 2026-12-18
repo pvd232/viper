@@ -5,7 +5,6 @@ from argparse import ArgumentParser
 from cpu_quickstart import study
 
 from viper import execution
-from viper.artifacts import artifact
 from viper.authoring import plan
 from viper.resume import DataLoaderConfiguration
 from viper.runtime import (
@@ -53,6 +52,6 @@ if __name__ == "__main__":
     )
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    with artifact(resolved_run.reference).open() as stream:
+    with resolved_run.output.open() as stream:
         print(f"model: {stream.read().decode('utf-8').strip()}")
     print(f"result: {resolved_run.path}")

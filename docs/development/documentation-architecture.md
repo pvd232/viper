@@ -63,7 +63,7 @@ guard selects a plan and calls `execution.run()` directly. Batch execution
 passes drafts to `execution.run_many()`. Local examples use the source and
 environment inferred from the committed root `uv.lock`. Explicit environment
 construction belongs beside a custom hardware or dependency-file requirement.
-Read the selected estimator through `artifact(result.reference).open()`.
+Read the selected estimator through `result.output.open()`.
 Execution owns plan compilation and publication.
 
 ## Validation

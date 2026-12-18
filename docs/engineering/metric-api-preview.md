@@ -15,13 +15,13 @@ the public API review.
 - Run bundles carry the evidence for their metric streams. The recipient
   supplies the trusted manifest digest and Git source history. Validation
   reconstructs the necessary records in an isolated registry.
-- The Lean generator now links 161 Python modules, 520 classes and 1,821
+- The Lean generator now links 162 Python modules, 522 classes and 1,829
   fields. The 259 original passive declarations remain in the audit.
 
 For an existing run, use `artifact(result.path)` or `artifact(result.run_id)`.
 An ID requires one indexed publication. If several match, use its
-`resolved.yaml` path. Both forms also work with `run_artifact` when declaring
-the input to a later stage.
+`resolved.yaml` path. Both forms return an `Artifact` you can open or pass
+directly to a later stage.
 
 ## Write a metric
 

@@ -9,7 +9,8 @@ from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_clo
 from viper._source import RunFetcher
 from viper._verification.storage import fetch_local_file_bytes
 from viper.artifact_values import ArtifactPointer, StageArtifactRef
-from viper.authoring import RunArtifactDraft, _freeze_input
+from viper.authoring import _freeze_input
+from viper.benchmark import _SavedInput
 from viper.inputs import StoredInputRef
 from viper.references import (
     GcsStageResultSnapshotRef,
@@ -37,7 +38,7 @@ def test_prior_run_input_publishes_verified_pointer(tmp_path) -> None:
         tmp_path,
         "experiments/source/runs/base/run/resolved.yaml",
     )
-    draft = RunArtifactDraft(
+    draft = _SavedInput(
         run=run,
         artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
         path="inputs/datasets/toy/current.bin",
@@ -70,7 +71,7 @@ def test_prior_run_input_rejects_non_input_destination_before_pointer_publicatio
         "experiments/source/runs/base/run/resolved.yaml",
     )
     with pytest.raises(ValueError, match="stored input path must be beneath inputs/"):
-        RunArtifactDraft(
+        _SavedInput(
             run=run,
             artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
             path="experiments/consumer/dataset.bin",
@@ -98,7 +99,7 @@ def test_prior_run_pointer_uses_the_selected_cloud_destination(
             path="experiments/source/runs/base/run/resolved.yaml",
         ),
     )
-    draft = RunArtifactDraft(
+    draft = _SavedInput(
         run=run,
         artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
         path="inputs/datasets/toy/current.bin",
@@ -127,7 +128,7 @@ def test_cloud_pointer_rejects_a_local_producer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Stop before publishing a pointer that cannot work off-machine."""
-    draft = RunArtifactDraft(
+    draft = _SavedInput(
         run=RunFile.at(
             sha256="a" * 64,
             bytes=10,
@@ -166,7 +167,7 @@ def test_local_pointer_accepts_a_run_from_another_workspace(
     producer.mkdir()
     consumer.mkdir()
     run = _publish_run(producer, "runs/source/resolved.yaml")
-    draft = RunArtifactDraft(
+    draft = _SavedInput(
         run=run,
         artifact=StageArtifactRef(stage_id="build", artifact_name="dataset"),
         path="inputs/dataset.bin",
@@ -213,7 +214,7 @@ def test_local_pointer_rejects_a_missing_producer_revision(tmp_path) -> None:
             )
         }
     )
-    draft = RunArtifactDraft(
+    draft = _SavedInput(
         run=run,
         artifact=StageArtifactRef(stage_id="build", artifact_name="dataset"),
         path="inputs/dataset.bin",

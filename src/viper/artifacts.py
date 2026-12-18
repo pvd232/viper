@@ -18,7 +18,7 @@ from ._storage_registry import (
     StorageRegistry,
     StorageRegistryError,
 )
-from .artifact_values import InputValue, StageArtifactRef
+from .artifact_values import Artifact, StageArtifactRef
 from .catalog import CatalogArtifact, CatalogFile
 from .execution._materialization import (
     bind_artifact,
@@ -227,24 +227,22 @@ def artifact_storage_many(
 
 
 def artifact(
-    source: RunKey | CatalogArtifact,
-    stage_id: StageId | None = None,
-    artifact_name: ArtifactName | None = None,
+    run: RunKey | CatalogArtifact,
+    name: ArtifactName | None = None,
     *,
+    stage: StageId | None = None,
     root: Path | None = None,
     benchmark_result: BenchmarkFile | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> InputValue:
-    """Open the declared estimator or a selected artifact from a saved run.
+) -> Artifact:
+    """Select a saved output for reading or reuse in a new stage.
 
-    Accept a catalog artifact, a run reference, a full indexed run ID,
-    a cloud URI or a resolved.yaml path.
-    The catalog row supplies its own selection. For a run, omit both names to
-    select its frozen estimator; supply both to select another output. Missing
-    payloads are restored when a file is opened. A benchmarked estimator requires
-    passed benchmark evidence; the accessor can recover its registered canonical result.
+    Supply a manifest, run ID, cloud URI, immutable run reference or catalog row.
+    Omit the name for the declared estimator. A name selects a unique output.
+    Qualify repeated names with stage=. A catalog row carries its own selection.
+    Verification precedes binding. Only reading retrieves the selected payload.
     """
-    with saved_artifact_selection(source, stage_id, artifact_name, root) as (
+    with saved_artifact_selection(run, stage, name, root) as (
         root,
         reference,
         selection,
@@ -268,7 +266,7 @@ def artifact_reference(
     trusted_source_repositories: frozenset[str] = frozenset(),
 ) -> ResolvedFileRef:
     """Select the expected immutable file reference before accessing its payload."""
-    _, _, members = bind_members(
+    _, _, members, _, _ = bind_members(
         root,
         reference,
         selection,

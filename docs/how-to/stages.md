@@ -242,8 +242,8 @@ from viper.roles import DataRole
 import json
 
 from examples.workflow_functions import load_text
+from viper import Artifact
 from viper.authoring import StageDraft, input, stage
-from viper.benchmark import RunArtifactDraft
 from viper.artifact_values import Readable
 from viper.config import EvalConfig
 from viper.metrics import (
@@ -291,7 +291,7 @@ rmse = measure(
 
 
 def evaluation_stage(
-    training: StageDraft, test_data: RunArtifactDraft, test_split: RunArtifactDraft
+    training: StageDraft, test_data: Artifact, test_split: Artifact
 ) -> StageDraft:
     """Evaluate the trained model against saved test rows and split indices."""
     return stage(

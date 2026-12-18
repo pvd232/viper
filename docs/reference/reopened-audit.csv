@@ -228,6 +228,7 @@ artifact_values.py,ResolvedSingleFileArtifact,evidence,ResolvedSingleFileArtifac
 artifact_values.py,ResolvedBundleArtifact,evidence,,independent observation,Reject colliding bundle member names via validate_member_paths
 artifact_values.py,Readable,signature,,independent observation,Use the declared decoding for the same bytes via read_text
 artifact_values.py,_FileObject,evidence,,independent observation,Compare exact content independently of the occurrence that opened it via identity
+artifact_values.py,Artifact,view,,independent observation,Identify the producer of a same-named output via run_id
 artifact_values.py,_Reader,view,,independent observation,Require a scoped opener before reading the selected payload via open
 artifact_values.py,ReadInputs,view,,independent observation,Resolve the file belonging to the named input via __getitem__
 artifacts.py,ArtifactLocalCopy,locator,,independent observation,Decide whether stat metadata remains unchanged via state
@@ -247,7 +248,7 @@ authoring.py,RunPlanDraft,definition,,independent observation,Select the replica
 authoring.py,FrozenPlanFiles,value,,independent observation,Expose a single application path only for one stage via stage_path
 authoring.py,StageSelectionError,failure,,independent observation,Reject an incomplete stage selection at the API boundary via @exception
 benchmark.py,MetricCriterion,definition,MetricCriterion,independent observation,Apply a threshold of 3 to a measured score of 4 via comparison
-benchmark.py,RunArtifactDraft,definition,,independent observation,Choose the intended output in a saved run via artifact
+benchmark.py,_SavedInput,definition,,independent observation,Retain the selected stage and output when binding a saved input via artifact
 benchmark.py,BenchmarkDraft,definition,,independent observation,Reject duplicate metric bindings in a benchmark via validate_metrics
 benchmark.py,BenchmarkSpec,definition,,independent observation,Require one frozen definition per metric identifier via validate_unique_metrics
 benchmark.py,ArtifactComparisonReceipt,verification,,independent observation,Detect a different confirmed artifact at the same stage and output via confirmation_digest
@@ -314,6 +315,7 @@ execution/errors.py,RunPromotionError,failure,,independent observation,Report pr
 execution/errors.py,BenchmarkExecutionError,failure,,independent observation,Map a benchmark execution failure to verification failure via @exception
 execution/errors.py,RunExportError,failure,,independent observation,Classify unverifiable exported data separately from an I/O exception via @exception
 execution/results.py,RunRegistration,evidence,EnrolledRun,independent observation,Follow publication progress for the selected operation via operation_path
+execution/results.py,_RunOutputs,view,,independent observation,Require one producer stage for an unqualified output name via __getitem__
 execution/results.py,RunExecutionResult,result,,independent observation,Expose the stage responsible for a failed attempt via failed_stage_id
 execution/results.py,RunBundleEntry,representation,,independent observation,Identify the root entry separately from an ordinary member via source
 execution/results.py,RunBundleSnapshot,representation,,independent observation,Admit only unique members of the selected stage snapshot via validate_members

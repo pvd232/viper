@@ -11,6 +11,7 @@ from urllib.parse import unquote
 
 from pydantic import BaseModel
 
+import viper
 import viper.api as api
 import viper.artifact_values as artifact_values
 import viper.artifacts as artifacts
@@ -115,6 +116,11 @@ def invocation_errors(program: str) -> tuple[str, ...]:
         if isinstance(node, ast.ImportFrom) and node.module:
             if node.module == "viper":
                 for alias in node.names:
+                    if alias.name in {"artifact", "Artifact"}:
+                        bindings[alias.asname or alias.name] = getattr(
+                            viper, alias.name
+                        )
+                        continue
                     module = DOCUMENTED_MODULES.get(f"viper.{alias.name}")
                     if module is None:
                         errors.append(

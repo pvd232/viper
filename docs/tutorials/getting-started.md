@@ -55,7 +55,6 @@ import json
 
 from viper import execution
 from viper.artifact_values import Readable
-from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import TrainConfig
 from viper.metrics import measure, metric, min
@@ -213,9 +212,7 @@ if __name__ == "__main__":
     draft = plan(experiment=study)
     resolved_run = execution.run(draft)
     print(f"status: {resolved_run.status}")
-    model = artifact(resolved_run.reference)
-    assert isinstance(model, Readable)
-    print(f"model: {model.read_text().strip()}")
+    print(f"model: {resolved_run.output.read_text().strip()}")
     print(f"result: {resolved_run.path}")
 ```
 
@@ -240,9 +237,10 @@ references to its plan and outputs. The model's logical snapshot member is:
 experiments/cpu_quickstart/runs/baseline/<run-id>/artifacts/train/model/model.json
 ```
 
-The quickstart retrieves its declared estimator with `artifact(resolved_run.reference)`
-and reads the single model file with `model.read_text()`.
-The same accessor accepts the printed YAML path in a later process. VIPER finds
+The quickstart reads the declared model with `resolved_run.output.read_text()`.
+Use `resolved_run.outputs["resume_state"]` to select the checkpoint. In a later
+process, use `from viper import artifact` and pass the printed YAML path to
+`artifact(run_path)` to recover the model. VIPER finds
 the current verified bytes, restores missing payloads, and manages the reader
 lifetime. Reused outputs may share an earlier run's physical file.
 

@@ -9,18 +9,17 @@ from examples.workflow_functions import (
     prepare_test_data,
     root_mean_squared_error,
 )
-from viper import execution
+from viper import Artifact, execution
 from viper.authoring import (
     StageDraft,
     experiment,
     input,
     plan,
     replicate,
-    run_artifact,
     stage,
     variant,
 )
-from viper.benchmark import RunArtifactDraft, at_most, benchmark
+from viper.benchmark import at_most, benchmark
 from viper.metrics import (
     FloatComparator,
     MetricDependency,
@@ -72,7 +71,7 @@ rmse = measure(
 
 
 def evaluation_stage(
-    training: StageDraft, test_data: RunArtifactDraft, test_split: RunArtifactDraft
+    training: StageDraft, test_data: Artifact, test_split: Artifact
 ) -> StageDraft:
     """Evaluate the trained model against saved test rows and split indices."""
     return stage(
@@ -100,21 +99,13 @@ def evaluation_stage(
 
 if __name__ == "__main__":
     data_run = execution.run(plan(experiment=data_study))
-    test_data = run_artifact(
-        data_run.path,
-        "build",
-        "test_data",
-    )
-    test_split = run_artifact(
-        data_run.path,
-        "build",
-        "test_split",
-    )
+    test_data = data_run.outputs["test_data"]
+    test_split = data_run.outputs["test_split"]
     training = stage(
         fit,
         stage_id="train",
         file_access="declared",
-        inputs={"dataset": run_artifact(data_run.path, "prepare", "dataset")},
+        inputs={"dataset": data_run.outputs["dataset"]},
         outputs=quickstart_training.spec.outputs,
         metrics=(mse,),
         objective=min(mse),

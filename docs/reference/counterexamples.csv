@@ -272,7 +272,9 @@ behavior,authoring.ExperimentDraft,validate_variants,Require a declared size axi
 behavior,authoring.RunPlanDraft,replicate,Select the replicate whose seed will enter the run,"""rep1"" / ""rep2""",True,False
 behavior,authoring.FrozenPlanFiles,stage_path,Expose a single application path only for one stage,1 / 2,True,False
 behavior,authoring.StageSelectionError,@exception,Reject an incomplete stage selection at the API boundary,"""invalid_request"" / ""invalid_document""",True,False
-behavior,benchmark.RunArtifactDraft,artifact,Choose the intended output in a saved run,"""predictions"" / ""model""",True,False
+behavior,benchmark._SavedInput,artifact,Retain the selected stage and output when binding a saved input,"""train"" / ""eval""",True,False
+behavior,artifact_values.Artifact,run_id,Identify the producer of a same-named output,"""run-A"" / ""run-B""",True,False
+behavior,execution.results._RunOutputs,__getitem__,Require one producer stage for an unqualified output name,"[[""train"",""model""]] / [[""train"",""model""],[""eval"",""model""]]",True,False
 behavior,benchmark.BenchmarkDraft,validate_metrics,Reject duplicate metric bindings in a benchmark,"[""a"",""b""] / [""a"",""a""]",True,False
 behavior,benchmark.BenchmarkSpec,validate_unique_metrics,Require one frozen definition per metric identifier,"[""x"",""y""] / [""x"",""x""]",True,False
 behavior,benchmark.BenchmarkResult,validate_receipt_sets,Check that the frozen metric has a matching receipt,"[""loss""] / [""accuracy""]",True,False

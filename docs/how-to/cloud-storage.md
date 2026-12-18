@@ -133,7 +133,7 @@ are defined in this program.
 import json
 from pathlib import Path
 
-from viper.artifacts import artifact
+from viper import artifact
 
 run_path = Path(input("Run YAML path: ").strip())
 batch = [4.0, 5.0, 6.0]
@@ -166,7 +166,7 @@ IDs, stage IDs, and artifact names, and lets the user choose one.
 ```python
 import json
 
-from viper.artifacts import artifact
+from viper import artifact
 from viper.catalog import ArtifactQuery, catalog
 from viper.roles import DataRole
 
@@ -203,8 +203,9 @@ print(predictions)
 
 A catalog artifact supplies its immutable run reference and exact stage and
 output names. The saved YAML form instead selects the frozen plan's estimator.
-For another output, call `artifact(run_path, stage_id, artifact_name)` with
-both declared names. A benchmarked estimator requires passed benchmark evidence.
+For another output, call `artifact(run_path, name)`. If several stages
+use the same name, supply `artifact(run_path, name, stage=stage_id)`.
+A benchmarked estimator requires passed benchmark evidence.
 The accessor discovers its registered canonical result when available; supply
 `benchmark_result` explicitly for separately available evidence. See
 [benchmark confirmation](metrics-and-benchmarks.md).
@@ -338,7 +339,7 @@ unnecessary for individual artifact access. For the quickstart:
 ```python
 import json
 
-from viper.artifacts import artifact
+from viper import artifact
 
 run_path = input("Published relative run path: ").strip()
 trusted = frozenset({input("Approved source repository URL: ").strip()})
@@ -386,7 +387,7 @@ prediction file and publish it under the configured cloud destination.
 import json
 from pathlib import Path
 
-from viper.artifacts import artifact
+from viper import artifact
 from viper.storage import (
     publication_status,
     ArtifactStore,
@@ -467,8 +468,7 @@ existing run's canonical YAML.
 import json
 from pathlib import Path
 
-from viper import cloud
-from viper.artifacts import artifact
+from viper import artifact, cloud
 from viper.storage import ViperCloudDestination
 
 run_path = Path(input("Run YAML path: ").strip())

@@ -8,7 +8,15 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, BinaryIO, Literal, Protocol, TypeVar, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    BinaryIO,
+    Literal,
+    Protocol,
+    TypeVar,
+    runtime_checkable,
+)
 
 from pydantic import (
     Field,
@@ -23,13 +31,17 @@ from ._schema import (
     RelPath,
     repo_file_paths_overlap,
 )
-from .ids import StageId
+from .ids import RunId, StageId
 from .references import (
     BenchmarkFile,
     RunFile,
     SnapshotFileRef,
     _FileIdentity,
 )
+from .roles import DataRole
+
+if TYPE_CHECKING:
+    from .benchmark import _SavedInput
 
 
 class StageArtifactRef(ProtocolModel):
@@ -171,6 +183,68 @@ InputValue = Readable | Mapping[RelPath, Readable]
 
 
 @dataclass(frozen=True, slots=True)
+class Artifact:
+    """A verified saved output, ready for reading or reuse as a stage input.
+
+    Select one with artifact(run) or a completed run's output accessors.
+    Opening a file retrieves its bytes on demand. A bundle exposes named readers.
+    """
+
+    _input: _SavedInput = field(repr=False)
+    _run_id: RunId = field(repr=False)
+    _value: InputValue = field(repr=False, compare=False)
+
+    @property
+    def name(self) -> ArtifactName:
+        """Output name declared by the producer."""
+        return self._input.artifact.artifact_name
+
+    @property
+    def stage_id(self) -> StageId:
+        """Stage that produced this output."""
+        return self._input.artifact.stage_id
+
+    @property
+    def run_id(self) -> RunId:
+        """Run ID authenticated by the producer plan."""
+        return self._run_id
+
+    @property
+    def data_role(self) -> DataRole:
+        """Scientific role inherited by downstream stages."""
+        return self._input.data_role
+
+    @property
+    def members(self) -> Mapping[RelPath, Readable]:
+        """Read-only bundle members keyed by their exact relative paths."""
+        if not isinstance(self._value, Mapping):
+            raise TypeError(f"{self.name!r} is a single file. Use .open()")
+        return self._value
+
+    def open(self) -> AbstractContextManager[BinaryIO]:
+        """Open the verified single file for the lifetime of a with block."""
+        if isinstance(self._value, Mapping):
+            raise TypeError(f"{self.name!r} is a bundle. Select a file with .members")
+        return self._value.open()
+
+    def read_bytes(self) -> bytes:
+        """Read the entire single file."""
+        with self.open() as stream:
+            return stream.read()
+
+    def read_text(self, encoding: str = "utf-8") -> str:
+        """Decode the entire single file."""
+        return self.read_bytes().decode(encoding)
+
+    def __repr__(self) -> str:
+        """Identify the selection without reading any bytes."""
+        return (
+            f"Artifact(name={self.name!r}, stage_id={self.stage_id!r}, "
+            f"run_id={self.run_id!r})"
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class _Reader:
     """Restrict stage and loader access to the managed read operations."""
 
@@ -238,6 +312,7 @@ def _artifact_value(
 
 
 __all__ = [
+    "Artifact",
     "Readable",
     "InputValue",
     "ArtifactPointer",

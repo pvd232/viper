@@ -99,7 +99,7 @@ Use `index.runs(RunQuery(...))`, `index.artifacts(ArtifactQuery(...))`, and
 example demonstrates run and artifact filters alongside measurement pagination.
 Each artifact row contains the immutable run reference, stage ID, output name,
 and data role. The [catalog inference program](cloud-storage.md#discover-a-model-in-the-catalog)
-shows how to pass a selected row directly to `viper.artifacts.artifact()`.
+shows how to pass a selected row directly to `viper.artifact()`.
 
 ## Inspect artifact storage
 
@@ -111,10 +111,12 @@ Import `runs` with `from viper import runs`. For a completed run named `result`,
 reference when the run has a single indexed publication. Use the manifest
 path when the ID identifies multiple publications or the catalog is unavailable.
 
-Pass the same key to `artifact(result.run_id)` to read the estimator or
-`artifact(result.run_id, "train", "model")` to select an exact output.
-Use `run_artifact(result.run_id, "train", "model")` to declare it as an input
-to another run. From a nested directory, VIPER resolves `experiments/…` paths
+Import `artifact` from `viper`. Pass a run key to `artifact(result.run_id)`
+to select the estimator or use `artifact(result.run_id, "model", stage="train")`
+to select an exact output. Read the selected artifact with `.open()` or
+pass it directly as a stage input.
+
+From a nested directory, VIPER resolves `experiments/…` paths
 from the workspace root. An absolute manifest path also works outside the
 workspace. A local saved reference carries its original workspace when none
 is active. For ID lookup from elsewhere, supply `root=workspace`.

@@ -19,12 +19,12 @@ import httpx
 
 from .._artifact_selection import artifact_producer
 from .._offload import current_session
-from .._schema import RelPath
+from .._schema import ArtifactName, RelPath
 from .._source import RunFetcher
 from .._verification.storage import snapshot_artifact_files
 from ..artifact_values import (
+    Artifact,
     ArtifactPointer,
-    InputValue,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
@@ -32,6 +32,7 @@ from ..artifact_values import (
     artifact_members,
     readable,
 )
+from ..benchmark import _SavedInput
 from ..evidence import (
     VerificationError,
     VerificationPolicy,
@@ -497,10 +498,10 @@ def capture_external_input(
 def bind_members(
     repository_root: Path | None,
     reference: RunFile,
-    selection: StageArtifactRef | None,
+    selection: StageArtifactRef | ArtifactName | None,
     benchmark_result: BenchmarkFile | None,
     trusted_source_repositories: frozenset[str],
-) -> tuple[Path, str, dict[RelPath | None, ResolvedFileRef]]:
+) -> tuple[Path, str, dict[RelPath | None, ResolvedFileRef], _SavedInput, RunId]:
     """Bind the exact producer and inventory before opening selected files."""
     owner = current_session()
     root = (
@@ -515,13 +516,21 @@ def bind_members(
             root, reference, selection, benchmark_result, trusted_source_repositories
         )
         with fetcher:
-            _, stage, _, _, artifact = select_artifact_in_run(
+            _, stage, _, declaration, artifact = select_artifact_in_run(
                 pointer, verified_run=producer, policy=policy, fetcher=fetcher
             )
             return (
                 root,
                 fetcher.source_repository,
                 _bound_members(stage, artifact, fetcher),
+                _SavedInput(
+                    run=pointer.run,
+                    artifact=pointer.artifact,
+                    benchmark_result=pointer.benchmark_result,
+                    path=f"inputs/{pointer.artifact.artifact_name}/{declaration.relative_path}",
+                    data_role=declaration.data_role,
+                ),
+                producer.plan.run.run_id,
             )
 
 
@@ -541,17 +550,18 @@ def _open_object(
 def bind_artifact(
     repository_root: Path | None,
     reference: RunFile,
-    selection: StageArtifactRef | None,
+    selection: StageArtifactRef | ArtifactName | None,
     *,
     benchmark_result: BenchmarkFile | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> InputValue:
+) -> Artifact:
     """Bind one immutable file or bundle to lazy, path-free access."""
-    root, repository, members = bind_members(
+    root, repository, members, binding, run_id = bind_members(
         repository_root,
         reference,
         selection,
         benchmark_result,
         trusted_source_repositories,
     )
-    return readable(_artifact_value(members, partial(_open_object, root, repository)))
+    value = readable(_artifact_value(members, partial(_open_object, root, repository)))
+    return Artifact(binding, run_id, value)

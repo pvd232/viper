@@ -14,10 +14,9 @@ import pytest
 import torch
 
 from tests._documentation import ROOT, python_blocks
+from viper import Artifact, artifact
 from viper import _subprocess as subprocess
 from viper.api import OPERATIONS
-from viper.artifact_values import Readable
-from viper.artifacts import artifact
 from viper.config import TrainConfig
 from viper.metrics import (
     MeasurementSink,
@@ -99,7 +98,7 @@ def test_api_reference_authors_and_executes_a_run(
     result_path = root / lines[-1]
     assert result_path.is_file()
     model = artifact(result_path, root=root)
-    assert isinstance(model, Readable)
+    assert isinstance(model, Artifact)
     assert json.loads(model.read_text())["weight"] == pytest.approx(2, abs=1e-5)
 
 
@@ -228,7 +227,7 @@ def test_explanation_declarations_execute_and_open_the_estimator(
     result_line = next(line for line in lines if line.startswith("result: "))
     result_path = root / result_line.removeprefix("result: ")
     selected = artifact(result_path, root=root)
-    assert isinstance(selected, Readable)
+    assert isinstance(selected, Artifact)
     assert json.loads(selected.read_text()) == model_value
 
 
