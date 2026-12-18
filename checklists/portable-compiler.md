@@ -108,6 +108,13 @@ is opt-in. Managed metrics still need device dispatch and saved-run replay.
 The generated statuses below retain the existing acceptance records.
 Formal acceptance and integration with the evolving schema remain open.
 
+## W1-PB-06 CPU verification
+
+The [CPU gate report](../evidence/portable-compiler/W1-PB-06/cpu-89bc0527/README.md)
+links the 200 passing tests, proof replay, observed execution assumptions
+and failed attempts for GPU-03 and RAT-03. The generated table below tracks
+the owner's decision separately from the gate result.
+
 ## Evidence-derived checklist
 
 The declaration workspace is bound to the Mac review worktree. The generated
@@ -135,11 +142,15 @@ requires a separate candidate and verified records.
 | <nobr><code>CSE-04</code></nobr> | complete | [portable-compiler](../contracts/portable-compiler.md#cse-04) | <nobr><code>W1-PB-03</code></nobr> | <nobr><code>CSE-03</code></nobr>, <nobr><code>GPU-01</code></nobr> |
 | <nobr><code>GPU-02</code></nobr> | complete | [portable-compiler](../contracts/portable-compiler.md#gpu-02) | <nobr><code>W1-PB-03</code></nobr> | <nobr><code>GPU-01</code></nobr>, <nobr><code>CSE-04</code></nobr> |
 
-### Phase 3: Independent workers, authenticated loads and explicit audits
+### Phase 3: Independent workers, verified scientific results and explicit audits
 
 | Requirement | Status | Contract | PairBlocks | Dependencies |
 |---|---|---|---|---|
 | <nobr><code>CSE-05</code></nobr> | complete | [portable-compiler](../contracts/portable-compiler.md#cse-05) | <nobr><code>W1-PB-04</code></nobr> | <nobr><code>GPU-02</code></nobr> |
+| <nobr><code>MR-01</code></nobr> | in_progress | [portable-compiler](../contracts/portable-compiler.md#mr-01) | <nobr><code>W1-PB-21</code></nobr> | <nobr><code>CSE-05</code></nobr> |
+| <nobr><code>DIAG-01</code></nobr> | in_progress | [portable-compiler](../contracts/portable-compiler.md#diag-01) | <nobr><code>W1-PB-21</code></nobr> | <nobr><code>MR-01</code></nobr> |
+| <nobr><code>DIAG-02</code></nobr> | in_progress | [portable-compiler](../contracts/portable-compiler.md#diag-02) | <nobr><code>W1-PB-21</code></nobr> | <nobr><code>DIAG-01</code></nobr> |
+| <nobr><code>RPT-01</code></nobr> | in_progress | [portable-compiler](../contracts/portable-compiler.md#rpt-01) | <nobr><code>W1-PB-21</code></nobr> | <nobr><code>DIAG-02</code></nobr> |
 
 ### Phase 4: Rational primitives, automatic planning and certification
 

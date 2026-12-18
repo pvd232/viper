@@ -1,0 +1,679 @@
+{
+  "action_source_digests": {
+    "patches/change.patch": "dd57b20422745aaeaeca949ee91ac6bbe96cebb0098da1dee4e7b5dd9f1f5ec2"
+  },
+  "baseline_commit": "9fb22644a7d1d7b955a06b90e28bfe0dfa924523",
+  "candidate_diff_sha256": "146e36c96f4314a41dbf89fe32f93bd59c27af285b568447aef1351fc05d1aaa",
+  "candidate_files_after": {
+    "CONTRIBUTING.md": {
+      "mode": "100644",
+      "sha256": "b8e6eac44e4eedc0fe28e5109667996ee7ebc670207c9f199f783be4939ca4e7"
+    },
+    "docs/engineering/cpu-correspondence.md": {
+      "mode": "100644",
+      "sha256": "f103331b36fb943aded398e0433be893759098bda6355240061fa8e13e3bccce"
+    },
+    "docs/reference/component-index.md": {
+      "mode": "100644",
+      "sha256": "d8561ce2ded911d70105a8e14e15a228f211ce87fbfbf01cf43cc0b3961ccc11"
+    },
+    "lean/Ontology/Library.lean": {
+      "mode": "100644",
+      "sha256": "aa4c804e8d5902fea7835c792938a4234b1d263fed140f2acae7b32f337c90fd"
+    },
+    "lean/Portable/Certification/PlanReplay.lean": {
+      "mode": "100644",
+      "sha256": "01f40425261a0671bbfd4c5ab4ae8c1f90dee189b5ba6b1ef78a6320a96f7c9c"
+    },
+    "lean/Portable/Certification/WorkerReplay.lean": {
+      "mode": "100644",
+      "sha256": "d4de18c8725309bf143561b34ba80f73345ec22d297c67f036b72e59bfc41c51"
+    },
+    "lean/VerifyAxioms.lean": {
+      "mode": "100644",
+      "sha256": "e318810fdcbc6fc3c4c8fcd8826749c61a3031bc8d3d89fe170b28c129408b42"
+    },
+    "lean/VerifyModules.lean": {
+      "mode": "100644",
+      "sha256": "e9c40827f4cb7050d634b6c00772dba67d9ea7404c04196260f10b713e152532"
+    },
+    "lean/VerifyPortableOutput.lean": {
+      "mode": "100644",
+      "sha256": "cc1a04ae70f35c36d3b3092079d5f23527aaf541e7b63484b15e8a8d119317ec"
+    },
+    "src/viper/_portable_checker.py": {
+      "mode": "100644",
+      "sha256": "0b7e3fb5c9995663f44a12f9c9447cfa6966c8026141062af323814920995cc7"
+    },
+    "src/viper/_portable_execution.py": {
+      "mode": "100644",
+      "sha256": "61d35bf4346f692d00de773d13b9fb7964d96f63a409735a61451666ebf73e44"
+    },
+    "src/viper/_portable_rational_replay.py": {
+      "mode": "100644",
+      "sha256": "c123ea7887a4ff33c1dfba858589af39b79eab6e083dd569b12d5eb6e92d652b"
+    },
+    "src/viper/_portable_screen.py": {
+      "mode": "100644",
+      "sha256": "cf470ee19c3c3eec55ff4df5cb9ae499b7f4e0656f5275c1087c1e92b7e1aaf6"
+    },
+    "src/viper/_portable_trace.py": {
+      "mode": "100644",
+      "sha256": "5ae6c644dcf8c0e9f0b493fb3fc58bfe2c469fb2f6bb39466fda42556327b9eb"
+    },
+    "tests/conftest.py": {
+      "mode": "100644",
+      "sha256": "a94c91fe44f95fb370cc9cf2ac659bc631b575f0460c6a3f05548e637eb4df14"
+    },
+    "tests/test_lean_replay.py": {
+      "mode": "100644",
+      "sha256": "d83725dd1663bba0869c9579bf9ede1952958cc25d74d935b84d2e8344d0f676"
+    },
+    "tests/test_portable_columns.py": {
+      "mode": "100644",
+      "sha256": "b7ff84fef2aeed6c64258291579e35336d39430e6c154a9c3ad6787897bda533"
+    },
+    "tests/test_portable_independent_verification.py": {
+      "mode": "100644",
+      "sha256": "43e5c5f04580b266115ff16c5ae4a7833a464af4e5ae548e03a1dd38ec763215"
+    },
+    "tests/test_portable_rational_replay.py": {
+      "mode": "100644",
+      "sha256": "beca096aff104911950c8b03b10e140a660d74fb17eab801d07bbacc0aeed69e"
+    },
+    "tools/verify_lean.py": {
+      "mode": "100644",
+      "sha256": "8d599d69de33c969458a689e28a54cdb76a6fa17bba3b15f0921a0dd19e614dc"
+    }
+  },
+  "candidate_files_before": {
+    "CONTRIBUTING.md": {
+      "mode": "100644",
+      "sha256": "b8e6eac44e4eedc0fe28e5109667996ee7ebc670207c9f199f783be4939ca4e7"
+    },
+    "docs/engineering/cpu-correspondence.md": {
+      "mode": "100644",
+      "sha256": "f103331b36fb943aded398e0433be893759098bda6355240061fa8e13e3bccce"
+    },
+    "docs/reference/component-index.md": {
+      "mode": "100644",
+      "sha256": "d8561ce2ded911d70105a8e14e15a228f211ce87fbfbf01cf43cc0b3961ccc11"
+    },
+    "lean/Ontology/Library.lean": {
+      "mode": "100644",
+      "sha256": "aa4c804e8d5902fea7835c792938a4234b1d263fed140f2acae7b32f337c90fd"
+    },
+    "lean/Portable/Certification/PlanReplay.lean": {
+      "mode": "100644",
+      "sha256": "01f40425261a0671bbfd4c5ab4ae8c1f90dee189b5ba6b1ef78a6320a96f7c9c"
+    },
+    "lean/Portable/Certification/WorkerReplay.lean": {
+      "mode": "100644",
+      "sha256": "d4de18c8725309bf143561b34ba80f73345ec22d297c67f036b72e59bfc41c51"
+    },
+    "lean/VerifyAxioms.lean": {
+      "mode": "100644",
+      "sha256": "e318810fdcbc6fc3c4c8fcd8826749c61a3031bc8d3d89fe170b28c129408b42"
+    },
+    "lean/VerifyModules.lean": {
+      "mode": "100644",
+      "sha256": "e9c40827f4cb7050d634b6c00772dba67d9ea7404c04196260f10b713e152532"
+    },
+    "lean/VerifyPortableOutput.lean": {
+      "mode": "100644",
+      "sha256": "cc1a04ae70f35c36d3b3092079d5f23527aaf541e7b63484b15e8a8d119317ec"
+    },
+    "src/viper/_portable_checker.py": {
+      "mode": "100644",
+      "sha256": "0b7e3fb5c9995663f44a12f9c9447cfa6966c8026141062af323814920995cc7"
+    },
+    "src/viper/_portable_execution.py": {
+      "mode": "100644",
+      "sha256": "61d35bf4346f692d00de773d13b9fb7964d96f63a409735a61451666ebf73e44"
+    },
+    "src/viper/_portable_rational_replay.py": {
+      "mode": "100644",
+      "sha256": "c123ea7887a4ff33c1dfba858589af39b79eab6e083dd569b12d5eb6e92d652b"
+    },
+    "src/viper/_portable_screen.py": {
+      "mode": "100644",
+      "sha256": "cf470ee19c3c3eec55ff4df5cb9ae499b7f4e0656f5275c1087c1e92b7e1aaf6"
+    },
+    "src/viper/_portable_trace.py": {
+      "mode": "100644",
+      "sha256": "5ae6c644dcf8c0e9f0b493fb3fc58bfe2c469fb2f6bb39466fda42556327b9eb"
+    },
+    "tests/conftest.py": {
+      "mode": "100644",
+      "sha256": "a94c91fe44f95fb370cc9cf2ac659bc631b575f0460c6a3f05548e637eb4df14"
+    },
+    "tests/test_lean_replay.py": {
+      "mode": "100644",
+      "sha256": "d83725dd1663bba0869c9579bf9ede1952958cc25d74d935b84d2e8344d0f676"
+    },
+    "tests/test_portable_columns.py": {
+      "mode": "100644",
+      "sha256": "b7ff84fef2aeed6c64258291579e35336d39430e6c154a9c3ad6787897bda533"
+    },
+    "tests/test_portable_independent_verification.py": {
+      "mode": "100644",
+      "sha256": "43e5c5f04580b266115ff16c5ae4a7833a464af4e5ae548e03a1dd38ec763215"
+    },
+    "tests/test_portable_rational_replay.py": {
+      "mode": "100644",
+      "sha256": "beca096aff104911950c8b03b10e140a660d74fb17eab801d07bbacc0aeed69e"
+    },
+    "tools/verify_lean.py": {
+      "mode": "100644",
+      "sha256": "8d599d69de33c969458a689e28a54cdb76a6fa17bba3b15f0921a0dd19e614dc"
+    }
+  },
+  "completed_at": "2026-12-18T00:17:35.702729Z",
+  "dependency_receipt_refs": [
+    {
+      "path": "receipts/portable-compiler/history/owner-accepted-through-pb05.json",
+      "sha256": "b75c91d384310e692b09ccb21625e2d26949de05948c2cd1022fb051309c20e3"
+    },
+    {
+      "path": "receipts/portable-compiler/history/owner-accepted-through-pb05.json",
+      "sha256": "b75c91d384310e692b09ccb21625e2d26949de05948c2cd1022fb051309c20e3"
+    }
+  ],
+  "implementation_repository_commit_at_start": "89bc05279897c3a7068584d842bfea7091f849cf",
+  "package_sha256": "8e9369f62940e1ec72b4701f063e619c7d37a2254538657bace24742351bb3a4",
+  "pair_block_fingerprint": "24aead5169afc823df61e8723ca3976e5dab0f889b6231699766b2895b510874",
+  "pair_block_id": "W1-PB-06",
+  "plan_sha256": "cfccfc6315cfe5dbfcb6f688c37f0ec08f8827ef8c3ce2b9f0d7a71a72647f95",
+  "result": "passed",
+  "review_commit": null,
+  "schema_version": 2,
+  "steps": [
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "TGVhbiAodmVyc2lvbiA0LjM3LjAsIGFybTY0LWFwcGxlLWRhcndpbjI0LjYuMCwgY29tbWl0IDhhY2U2OGYxM2E0ZTc1YTYzNzkwMzVkYzhjYjYzNjYyMjFjYThjMWQsIFJlbGVhc2UpCg==",
+      "step": {
+        "argv": [
+          "lean",
+          "--version"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "",
+      "step": {
+        "argv": [
+          "sh",
+          "-c",
+          "if [ -d \"$1\" ]; then /bin/cp -cR \"$1\" lean/.lake; fi",
+          "cache",
+          "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/lean/.lake"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "cHl0aG9uIHRvb2xzL3ZlcmlmeV9sZWFuLnB5CkJ1aWxkIGNvbXBsZXRlZCBzdWNjZXNzZnVsbHkgKDM0NSBqb2JzKS4KeyJjbGFzc2VzIjogNjA0LCAiY29uY2VwdHMiOiB7ImFwcGxpY2F0aW9uIjogNjMsICJhdXRob3JpemF0aW9uIjogOSwgImRlZmluaXRpb24iOiA3NiwgImV2aWRlbmNlIjogMzYsICJleGVjdXRpb24iOiAzNCwgImZhaWx1cmUiOiA0NCwgImltcGxlbWVudGF0aW9uIjogODUsICJsb2NhdG9yIjogMzMsICJvYnNlcnZhdGlvbiI6IDExLCAicG9saWN5IjogMjMsICJwcm92ZW5hbmNlIjogMTQsICJyZWZlcmVuY2UiOiAxMiwgInJlcHJlc2VudGF0aW9uIjogMjIsICJyZXN1bHQiOiA1NCwgInNlbGVjdG9yIjogOSwgInNpZ25hdHVyZSI6IDgsICJ2YWx1ZSI6IDM4LCAidmVyaWZpY2F0aW9uIjogNywgInZpZXciOiAyNn0sICJmaWVsZHMiOiAyMTA5LCAiZnVuY3Rpb25zIjogMTE1NiwgIm1ldGhvZHMiOiA2NDYsICJtb2R1bGVzIjogMTUzfQpyZXBsYXlpbmcgQXJ0aWZhY3QuQ292ZXJhZ2UKcmVwbGF5aW5nIEFydGlmYWN0LkNvcmUKcmVwbGF5aW5nIEFydGlmYWN0LkJhdGNoCnJlcGxheWluZyBBcnRpZmFjdApyZXBsYXlpbmcgQXJ0aWZhY3QuS2V5ZWQKcmVwbGF5aW5nIEFydGlmYWN0LldpbmRvdwpyZXBsYXlpbmcgQmF0Y2gKcmVwbGF5aW5nIEJyaWRnZQpyZXBsYXlpbmcgQ2VydGlmaWVkRW50cnkKcmVwbGF5aW5nIENoZWNrQ29vcmRpbmF0ZXMKcmVwbGF5aW5nIENoZWNrRXhwYW5zaW9ucwpyZXBsYXlpbmcgQ2hlY2tHZW9tZXRyeQpyZXBsYXlpbmcgQ2hlY2tNYXBwaW5nCnJlcGxheWluZyBDaGVja1JhdGlvbmFsCnJlcGxheWluZyBDaGVja1JlZHVjdGlvbnMKcmVwbGF5aW5nIENoZWNrU2VsZWN0aW9uCnJlcGxheWluZyBDaGVja1NlcmllcwpyZXBsYXlpbmcgQ2hlY2tUcmVlU2NoZW1hCnJlcGxheWluZyBEZWxpdmVyeQpyZXBsYXlpbmcgRGlhZ25vc3RpYwpyZXBsYXlpbmcgTWV0cmljQWRkcmVzcwpyZXBsYXlpbmcgRnJhbWVDb2RlYwpyZXBsYXlpbmcgTWV0cmljU2lnbmF0dXJlCnJlcGxheWluZyBPY2N1cnJlbmNlCnJlcGxheWluZyBPbnRvbG9neS5MaWJyYXJ5CnJlcGxheWluZyBPbnRvbG9neS5NYXBwaW5nCnJlcGxheWluZyBPbnRvbG9neS5NaW5pbWFsCnJlcGxheWluZyBPbnRvbG9neS5Db3JyZXNwb25kZW5jZQpyZXBsYXlpbmcgT250b2xvZ3kuUmVkdWN0aW9uCnJlcGxheWluZyBPbnRvbG9neS5SZXBsYXkKcmVwbGF5aW5nIE9udG9sb2d5LlJlbGF0aW9ucwpyZXBsYXlpbmcgUGFja2VkRml0CnJlcGxheWluZyBPbnRvbG9neS5XaXJlCnJlcGxheWluZyBPbnRvbG9neQpyZXBsYXlpbmcgUG9ydGFibGUuQmluYXJ5NjQKcmVwbGF5aW5nIFBvcnRhYmxlLkJpbmFyeTMyCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkFjY3VtdWxhdGlvbgpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5BZGFwdGl2ZQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5BZGFwdGl2ZVByZWNpc2lvbgpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5BZG1pc3Npb24KcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uQXJpdGhtZXRpYwpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5CaWxpbmVhcgpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5CYW5rCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkJhdGNoCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkNvbHVtbkF1ZGl0CnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkNvbXBhY3QKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uQ29sdW1uUGxhbnMKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uQ29vcmRpbmF0ZXMKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uRGV2aWNlQm91bmRzCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkNvc3QKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uRGlyZWN0CnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLkV4YWN0Q29sdW1ucwpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5FbmVyZ3kKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uRXhwYW5zaW9ucwpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5HZW9tZXRyeQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5Gcm9udGVuZHMKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uRmFsbGJhY2sKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uR2VvbWV0cnlEZWNvZGVyCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLk1hcHBpbmcKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uR3JhbQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5JbnRlcmZhY2UKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uTW9tZW50cwpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5PdXRwdXRDaGVjawpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5QYWNrZWREaWFnbm9zdGljCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlBsYW5uaW5nCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlBsYW5SZXBsYXkKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uUHJlcGFyZWQKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uUmF0aW9uYWwKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uUHJvamVjdGlvbgpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5SZWR1Y3Rpb25zCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlJhdGlvbmFsUmVwbGF5CnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlJhZGl4CnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlJlcGxheQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5SZXVzZQpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5SZXNpZGVudApyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5TY2FsYXJJbnB1dHMKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uU2NoZWR1bGluZwpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5Sb3V0aW5nCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlNjaWVudGlmaWMKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uU2VsZWN0aW9uCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlNlcmllc0RlY29kZXIKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uU2NyZWVuCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlNoYXJpbmcKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uU291cmNlCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLlN0YXRpc3RpY3MKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uVHJhbnNsYXRpb24KcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uU3BhcnNlUmVzaWR1YWwKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uVmVyc2lvbmVkCnJlcGxheWluZyBQb3J0YWJsZS5DZXJ0aWZpY2F0aW9uLldpZGUKcmVwbGF5aW5nIFBvcnRhYmxlLkNlcnRpZmljYXRpb24uVmVjdG9yUGxhbmVzCnJlcGxheWluZyBQb3J0YWJsZS5Db29yZGluYXRlcwpyZXBsYXlpbmcgUG9ydGFibGUuQ29sbGVjdGlvbgpyZXBsYXlpbmcgUG9ydGFibGUuQ2VydGlmaWNhdGlvbi5Xb3JrZXJSZXBsYXkKcmVwbGF5aW5nIFBvcnRhYmxlLkNvcnJlY3RuZXNzCnJlcGxheWluZyBQb3J0YWJsZS5EZWNvZGVyCnJlcGxheWluZyBQb3J0YWJsZS5Db3NpbmUKcmVwbGF5aW5nIFBvcnRhYmxlLkV2YWx1YXRpb24KcmVwbGF5aW5nIFBvcnRhYmxlLkVuY29kZXIKcmVwbGF5aW5nIFBvcnRhYmxlLkV4cHJlc3Npb24KcmVwbGF5aW5nIFBvcnRhYmxlLkdlb21ldHJ5CnJlcGxheWluZyBQb3J0YWJsZS5FeHByZXNzaW9uVHJlZQpyZXBsYXlpbmcgUG9ydGFibGUuR2VvbWV0cnlEZWNvZGVyCnJlcGxheWluZyBQb3J0YWJsZS5NYXBwaW5nCnJlcGxheWluZyBQb3J0YWJsZS5PdXRwdXQKcmVwbGF5aW5nIFBvcnRhYmxlLk9wdGltaXphdGlvbgpyZXBsYXlpbmcgUG9ydGFibGUuUmF0aW9uYWwKcmVwbGF5aW5nIFBvcnRhYmxlLlJlZHVjdGlvbnMKcmVwbGF5aW5nIFBvcnRhYmxlLlJhdGlvbmFsRGVjb2RlcgpyZXBsYXlpbmcgUG9ydGFibGUuU2VsZWN0aW9uCnJlcGxheWluZyBQb3J0YWJsZS5TZXJpZXNEZWNvZGVyCnJlcGxheWluZyBQb3J0YWJsZS5TdGF0aXN0aWNzCnJlcGxheWluZyBQb3J0YWJsZS5Sb3VuZGluZwpyZXBsYXlpbmcgUG9ydGFibGUKcmVwbGF5aW5nIFByb2ZpbGVzLkNvbnRyb2xGaXQKcmVwbGF5aW5nIFByb2JlCnJlcGxheWluZyBSZXNvbHV0aW9uCnJlcGxheWluZyBTdGFnZVByb3ZlbmFuY2UKcmVwbGF5aW5nIFdpcmVQcm9vZgpyZXBsYXlpbmcgV2lyZQpyZXBsYXlpbmcgT250b2xvZ3kuSW52ZW50b3J5Cg==",
+      "step": {
+        "argv": [
+          "env",
+          "LEAN_NUM_THREADS=4",
+          "make",
+          "check-lean"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "NGM2YjMzNzI1NTdjMDhhODUyMWFlMzE2ZDQ0ZGEwNGE5MjE2OGUxZTFkZGZjMDdkM2EwNmRlYWVlMDQ3MGFiMCAgbGVhbi8ubGFrZS9idWlsZC9iaW4vdmVyaWZ5UG9ydGFibGVPdXRwdXQK",
+      "step": {
+        "argv": [
+          "sh",
+          "-c",
+          "/usr/bin/shasum -a 256 lean/.lake/build/bin/verifyPortableOutput"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "L3ByaXZhdGUvdmFyL2ZvbGRlcnMvOWwvZmtuOHk2XzUxX3E5NnRndHdqMzlwczg4MDAwMGduL1QvcGFpcmJsb2NrLXJ1bi0yb3hvcWxuaC9jYW5kaWRhdGUvYnVpbGQvcG9ydGFibGUtcmFkaXgvZGFyd2luLWFybTY0LWVjODYxMDE3OTM3YmE0YWU5Zjc5ODVlOTc3NGM4OTE3YjlmMDA0MGRlMGU4YTg5MzhjYWZkY2QxMjQwYzhmYTIuc28K",
+      "step": {
+        "argv": [
+          "env",
+          "PATH=/usr/bin:/bin",
+          "PYTHONPATH=src",
+          "OPENBLAS_NUM_THREADS=1",
+          "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python",
+          "-m",
+          "viper._portable_radix"
+        ],
+        "role": "build",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "IElORk8gMCBlcnJvcnMK",
+      "stdout_base64": "",
+      "step": {
+        "argv": [
+          "pyrefly",
+          "check",
+          "--python-interpreter-path",
+          "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python",
+          "src/viper/_portable_checker.py",
+          "src/viper/_portable_execution.py",
+          "src/viper/_portable_rational_replay.py",
+          "src/viper/_portable_screen.py",
+          "src/viper/_portable_trace.py",
+          "tests/conftest.py",
+          "tests/test_lean_replay.py",
+          "tests/test_portable_columns.py",
+          "tests/test_portable_independent_verification.py",
+          "tests/test_portable_rational_replay.py",
+          "tools/verify_lean.py"
+        ],
+        "role": "typecheck",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [
+        "tests/test_portable_graph_trace.py::test_actual_worker_visits",
+        "tests/test_portable_graph_trace.py::test_forged_graph",
+        "tests/test_portable_graph_trace.py::test_forged_graph[edge]",
+        "tests/test_portable_graph_trace.py::test_forged_graph[extra_visit]",
+        "tests/test_portable_graph_trace.py::test_forged_graph[missing_visit]",
+        "tests/test_portable_graph_trace.py::test_forged_graph[other_worker]",
+        "tests/test_portable_graph_trace.py::test_forged_graph[stale_digest]",
+        "tests/test_portable_graph_trace.py::test_forged_graph[swapped_use]",
+        "tests/test_portable_graph_trace.py::test_forged_graph[wrong_root]",
+        "tests/test_portable_graph_trace.py::test_forged_graph[wrong_row]",
+        "tests/test_portable_graph_trace.py::test_forged_graph[wrong_tile]",
+        "tests/test_portable_graph_trace.py::test_forged_selection",
+        "tests/test_portable_graph_trace.py::test_forged_selection[cost]",
+        "tests/test_portable_graph_trace.py::test_forged_selection[node]",
+        "tests/test_portable_graph_trace.py::test_forged_selection[occurrence]",
+        "tests/test_portable_graph_trace.py::test_forged_selection[proof]",
+        "tests/test_portable_graph_trace.py::test_forged_selection[sign]",
+        "tests/test_portable_graph_trace.py::test_renumbered_graph",
+        "tests/test_portable_graph_trace.py::test_selected_dispatch",
+        "tests/test_portable_graph_trace.py::test_selected_dispatch[1-1-1]",
+        "tests/test_portable_graph_trace.py::test_selected_dispatch[5-0-4]",
+        "tests/test_portable_graph_trace.py::test_selected_dispatch[7-0-4]",
+        "tests/test_portable_graph_trace.py::test_wrong_graph_before_publication",
+        "tests/test_portable_independent_verification.py::test_capped_unfamiliar_inventory",
+        "tests/test_portable_independent_verification.py::test_changed_sign",
+        "tests/test_portable_independent_verification.py::test_column_execution",
+        "tests/test_portable_independent_verification.py::test_column_execution[32-float32]",
+        "tests/test_portable_independent_verification.py::test_column_execution[64-float64]",
+        "tests/test_portable_independent_verification.py::test_common_missing_plan",
+        "tests/test_portable_independent_verification.py::test_dropped_use",
+        "tests/test_portable_independent_verification.py::test_field_ownership_and_width",
+        "tests/test_portable_independent_verification.py::test_forged_narrow_interval",
+        "tests/test_portable_independent_verification.py::test_identical_bad_workers",
+        "tests/test_portable_independent_verification.py::test_inventory_replay",
+        "tests/test_portable_independent_verification.py::test_inventory_replay[duplicate]",
+        "tests/test_portable_independent_verification.py::test_inventory_replay[guard]",
+        "tests/test_portable_independent_verification.py::test_inventory_replay[price]",
+        "tests/test_portable_independent_verification.py::test_inventory_replay[root]",
+        "tests/test_portable_independent_verification.py::test_inventory_replay[source]",
+        "tests/test_portable_independent_verification.py::test_lexical_binding",
+        "tests/test_portable_independent_verification.py::test_lexical_binding[32-float32]",
+        "tests/test_portable_independent_verification.py::test_lexical_binding[64-float64]",
+        "tests/test_portable_independent_verification.py::test_midpoint_tie",
+        "tests/test_portable_independent_verification.py::test_midpoint_tie[32-24-1065353216]",
+        "tests/test_portable_independent_verification.py::test_midpoint_tie[64-53-4607182418800017408]",
+        "tests/test_portable_independent_verification.py::test_negative_block_shift",
+        "tests/test_portable_independent_verification.py::test_negative_tie_sign_lost",
+        "tests/test_portable_independent_verification.py::test_negative_tie_sign_lost[32-150]",
+        "tests/test_portable_independent_verification.py::test_negative_tie_sign_lost[64-1075]",
+        "tests/test_portable_independent_verification.py::test_no_infinite_output",
+        "tests/test_portable_independent_verification.py::test_no_infinite_output[32-128]",
+        "tests/test_portable_independent_verification.py::test_no_infinite_output[64-1024]",
+        "tests/test_portable_independent_verification.py::test_prove_checked_bounds_and_exact_retry",
+        "tests/test_portable_independent_verification.py::test_replay_does_not_trust_selector",
+        "tests/test_portable_independent_verification.py::test_stale_group",
+        "tests/test_portable_independent_verification.py::test_unguarded_denominator",
+        "tests/test_portable_planning.py::test_automatic_dispatch",
+        "tests/test_portable_planning.py::test_automatic_dispatch[1-costs0-1]",
+        "tests/test_portable_planning.py::test_automatic_dispatch[5-costs1-4]",
+        "tests/test_portable_planning.py::test_automatic_dispatch[7-costs2-4]",
+        "tests/test_portable_planning.py::test_cost_changes_legality",
+        "tests/test_portable_planning.py::test_executed_products",
+        "tests/test_portable_planning.py::test_executed_products[1]",
+        "tests/test_portable_planning.py::test_executed_products[5]",
+        "tests/test_portable_planning.py::test_executed_products[7]",
+        "tests/test_portable_planning.py::test_fallback_and_nested_search",
+        "tests/test_portable_planning.py::test_force_all_legal_plans",
+        "tests/test_portable_planning.py::test_force_all_legal_plans[1]",
+        "tests/test_portable_planning.py::test_force_all_legal_plans[5]",
+        "tests/test_portable_planning.py::test_force_all_legal_plans[7]",
+        "tests/test_portable_planning.py::test_forged_rewrite_derivation",
+        "tests/test_portable_planning.py::test_guard_order",
+        "tests/test_portable_planning.py::test_hidden_domain_failure_in_dead_code",
+        "tests/test_portable_planning.py::test_invalid_factors",
+        "tests/test_portable_planning.py::test_keep_reference",
+        "tests/test_portable_planning.py::test_nested_difference",
+        "tests/test_portable_planning.py::test_nested_difference[False]",
+        "tests/test_portable_planning.py::test_nested_difference[True]",
+        "tests/test_portable_planning.py::test_premature_rounding",
+        "tests/test_portable_planning.py::test_reprice_eviction",
+        "tests/test_portable_planning.py::test_scaled_contrast",
+        "tests/test_portable_planning.py::test_scaled_contrast[acbd]",
+        "tests/test_portable_planning.py::test_scaled_contrast[wxyz]",
+        "tests/test_portable_planning.py::test_shared_replacements",
+        "tests/test_portable_planning.py::test_shared_rewrite_failure",
+        "tests/test_portable_planning.py::test_template_only_dispatch",
+        "tests/test_portable_planning.py::test_wrong_field_order",
+        "tests/test_portable_planning.py::test_wrong_multiplier",
+        "tests/test_portable_rational_replay.py::test_agreeing_forgery",
+        "tests/test_portable_rational_replay.py::test_agreeing_forgery[occurrence]",
+        "tests/test_portable_rational_replay.py::test_agreeing_forgery[route]",
+        "tests/test_portable_rational_replay.py::test_agreeing_forgery[value]",
+        "tests/test_portable_rational_replay.py::test_agreeing_forgery[visit]",
+        "tests/test_portable_rational_replay.py::test_common_trace_omission",
+        "tests/test_portable_rational_replay.py::test_common_trace_omission[edge]",
+        "tests/test_portable_rational_replay.py::test_common_trace_omission[nodes]",
+        "tests/test_portable_rational_replay.py::test_common_trace_omission[occurrences]",
+        "tests/test_portable_rational_replay.py::test_common_trace_omission[scope]",
+        "tests/test_portable_rational_replay.py::test_common_trace_omission[visits]",
+        "tests/test_portable_rational_replay.py::test_empty_and_underflow",
+        "tests/test_portable_rational_replay.py::test_empty_body_and_nested_application",
+        "tests/test_portable_rational_replay.py::test_hidden_failure",
+        "tests/test_portable_rational_replay.py::test_hidden_failure[ignored]",
+        "tests/test_portable_rational_replay.py::test_hidden_failure[missing]",
+        "tests/test_portable_rational_replay.py::test_hidden_failure[self]",
+        "tests/test_portable_rational_replay.py::test_hidden_failure[zero]",
+        "tests/test_portable_rational_replay.py::test_nested_formula_shares",
+        "tests/test_portable_rational_replay.py::test_scope_and_route",
+        "tests/test_portable_rational_replay.py::test_shared_geometry",
+        "tests/test_portable_rational_replay.py::test_shared_geometry[dot]",
+        "tests/test_portable_rational_replay.py::test_shared_geometry[squaredDistance]",
+        "tests/test_portable_rational_replay.py::test_stale_v2_binding",
+        "tests/test_portable_sharing_replay.py::test_both_workers_wrong",
+        "tests/test_portable_sharing_replay.py::test_changed_inputs_require_audit",
+        "tests/test_portable_sharing_replay.py::test_load_without_recomputation",
+        "tests/test_portable_sharing_replay.py::test_rebuild_in_fresh_process",
+        "tests/test_portable_sharing_replay.py::test_shared_worker_buffer",
+        "tests/test_portable_sharing_replay.py::test_stale_scope",
+        "tests/test_portable_sharing_replay.py::test_swapped_occurrences",
+        "tests/test_portable_sharing_replay.py::test_untrusted_receipt"
+      ],
+      "stderr_base64": "",
+      "stdout_base64": "PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gdGVzdCBzZXNzaW9uIHN0YXJ0cyA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KcGxhdGZvcm0gZGFyd2luIC0tIFB5dGhvbiAzLjE0LjEwLCBweXRlc3QtOS4yLjAsIHBsdWdneS0xLjcuMCAtLSAvVXNlcnMvbWFjaGluYS9Eb2N1bWVudHMvQ2hhdEdQVC9CYW1pIDIvdmlwZXItY2VydGlmaWVkLWNwdS8udmVudi9iaW4vcHl0aG9uCnJvb3RkaXI6IC9wcml2YXRlL3Zhci9mb2xkZXJzLzlsL2Zrbjh5Nl81MV9xOTZ0Z3R3ajM5cHM4ODAwMDBnbi9UL3BhaXJibG9jay1ydW4tMm94b3FsbmgvY2FuZGlkYXRlCmNvbmZpZ2ZpbGU6IHB5cHJvamVjdC50b21sCnBsdWdpbnM6IGFueWlvLTQuMTYuMApjb2xsZWN0aW5nIC4uLiBjb2xsZWN0ZWQgMTAyIGl0ZW1zCgp0ZXN0cy90ZXN0X3BvcnRhYmxlX3BsYW5uaW5nLnB5Ojp0ZXN0X25lc3RlZF9kaWZmZXJlbmNlW0ZhbHNlXSBQQVNTRUQgICAgWyAgMCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3RfbmVzdGVkX2RpZmZlcmVuY2VbVHJ1ZV0gUEFTU0VEICAgICBbICAxJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9wbGFubmluZy5weTo6dGVzdF9zY2FsZWRfY29udHJhc3RbYWNiZF0gUEFTU0VEICAgICAgIFsgIDIlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3BsYW5uaW5nLnB5Ojp0ZXN0X3NjYWxlZF9jb250cmFzdFt3eHl6XSBQQVNTRUQgICAgICAgWyAgMyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3Rfa2VlcF9yZWZlcmVuY2UgUEFTU0VEICAgICAgICAgICAgICBbICA0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9wbGFubmluZy5weTo6dGVzdF9leGVjdXRlZF9wcm9kdWN0c1sxXSBQQVNTRUQgICAgICAgIFsgIDUlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3BsYW5uaW5nLnB5Ojp0ZXN0X2V4ZWN1dGVkX3Byb2R1Y3RzWzVdIFBBU1NFRCAgICAgICAgWyAgNiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3RfZXhlY3V0ZWRfcHJvZHVjdHNbN10gUEFTU0VEICAgICAgICBbICA3JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9wbGFubmluZy5weTo6dGVzdF9zaGFyZWRfcmVwbGFjZW1lbnRzIFBBU1NFRCAgICAgICAgIFsgIDglXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3BsYW5uaW5nLnB5Ojp0ZXN0X2ludmFsaWRfZmFjdG9ycyBQQVNTRUQgICAgICAgICAgICAgWyAgOSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3RfZ3VhcmRfb3JkZXIgUEFTU0VEICAgICAgICAgICAgICAgICBbIDEwJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9wbGFubmluZy5weTo6dGVzdF9zaGFyZWRfcmV3cml0ZV9mYWlsdXJlIFBBU1NFRCAgICAgIFsgMTElXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3BsYW5uaW5nLnB5Ojp0ZXN0X2F1dG9tYXRpY19kaXNwYXRjaFsxLWNvc3RzMC0xXSBQQVNTRUQgWyAxMiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3RfYXV0b21hdGljX2Rpc3BhdGNoWzUtY29zdHMxLTRdIFBBU1NFRCBbIDEzJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9wbGFubmluZy5weTo6dGVzdF9hdXRvbWF0aWNfZGlzcGF0Y2hbNy1jb3N0czItNF0gUEFTU0VEIFsgMTQlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3BsYW5uaW5nLnB5Ojp0ZXN0X2Nvc3RfY2hhbmdlc19sZWdhbGl0eSBQQVNTRUQgICAgICAgWyAxNSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3RfcHJlbWF0dXJlX3JvdW5kaW5nIFBBU1NFRCAgICAgICAgICBbIDE2JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9wbGFubmluZy5weTo6dGVzdF9yZXByaWNlX2V2aWN0aW9uIFBBU1NFRCAgICAgICAgICAgIFsgMTclXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3BsYW5uaW5nLnB5Ojp0ZXN0X2ZhbGxiYWNrX2FuZF9uZXN0ZWRfc2VhcmNoIFBBU1NFRCAgWyAxOCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3RfZm9yY2VfYWxsX2xlZ2FsX3BsYW5zWzFdIFBBU1NFRCAgICBbIDE5JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9wbGFubmluZy5weTo6dGVzdF9mb3JjZV9hbGxfbGVnYWxfcGxhbnNbNV0gUEFTU0VEICAgIFsgMjAlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3BsYW5uaW5nLnB5Ojp0ZXN0X2ZvcmNlX2FsbF9sZWdhbF9wbGFuc1s3XSBQQVNTRUQgICAgWyAyMSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3Rfd3JvbmdfbXVsdGlwbGllciBQQVNTRUQgICAgICAgICAgICBbIDIyJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9wbGFubmluZy5weTo6dGVzdF93cm9uZ19maWVsZF9vcmRlciBQQVNTRUQgICAgICAgICAgIFsgMjMlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3BsYW5uaW5nLnB5Ojp0ZXN0X3RlbXBsYXRlX29ubHlfZGlzcGF0Y2ggUEFTU0VEICAgICAgWyAyNCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3RfaGlkZGVuX2RvbWFpbl9mYWlsdXJlX2luX2RlYWRfY29kZSBQQVNTRUQgWyAyNSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcGxhbm5pbmcucHk6OnRlc3RfZm9yZ2VkX3Jld3JpdGVfZGVyaXZhdGlvbiBQQVNTRUQgICBbIDI2JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9ncmFwaF90cmFjZS5weTo6dGVzdF9hY3R1YWxfd29ya2VyX3Zpc2l0cyBQQVNTRUQgICAgIFsgMjclXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2dyYXBoX3RyYWNlLnB5Ojp0ZXN0X2ZvcmdlZF9ncmFwaFtvdGhlcl93b3JrZXJdIFBBU1NFRCBbIDI4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9ncmFwaF90cmFjZS5weTo6dGVzdF9mb3JnZWRfZ3JhcGhbbWlzc2luZ192aXNpdF0gUEFTU0VEIFsgMjklXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2dyYXBoX3RyYWNlLnB5Ojp0ZXN0X2ZvcmdlZF9ncmFwaFtzd2FwcGVkX3VzZV0gUEFTU0VEIFsgMzAlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2dyYXBoX3RyYWNlLnB5Ojp0ZXN0X2ZvcmdlZF9ncmFwaFt3cm9uZ19yb290XSBQQVNTRUQgWyAzMSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfZ3JhcGhfdHJhY2UucHk6OnRlc3RfZm9yZ2VkX2dyYXBoW3dyb25nX3Jvd10gUEFTU0VEICBbIDMyJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9ncmFwaF90cmFjZS5weTo6dGVzdF9mb3JnZWRfZ3JhcGhbZWRnZV0gUEFTU0VEICAgICAgIFsgMzMlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2dyYXBoX3RyYWNlLnB5Ojp0ZXN0X2ZvcmdlZF9ncmFwaFtleHRyYV92aXNpdF0gUEFTU0VEIFsgMzQlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2dyYXBoX3RyYWNlLnB5Ojp0ZXN0X2ZvcmdlZF9ncmFwaFt3cm9uZ190aWxlXSBQQVNTRUQgWyAzNSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfZ3JhcGhfdHJhY2UucHk6OnRlc3RfZm9yZ2VkX2dyYXBoW3N0YWxlX2RpZ2VzdF0gUEFTU0VEIFsgMzYlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2dyYXBoX3RyYWNlLnB5Ojp0ZXN0X3JlbnVtYmVyZWRfZ3JhcGggUEFTU0VEICAgICAgICAgWyAzNyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfZ3JhcGhfdHJhY2UucHk6OnRlc3Rfd3JvbmdfZ3JhcGhfYmVmb3JlX3B1YmxpY2F0aW9uIFBBU1NFRCBbIDM4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9ncmFwaF90cmFjZS5weTo6dGVzdF9zZWxlY3RlZF9kaXNwYXRjaFsxLTEtMV0gUEFTU0VEIFsgMzklXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2dyYXBoX3RyYWNlLnB5Ojp0ZXN0X3NlbGVjdGVkX2Rpc3BhdGNoWzUtMC00XSBQQVNTRUQgWyA0MCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfZ3JhcGhfdHJhY2UucHk6OnRlc3Rfc2VsZWN0ZWRfZGlzcGF0Y2hbNy0wLTRdIFBBU1NFRCBbIDQxJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9ncmFwaF90cmFjZS5weTo6dGVzdF9mb3JnZWRfc2VsZWN0aW9uW3NpZ25dIFBBU1NFRCAgIFsgNDIlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2dyYXBoX3RyYWNlLnB5Ojp0ZXN0X2ZvcmdlZF9zZWxlY3Rpb25bY29zdF0gUEFTU0VEICAgWyA0MyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfZ3JhcGhfdHJhY2UucHk6OnRlc3RfZm9yZ2VkX3NlbGVjdGlvbltwcm9vZl0gUEFTU0VEICBbIDQ0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9ncmFwaF90cmFjZS5weTo6dGVzdF9mb3JnZWRfc2VsZWN0aW9uW29jY3VycmVuY2VdIFBBU1NFRCBbIDQ1JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9ncmFwaF90cmFjZS5weTo6dGVzdF9mb3JnZWRfc2VsZWN0aW9uW25vZGVdIFBBU1NFRCAgIFsgNDYlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3JhdGlvbmFsX3JlcGxheS5weTo6dGVzdF9uZXN0ZWRfZm9ybXVsYV9zaGFyZXMgUEFTU0VEIFsgNDclXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3JhdGlvbmFsX3JlcGxheS5weTo6dGVzdF9oaWRkZW5fZmFpbHVyZVtzZWxmXSBQQVNTRUQgWyA0OCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcmF0aW9uYWxfcmVwbGF5LnB5Ojp0ZXN0X2hpZGRlbl9mYWlsdXJlW3plcm9dIFBBU1NFRCBbIDQ5JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9yYXRpb25hbF9yZXBsYXkucHk6OnRlc3RfaGlkZGVuX2ZhaWx1cmVbbWlzc2luZ10gUEFTU0VEIFsgNTAlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3JhdGlvbmFsX3JlcGxheS5weTo6dGVzdF9oaWRkZW5fZmFpbHVyZVtpZ25vcmVkXSBQQVNTRUQgWyA1MCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcmF0aW9uYWxfcmVwbGF5LnB5Ojp0ZXN0X3N0YWxlX3YyX2JpbmRpbmcgUEFTU0VEICAgICBbIDUxJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9yYXRpb25hbF9yZXBsYXkucHk6OnRlc3RfYWdyZWVpbmdfZm9yZ2VyeVt2YWx1ZV0gUEFTU0VEIFsgNTIlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3JhdGlvbmFsX3JlcGxheS5weTo6dGVzdF9hZ3JlZWluZ19mb3JnZXJ5W29jY3VycmVuY2VdIFBBU1NFRCBbIDUzJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9yYXRpb25hbF9yZXBsYXkucHk6OnRlc3RfYWdyZWVpbmdfZm9yZ2VyeVt2aXNpdF0gUEFTU0VEIFsgNTQlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3JhdGlvbmFsX3JlcGxheS5weTo6dGVzdF9hZ3JlZWluZ19mb3JnZXJ5W3JvdXRlXSBQQVNTRUQgWyA1NSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcmF0aW9uYWxfcmVwbGF5LnB5Ojp0ZXN0X3Njb3BlX2FuZF9yb3V0ZSBQQVNTRUQgICAgICBbIDU2JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9yYXRpb25hbF9yZXBsYXkucHk6OnRlc3RfZW1wdHlfYW5kX3VuZGVyZmxvdyBQQVNTRUQgIFsgNTclXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3JhdGlvbmFsX3JlcGxheS5weTo6dGVzdF9zaGFyZWRfZ2VvbWV0cnlbZG90XSBQQVNTRUQgWyA1OCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcmF0aW9uYWxfcmVwbGF5LnB5Ojp0ZXN0X3NoYXJlZF9nZW9tZXRyeVtzcXVhcmVkRGlzdGFuY2VdIFBBU1NFRCBbIDU5JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9yYXRpb25hbF9yZXBsYXkucHk6OnRlc3RfY29tbW9uX3RyYWNlX29taXNzaW9uW29jY3VycmVuY2VzXSBQQVNTRUQgWyA2MCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcmF0aW9uYWxfcmVwbGF5LnB5Ojp0ZXN0X2NvbW1vbl90cmFjZV9vbWlzc2lvbltub2Rlc10gUEFTU0VEIFsgNjElXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3JhdGlvbmFsX3JlcGxheS5weTo6dGVzdF9jb21tb25fdHJhY2Vfb21pc3Npb25bdmlzaXRzXSBQQVNTRUQgWyA2MiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfcmF0aW9uYWxfcmVwbGF5LnB5Ojp0ZXN0X2NvbW1vbl90cmFjZV9vbWlzc2lvbltzY29wZV0gUEFTU0VEIFsgNjMlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3JhdGlvbmFsX3JlcGxheS5weTo6dGVzdF9jb21tb25fdHJhY2Vfb21pc3Npb25bZWRnZV0gUEFTU0VEIFsgNjQlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3JhdGlvbmFsX3JlcGxheS5weTo6dGVzdF9lbXB0eV9ib2R5X2FuZF9uZXN0ZWRfYXBwbGljYXRpb24gUEFTU0VEIFsgNjUlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2luZGVwZW5kZW50X3ZlcmlmaWNhdGlvbi5weTo6dGVzdF9wcm92ZV9jaGVja2VkX2JvdW5kc19hbmRfZXhhY3RfcmV0cnkgUEFTU0VEIFsgNjYlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2luZGVwZW5kZW50X3ZlcmlmaWNhdGlvbi5weTo6dGVzdF9mb3JnZWRfbmFycm93X2ludGVydmFsIFBBU1NFRCBbIDY3JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfaWRlbnRpY2FsX2JhZF93b3JrZXJzIFBBU1NFRCBbIDY4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3Rfc3RhbGVfZ3JvdXAgUEFTU0VEIFsgNjklXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2luZGVwZW5kZW50X3ZlcmlmaWNhdGlvbi5weTo6dGVzdF9kcm9wcGVkX3VzZSBQQVNTRUQgWyA3MCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfaW5kZXBlbmRlbnRfdmVyaWZpY2F0aW9uLnB5Ojp0ZXN0X25lZ2F0aXZlX2Jsb2NrX3NoaWZ0IFBBU1NFRCBbIDcxJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfbWlkcG9pbnRfdGllWzMyLTI0LTEwNjUzNTMyMTZdIFBBU1NFRCBbIDcyJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfbWlkcG9pbnRfdGllWzY0LTUzLTQ2MDcxODI0MTg4MDAwMTc0MDhdIFBBU1NFRCBbIDczJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfbmVnYXRpdmVfdGllX3NpZ25fbG9zdFszMi0xNTBdIFBBU1NFRCBbIDc0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfbmVnYXRpdmVfdGllX3NpZ25fbG9zdFs2NC0xMDc1XSBQQVNTRUQgWyA3NSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfaW5kZXBlbmRlbnRfdmVyaWZpY2F0aW9uLnB5Ojp0ZXN0X2NoYW5nZWRfc2lnbiBQQVNTRUQgWyA3NiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfaW5kZXBlbmRlbnRfdmVyaWZpY2F0aW9uLnB5Ojp0ZXN0X3VuZ3VhcmRlZF9kZW5vbWluYXRvciBQQVNTRUQgWyA3NyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfaW5kZXBlbmRlbnRfdmVyaWZpY2F0aW9uLnB5Ojp0ZXN0X2NvbHVtbl9leGVjdXRpb25bMzItZmxvYXQzMl0gUEFTU0VEIFsgNzglXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2luZGVwZW5kZW50X3ZlcmlmaWNhdGlvbi5weTo6dGVzdF9jb2x1bW5fZXhlY3V0aW9uWzY0LWZsb2F0NjRdIFBBU1NFRCBbIDc5JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfbGV4aWNhbF9iaW5kaW5nWzMyLWZsb2F0MzJdIFBBU1NFRCBbIDgwJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfbGV4aWNhbF9iaW5kaW5nWzY0LWZsb2F0NjRdIFBBU1NFRCBbIDgxJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfcmVwbGF5X2RvZXNfbm90X3RydXN0X3NlbGVjdG9yIFBBU1NFRCBbIDgyJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfZmllbGRfb3duZXJzaGlwX2FuZF93aWR0aCBQQVNTRUQgWyA4MyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfaW5kZXBlbmRlbnRfdmVyaWZpY2F0aW9uLnB5Ojp0ZXN0X25vX2luZmluaXRlX291dHB1dFszMi0xMjhdIFBBU1NFRCBbIDg0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3Rfbm9faW5maW5pdGVfb3V0cHV0WzY0LTEwMjRdIFBBU1NFRCBbIDg1JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfY29tbW9uX21pc3NpbmdfcGxhbiBQQVNTRUQgWyA4NiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfaW5kZXBlbmRlbnRfdmVyaWZpY2F0aW9uLnB5Ojp0ZXN0X2ludmVudG9yeV9yZXBsYXlbcHJpY2VdIFBBU1NFRCBbIDg3JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfaW52ZW50b3J5X3JlcGxheVtzb3VyY2VdIFBBU1NFRCBbIDg4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfaW52ZW50b3J5X3JlcGxheVtyb290XSBQQVNTRUQgWyA4OSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfaW5kZXBlbmRlbnRfdmVyaWZpY2F0aW9uLnB5Ojp0ZXN0X2ludmVudG9yeV9yZXBsYXlbZ3VhcmRdIFBBU1NFRCBbIDkwJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfaW52ZW50b3J5X3JlcGxheVtkdXBsaWNhdGVdIFBBU1NFRCBbIDkxJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9pbmRlcGVuZGVudF92ZXJpZmljYXRpb24ucHk6OnRlc3RfY2FwcGVkX3VuZmFtaWxpYXJfaW52ZW50b3J5IFBBU1NFRCBbIDkyJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9zaGFyaW5nX3JlcGxheS5weTo6dGVzdF9ib3RoX3dvcmtlcnNfd3JvbmcgUEFTU0VEICAgIFsgOTMlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3NoYXJpbmdfcmVwbGF5LnB5Ojp0ZXN0X3JlYnVpbGRfaW5fZnJlc2hfcHJvY2VzcyBQQVNTRUQgWyA5NCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfc2hhcmluZ19yZXBsYXkucHk6OnRlc3RfbG9hZF93aXRob3V0X3JlY29tcHV0YXRpb24gUEFTU0VEIFsgOTUlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3NoYXJpbmdfcmVwbGF5LnB5Ojp0ZXN0X3VudHJ1c3RlZF9yZWNlaXB0IFBBU1NFRCAgICAgWyA5NiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfc2hhcmluZ19yZXBsYXkucHk6OnRlc3RfY2hhbmdlZF9pbnB1dHNfcmVxdWlyZV9hdWRpdCBQQVNTRUQgWyA5NyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfc2hhcmluZ19yZXBsYXkucHk6OnRlc3Rfc3RhbGVfc2NvcGUgUEFTU0VEICAgICAgICAgICBbIDk4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9zaGFyaW5nX3JlcGxheS5weTo6dGVzdF9zd2FwcGVkX29jY3VycmVuY2VzIFBBU1NFRCAgIFsgOTklXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX3NoYXJpbmdfcmVwbGF5LnB5Ojp0ZXN0X3NoYXJlZF93b3JrZXJfYnVmZmVyIFBBU1NFRCAgWzEwMCVdCgotIGdlbmVyYXRlZCB4bWwgZmlsZTogL3Zhci9mb2xkZXJzLzlsL2Zrbjh5Nl81MV9xOTZ0Z3R3ajM5cHM4ODAwMDBnbi9UL3BhaXJibG9jay1ydW4tMm94b3Fsbmgvc2hhcmQtNi90bXAvdG1wbDdlaHpobWsvY2FzZXMueG1sIC0KPT09PT09PT09PT09PT09PT09PT09PT0gMTAyIHBhc3NlZCBpbiAxMjcuMDVzICgwOjAyOjA3KSA9PT09PT09PT09PT09PT09PT09PT09PT0K",
+      "step": {
+        "argv": [
+          "env",
+          "PYTHONPATH=src",
+          "OMP_NUM_THREADS=1",
+          "OPENBLAS_NUM_THREADS=1",
+          "VECLIB_MAXIMUM_THREADS=1",
+          "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python",
+          "-m",
+          "pytest",
+          "-v",
+          "-p",
+          "no:cacheprovider",
+          "--tb=short",
+          "tests/test_portable_planning.py",
+          "tests/test_portable_graph_trace.py",
+          "tests/test_portable_rational_replay.py",
+          "tests/test_portable_independent_verification.py",
+          "tests/test_portable_sharing_replay.py"
+        ],
+        "role": "test",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [
+        "tests/test_lean_replay.py::test_detect_repeated_output",
+        "tests/test_lean_replay.py::test_invalid_inventory",
+        "tests/test_lean_replay.py::test_invalid_inventory[names0-empty replay inventory]",
+        "tests/test_lean_replay.py::test_invalid_inventory[names1-duplicate replay target]",
+        "tests/test_lean_replay.py::test_invalid_inventory[names2-missing compiled module]",
+        "tests/test_lean_replay.py::test_invalid_inventory[names3-kernel replay failed for Sample.Stale]",
+        "tests/test_lean_replay.py::test_only_replay_exact_names",
+        "tests/test_lean_replay.py::test_reject_redirected_artifact",
+        "tests/test_portable_columns.py::test_binary_snapshot_zero_and_subnormal_bits",
+        "tests/test_portable_columns.py::test_cancellation",
+        "tests/test_portable_columns.py::test_cancellation[False-float32]",
+        "tests/test_portable_columns.py::test_cancellation[False-float64]",
+        "tests/test_portable_columns.py::test_cancellation[True-float32]",
+        "tests/test_portable_columns.py::test_cancellation[True-float64]",
+        "tests/test_portable_columns.py::test_denominator_evidence_and_mutation",
+        "tests/test_portable_columns.py::test_digit_reductions",
+        "tests/test_portable_columns.py::test_digit_reductions[mean-1-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[mean-1-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[mean-129-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[mean-129-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[mean-3-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[mean-3-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[mean-64-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[mean-64-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[populationVariance-1-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[populationVariance-1-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[populationVariance-129-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[populationVariance-129-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[populationVariance-3-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[populationVariance-3-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[populationVariance-64-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[populationVariance-64-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[squaredDistance-1-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[squaredDistance-1-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[squaredDistance-129-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[squaredDistance-129-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[squaredDistance-3-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[squaredDistance-3-float64-binary64]",
+        "tests/test_portable_columns.py::test_digit_reductions[squaredDistance-64-float32-binary32]",
+        "tests/test_portable_columns.py::test_digit_reductions[squaredDistance-64-float64-binary64]",
+        "tests/test_portable_columns.py::test_empty",
+        "tests/test_portable_columns.py::test_empty[count]",
+        "tests/test_portable_columns.py::test_empty[mean]",
+        "tests/test_portable_columns.py::test_empty[populationVariance]",
+        "tests/test_portable_columns.py::test_empty[product]",
+        "tests/test_portable_columns.py::test_empty[sum]",
+        "tests/test_portable_columns.py::test_empty_and_subnormal_means",
+        "tests/test_portable_columns.py::test_fusions_match_only_bound_variables",
+        "tests/test_portable_columns.py::test_guard_before_reuse",
+        "tests/test_portable_columns.py::test_guard_layout",
+        "tests/test_portable_columns.py::test_long_binary32_reductions",
+        "tests/test_portable_columns.py::test_long_binary32_reductions[dot]",
+        "tests/test_portable_columns.py::test_long_binary32_reductions[mean]",
+        "tests/test_portable_columns.py::test_long_binary32_reductions[populationVariance]",
+        "tests/test_portable_columns.py::test_long_binary32_reductions[squaredDistance]",
+        "tests/test_portable_columns.py::test_long_binary32_reductions[sum]",
+        "tests/test_portable_columns.py::test_machine_moment_fault",
+        "tests/test_portable_columns.py::test_missing_checker_declines_screen",
+        "tests/test_portable_columns.py::test_primitive_and_circuit",
+        "tests/test_portable_columns.py::test_primitive_and_circuit[float32-binary32]",
+        "tests/test_portable_columns.py::test_primitive_and_circuit[float64-binary64]",
+        "tests/test_portable_columns.py::test_product_refinement_and_range",
+        "tests/test_portable_columns.py::test_product_refinement_and_range[31]",
+        "tests/test_portable_columns.py::test_product_refinement_and_range[32]",
+        "tests/test_portable_columns.py::test_product_refinement_and_range[33]",
+        "tests/test_portable_columns.py::test_product_refinement_and_range[3]",
+        "tests/test_portable_columns.py::test_product_refinement_and_range[64]",
+        "tests/test_portable_columns.py::test_product_refinement_and_range[65]",
+        "tests/test_portable_columns.py::test_product_refinement_and_range[8]",
+        "tests/test_portable_columns.py::test_projection_keeps_fresh_outputs_and_axis_checks",
+        "tests/test_portable_columns.py::test_reject_bad_screen_packets",
+        "tests/test_portable_columns.py::test_rounding_edges",
+        "tests/test_portable_columns.py::test_screen_accepts_only_nearest_even",
+        "tests/test_portable_columns.py::test_screen_accepts_only_nearest_even[x0-y0-0.0-0]",
+        "tests/test_portable_columns.py::test_screen_accepts_only_nearest_even[x1-y1-7.006492321624085e-46-0]",
+        "tests/test_portable_columns.py::test_screen_accepts_only_nearest_even[x2-y2-2.1019476964872256e-45-2]",
+        "tests/test_portable_columns.py::test_screen_accepts_only_nearest_even[x3-y3-1.0000000596046448-1065353216]",
+        "tests/test_portable_columns.py::test_screen_accepts_only_nearest_even[x4-y4-1.0000001788139343-1065353218]",
+        "tests/test_portable_columns.py::test_screen_accepts_only_nearest_even[x5-None-1.0-1065353216]",
+        "tests/test_portable_columns.py::test_screen_accepts_only_nearest_even[x6-None-0.6666666666666666-1059760811]",
+        "tests/test_portable_columns.py::test_share_and_factor",
+        "tests/test_portable_columns.py::test_signed_audit_packets",
+        "tests/test_portable_columns.py::test_signed_circuit_tails",
+        "tests/test_portable_columns.py::test_signed_circuit_tails[cube]",
+        "tests/test_portable_columns.py::test_signed_circuit_tails[factor]",
+        "tests/test_portable_columns.py::test_signed_circuit_tails[literal]",
+        "tests/test_portable_columns.py::test_signed_circuit_tails[ratio]",
+        "tests/test_portable_columns.py::test_strict",
+        "tests/test_portable_columns.py::test_strict[mul]",
+        "tests/test_portable_columns.py::test_strict[nested]",
+        "tests/test_portable_columns.py::test_strict[self]",
+        "tests/test_portable_columns.py::test_strict[sub]",
+        "tests/test_portable_columns.py::test_strict[zero]",
+        "tests/test_portable_columns.py::test_total_unary_plans",
+        "tests/test_portable_columns.py::test_total_unary_plans[float32-binary32]",
+        "tests/test_portable_columns.py::test_total_unary_plans[float64-binary64]",
+        "tests/test_portable_columns.py::test_trace_reuse_and_rejection",
+        "tests/test_portable_columns.py::test_vector",
+        "tests/test_portable_columns.py::test_vector[count]",
+        "tests/test_portable_columns.py::test_vector[dot]",
+        "tests/test_portable_columns.py::test_vector[mean]",
+        "tests/test_portable_columns.py::test_vector[populationVariance]",
+        "tests/test_portable_columns.py::test_vector[product]",
+        "tests/test_portable_columns.py::test_vector[squaredDistance]",
+        "tests/test_portable_columns.py::test_vector[sum]",
+        "tests/test_portable_columns.py::test_width_and_order",
+        "tests/test_portable_columns.py::test_width_and_order[1180591620717411303424]",
+        "tests/test_portable_columns.py::test_width_and_order[2147483648]",
+        "tests/test_portable_columns.py::test_width_and_order[3]",
+        "tests/test_portable_columns.py::test_wrong_machine_result_after_warmup",
+        "tests/test_process_startup.py::test_repository_launch_sites_use_spawn_safe_subprocess"
+      ],
+      "stderr_base64": "",
+      "stdout_base64": "PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gdGVzdCBzZXNzaW9uIHN0YXJ0cyA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KcGxhdGZvcm0gZGFyd2luIC0tIFB5dGhvbiAzLjE0LjEwLCBweXRlc3QtOS4yLjAsIHBsdWdneS0xLjcuMCAtLSAvVXNlcnMvbWFjaGluYS9Eb2N1bWVudHMvQ2hhdEdQVC9CYW1pIDIvdmlwZXItY2VydGlmaWVkLWNwdS8udmVudi9iaW4vcHl0aG9uCnJvb3RkaXI6IC9wcml2YXRlL3Zhci9mb2xkZXJzLzlsL2Zrbjh5Nl81MV9xOTZ0Z3R3ajM5cHM4ODAwMDBnbi9UL3BhaXJibG9jay1ydW4tMm94b3FsbmgvY2FuZGlkYXRlCmNvbmZpZ2ZpbGU6IHB5cHJvamVjdC50b21sCnBsdWdpbnM6IGFueWlvLTQuMTYuMApjb2xsZWN0aW5nIC4uLiBjb2xsZWN0ZWQgOTggaXRlbXMKCnRlc3RzL3Rlc3RfcHJvY2Vzc19zdGFydHVwLnB5Ojp0ZXN0X3JlcG9zaXRvcnlfbGF1bmNoX3NpdGVzX3VzZV9zcGF3bl9zYWZlX3N1YnByb2Nlc3MgUEFTU0VEIFsgIDElXQp0ZXN0cy90ZXN0X2xlYW5fcmVwbGF5LnB5Ojp0ZXN0X29ubHlfcmVwbGF5X2V4YWN0X25hbWVzIFBBU1NFRCAgICAgICAgICAgWyAgMiVdCnRlc3RzL3Rlc3RfbGVhbl9yZXBsYXkucHk6OnRlc3RfaW52YWxpZF9pbnZlbnRvcnlbbmFtZXMwLWVtcHR5IHJlcGxheSBpbnZlbnRvcnldIFBBU1NFRCBbICAzJV0KdGVzdHMvdGVzdF9sZWFuX3JlcGxheS5weTo6dGVzdF9pbnZhbGlkX2ludmVudG9yeVtuYW1lczEtZHVwbGljYXRlIHJlcGxheSB0YXJnZXRdIFBBU1NFRCBbICA0JV0KdGVzdHMvdGVzdF9sZWFuX3JlcGxheS5weTo6dGVzdF9pbnZhbGlkX2ludmVudG9yeVtuYW1lczItbWlzc2luZyBjb21waWxlZCBtb2R1bGVdIFBBU1NFRCBbICA1JV0KdGVzdHMvdGVzdF9sZWFuX3JlcGxheS5weTo6dGVzdF9pbnZhbGlkX2ludmVudG9yeVtuYW1lczMta2VybmVsIHJlcGxheSBmYWlsZWQgZm9yIFNhbXBsZS5TdGFsZV0gUEFTU0VEIFsgIDYlXQp0ZXN0cy90ZXN0X2xlYW5fcmVwbGF5LnB5Ojp0ZXN0X3JlamVjdF9yZWRpcmVjdGVkX2FydGlmYWN0IFBBU1NFRCAgICAgICAgWyAgNyVdCnRlc3RzL3Rlc3RfbGVhbl9yZXBsYXkucHk6OnRlc3RfZGV0ZWN0X3JlcGVhdGVkX291dHB1dCBQQVNTRUQgICAgICAgICAgICBbICA4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3NoYXJlX2FuZF9mYWN0b3IgUEFTU0VEICAgICAgICAgICAgIFsgIDklXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3Rfc3RyaWN0W211bF0gUEFTU0VEICAgICAgICAgICAgICAgICAgWyAxMCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9zdHJpY3RbemVyb10gUEFTU0VEICAgICAgICAgICAgICAgICBbIDExJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3N0cmljdFtzZWxmXSBQQVNTRUQgICAgICAgICAgICAgICAgIFsgMTIlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3Rfc3RyaWN0W3N1Yl0gUEFTU0VEICAgICAgICAgICAgICAgICAgWyAxMyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9zdHJpY3RbbmVzdGVkXSBQQVNTRUQgICAgICAgICAgICAgICBbIDE0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2d1YXJkX2JlZm9yZV9yZXVzZSBQQVNTRUQgICAgICAgICAgIFsgMTUlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3Rfd2lkdGhfYW5kX29yZGVyWzNdIFBBU1NFRCAgICAgICAgICAgWyAxNiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF93aWR0aF9hbmRfb3JkZXJbMjE0NzQ4MzY0OF0gUEFTU0VEICBbIDE3JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3dpZHRoX2FuZF9vcmRlclsxMTgwNTkxNjIwNzE3NDExMzAzNDI0XSBQQVNTRUQgWyAxOCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF92ZWN0b3JbZG90XSBQQVNTRUQgICAgICAgICAgICAgICAgICBbIDE5JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3ZlY3RvcltzcXVhcmVkRGlzdGFuY2VdIFBBU1NFRCAgICAgIFsgMjAlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfdmVjdG9yW3N1bV0gUEFTU0VEICAgICAgICAgICAgICAgICAgWyAyMSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF92ZWN0b3JbbWVhbl0gUEFTU0VEICAgICAgICAgICAgICAgICBbIDIyJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3ZlY3Rvcltwcm9kdWN0XSBQQVNTRUQgICAgICAgICAgICAgIFsgMjMlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfdmVjdG9yW2NvdW50XSBQQVNTRUQgICAgICAgICAgICAgICAgWyAyNCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF92ZWN0b3JbcG9wdWxhdGlvblZhcmlhbmNlXSBQQVNTRUQgICBbIDI1JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2d1YXJkX2xheW91dCBQQVNTRUQgICAgICAgICAgICAgICAgIFsgMjYlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfZW1wdHlbY291bnRdIFBBU1NFRCAgICAgICAgICAgICAgICAgWyAyNyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9lbXB0eVtzdW1dIFBBU1NFRCAgICAgICAgICAgICAgICAgICBbIDI4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2VtcHR5W3Byb2R1Y3RdIFBBU1NFRCAgICAgICAgICAgICAgIFsgMjklXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfZW1wdHlbbWVhbl0gUEFTU0VEICAgICAgICAgICAgICAgICAgWyAzMCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9lbXB0eVtwb3B1bGF0aW9uVmFyaWFuY2VdIFBBU1NFRCAgICBbIDMxJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2NhbmNlbGxhdGlvbltGYWxzZS1mbG9hdDMyXSBQQVNTRUQgIFsgMzIlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfY2FuY2VsbGF0aW9uW0ZhbHNlLWZsb2F0NjRdIFBBU1NFRCAgWyAzMyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9jYW5jZWxsYXRpb25bVHJ1ZS1mbG9hdDMyXSBQQVNTRUQgICBbIDM0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2NhbmNlbGxhdGlvbltUcnVlLWZsb2F0NjRdIFBBU1NFRCAgIFsgMzUlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfcHJpbWl0aXZlX2FuZF9jaXJjdWl0W2Zsb2F0MzItYmluYXJ5MzJdIFBBU1NFRCBbIDM2JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3ByaW1pdGl2ZV9hbmRfY2lyY3VpdFtmbG9hdDY0LWJpbmFyeTY0XSBQQVNTRUQgWyAzNyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9yb3VuZGluZ19lZGdlcyBQQVNTRUQgICAgICAgICAgICAgICBbIDM4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3RvdGFsX3VuYXJ5X3BsYW5zW2Zsb2F0MzItYmluYXJ5MzJdIFBBU1NFRCBbIDM5JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3RvdGFsX3VuYXJ5X3BsYW5zW2Zsb2F0NjQtYmluYXJ5NjRdIFBBU1NFRCBbIDQwJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbbWVhbi0xLWZsb2F0MzItYmluYXJ5MzJdIFBBU1NFRCBbIDQxJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbbWVhbi0xLWZsb2F0NjQtYmluYXJ5NjRdIFBBU1NFRCBbIDQyJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbbWVhbi0zLWZsb2F0MzItYmluYXJ5MzJdIFBBU1NFRCBbIDQzJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbbWVhbi0zLWZsb2F0NjQtYmluYXJ5NjRdIFBBU1NFRCBbIDQ0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbbWVhbi02NC1mbG9hdDMyLWJpbmFyeTMyXSBQQVNTRUQgWyA0NSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9kaWdpdF9yZWR1Y3Rpb25zW21lYW4tNjQtZmxvYXQ2NC1iaW5hcnk2NF0gUEFTU0VEIFsgNDYlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfZGlnaXRfcmVkdWN0aW9uc1ttZWFuLTEyOS1mbG9hdDMyLWJpbmFyeTMyXSBQQVNTRUQgWyA0NyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9kaWdpdF9yZWR1Y3Rpb25zW21lYW4tMTI5LWZsb2F0NjQtYmluYXJ5NjRdIFBBU1NFRCBbIDQ4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbc3F1YXJlZERpc3RhbmNlLTEtZmxvYXQzMi1iaW5hcnkzMl0gUEFTU0VEIFsgNTAlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfZGlnaXRfcmVkdWN0aW9uc1tzcXVhcmVkRGlzdGFuY2UtMS1mbG9hdDY0LWJpbmFyeTY0XSBQQVNTRUQgWyA1MSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9kaWdpdF9yZWR1Y3Rpb25zW3NxdWFyZWREaXN0YW5jZS0zLWZsb2F0MzItYmluYXJ5MzJdIFBBU1NFRCBbIDUyJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbc3F1YXJlZERpc3RhbmNlLTMtZmxvYXQ2NC1iaW5hcnk2NF0gUEFTU0VEIFsgNTMlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfZGlnaXRfcmVkdWN0aW9uc1tzcXVhcmVkRGlzdGFuY2UtNjQtZmxvYXQzMi1iaW5hcnkzMl0gUEFTU0VEIFsgNTQlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfZGlnaXRfcmVkdWN0aW9uc1tzcXVhcmVkRGlzdGFuY2UtNjQtZmxvYXQ2NC1iaW5hcnk2NF0gUEFTU0VEIFsgNTUlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfZGlnaXRfcmVkdWN0aW9uc1tzcXVhcmVkRGlzdGFuY2UtMTI5LWZsb2F0MzItYmluYXJ5MzJdIFBBU1NFRCBbIDU2JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbc3F1YXJlZERpc3RhbmNlLTEyOS1mbG9hdDY0LWJpbmFyeTY0XSBQQVNTRUQgWyA1NyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9kaWdpdF9yZWR1Y3Rpb25zW3BvcHVsYXRpb25WYXJpYW5jZS0xLWZsb2F0MzItYmluYXJ5MzJdIFBBU1NFRCBbIDU4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbcG9wdWxhdGlvblZhcmlhbmNlLTEtZmxvYXQ2NC1iaW5hcnk2NF0gUEFTU0VEIFsgNTklXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfZGlnaXRfcmVkdWN0aW9uc1twb3B1bGF0aW9uVmFyaWFuY2UtMy1mbG9hdDMyLWJpbmFyeTMyXSBQQVNTRUQgWyA2MCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9kaWdpdF9yZWR1Y3Rpb25zW3BvcHVsYXRpb25WYXJpYW5jZS0zLWZsb2F0NjQtYmluYXJ5NjRdIFBBU1NFRCBbIDYxJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbcG9wdWxhdGlvblZhcmlhbmNlLTY0LWZsb2F0MzItYmluYXJ5MzJdIFBBU1NFRCBbIDYyJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbcG9wdWxhdGlvblZhcmlhbmNlLTY0LWZsb2F0NjQtYmluYXJ5NjRdIFBBU1NFRCBbIDYzJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2RpZ2l0X3JlZHVjdGlvbnNbcG9wdWxhdGlvblZhcmlhbmNlLTEyOS1mbG9hdDMyLWJpbmFyeTMyXSBQQVNTRUQgWyA2NCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9kaWdpdF9yZWR1Y3Rpb25zW3BvcHVsYXRpb25WYXJpYW5jZS0xMjktZmxvYXQ2NC1iaW5hcnk2NF0gUEFTU0VEIFsgNjUlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfZW1wdHlfYW5kX3N1Ym5vcm1hbF9tZWFucyBQQVNTRUQgICAgWyA2NiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9mdXNpb25zX21hdGNoX29ubHlfYm91bmRfdmFyaWFibGVzIFBBU1NFRCBbIDY3JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2Rlbm9taW5hdG9yX2V2aWRlbmNlX2FuZF9tdXRhdGlvbiBQQVNTRUQgWyA2OCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9wcm9qZWN0aW9uX2tlZXBzX2ZyZXNoX291dHB1dHNfYW5kX2F4aXNfY2hlY2tzIFBBU1NFRCBbIDY5JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3NjcmVlbl9hY2NlcHRzX29ubHlfbmVhcmVzdF9ldmVuW3gwLXkwLTAuMC0wXSBQQVNTRUQgWyA3MCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9zY3JlZW5fYWNjZXB0c19vbmx5X25lYXJlc3RfZXZlblt4MS15MS03LjAwNjQ5MjMyMTYyNDA4NWUtNDYtMF0gUEFTU0VEIFsgNzElXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3Rfc2NyZWVuX2FjY2VwdHNfb25seV9uZWFyZXN0X2V2ZW5beDIteTItMi4xMDE5NDc2OTY0ODcyMjU2ZS00NS0yXSBQQVNTRUQgWyA3MiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9zY3JlZW5fYWNjZXB0c19vbmx5X25lYXJlc3RfZXZlblt4My15My0xLjAwMDAwMDA1OTYwNDY0NDgtMTA2NTM1MzIxNl0gUEFTU0VEIFsgNzMlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3Rfc2NyZWVuX2FjY2VwdHNfb25seV9uZWFyZXN0X2V2ZW5beDQteTQtMS4wMDAwMDAxNzg4MTM5MzQzLTEwNjUzNTMyMThdIFBBU1NFRCBbIDc0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3NjcmVlbl9hY2NlcHRzX29ubHlfbmVhcmVzdF9ldmVuW3g1LU5vbmUtMS4wLTEwNjUzNTMyMTZdIFBBU1NFRCBbIDc1JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3NjcmVlbl9hY2NlcHRzX29ubHlfbmVhcmVzdF9ldmVuW3g2LU5vbmUtMC42NjY2NjY2NjY2NjY2NjY2LTEwNTk3NjA4MTFdIFBBU1NFRCBbIDc2JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3JlamVjdF9iYWRfc2NyZWVuX3BhY2tldHMgUEFTU0VEICAgIFsgNzclXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfdHJhY2VfcmV1c2VfYW5kX3JlamVjdGlvbiBQQVNTRUQgICAgWyA3OCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF93cm9uZ19tYWNoaW5lX3Jlc3VsdF9hZnRlcl93YXJtdXAgUEFTU0VEIFsgNzklXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfbWlzc2luZ19jaGVja2VyX2RlY2xpbmVzX3NjcmVlbiBQQVNTRUQgWyA4MCVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9iaW5hcnlfc25hcHNob3RfemVyb19hbmRfc3Vibm9ybWFsX2JpdHMgUEFTU0VEIFsgODElXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3RfcHJvZHVjdF9yZWZpbmVtZW50X2FuZF9yYW5nZVszXSBQQVNTRUQgWyA4MiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9wcm9kdWN0X3JlZmluZW1lbnRfYW5kX3JhbmdlWzhdIFBBU1NFRCBbIDgzJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3Byb2R1Y3RfcmVmaW5lbWVudF9hbmRfcmFuZ2VbMzFdIFBBU1NFRCBbIDg0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3Byb2R1Y3RfcmVmaW5lbWVudF9hbmRfcmFuZ2VbMzJdIFBBU1NFRCBbIDg1JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3Byb2R1Y3RfcmVmaW5lbWVudF9hbmRfcmFuZ2VbMzNdIFBBU1NFRCBbIDg2JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3Byb2R1Y3RfcmVmaW5lbWVudF9hbmRfcmFuZ2VbNjRdIFBBU1NFRCBbIDg3JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3Byb2R1Y3RfcmVmaW5lbWVudF9hbmRfcmFuZ2VbNjVdIFBBU1NFRCBbIDg4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2xvbmdfYmluYXJ5MzJfcmVkdWN0aW9uc1tkb3RdIFBBU1NFRCBbIDg5JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2xvbmdfYmluYXJ5MzJfcmVkdWN0aW9uc1tzdW1dIFBBU1NFRCBbIDkwJV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X2xvbmdfYmluYXJ5MzJfcmVkdWN0aW9uc1ttZWFuXSBQQVNTRUQgWyA5MSVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9sb25nX2JpbmFyeTMyX3JlZHVjdGlvbnNbcG9wdWxhdGlvblZhcmlhbmNlXSBQQVNTRUQgWyA5MiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9sb25nX2JpbmFyeTMyX3JlZHVjdGlvbnNbc3F1YXJlZERpc3RhbmNlXSBQQVNTRUQgWyA5MyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9tYWNoaW5lX21vbWVudF9mYXVsdCBQQVNTRUQgICAgICAgICBbIDk0JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3NpZ25lZF9jaXJjdWl0X3RhaWxzW2N1YmVdIFBBU1NFRCAgIFsgOTUlXQp0ZXN0cy90ZXN0X3BvcnRhYmxlX2NvbHVtbnMucHk6OnRlc3Rfc2lnbmVkX2NpcmN1aXRfdGFpbHNbcmF0aW9dIFBBU1NFRCAgWyA5NiVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9zaWduZWRfY2lyY3VpdF90YWlsc1tsaXRlcmFsXSBQQVNTRUQgWyA5NyVdCnRlc3RzL3Rlc3RfcG9ydGFibGVfY29sdW1ucy5weTo6dGVzdF9zaWduZWRfY2lyY3VpdF90YWlsc1tmYWN0b3JdIFBBU1NFRCBbIDk4JV0KdGVzdHMvdGVzdF9wb3J0YWJsZV9jb2x1bW5zLnB5Ojp0ZXN0X3NpZ25lZF9hdWRpdF9wYWNrZXRzIFBBU1NFRCAgICAgICAgIFsxMDAlXQoKLSBnZW5lcmF0ZWQgeG1sIGZpbGU6IC92YXIvZm9sZGVycy85bC9ma244eTZfNTFfcTk2dGd0d2ozOXBzODgwMDAwZ24vVC9wYWlyYmxvY2stcnVuLTJveG9xbG5oL3NoYXJkLTcvdG1wL3RtcGIxZ2tsZXRnL2Nhc2VzLnhtbCAtCj09PT09PT09PT09PT09PT09PT09PT09PT09PT09IDk4IHBhc3NlZCBpbiAxMi4xNnMgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09Cg==",
+      "step": {
+        "argv": [
+          "env",
+          "PYTHONPATH=src",
+          "OMP_NUM_THREADS=1",
+          "OPENBLAS_NUM_THREADS=1",
+          "VECLIB_MAXIMUM_THREADS=1",
+          "/Users/machina/Documents/ChatGPT/Bami 2/viper-certified-cpu/.venv/bin/python",
+          "-m",
+          "pytest",
+          "-v",
+          "-p",
+          "no:cacheprovider",
+          "--tb=short",
+          "tests/test_process_startup.py::test_repository_launch_sites_use_spawn_safe_subprocess",
+          "tests/test_lean_replay.py",
+          "tests/test_portable_columns.py"
+        ],
+        "role": "test",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "QWxsIGNoZWNrcyBwYXNzZWQhCg==",
+      "step": {
+        "argv": [
+          "ruff",
+          "check",
+          "--select",
+          "D100,D101,D102,D103,D104,D105,D106,D107",
+          "src/viper/_portable_checker.py",
+          "src/viper/_portable_execution.py",
+          "src/viper/_portable_rational_replay.py",
+          "src/viper/_portable_screen.py",
+          "src/viper/_portable_trace.py",
+          "tests/conftest.py",
+          "tests/test_lean_replay.py",
+          "tests/test_portable_columns.py",
+          "tests/test_portable_independent_verification.py",
+          "tests/test_portable_rational_replay.py",
+          "tools/verify_lean.py"
+        ],
+        "role": "documentation",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "QWxsIGNoZWNrcyBwYXNzZWQhCg==",
+      "step": {
+        "argv": [
+          "ruff",
+          "check",
+          "src/viper/_portable_checker.py",
+          "src/viper/_portable_execution.py",
+          "src/viper/_portable_rational_replay.py",
+          "src/viper/_portable_screen.py",
+          "src/viper/_portable_trace.py",
+          "tests/conftest.py",
+          "tests/test_lean_replay.py",
+          "tests/test_portable_columns.py",
+          "tests/test_portable_independent_verification.py",
+          "tests/test_portable_rational_replay.py",
+          "tools/verify_lean.py"
+        ],
+        "role": "lint",
+        "working_directory": "."
+      }
+    },
+    {
+      "exit_code": 0,
+      "observation_error": null,
+      "passed_tests": [],
+      "stderr_base64": "",
+      "stdout_base64": "MTEgZmlsZXMgYWxyZWFkeSBmb3JtYXR0ZWQK",
+      "step": {
+        "argv": [
+          "ruff",
+          "format",
+          "--check",
+          "src/viper/_portable_checker.py",
+          "src/viper/_portable_execution.py",
+          "src/viper/_portable_rational_replay.py",
+          "src/viper/_portable_screen.py",
+          "src/viper/_portable_trace.py",
+          "tests/conftest.py",
+          "tests/test_lean_replay.py",
+          "tests/test_portable_columns.py",
+          "tests/test_portable_independent_verification.py",
+          "tests/test_portable_rational_replay.py",
+          "tools/verify_lean.py"
+        ],
+        "role": "lint",
+        "working_directory": "."
+      }
+    }
+  ],
+  "workspace_sha256": "9745188a51333734b30a7466f7b1c1258a121fe46fc0f408e4ed04364a56102a"
+}
