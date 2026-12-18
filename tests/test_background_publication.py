@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 import sys
 import textwrap
@@ -87,7 +88,9 @@ def no_detached_workers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_offload, "start_publication_worker", lambda *a, **k: None)
 
 
-def _snapshot(root: Path, name: str, raw: bytes) -> SnapshotSources:
+def _snapshot(
+    root: Path, name: str, raw: bytes, *, external: bool = False
+) -> SnapshotSources:
     """Register an original output without making a second payload copy."""
     original = root / name
     original.parent.mkdir(parents=True, exist_ok=True)
@@ -109,7 +112,7 @@ def _snapshot(root: Path, name: str, raw: bytes) -> SnapshotSources:
                         status.st_mtime_ns,
                         status.st_ctime_ns,
                     ),
-                    custody="output",
+                    custody="external" if external else "output",
                 ),
             )
         },
@@ -1091,3 +1094,43 @@ def test_explicit_wait_restarts_a_drainer_that_dies_after_the_first_probe(
         assert len(copies) == 1 and copies[0].published is not None
         assert starts == [tmp_path]
         assert clock[0] >= 5
+
+
+@pytest.mark.parametrize("case", ["managed", "external", "changed"])
+def test_worker_reuses_only_unchanged_managed_bytes(
+    tmp_path: Path,
+    target: PublicationTarget,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    """A same-size edit with restored mtime must invalidate registered evidence."""
+    provider = _cloud(tmp_path, target, monkeypatch)
+    record = _snapshot(
+        tmp_path, "weights.bin", b"original", external=case == "external"
+    )
+    with session_scope(tmp_path, targets=(target,)) as session:
+        session.admit(record.inventory, locations=record.locations)
+    path = tmp_path / "weights.bin"
+    if case == "changed":
+        status = path.stat()
+        path.write_bytes(b"modified")
+        os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
+        assert path.stat().st_ctime_ns != status.st_ctime_ns
+
+    reads = []
+    digest = hashlib.file_digest
+
+    def count(stream, *args, **kwargs):
+        current = os.fstat(stream.fileno())
+        if os.path.samestat(current, path.stat()):
+            reads.append(current.st_size)
+        return digest(stream, *args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "file_digest", count)
+    drain_once(tmp_path)
+    assert reads == ([] if case == "managed" else [8])
+    if case == "changed":
+        assert not provider.upload_calls
+        assert read_publication_status(session.operation_path).status != "complete"
+    else:
+        assert read_publication_status(session.operation_path).status == "complete"

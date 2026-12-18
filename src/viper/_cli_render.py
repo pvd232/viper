@@ -48,8 +48,7 @@ def _remote_location(reference: ResolvedFileRef) -> str:
             location.snapshot.prefix,
             location.snapshot.owner,
             location.snapshot.workspace,
-            location.snapshot.revision,
-            location.path,
+            reference.sha256,
         )
         return f"gs://{location.snapshot.bucket}/{key}"
     if is_huggingface_file(location):

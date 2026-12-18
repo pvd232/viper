@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from ._file_identity import file_observation, identify_path
+from ._file_identity import file_observation, identify_path, verification_scope
 from ._schema import SHA256, NonEmptyStr, ProtocolModel, RelPath
 from .ids import HumanId
 from .references import (
@@ -36,11 +36,10 @@ def gcs_file_key(
     prefix: RelPath,
     owner: HumanId,
     workspace: HumanId,
-    revision: SHA256,
-    path: RelPath,
+    sha256: SHA256,
 ) -> str:
-    """Select the physical object key for one member of a sealed GCS revision."""
-    return f"{prefix}/{owner}/{workspace}/{revision}/files/{path}"
+    """Share immutable bytes across logical paths within one workspace."""
+    return f"{prefix}/{owner}/{workspace}/blobs/{sha256}"
 
 
 class ViperCloudError(RuntimeError):
@@ -340,24 +339,25 @@ class ViperCloudProvider(ABC):
             raise ValueError("attempts must be positive")
         if not sources:
             raise ViperCloudError("cloud revision requires at least one file")
-        files = tuple(
-            source_file(self.root, path, source)
-            for path, source in sorted(sources.items())
-        )
-        revision = manifest_revision(files)
-        for attempt in range(attempts):
-            try:
-                snapshot = self.publish_revision(
-                    destination=destination,
-                    revision=revision,
-                    sources=sources,
-                    files=files,
-                )
-                return snapshot, files
-            except Exception as error:
-                if attempt + 1 == attempts:
-                    raise ViperCloudError("cloud publication failed") from error
-        raise AssertionError("unreachable cloud publication retry state")
+        with verification_scope({}):
+            files = tuple(
+                source_file(self.root, path, source)
+                for path, source in sorted(sources.items())
+            )
+            revision = manifest_revision(files)
+            for attempt in range(attempts):
+                try:
+                    snapshot = self.publish_revision(
+                        destination=destination,
+                        revision=revision,
+                        sources=sources,
+                        files=files,
+                    )
+                    return snapshot, files
+                except Exception as error:
+                    if attempt + 1 == attempts:
+                        raise ViperCloudError("cloud publication failed") from error
+            raise AssertionError("unreachable cloud publication retry state")
 
     def configure_fetch(
         self, *, cache_dir: Path | None = None, stream: bool = False

@@ -209,14 +209,27 @@ identities as ordinary run execution.
 The GCS client stores one sealed content revision at:
 
 ```text
-gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>/files/<workspace-relative-path>
+gs://<bucket>/<prefix>/<owner>/<workspace>/blobs/<sha256>
 gs://<bucket>/<prefix>/<owner>/<workspace>/<content-revision>/manifest.json
 ```
 
-The `files/` directory preserves each workspace-relative payload path.
-The manifest lists the revision members with their byte counts and SHA-256
-digests. Hugging Face stores `manifest.json` and `files/` in an immutable
-repository commit.
+The manifest binds each logical path to a byte count and SHA-256 digest.
+Within one workspace, equal bytes share a blob across paths and revisions.
+Publication probes unique digests in bounded parallel batches, conditionally
+creates missing blobs and checks their bytes before sealing the manifest.
+A racing writer must supply the same bytes. Restores check the selected member
+against the manifest and hash downloaded bytes. Historical GCS payloads stored
+under revision-specific paths require republication into the new layout.
+Hugging Face still stores `manifest.json` and `files/` in an immutable commit.
+
+VIPER caches verified GCS payload generations in the current user's private
+`~/.viper-gcs-v1` directory outside the project. A hit requires the same
+endpoint, bucket, object key, generation, digest and byte count. The local
+user controls this cache. Removing it forces a fresh process to verify the
+bytes again. Missing or damaged records fall back to a generation-pinned read.
+A background publisher holding a payload lock can reuse a managed file's
+registered identity when its device, inode, size, modification time and
+change time still match. External files require a fresh check in each new scope.
 
 The cloud providers also support immutable discovery records under a logical
 workspace's `discovery/` directory. GCS uses conditional object creation.

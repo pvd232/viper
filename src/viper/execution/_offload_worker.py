@@ -17,6 +17,7 @@ from .._cloud import (
     SnapshotInventory,
 )
 from .._discovery import MissingDiscoveryBacking, register_copy, register_discovery
+from .._file_identity import VerifiedFiles, verification_scope
 from .._git_proof import proof_member_path
 from .._offload import (
     Operation,
@@ -37,6 +38,7 @@ from ..cloud import PublicationTarget, ViperCloud
 from ..references import (
     GitFileRef,
     ResolvedFileRef,
+    _FileIdentity,
     resolve_snapshot_file_ref,
 )
 from ..repository import resolve_path
@@ -85,7 +87,10 @@ def _recover(path: Path) -> Operation:
 
 
 def _sources(
-    path: Path, operation: Operation, inventory: SnapshotInventory
+    path: Path,
+    operation: Operation,
+    inventory: SnapshotInventory,
+    checked: VerifiedFiles,
 ) -> dict[str, Path]:
     """Select unchanged registered originals or shared copies for this inventory."""
     registry = StorageRegistry(operation.root, operation.store)
@@ -117,6 +122,17 @@ def _sources(
                 and status.st_size == member.bytes
                 and observation[:3] == location.observed_stat[:3]
             ):
+                # Only reseed the locked publication scope for a managed file
+                # whose full observation, including ctime, still matches.
+                # identify_path checks the descriptor and path again on use.
+                if (
+                    location.custody != "external"
+                    and observation == location.observed_stat
+                ):
+                    checked[candidate] = (
+                        observation,
+                        _FileIdentity(sha256=member.sha256, bytes=member.bytes),
+                    )
                 result[member.path] = candidate
                 break
         else:
@@ -187,15 +203,21 @@ def _publish_snapshot(
     with WorkflowReaders(PayloadLocks(operation.root, operation.store)) as readers:
         for member in inventory.source_files:
             readers.hold(member)
+        checked: VerifiedFiles = {}
         sources: dict[str, PublicationSource] = dict(
-            _sources(path, operation, inventory)
+            _sources(path, operation, inventory, checked)
         )
-        with PublicationJournal(
-            publication_member_path(path, f"journals/{target_key}.json", write=True),
-            request_hash,
-            cloud,
-            target.destination,
-        ) as journal:
+        with (
+            verification_scope(checked),
+            PublicationJournal(
+                publication_member_path(
+                    path, f"journals/{target_key}.json", write=True
+                ),
+                request_hash,
+                cloud,
+                target.destination,
+            ) as journal,
+        ):
             copy = journal.publish(inventory, sources)
     registry.persist_backing(copy, proof_path.relative_to(operation.root).as_posix())
     return copy
