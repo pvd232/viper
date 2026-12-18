@@ -46,7 +46,8 @@ from tests.fixtures import (
 from tests.git_repository import REPOSITORY, run_git
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _subprocess as subprocess
-from viper import config, keys
+from viper import cloud as cloud_api
+from viper import config, keys, runs
 from viper import ontology as o
 from viper._cloud import (
     GcsRepository,
@@ -1703,10 +1704,7 @@ def test_cloud_native_run_returns_and_persists_one_terminal_reference(
         for path in uploaded_paths
     )
     assert not result.path.with_name("resolved.ref.yaml").exists()
-    assert (
-        execution_module.resolve_run_reference(result.path, root=root)
-        == result.reference
-    )
+    assert runs.resolve(result.path, root=root) == result.reference
 
 
 @pytest.mark.parametrize("interrupt_metric", [False, True])
@@ -1917,10 +1915,7 @@ def test_cloud_native_retry_replaces_the_verified_terminal_reference(
     )
     assert ArtifactStore(root).read(failed.reference) == failed_raw
     assert not result.path.with_name("resolved.ref.yaml").exists()
-    assert (
-        execution_module.resolve_run_reference(result.path, root=root)
-        == result.reference
-    )
+    assert runs.resolve(result.path, root=root) == result.reference
 
 
 def test_promotion_inventory_preserves_supporting_root_types(tmp_path: Path) -> None:
@@ -2010,14 +2005,14 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
 
     with monkeypatch.context() as lookup:
         lookup.chdir(root / "project" if download_rooted else tmp_path)
-        promoted = execution_module.promote_run_to_cloud(
+        promoted = cloud_api.publish(
             result.run_id if download_rooted else str(result.path), destination
         )
 
     assert is_gcs_file(promoted.stored_at)
     assert promoted.stored_at.snapshot.owner == destination.owner
     assert promoted.stored_at.snapshot.workspace == destination.workspace
-    assert execution_module.resolve_run_reference(promoted, root=root) == promoted
+    assert runs.resolve(promoted, root=root) == promoted
     assert (promoted.sha256, promoted.bytes) == (
         result.reference.sha256,
         result.reference.bytes,
@@ -2102,7 +2097,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     monkeypatch.setattr(
         "viper.execution._promotion.ViperCloud", lambda selected_root, repository: cloud
     )
-    promoted = execution_module.promote_run_to_cloud(
+    promoted = cloud_api.publish(
         result.reference,
         ViperCloudDestination(owner="machina", workspace="models"),
         root=root,
@@ -2150,7 +2145,7 @@ def test_explicit_cloud_promotion_rejects_missing_source_bytes(
     )
 
     with pytest.raises(RunPromotionError, match="source run graph is unavailable"):
-        execution_module.promote_run_to_cloud(
+        cloud_api.publish(
             result.reference,
             ViperCloudDestination(owner="machina", workspace="models"),
             root=root,
@@ -2843,8 +2838,8 @@ def test_stage_runs_are_complete_independent_runs(
     # The same key selects the producer in lookup, consumption and authoring.
     run_id = build.run_id
     assert run_id == verified.plan.run.run_id
-    assert execution_module.resolve_run_reference(str(build.path)) == build.reference
-    assert execution_module.resolve_run_reference(run_id, root=root) == build.reference
+    assert runs.resolve(str(build.path)) == build.reference
+    assert runs.resolve(run_id, root=root) == build.reference
     assert run_artifact(run_id, root=root) == selected
     reader = artifact_access.artifact(run_id, "prepare", "features", root=root)
     assert isinstance(reader, Readable)
@@ -2852,7 +2847,7 @@ def test_stage_runs_are_complete_independent_runs(
     assert not hasattr(reader, "identity")
     relative_manifest = build.path.relative_to(root)
     # An absolute manifest or local reference also works outside the project.
-    assert execution_module.resolve_run_reference(build.reference) == build.reference
+    assert runs.resolve(build.reference) == build.reference
     assert run_artifact(build.reference) == selected
     restored = execution_module.restore(build.reference, output=Path("lookup.bin"))
     assert restored.run == build.reference
@@ -2862,9 +2857,7 @@ def test_stage_runs_are_complete_independent_runs(
         assert run_artifact(relative_manifest) == selected
     with monkeypatch.context() as lookup:
         lookup.chdir(root / "project")
-        assert (
-            execution_module.resolve_run_reference(relative_manifest) == build.reference
-        )
+        assert runs.resolve(relative_manifest) == build.reference
         assert run_artifact(str(relative_manifest)) == selected
         restored = execution_module.restore(run_id, output=Path("by-id.bin"))
         assert restored.run == build.reference
@@ -2872,7 +2865,7 @@ def test_stage_runs_are_complete_independent_runs(
         default = artifact_access.artifact(run_id)
         assert isinstance(default, Readable)
         assert default.read_bytes() == b"features"
-        assert execution_module.resolve_run_reference(run_id) == build.reference
+        assert runs.resolve(run_id) == build.reference
     selector = StageArtifactRef(stage_id="prepare", artifact_name="features")
     snapshot = build.record.attempts[-1]
     with RunFetcher(root, ArtifactStore(root), REPOSITORY) as fetcher:
@@ -4056,7 +4049,7 @@ def test_copy_worker_preserves_failure_diagnostics(
         )
 
     with pytest.raises(RunPromotionError) as raised:
-        execution_module.promote_run_to_cloud(
+        cloud_api.publish(
             roots,
             ViperCloudDestination(owner="owner", workspace="models"),
             root=tmp_path,
@@ -4315,7 +4308,9 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         destination=ViperCloudDestination(owner="owner", workspace="models"),
     )
     with workflow(original, targets=(target,)) as owner:
-        execution_module.enroll(produced.reference, root=original)
+        registration = runs.register_for_publication(produced.run_id, root=original)
+        assert registration.operation_path == owner.operation_path
+        assert registration.sources
     _drain_native_publication(monkeypatch, original, provider, owner.operation_path)
     copies = discovered_copies(provider, target.destination)
     assert copies
@@ -4376,10 +4371,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     assert not restored_mcp.is_error, restored_mcp.structured_content
     assert (fresh / "restored-model.bin").read_bytes() == b"features"
     assert restored_mcp.structured_content["result"]["run"] == original_reference
-    assert (
-        execution_module.resolve_run_reference(Path(relative), root=fresh)
-        == produced.reference
-    )
+    assert runs.resolve(Path(relative), root=fresh) == produced.reference
     for selected in (relative, produced.reference):
         artifact = artifact_access.artifact(selected, root=fresh)
         assert isinstance(artifact, Readable)

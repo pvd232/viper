@@ -22,7 +22,7 @@ from requests.adapters import HTTPAdapter
 import viper._subprocess as subprocess
 from tests.fixtures import MemoryHub, hub_http_error
 from tests.test_storage import InMemoryViperCloudProvider
-from viper import execution
+from viper import cloud as cloud_api
 from viper._cloud import (
     GcsRepository,
     HuggingFaceRepository,
@@ -963,7 +963,7 @@ def test_additional_publication_uses_a_separate_process(
             publications = []
         if reply == "extra_host":
             publications.append(response)
-        return execution.subprocess.CompletedProcess(
+        return cloud_api.subprocess.CompletedProcess(
             args=command,
             returncode=1 if reply == "failed" else 0,
             stdout="invalid"
@@ -972,9 +972,9 @@ def test_additional_publication_uses_a_separate_process(
             stderr="copy interrupted\n" if reply == "failed" else "",
         )
 
-    monkeypatch.setattr(execution.subprocess, "run", run)
+    monkeypatch.setattr(cloud_api.subprocess, "run", run)
     if reply == "valid":
-        assert execution.promote_run_to_cloud(
+        assert cloud_api.publish(
             original,
             ViperCloudDestination(owner="owner", workspace="runs"),
             root=tmp_path,
@@ -986,7 +986,7 @@ def test_additional_publication_uses_a_separate_process(
             "copy interrupted" if reply == "failed" else "publication result is invalid"
         )
         with pytest.raises(RunPromotionError, match=message):
-            execution.promote_run_to_cloud(
+            cloud_api.publish(
                 original,
                 ViperCloudDestination(owner="owner", workspace="runs"),
                 root=tmp_path,

@@ -31,7 +31,9 @@ from viper import (
     artifacts,
     authoring,
     benchmark,
+    bundles,
     catalog,
+    cloud,
     diagnostics,
     execution,
     http,
@@ -39,6 +41,7 @@ from viper import (
     ontology,
     outputs,
     references,
+    runs,
     stages,
 )
 from viper._batch_publication import Publication, _Inputs, _Verifier
@@ -85,6 +88,7 @@ from viper.execution.results import (
     ExperimentExecutionResult,
     ExperimentRunResult,
     RunExecutionResult,
+    RunRegistration,
 )
 from viper.inspection import AttemptJournalStatus, Change
 from viper.journal import DurableJournal
@@ -107,7 +111,7 @@ from viper.restoration import (
     RestoreResult,
 )
 from viper.serialization import document_digest, serialize_document
-from viper.storage import StorageConfigurationError
+from viper.storage import StorageConfigurationError, TransferLimits
 
 
 @pytest.mark.parametrize("explicit_roots", (False, True))
@@ -1624,7 +1628,7 @@ def test_artifact_status_rejects_multiple_run_records_for_one_id(
     assert result.code == "invalid_request"
     assert "multiple indexed run records" in result.message
     with pytest.raises(RestoreError, match="ambiguous"):
-        execution.resolve_run_reference(item.run_id, root=tmp_path)
+        runs.resolve(item.run_id, root=tmp_path)
 
 
 @pytest.mark.parametrize("invalid", [False, True])
@@ -1869,6 +1873,8 @@ def _public_classes(entry: Any) -> set[type]:
                 members.append(member)
     # Deferred imports in these modules keep the worker dependency set small.
     imports = {
+        cloud.__name__: dict(TransferLimits=TransferLimits),
+        runs.__name__: dict(RunRegistration=RunRegistration),
         diagnostics.__name__: dict(
             o=ontology,
             Publication=Publication,
@@ -1888,6 +1894,26 @@ def _public_classes(entry: Any) -> set[type]:
                 if not name.startswith("_"):
                     classes.update(_annotation_classes(hint))
     return classes
+
+
+def test_public_run_operations() -> None:
+    """Expose each saved-run operation in its owning module only."""
+    for module, name in (
+        (execution, "export"),
+        (bundles, "verify"),
+        (cloud, "publish"),
+        (runs, "resolve"),
+        (runs, "register_for_publication"),
+    ):
+        assert callable(getattr(module, name))
+    for old in (
+        "export_run",
+        "verify_run_bundle",
+        "promote_run_to_cloud",
+        "resolve_run_reference",
+        "enroll",
+    ):
+        assert not hasattr(execution, old)
 
 
 def test_no_storage_types_in_authoring() -> None:
@@ -1912,10 +1938,12 @@ def test_no_storage_types_in_authoring() -> None:
         execution.stage,
         execution.retry,
         execution.benchmark,
-        execution.resolve_run_reference,
+        runs.resolve,
         execution.restore,
-        execution.export_run,
-        execution.verify_run_bundle,
+        execution.export,
+        bundles.verify,
+        cloud.publish,
+        runs.register_for_publication,
         outputs.output,
         benchmark.benchmark,
         stages.StageContext,

@@ -310,9 +310,9 @@ Two programs can have identical weights and still satisfy `distinct_keys`.
 | `joint="distinct_keys"` | All IDs must differ. | `(13, 9)` passes and `(13, 13)` fails. |
 | `joint="increasing_keys"` | Each ID must exceed the previous one. | `(9, 13)` passes and `(13, 9)` fails even though row 0 precedes row 5. |
 
-### Verified diagnostic calls for adapter authors
+### Verified diagnostic calls
 
-Use [`viper.diagnostics`](../../src/viper/diagnostics.py) for metrics
+When writing a data adapter, use [`viper.diagnostics`](../../src/viper/diagnostics.py) for metrics
 that take entities from a saved file. The diagnostic planner binds the chosen
 row keys to the declared roles and checks the joint rule before execution.
 
@@ -534,7 +534,7 @@ restrictions of their inputs.
 
 Import `artifact` from `viper.artifacts` for immediate reads. Use
 `run_artifact` from `viper.authoring` to declare an input. Both accept the same
-run key as `execution.resolve_run_reference()`. The type alias
+run key as `runs.resolve(run)`, which returns an immutable `RunFile`. The type alias
 `viper.references.RunKey` covers the key forms below. Pass the value directly.
 
 | Run key | How VIPER finds the result |
@@ -617,7 +617,7 @@ knowledge records. Journal parsing and encoding belong to publication.
 | `viper.repository` | Workspace initialization, source identification, and path resolution |
 | `viper.stages` | Stage specifications, decorators, contexts, and invocation evidence |
 | `viper.experiments` | Frozen experiments, variants, factors, levels, and replicates |
-| `viper.runs` | Run plans, attempts, and terminal run records |
+| `viper.runs` | Run plans, attempts, terminal records, run lookup and publication registration |
 | `viper.artifacts` | Saved-run artifact selection, storage observation, and managed retrieval |
 | `viper.artifact_values` | Immutable file values, resolved artifacts, and pointers |
 | `viper.roles` | Scientific data-use roles |
@@ -631,7 +631,8 @@ knowledge records. Journal parsing and encoding belong to publication.
 | `viper.runtime` | Environments, startup controls, and observed runtime context |
 | `viper.randomness` | Python, NumPy, PyTorch, and optional JAX randomness state |
 | `viper.resume` | Optimizer, DataLoader, and combined resume-state records |
-| `viper.execution` | Run, retry, batch, benchmark, and restore operations |
+| `viper.execution` | Run, retry, batch, benchmark, restore and export operations |
+| `viper.bundles` | Verification of exported runs and their supporting evidence |
 | `viper.execution.results` | Returned records, paths, and per-run batch outcomes |
 | `viper.execution.errors` | Run, benchmark, and restore exceptions |
 | `viper.restoration` | Artifact restore selectors and results |
@@ -693,10 +694,21 @@ native children borrow it. `storage.offload` controls automatic local retention 
 defaults to false, independently of publication destinations. The shared resolver uses
 resident originals or cache before restoring missing bytes from verified backing.
 
+For a saved run, import `cloud` and `runs` from `viper`. Both operations
+accept a [run key](#reopen-a-run-or-select-a-saved-output).
+
+- `runs.register_for_publication(run)` verifies the saved run and registers
+  its required snapshots with the current workflow. If none is active, VIPER
+  opens one with the workspace settings. The returned `RunRegistration`
+  identifies the operation in `operation_path` and the snapshots in `sources`.
+  Publication can still be pending when this call returns.
+- `cloud.publish(run, destination)` copies the completed run to the chosen
+  destination and waits for verification. The returned `RunFile` identifies
+  the cloud copy and preserves the original byte count and SHA-256.
+
+The copy journal is saved under `.viper/promotion/<operation-digest>/`.
 Older synchronous cloud publications may retain `resolved.ref.yaml` beside their
-terminal record. The `execution.promote_run_to_cloud()` function copies a
-completed graph while preserving its original documents and outputs. The
-returned cloud run reference has the original byte count and SHA-256. The promotion journal is saved under `.viper/promotion/<operation-digest>/`.
+terminal record.
 The destination discovery namespace contains verified copy records and original
 dependency evidence. A receiving workspace configured for that destination
 resolves missing original references automatically, including Git membership
@@ -729,7 +741,7 @@ Logical keys are exact workspace-scoped matches; multiple distinct original
 references require explicit selection. `resolve()` returns a verified local path.
 
 
-`execution.promote_run_to_cloud()` also accepts `hosts=(host, ...)`
+`cloud.publish()` also accepts `hosts=(host, ...)`
 and `limits=TransferLimits(...)`. Supply the additional repositories in
 publication order. The limits from `viper.storage` supply
 `staging_bytes`, `cache_bytes`, and `connections`. This form accepts one source
@@ -751,9 +763,9 @@ contract. Native cleanup is queued after successful whole-workflow completion an
 verified publication. The worker rechecks current retention, readers and exact ownership.
 
 The [cloud guide](../how-to/cloud-storage.md) shows provider setup, ordinary
-publication, promotion, restoration, and explicitly requested local eviction.
+publication, direct copies, restoration and explicitly requested local eviction.
 The [run export example](../../examples/export_run.py) demonstrates
-the local `export_run()` and `verify_run_bundle()` workflow. Bundled
+the local `execution.export()` and `bundles.verify()` workflow. Bundled
 stage metrics carry their own verification evidence. Use the [transfer
 instructions](../how-to/retry-restore-compare.md) to verify a run with a
 fresh checkout.

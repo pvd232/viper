@@ -20,7 +20,7 @@ from ..runs import AttemptFile, RunAttempt, RunResult
 
 
 @dataclass(frozen=True)
-class EnrolledRun:
+class RunRegistration:
     """Identify a publication operation and the snapshots admitted for one run."""
 
     operation_path: Path

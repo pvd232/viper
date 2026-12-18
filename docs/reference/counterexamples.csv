@@ -207,7 +207,7 @@ lifecycle,catalog.CatalogBenchmark,result,Reject the wrong terminal pin for the 
 lifecycle,config.ConfigTypeRef,symbol,Load the declared configuration class when the source defines two,"""TrainConfig"" / ""EvalConfig""",True,False
 lifecycle,execution._attempt._AttemptAllocation,previous_reference,Decide whether a prior terminal can be replaced after recovery,"""terminal"" / null",True,False
 lifecycle,execution._recovery.AbandonedAttempt,raw,Detect changed local evidence between discovery and reconciliation,"""allocated"" / ""changed""",True,False
-lifecycle,execution.results.EnrolledRun,operation_path,Follow publication progress for the selected operation,"""a.json"" / ""b.json""",True,False
+lifecycle,execution.results.RunRegistration,operation_path,Follow publication progress for the selected operation,"""a.json"" / ""b.json""",True,False
 lifecycle,experiments.ExperimentSpec,replicates,Verify seed 17 for r1 across two valid assignments,"[[""r1"",17],[""r2"",19]] / [[""r1"",19],[""r2"",17]]",True,False
 lifecycle,experiments.VariantSpec,config_digests,Check the selected stage configuration across replicates,"[[""fit"",""digest-a""]] / [[""fit"",""digest-b""]]",True,False
 lifecycle,http.ExternalExecutableSpec,sha256,Accept only the executable bytes pinned at freeze time,"""digest-a"" / ""digest-b""",True,False

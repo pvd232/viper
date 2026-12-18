@@ -15,11 +15,12 @@ from tests.test_documentation_workflows import run_documented_script
 from tests.test_run_execution import _freeze_retry_plan
 from tests.test_storage import _git_origin
 from tests.test_verification_acceptance import POLICY, build_complete_fixture
+from viper import bundles, execution
 from viper._source import RunFetcher
 from viper.artifact_values import ArtifactPointer
 from viper.config import Config, ConfigTypeRef
 from viper.evidence import VerificationError, VerificationPolicy
-from viper.execution import export_run, retry, verify_run_bundle
+from viper.execution import retry
 from viper.execution._attempt import execute_attempt
 from viper.execution._export import (
     _BundleFetcher,
@@ -180,14 +181,14 @@ def test_export_run_verifies_offline(
     assert failed is not None
 
     failed_bundle = tmp_path / "failed-bundle"
-    failed_export = export_run(
+    failed_export = execution.export(
         failed.path,
         failed_bundle,
         root=root,
         trusted_source_repositories=trusted_repositories,
     )
     first_duplicate = tmp_path / "failed-bundle-copy"
-    export_run(
+    execution.export(
         failed.path,
         first_duplicate,
         root=root,
@@ -206,7 +207,7 @@ def test_export_run_verifies_offline(
 
     succeeded = retry(frozen.files[-1], root=root)
     succeeded_bundle = tmp_path / "succeeded-bundle"
-    succeeded_export = export_run(
+    succeeded_export = execution.export(
         succeeded.path,
         succeeded_bundle,
         root=root,
@@ -215,13 +216,13 @@ def test_export_run_verifies_offline(
     checkout = tmp_path / "source-workspace-removed"
     root.rename(checkout)
 
-    verified_failed = verify_run_bundle(
+    verified_failed = bundles.verify(
         failed_bundle,
         trusted_source_repositories=trusted_repositories,
         expected_manifest_sha256=failed_export.manifest_sha256,
         root=checkout,
     )
-    verified_succeeded = verify_run_bundle(
+    verified_succeeded = bundles.verify(
         succeeded_bundle,
         trusted_source_repositories=trusted_repositories,
         expected_manifest_sha256=succeeded_export.manifest_sha256,
@@ -240,7 +241,7 @@ def test_export_verifier_rejects_missing_or_changed_file(tmp_path: Path) -> None
     failed = caught.value.result
     assert failed is not None
     bundle = tmp_path / "bundle"
-    export_run(
+    execution.export(
         failed.path,
         bundle,
         root=root,
@@ -254,13 +255,13 @@ def test_export_verifier_rejects_missing_or_changed_file(tmp_path: Path) -> None
     raw = payload.read_bytes()
     payload.unlink()
     with pytest.raises(RunExportError, match="files differ"):
-        verify_run_bundle(
+        bundles.verify(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
         )
     payload.write_bytes(raw + b"changed")
     with pytest.raises(RunExportError, match="byte count differs"):
-        verify_run_bundle(
+        bundles.verify(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
         )
@@ -277,7 +278,7 @@ def test_export_verifier_checks_required_graph_with_extra_payloads(
     failed = caught.value.result
     assert failed is not None
     bundle = tmp_path / "bundle"
-    export_run(
+    execution.export(
         failed.path,
         bundle,
         root=root,
@@ -301,7 +302,7 @@ def test_export_verifier_checks_required_graph_with_extra_payloads(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
     )
     with pytest.raises(RunExportError, match="evidence graph is invalid"):
-        verify_run_bundle(
+        bundles.verify(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
             root=root,
@@ -315,7 +316,7 @@ def test_export_verifier_checks_required_graph_with_extra_payloads(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
     )
     with pytest.raises(RunExportError, match="manifest is invalid"):
-        verify_run_bundle(
+        bundles.verify(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
             root=root,
@@ -353,7 +354,7 @@ def test_export_verifier_checks_required_graph_with_extra_payloads(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
     )
     with pytest.raises(RunExportError, match="evidence graph is invalid"):
-        verify_run_bundle(
+        bundles.verify(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
             root=root,
@@ -388,7 +389,7 @@ def test_export_verifier_checks_required_graph_with_extra_payloads(
     manifest_path.write_text(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
     )
-    result = verify_run_bundle(
+    result = bundles.verify(
         bundle,
         trusted_source_repositories=frozenset({REPOSITORY}),
         root=root,
@@ -402,7 +403,7 @@ def test_export_verifier_wraps_missing_manifest(tmp_path: Path) -> None:
     bundle.mkdir()
 
     with pytest.raises(RunExportError, match="manifest is unavailable"):
-        verify_run_bundle(
+        bundles.verify(
             bundle,
             trusted_source_repositories=frozenset({REPOSITORY}),
         )
@@ -500,9 +501,9 @@ Path("terminal").write_text(str(result.path))
     terminal = Path((root / "terminal").read_text())
     with monkeypatch.context() as local:
         local.chdir(root / "examples")
-        exported = export_run(terminal, bundle)
+        exported = execution.export(terminal, bundle)
         with pytest.raises(VerificationError, match="approval|trusted|approved"):
-            export_run(
+            execution.export(
                 terminal, tmp_path / "denied", trusted_source_repositories=frozenset()
             )
     manifest_path = bundle / "manifest.json"
@@ -522,7 +523,7 @@ Path("terminal").write_text(str(result.path))
     assert sum(json.loads(raw)[2] == "verification" for raw in documents) == 2
 
     def verify(checkout, expected=None):
-        return verify_run_bundle(
+        return bundles.verify(
             bundle,
             root=checkout,
             trusted_source_repositories=trusted,
@@ -554,18 +555,18 @@ Path("terminal").write_text(str(result.path))
     nested.mkdir()
     with monkeypatch.context() as local:
         local.chdir(nested)
-        assert verify_run_bundle(bundle).file_count == exported.file_count
+        assert bundles.verify(bundle).file_count == exported.file_count
         with pytest.raises(RunExportError, match="graph is invalid"):
-            verify_run_bundle(bundle, trusted_source_repositories=frozenset())
+            bundles.verify(bundle, trusted_source_repositories=frozenset())
     run_git(
         checkout, "remote", "set-url", "origin", "https://github.com/example/foreign"
     )
     with pytest.raises(RunExportError, match="graph is invalid"):
-        verify_run_bundle(bundle, root=checkout)
+        bundles.verify(bundle, root=checkout)
     run_git(checkout, "remote", "set-url", "origin", next(iter(trusted)))
     assert not (checkout / ".viper").exists()
     with workflow(checkout, destination="local"):
-        assert verify_run_bundle(bundle).file_count == exported.file_count
+        assert bundles.verify(bundle).file_count == exported.file_count
 
     # Metric evidence is meaningful only for the cited original occurrences.
     extra = {

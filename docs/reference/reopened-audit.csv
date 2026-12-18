@@ -313,7 +313,7 @@ execution/errors.py,RunAdmissionError,failure,,independent observation,Distingui
 execution/errors.py,RunPromotionError,failure,,independent observation,Report promotion failure independently of an export failure via @exception
 execution/errors.py,BenchmarkExecutionError,failure,,independent observation,Map a benchmark execution failure to verification failure via @exception
 execution/errors.py,RunExportError,failure,,independent observation,Classify unverifiable exported data separately from an I/O exception via @exception
-execution/results.py,EnrolledRun,evidence,EnrolledRun,independent observation,Follow publication progress for the selected operation via operation_path
+execution/results.py,RunRegistration,evidence,EnrolledRun,independent observation,Follow publication progress for the selected operation via operation_path
 execution/results.py,RunExecutionResult,result,,independent observation,Expose the stage responsible for a failed attempt via failed_stage_id
 execution/results.py,RunBundleEntry,representation,,independent observation,Identify the root entry separately from an ordinary member via source
 execution/results.py,RunBundleSnapshot,representation,,independent observation,Admit only unique members of the selected stage snapshot via validate_members

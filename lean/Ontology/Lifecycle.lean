@@ -262,7 +262,7 @@ def boundaries : List Boundary := [
     test (some "terminal") (none : Option String) Option.isSome⟩,
   ⟨"execution/_recovery.py", "AbandonedAttempt", "raw", "Detect changed local evidence between discovery and reconciliation",
     test "allocated" "changed" (· == "allocated")⟩,
-  ⟨"execution/results.py", "EnrolledRun", "operation_path", "Follow publication progress for the selected operation",
+  ⟨"execution/results.py", "RunRegistration", "operation_path", "Follow publication progress for the selected operation",
     test "a.json" "b.json" (· == "a.json")⟩,
   ⟨"experiments.py", "ExperimentSpec", "replicates", "Verify seed 17 for r1 across two valid assignments",
     test [("r1",17),("r2",19)] [("r1",19),("r2",17)] (fun rows => rows.lookup "r1" == some 17)⟩,

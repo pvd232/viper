@@ -343,13 +343,15 @@ Continue from a saved plan or run result:
 | Retry a failed run | `viper.execution.retry()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
 | Confirm a benchmark | `viper.execution.benchmark()` | [Metrics and benchmarks](docs/how-to/metrics-and-benchmarks.md) |
 | Restore verified artifacts | `viper.execution.restore()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
-| Reference a completed local run | `viper.execution.resolve_run_reference()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
+| Resolve a saved run | `viper.runs.resolve()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
 | Inspect lineage or compare runs | `viper.api.lineage()` and `viper.api.compare_runs()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
 | Search completed measurements | `catalog().sync()` for cloud results; `catalog().measurements()` | [Catalog, knowledge, and MCP](docs/how-to/catalog-knowledge-mcp.md) |
 | Reuse verified stages or force computation | `stage(reuse="never")` overrides default verified reuse | [Reuse example](examples/reuse.py) |
 | Publish and search measured knowledge | `knowledge()` and `catalog().similar()` | [Measured vector search](docs/tutorials/knowledge-search.md) |
 | Capture structured journals and learned vectors | Default-on `JOURNAL.md` capture; `api.publish_run_journal()` for later edits | [Complete journal workflow](docs/how-to/journals.md) |
-| Export a portable evidence graph | `execution.export_run()` and `execution.verify_run_bundle()` | [Export example](examples/export_run.py) |
+| Export and verify a run bundle | `execution.export()` and `bundles.verify()` | [Export example](examples/export_run.py) |
+| Register a saved run for publication | `runs.register_for_publication()` | [Workspace publication](docs/how-to/cloud-storage.md#register-a-saved-run-for-publication) |
+| Publish a verified copy to a chosen destination | `cloud.publish()` | [Cloud copy](docs/how-to/cloud-storage.md#publish-a-copy-of-a-saved-run) |
 | Publish, restore, and retain artifacts | `storage.workflow()` and `storage.offload` configuration | [Cloud storage](docs/how-to/cloud-storage.md) |
 | Give an agent typed access | `viper mcp --root .` | [Agent interface](docs/reference/agents.md) |
 

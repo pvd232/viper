@@ -17,6 +17,7 @@ inductive Rule where
 abbrev Reduction := Qualified × Qualified × Rule × String
 
 def changes : List Reduction := [
+  (("execution/results.py", "EnrolledRun"), ("execution/results.py", "RunRegistration"), .derived, "Keep the publication operation and admitted snapshots together as the run registration"),
   (("metrics.py", "MetricContext"), ("metrics.py", "_MetricInputs"), .registered_context, "Bind config and named dependencies internally before invoking the declared callable"),
   (("artifact_values.py", "FileObject"), ("artifact_values.py", "_FileObject"), .derived, "Resolve a read-only input through its private verified file opener"),
   (("references.py", "FileIdentity"), ("references.py", "_FileIdentity"), .derived, "Keep authenticated byte count and SHA-256 at the storage boundary"),

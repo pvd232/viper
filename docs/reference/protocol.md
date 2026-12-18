@@ -269,7 +269,10 @@ verifies and materializes its supplied copies into the current store. Individual
 verified file proofs certify the selected files; a bundle requires full membership
 verification.
 
-Explicit promotion remains available for saved runs and keeps its synchronous cloud-reference guarantees.
+For a saved run, `runs.register_for_publication(run)` registers required
+snapshots with the active or configured workspace workflow.
+`cloud.publish(run, destination)` waits for a verified copy and returns
+its cloud reference.
 
 ## Attempt and terminal states
 

@@ -59,9 +59,10 @@ The frozen artifact record retains this declared path separately from the
 immutable storage reference. Restoration therefore remains independent of the
 local or cloud storage layout.
 
-When a new plan consumes artifacts from the completed run, call
-`execution.resolve_run_reference(run_path)` and pass the resulting immutable
-reference to the prior-run input.
+To obtain an immutable reference, use `from viper import runs` and call
+`runs.resolve(run_path)` or `runs.resolve(run_id)` for a uniquely indexed run.
+For a new plan, `run_artifact(run_path, "train", "model")` accepts the same
+key directly.
 
 VIPER checks every selected source and existing destination before writing; it
 rejects overlapping paths or different existing bytes. Payloads are copied in
@@ -126,9 +127,9 @@ Run the complete [export program](../../examples/export_run.py):
 python -m examples.export_run
 ```
 
-The program trains once, calls `execution.export_run()` with the saved result
-path, then calls `execution.verify_run_bundle()` with
-the returned `bundle_path` and `expected_manifest_sha256=exported.manifest_sha256`.
+Import `bundles` and `execution` from `viper`. The program trains once and
+calls `execution.export(result.path, output)` to create a bundle. It then
+calls `bundles.verify(exported.bundle_path, expected_manifest_sha256=exported.manifest_sha256)`.
 Keep the digest separately from the bundle so the recipient can check the
 entire exported history.
 

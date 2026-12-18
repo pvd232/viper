@@ -155,7 +155,7 @@ selector. Stage evaluations and logged scalars return a `MetricResult`.
 Its `.ref` identifies the saved occurrence. The catalog keeps the original
 position, epoch and step. Run verification authenticates the ordered result references
 against the producing registry before catalog indexing. For transfer, use
-`execution.export_run()` to include the records and audits needed for
+`execution.export()` to include the records and audits needed for
 verification on another machine. Keep the expected manifest digest separately.
 
 ### Which result owns the numbers?

@@ -448,7 +448,7 @@ def _source_repository(
     return str(run.source.repository)
 
 
-def export_run(
+def export(
     run: RunKey,
     output: Path,
     *,
@@ -544,7 +544,7 @@ def _load_manifest(path: Path) -> tuple[RunBundleManifest, bytes]:
         raise RunExportError("bundle manifest is invalid") from exc
 
 
-def verify_run_bundle(
+def verify(
     bundle_path: Path,
     *,
     trusted_source_repositories: frozenset[str] | None = None,

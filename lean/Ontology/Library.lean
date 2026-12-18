@@ -1749,6 +1749,11 @@ private def m_benchmark : Module :=
     ], ["validate_receipt_sets"]⟩
   ], ["_check_metric_bindings", "at_least", "at_most", "benchmark"]⟩
 
+private def m_bundles : Module :=
+  ⟨"bundles.py", [
+
+  ], []⟩
+
 private def m_catalog : Module :=
   ⟨"catalog.py", [
     ⟨"CatalogRun", .view, ["BaseModel"], [
@@ -1880,7 +1885,7 @@ private def m_cloud : Module :=
       ⟨"gcp_service_account", .storage, (.either (.name "str") (.name "None")), (some "Field(default=None, description='Required attached GCP service-account email.')")⟩
     ], ["require_attached_identity_configuration"]⟩,
     ⟨"ViperCloud", .implementation, [], [], ["__init__", "_create_provider", "_repository_for", "for_target", "for_reference", "publish", "fetch", "fetch_to_path", "list_files", "verify_file", "manifest_matches", "matches_copy_version", "verify_copy", "verify_copy_with_versions", "_service_for"]⟩
-  ], ["_gcs_type", "_hub_type"]⟩
+  ], ["_gcs_type", "_hub_type", "publish", "publish", "publish"]⟩
 
 private def m_compiler : Module :=
   ⟨"compiler.py", [
@@ -1995,7 +2000,7 @@ private def m_evidence : Module :=
 private def m_execution____init__ : Module :=
   ⟨"execution/__init__.py", [
 
-  ], ["promote_run_to_cloud", "promote_run_to_cloud", "promote_run_to_cloud", "enroll", "run", "stage", "retry", "benchmark", "run_many"]⟩
+  ], ["run", "stage", "retry", "benchmark", "run_many"]⟩
 
 private def m_execution___attempt : Module :=
   ⟨"execution/_attempt.py", [
@@ -2026,7 +2031,7 @@ private def m_execution___export : Module :=
   ⟨"execution/_export.py", [
     ⟨"_RecordingFetcher", .implementation, [], [], ["__init__", "__call__", "read_executable_source", "read", "_retain_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩,
     ⟨"_BundleFetcher", .implementation, [], [], ["__init__", "__call__", "read", "read_executable_source", "_read_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩
-  ], ["_canonical_json", "_source_key", "_host_source", "_metric_evidence", "_metric_snapshot", "_entry", "_manifest_bytes", "_source_repository", "export_run", "_load_manifest", "verify_run_bundle"]⟩
+  ], ["_canonical_json", "_source_key", "_host_source", "_metric_evidence", "_metric_snapshot", "_entry", "_manifest_bytes", "_source_repository", "export", "_load_manifest", "verify"]⟩
 
 private def m_execution___materialization : Module :=
   ⟨"execution/_materialization.py", [
@@ -2179,7 +2184,7 @@ private def m_execution__errors : Module :=
 
 private def m_execution__results : Module :=
   ⟨"execution/results.py", [
-    ⟨"EnrolledRun", .evidence, [], [
+    ⟨"RunRegistration", .evidence, [], [
       ⟨"operation_path", .evidence, (.name "Path"), none⟩,
       ⟨"sources", .evidence, (.specialize "tuple" [(.name "StageResultSnapshotRef"), (.name "...")]), none⟩
     ], []⟩,
@@ -3047,7 +3052,7 @@ private def m_runs : Module :=
       ⟨"successful_attempt_id", .fields, (.either (.name "int") (.name "None")), none⟩,
       ⟨"completed_at", .producer, (.name "AwareDatetime"), none⟩
     ], ["validate_common_invariants"]⟩
-  ], []⟩
+  ], ["resolve", "register_for_publication"]⟩
 
 private def m_runtime : Module :=
   ⟨"runtime.py", [
@@ -3544,6 +3549,7 @@ def library : List Module := [
   m_artifacts,
   m_authoring,
   m_benchmark,
+  m_bundles,
   m_catalog,
   m_cli,
   m_cloud,

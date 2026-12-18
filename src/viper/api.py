@@ -76,11 +76,11 @@ from .evidence import (
     VerificationPolicy,
     VerifiedRunResult,
 )
+from .execution import export as execute_run_export
 from .execution import stage as execute_stage_run
 from .execution._attempt import execute_attempt as execute_run
 from .execution._batch import run_many as execute_many
 from .execution._benchmark import benchmark as execute_benchmark_run
-from .execution._export import export_run as execute_run_export
 from .execution._restore import restore as restore_run_artifacts
 from .execution._stage import StageExecutionError
 from .execution.errors import (

@@ -44,7 +44,7 @@ producer and the registry binding.
   and a deliberately colliding digest.
 
 The [CPU quickstart](../../examples/cpu_quickstart.py) assigns its completed
-run to `resolved_run`. Use `execution.resolve_run_reference(resolved_run.path)`
+run to `resolved_run`. Use `runs.resolve(resolved_run.path)`
 to look up the saved manifest. A full `resolved_run.run_id` selects a
 unique indexed run in the current workspace. A missing or ambiguous ID fails.
 Supply a `Path` to select a file even when its name looks like a run ID.
@@ -70,7 +70,7 @@ arguments, assignments, executions, results and checks needed to authenticate
 the cited stage measurements. Verification checks the bundle manifest and
 rebuilds these bindings in an isolated registry. Keep the manifest digest
 from export and pass it as `expected_manifest_sha256` to
-`execution.verify_run_bundle` when moving a run between workspaces.
+`bundles.verify` when moving a run between workspaces.
 
 ## What a representation must preserve
 

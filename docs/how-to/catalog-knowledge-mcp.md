@@ -105,9 +105,9 @@ shows how to pass a selected row directly to `viper.artifacts.artifact()`.
 
 The Python functions below accept the same run key (`viper.references.RunKey`).
 Pass the manifest path, full indexed run ID, cloud URI or saved reference directly.
-For a completed run named `result`, both
-`execution.resolve_run_reference(result.path)` and
-`execution.resolve_run_reference(result.run_id)` select the same immutable
+Import `runs` with `from viper import runs`. For a completed run named `result`, both
+`runs.resolve(result.path)` and
+`runs.resolve(result.run_id)` select the same immutable
 reference when the run has a single indexed publication. Use the manifest
 path when the ID identifies multiple publications or the catalog is unavailable.
 

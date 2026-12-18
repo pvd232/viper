@@ -16,6 +16,7 @@ import viper.artifact_values as artifact_values
 import viper.artifacts as artifacts
 import viper.authoring as authoring
 import viper.benchmark as benchmark
+import viper.bundles as bundles
 import viper.catalog as catalog
 import viper.cloud as cloud
 import viper.compiler as compiler
@@ -36,6 +37,7 @@ import viper.restoration as restoration
 import viper.resume as resume
 import viper.retention as retention
 import viper.roles as roles
+import viper.runs as runs
 import viper.runtime as runtime
 import viper.serialization as serialization
 import viper.stages as stages
@@ -53,6 +55,7 @@ DOCUMENTED_MODULES = {
         artifact_values,
         authoring,
         benchmark,
+        bundles,
         catalog,
         cloud,
         compiler,
@@ -73,6 +76,7 @@ DOCUMENTED_MODULES = {
         resume,
         retention,
         roles,
+        runs,
         runtime,
         serialization,
         stages,

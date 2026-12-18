@@ -374,7 +374,7 @@ execution/errors.py,RunAdmissionError,,execution/errors.py,RunAdmissionError,fai
 execution/errors.py,RunPromotionError,,execution/errors.py,RunPromotionError,failure,,identity,
 execution/errors.py,BenchmarkExecutionError,,execution/errors.py,BenchmarkExecutionError,failure,,identity,
 execution/errors.py,RunExportError,,execution/errors.py,RunExportError,failure,,identity,
-execution/results.py,EnrolledRun,operation_path sources,execution/results.py,EnrolledRun,evidence,operation_path=evidence sources=evidence,identity,
+execution/results.py,EnrolledRun,operation_path sources,execution/results.py,RunRegistration,evidence,operation_path=evidence sources=evidence,derived,Keep the publication operation and admitted snapshots together as the run registration
 execution/results.py,RunExecutionResult,record reference path journal_path latest_attempt publication_path _run_id,execution/results.py,RunExecutionResult,result,record=fields reference=fields path=storage journal_path=fields latest_attempt=fields publication_path=fields _run_id=fields,identity,
 execution/results.py,RunBundleEntry,path bytes sha256 source,execution/results.py,RunBundleEntry,representation,path=storage bytes=value sha256=source source=source,identity,
 execution/results.py,RunBundleSnapshot,source_sha256 members,execution/results.py,RunBundleSnapshot,representation,source_sha256=source members=value,identity,

@@ -442,36 +442,48 @@ explicit immutable reference pins a particular version. If the logical key
 matches several original references, select an exact one instead. Discovery
 reads snapshot metadata, not unrelated file payloads.
 
-## Promote a saved local run
+## Register a saved run for publication
 
-Use this explicit operation for a quickstart run created with
-`destination = "local"`. Configure the cloud repository and retain that local
-destination. Supply the path of the existing run's canonical YAML.
+Use `from viper import runs` and call
+`registration = runs.register_for_publication(run)` to include a saved run
+in the workspace publication workflow. Pass the same key you would use with
+`runs.resolve(run)`, such as a manifest path, an indexed run ID, a cloud URI
+or a saved reference.
+
+VIPER verifies the run and registers the snapshots it needs. An active
+`storage.workflow()` supplies the destinations. Outside a workflow, VIPER
+opens one with the workspace settings. The returned `RunRegistration` lists
+the snapshots in `registration.sources`. Use `registration.operation_path` to
+track publication. Registration alone does not confirm a completed upload.
+
+## Publish a copy of a saved run
+
+Use `cloud.publish()` to choose a destination and wait for a verified cloud
+copy. For a quickstart run created with `destination = "local"`, configure
+the cloud repository and keep that local default. Supply the path of the
+existing run's canonical YAML.
 
 ```python
 import json
 from pathlib import Path
 
-from viper import execution
+from viper import cloud
 from viper.artifacts import artifact
-from viper.repository import resolve_root
 from viper.storage import ViperCloudDestination
 
-root = resolve_root()
 run_path = Path(input("Run YAML path: ").strip())
-run_ref = execution.resolve_run_reference(run_path, root=root)
-promoted = execution.promote_run_to_cloud(
-    run_ref,
+promoted = cloud.publish(
+    run_path,
     ViperCloudDestination(owner="researcher", workspace="model_runs"),
 )
 print(promoted.model_dump_json())
-with artifact(promoted, root=root).open() as stream:
+with artifact(promoted).open() as stream:
     print(json.load(stream))
 ```
 
 Replace the owner and workspace names with your own. The returned reference
 locates an exact cloud copy of the original run record, retaining its SHA-256
-and size. Promotion preserves the existing evidence and publishes individual discovery
+and size. VIPER preserves the existing evidence and publishes individual discovery
 records for the original inventory and pinned Git membership.
 
 ## Plan an additional cloud publication
@@ -491,11 +503,11 @@ when publication prepares the snapshot.
 ### Publish to additional hosts
 
 Pass `hosts=(host, ...)` and `limits=TransferLimits(...)`
-to `execution.promote_run_to_cloud(source, destination, ...)`. A host is an
+to `cloud.publish(source, destination, ...)`. A host is an
 existing `GcsRepository` or `HuggingFaceRepository`. `destination` supplies its
 logical owner and workspace. Each target repository must already be accessible.
 
-The multi-host form accepts one run reference or a tuple of run references. It
+The multi-host form accepts one run key or a tuple of run references. It
 returns a tuple ordered by host, then by the supplied runs. `required_files`
 can name exact input or output references that must appear in the discovered
 graph. `trusted_source_repositories` permits additional pinned code repositories

@@ -161,7 +161,7 @@ def _stage_source() -> str:
         SOURCE
         + """
 from pathlib import Path
-from viper import execution
+from viper import execution, runs
 from viper._metric_call import Group
 from viper.authoring import stage, plan, input
 from viper.config import BuildConfig
@@ -196,7 +196,7 @@ def _execution_run_restart(tmp_path: Path) -> None:
     declarations = _stage_source()
     actions = """result=execution.run(plan(stage=selected))
 assert result.status=="succeeded"
-assert execution.resolve_run_reference(result.path)==result.reference
+assert runs.resolve(result.path)==result.reference
 ref,=result.latest_attempt.measurement_files
 raw=Path(ref.stored_at.path).read_bytes()
 assert __import__("hashlib").sha256(raw).hexdigest()==ref.sha256

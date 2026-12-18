@@ -136,7 +136,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [config.py](../../src/viper/config.py) | Define built-in and workspace-owned stage config types. |
 | [_config/__init__.py](../../src/viper/_config/__init__.py) | Group the private configuration checks used by the public configuration API. |
 | [_config/validation.py](../../src/viper/_config/validation.py) | Verify workspace config classes and validate frozen config values. |
-| [runs.py](../../src/viper/runs.py) | Describe run plans, resolved attempts and terminal results. |
+| [runs.py](../../src/viper/runs.py) | Describe run plans, attempts and results, resolve saved runs and register them for publication. |
 | [benchmark.py](../../src/viper/benchmark.py) | Define benchmark specifications, criteria, comparisons, and results. |
 | [inspection.py](../../src/viper/inspection.py) | Inspect and compare frozen VIPER plan records. |
 | [preflight.py](../../src/viper/preflight.py) | Inspect a complete run plan on its selected execution host. |
@@ -212,8 +212,9 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [execution/_restore.py](../../src/viper/execution/_restore.py) | Restore selected immutable artifacts into a local workspace. |
 | [execution/_materialization.py](../../src/viper/execution/_materialization.py) | Restore verified input files where the stage can read them. |
 | [execution/_export.py](../../src/viper/execution/_export.py) | Export a verified run and its supporting files into a directory. |
+| [bundles.py](../../src/viper/bundles.py) | Verify exported run bundles and their supporting evidence. |
 | [http.py](../../src/viper/http.py) | Execute frozen HTTP retrievals through verified HTTP implementations. |
-| [cloud.py](../../src/viper/cloud.py) | Expose provider-neutral ViperCloud publication and retrieval. |
+| [cloud.py](../../src/viper/cloud.py) | Publish copies of saved runs and provide cloud storage and retrieval across providers. |
 | [_cloud.py](../../src/viper/_cloud.py) | Define the cloud storage interface and shared upload and download logic. |
 | [_discovery.py](../../src/viper/_discovery.py) | Read and write the cloud discovery index. |
 | [_gcs_progress.py](../../src/viper/_gcs_progress.py) | Report Google Cloud Storage transfer progress independently of the Google client library. |
@@ -231,6 +232,8 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | File | Responsibility |
 | --- | --- |
 | [metrics.py](../../src/viper/metrics.py) | Declare a metric, record its argument types, run it and compare the resulting measurements. |
+| [_metric_access.py](../../src/viper/_metric_access.py) | Read scientific values from saved result fields. |
+| [_metric_records.py](../../src/viper/_metric_records.py) | Publish and replay one metric occurrence in the registry. |
 | [execution/_metric.py](../../src/viper/execution/_metric.py) | Start a separate process to recompute one metric. |
 | [_workers/metrics.py](../../src/viper/_workers/metrics.py) | Call the saved metric function with its allowed inputs and return the new measurement. |
 | [verification.py](../../src/viper/verification.py) | Follow links between saved results to verify the source files, stages and outputs. |
@@ -284,7 +287,13 @@ that the runtime observer saw every event.
 | [_diagnostic_session.py](../../src/viper/_diagnostic_session.py) | Keep two workers alive between calls. Check that each repetition has fresh IDs and compare incoming replies byte by byte. |
 | [_verification/diagnostic.py](../../src/viper/_verification/diagnostic.py) | Read the file’s ID column again to find the expected rows. Compare both workers’ records before saving and on reload. |
 | [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
-| [metrics.py](../../src/viper/metrics.py) | Inspect and evaluate ordinary functions or build explicit formulas for the verified evaluator. |
+| [compiler.py](../../src/viper/compiler.py) | Build exact formulas and evaluate groups of aligned rows. |
+| [_array_algebra.py](../../src/viper/_array_algebra.py) | Share exact arithmetic across formula construction and the three array frontends. |
+| [_array_formula.py](../../src/viper/_array_formula.py) | Build scalar formulas using the aligned array operators. |
+| [_plan_formulas.py](../../src/viper/_plan_formulas.py) | Construct restricted expressions for CPU execution plans. |
+| [_metric_bank.py](../../src/viper/_metric_bank.py) | Lower a checked mean-product calculation over ordered selections. |
+| [_metric_batch.py](../../src/viper/_metric_batch.py) | Bind checked values to the issued batch, application and occurrence order. |
+| [_batch_publication.py](../../src/viper/_batch_publication.py) | Dispatch and atomically publish independently checked batches. |
 | [_metric_numpy.py](../../src/viper/_metric_numpy.py) | Check array calls against the captured source and two isolated CPU executions. |
 | [_portable_independent.py](../../src/viper/_portable_independent.py) | Bound original graph nodes once per audit and refine ambiguous dependencies. |
 | [_portable_rational_graph.py](../../src/viper/_portable_rational_graph.py) | Evaluate scoped v2 expressions with explicit uses and visits. |
@@ -466,7 +475,14 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_diagnostic_visualization.py](../../tests/test_diagnostic_visualization.py) | Check how the SVG displays saved scores, including values at the edges of the scale. |
 | [test_entity_resolution.py](../../tests/test_entity_resolution.py) | Read the file of gene programs and check that Lean catches a wrong program ID, row number or weight. |
 | [test_journals.py](../../tests/test_journals.py) | Check journal source identity, publication and learned-vector records. |
+| [_compiler.py](../../tests/_compiler.py) | Exercise planning, evidence and worker protocols in isolation. |
+| [test_array_primitives.py](../../tests/test_array_primitives.py) | Check agreement on aligned arithmetic across array frontends. |
+| [test_callable_metrics.py](../../tests/test_callable_metrics.py) | Check that stage metrics bind the declared callable and preserve saved IDs. |
+| [test_direct_metric_inputs.py](../../tests/test_direct_metric_inputs.py) | Check direct inputs, file dependencies and frozen metric settings. |
+| [test_metric_batch.py](../../tests/test_metric_batch.py) | Check occurrence order and exact values in verified batches. |
+| [test_metric_stage_public.py](../../tests/test_metric_stage_public.py) | Run the public training metric workflow in a worker with declared file access. |
 | [test_metric_interface.py](../../tests/test_metric_interface.py) | Check metric declaration, invocation and output contracts. |
+| [test_store_records.py](../../tests/test_store_records.py) | Exercise registry access through the public workspace store. |
 | [test_metric_provenance.py](../../tests/test_metric_provenance.py) | Reject changed measurement values or owners, mismatched configuration and invalid dependency evidence. |
 | [test_portable_metric_api.py](../../tests/test_portable_metric_api.py) | Check gradients, stage entry, saved measurements and rejection of changed plans. |
 | [test_portable_routing.py](../../tests/test_portable_routing.py) | Count native entries and effects, check independent typed execution and replay the convention table in Lean. |

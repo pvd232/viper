@@ -23,6 +23,7 @@ from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_clo
 from viper import _subprocess as subprocess
 from viper import api, execution
 from viper import metrics as public_metrics
+from viper import runs as saved_runs
 from viper._cloud import GcsRepository
 from viper._offload import load_operation
 from viper._source import RunFetcher
@@ -104,7 +105,7 @@ def _run(root: Path, *command: str) -> subprocess.CompletedProcess[str]:
 def _artifact(root: Path, run: Path, stage: str, name: str) -> Path:
     """Resolve a declared file while the test holds its native workflow."""
     return artifact_access.artifact_path(
-        execution.resolve_run_reference(run, root=root),
+        saved_runs.resolve(run, root=root),
         StageArtifactRef(stage_id=stage, artifact_name=name),
         root=root,
     )
@@ -113,7 +114,7 @@ def _artifact(root: Path, run: Path, stage: str, name: str) -> Path:
 def _successful_attempt(root: Path, run: Path) -> RunAttempt:
     """Read the selected successful attempt through its immutable reference."""
     store = ArtifactStore(root)
-    reference = execution.resolve_run_reference(run, root=root)
+    reference = saved_runs.resolve(run, root=root)
     result = RunResult.model_validate(parse_yaml_bytes(store.read(reference)))
     for saved in result.attempts:
         attempt = RunAttempt.model_validate(parse_yaml_bytes(store.read(saved)))
@@ -544,7 +545,7 @@ def test_extended_examples_execute_complete_workflows(
             assert len(runs) == 2
             store = ArtifactStore(root)
             reference = artifact_access.artifact_reference(
-                execution.resolve_run_reference(runs[0], root=root),
+                saved_runs.resolve(runs[0], root=root),
                 StageArtifactRef(stage_id="train", artifact_name="model"),
                 root=root,
             )

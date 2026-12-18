@@ -330,7 +330,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.execution.errors.RunPromotionError': ('failure', ()),  # noqa: E501
     'viper.execution.errors.BenchmarkExecutionError': ('failure', ()),  # noqa: E501
     'viper.execution.errors.RunExportError': ('failure', ()),  # noqa: E501
-    'viper.execution.results.EnrolledRun': ('evidence', (('evidence', 'operation_path'), ('evidence', 'sources'))),  # noqa: E501
+    'viper.execution.results.RunRegistration': ('evidence', (('evidence', 'operation_path'), ('evidence', 'sources'))),  # noqa: E501
     'viper.execution.results.RunExecutionResult': ('result', (('fields', 'record'), ('fields', 'reference'), ('storage', 'path'), ('fields', 'journal_path'), ('fields', 'latest_attempt'), ('fields', 'publication_path'), ('fields', '_run_id'))),  # noqa: E501
     'viper.execution.results.RunBundleEntry': ('representation', (('storage', 'path'), ('value', 'bytes'), ('source', 'sha256'), ('source', 'source'))),  # noqa: E501
     'viper.execution.results.RunBundleSnapshot': ('representation', (('source', 'source_sha256'), ('value', 'members'))),  # noqa: E501
@@ -653,7 +653,7 @@ PRODUCTS = frozenset((
     'viper.execution._promotion_journal._Progress',
     'viper.execution._recovery.AbandonedAttempt',
     'viper.execution._stage.StageProcessResult',
-    'viper.execution.results.EnrolledRun',
+    'viper.execution.results.RunRegistration',
     'viper.experiments.ExperimentSpec',
     'viper.experiments.VariantSpec',
     'viper.http.ExternalExecutableSpec',

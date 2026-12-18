@@ -3,14 +3,14 @@
 from pathlib import Path
 
 from examples.cpu_quickstart import study
-from viper import execution
+from viper import bundles, execution
 from viper.authoring import plan
 
 if __name__ == "__main__":
     draft = plan(experiment=study)
     result = execution.run(draft)
-    exported = execution.export_run(result.path, Path("exports") / draft.run_id)
-    checked = execution.verify_run_bundle(
+    exported = execution.export(result.path, Path("exports") / draft.run_id)
+    checked = bundles.verify(
         exported.bundle_path,
         expected_manifest_sha256=exported.manifest_sha256,
     )
