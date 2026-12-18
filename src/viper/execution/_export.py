@@ -18,9 +18,11 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from .. import ontology as o
-from .._schema import SHA256, ProtocolModel, RelPath
+from .._measurement import metric_evidence, metric_snapshot
+from .._schema import SHA256, RelPath
 from .._source import RunFetcher, run_source_policy
 from .._terminal import read_run_document, run_key
+from .._verification.attempt import stage_metric_records
 from .._verification.storage import fetch_git_file_bytes
 from .._verified_cache import verify_resolved_file_bytes
 from ..config import Config, ConfigTypeRef
@@ -33,6 +35,7 @@ from ..references import (
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageRef,
+    StoredFile,
     snapshot_location,
 )
 from ..repository import (
@@ -181,13 +184,17 @@ class _RecordingFetcher:
             raise RunExportError("referenced file is absent from its snapshot")
 
     @contextmanager
-    def metric_records(self, refs: tuple[o.ArtifactRef, ...]) -> Iterator[o.Records]:
+    def metric_records(
+        self, refs: tuple[o.ArtifactRef, ...], location: StoredFile
+    ) -> Iterator[o.Records]:
         """Keep verified calls and checks from the exact snapshot used by the run."""
-        with o.Records.transaction(self.delegate.store.registry) as records:
+        with stage_metric_records(refs, location, self.delegate) as records:
             yield records
+        # Include any additional audits made after the attempt was sealed.
+        with self.delegate.store.transaction() as records:
             self._retain_local(
                 {"kind": "metric_evidence", "results": [ref.digest for ref in refs]},
-                _metric_evidence(records, refs),
+                metric_evidence(records, refs),
             )
 
 
@@ -310,7 +317,9 @@ class _BundleFetcher:
             raise RunExportError("referenced file is absent from its snapshot")
 
     @contextmanager
-    def metric_records(self, refs: tuple[o.ArtifactRef, ...]) -> Iterator[o.Records]:
+    def metric_records(
+        self, refs: tuple[o.ArtifactRef, ...], location: StoredFile
+    ) -> Iterator[o.Records]:
         """Resolve stage receipts exclusively from the manifest-bound record set."""
         source = {"kind": "metric_evidence", "results": [ref.digest for ref in refs]}
         raw = self._read_local(source)
@@ -325,86 +334,11 @@ class _BundleFetcher:
             else closing(sqlite3.connect(":memory:"))
         ) as db:
             db.execute("PRAGMA query_only = OFF")
-            records = _metric_snapshot(db, raw)
-            if _metric_evidence(records, refs) != raw:
+            records = metric_snapshot(db, raw)
+            if metric_evidence(records, refs) != raw:
                 raise RunExportError("different metric evidence or publication order")
             yield records
             self.unused_metrics.discard(entry.path)
-
-
-def _metric_evidence(records: o.Records, refs: tuple[o.ArtifactRef, ...]) -> bytes:
-    """Serialize only the stage's ordered calls and their audits, dependencies first."""
-    documents: dict[bytes, None] = {}
-
-    def include(record: ProtocolModel) -> None:
-        documents[o._encode(record)] = None
-
-    def outcome(ref: o.ArtifactRef, subject: o.ArtifactRef | None = None) -> None:
-        result = (
-            records.read(ref, o.MetricResult)
-            if subject is None
-            else records.read(ref, o.VerificationResult)
-        )
-        owner = o.ArtifactRef(digest=result.producer.digest)
-        execution = records.read(owner, o.Execution)
-        assignment = records.read(execution.assignment, o.Assignment)
-        if (
-            len(assignment.calls) != 1
-            or result.producer != owner.select(0)
-            or records.lookup("assignment", assignment.scope) != execution.assignment
-            or records.lookup("execution", execution.assignment.digest) != owner
-            or records.lookup("result", execution.assignment.digest) != ref
-            or any(
-                records.lookup("worker", worker) != owner for worker in execution.starts
-            )
-        ):
-            raise o.PublicationError("invalid stage metric ownership")
-        call = assignment.calls[0]
-        include(records.read(call.definition, o.Definition))
-        arguments = call.arguments
-        if subject is not None:
-            if not arguments or arguments[0] != ("subject", subject):
-                raise o.PublicationError("metric audit belongs to another result")
-            arguments = arguments[1:]
-        for _, data in arguments:
-            include(records.read(data, o.Data))
-        include(assignment)
-        include(execution)
-        include(result)
-
-    for ref in refs:
-        outcome(ref)
-        for check in records.checks(ref):
-            outcome(check, ref)
-    return b"\n".join(documents)
-
-
-def _metric_snapshot(db: sqlite3.Connection, raw: bytes) -> o.Records:
-    """Rebuild trusted bindings through the same publication checks as a live run."""
-    records = o.Records(db, initialize=True)
-    for document in raw.split(b"\n"):
-        record = o._decode(document)
-        if isinstance(record, o.Data | o.Definition):
-            records.publish(record)
-        elif isinstance(record, o.Assignment):
-            records.issue(record)
-        elif isinstance(record, o.Execution):
-            records.start(record)
-        elif isinstance(record, o.MetricResult):
-            records.complete(record)
-        elif isinstance(record, o.VerificationResult):
-            check = records.complete(record)
-            call = records.read(record.producer, o.Application)
-            # The primary verdict binds the original authorization. Later checks
-            # are additional observations and never replace the primary receipt.
-            (_, subject), _, (_, proof) = call.arguments
-            if not records.checks(subject):
-                records.attach("authorization", subject, records.read(proof, o.Data))
-            records.link_check(subject, check)
-        else:
-            raise o.PublicationError("unexpected record in metric evidence")
-    db.execute("PRAGMA query_only = ON")
-    return records
 
 
 def _entry(

@@ -299,10 +299,10 @@ change after restoration; serialized references remain unchanged.
 
 For a saved YAML path, the accessor discovers its containing workspace.
 For a reference or catalog row, it discovers the current workspace; pass
-`root=root` to select another workspace. A single file returns a
-`Readable` with scoped access to its verified bytes. A bundle returns a
-read-only mapping from relative names to individual `Readable` values. Opening a file restores missing
-bytes from verified cloud backing and protects the seekable read-only stream.
+`root=root` to select another workspace. The selector returns an `Artifact`.
+Open a single file with `.open()` or a bundle member with
+`.members["weights.bin"].open()`. Opening a file restores missing bytes from
+verified cloud backing and protects the seekable read-only stream.
 The stream context owns the read scope. With `storage.offload = true`, successful
 exit queues eligible local copies for removal. Verified backing, retention and
 active-reader checks govern deletion. Use an enclosing `workflow(root)` to keep
@@ -348,6 +348,17 @@ with artifact(run_path, trusted_source_repositories=trusted).open() as stream:
     predictions = [weight * x for x in [4.0, 5.0, 6.0]]
 print(predictions)
 ```
+
+To check the run in a fresh workspace while the producer is offline, use
+`from viper import api, metrics, runs`. Resolve the published path with
+`run = runs.resolve(run_path)`, then call
+`api.verify_run(run=run, trusted_source_repositories=trusted)`.
+VIPER authenticates each recorded metric and restores its original reference
+in the receiving workspace. You can then use `metrics.load(measurement_ref)` with
+the original measurement reference, even after closing the cloud reader. The snapshot
+includes checks available at publication time. Later audits stay in the
+workspace where they ran. Older snapshots that omit the metric evidence
+cannot restore those records on their own.
 
 A saved immutable run reference works as well. Discovery preserves its original
 workspace, snapshot, and file identity. When several original references share

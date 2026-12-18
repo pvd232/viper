@@ -41,6 +41,7 @@ from tests.git_repository import run_git
 from viper import _metric_records, config, keys, metrics
 from viper import _subprocess as subprocess
 from viper import ontology as o
+from viper._measurement import metric_evidence
 from viper._schema import NonEmptyStr
 from viper._source import RunFetcher
 from viper._verification.attempt import (
@@ -1633,7 +1634,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
 def test_stage_receipts_require_the_original_occurrences(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Equal readings in a cloud file still require distinct local attestations."""
+    """Recover distinct equal readings only from the ordered, sealed evidence."""
     workspace = tmp_path / "producing"
     workspace.mkdir()
     (workspace / "viper.toml").touch()
@@ -1653,8 +1654,23 @@ def test_stage_receipts_require_the_original_occurrences(
         for line in path.read_bytes().splitlines()
     )
     spec = metric_spec("loss", "training")
-    location = StoredFile(snapshot=snapshot(), path="observations.jsonl")
-    with RunFetcher(workspace, ArtifactStore(workspace), "") as fetcher:
+    store = ArtifactStore(workspace)
+    stream_path = "attempts/1/measurements/train.loss.jsonl"
+    evidence_path = "attempts/1/metric_evidence/train.loss.jsonl"
+
+    def publish(raw: bytes | None) -> StoredFile:
+        files = {stream_path: path.read_bytes()}
+        if raw is not None:
+            files[evidence_path] = raw
+        location = store.write(files)[stream_path].stored_at
+        assert isinstance(location, StoredFile)
+        return location
+
+    with store.transaction() as records:
+        evidence = metric_evidence(records, (first, second))
+        reverse = metric_evidence(records, (second, first))
+    location = publish(evidence)
+    with RunFetcher(workspace, store, "") as fetcher:
         _verify_measurement_stream(rows, spec, location, fetcher)
         wrong = metrics.RecordedMetric.model_validate_json(
             rows[0].model_dump_json().replace(first.digest, second.digest)
@@ -1713,9 +1729,36 @@ def test_stage_receipts_require_the_original_occurrences(
                     registry, row, metrics.stage_recording(row)
                 )
 
-    with RunFetcher(tmp_path, ArtifactStore(tmp_path), "") as other:
-        with pytest.raises(VerificationError, match="stage metric registry"):
-            _verify_measurement_stream(rows, spec, location, other)
+    restored_root = tmp_path / "restored"
+    restored_root.mkdir()
+    restored = ArtifactStore(restored_root)
+    with RunFetcher(restored_root, restored, "") as other:
+        _verify_measurement_stream(rows, spec, location, other)
+        with restored.transaction() as records:
+            assert metric_evidence(records, (first, second)) == evidence
+
+        # Sealing unchanged readings in another snapshot cannot authorize missing,
+        # extra, malformed or reordered evidence, even with a warm registry.
+        empty_root = tmp_path / "empty"
+        empty_root.mkdir()
+        empty = ArtifactStore(empty_root)
+        with empty.transaction(write=True):
+            pass
+        with RunFetcher(empty_root, empty, "") as cold:
+            for invalid_evidence in (
+                None,
+                evidence + b"\n" + evidence.splitlines()[0],
+                evidence[:-1] + b"!",
+                reverse,
+            ):
+                changed = publish(invalid_evidence)
+                for reader in (other, cold):
+                    with pytest.raises(VerificationError):
+                        _verify_measurement_stream(rows, spec, changed, reader)
+                with empty.transaction() as records:
+                    for ref in (first, second):
+                        with pytest.raises(o.PublicationError):
+                            records.read(ref, o.MetricResult)
 
 
 def _float_value(value: float) -> float:

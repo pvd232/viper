@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import struct
 from collections.abc import Iterator
 from itertools import groupby
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ontology as o
+from ._schema import ProtocolModel
 from .metrics import (
     MetricSpec,
     RecordedMetric,
@@ -119,6 +121,89 @@ def citations(
         return (archive(rows[0]),)
     history = archive(o.History(scope=assignment.digest, observations=rows))
     return tuple(history.select(i) for i in range(len(rows)))
+
+
+def metric_evidence_path(path: str) -> str:
+    """Select the receipt beside its stream in the same attempt snapshot."""
+    parent, marker, name = path.rpartition("/measurements/")
+    if not marker or not name or "/" in name:
+        raise o.PublicationError("invalid measurement path")
+    return f"{parent}/metric_evidence/{name}"
+
+
+def metric_evidence(records: o.Records, refs: tuple[o.ArtifactRef, ...]) -> bytes:
+    """Serialize only the stage's ordered calls and their audits, dependencies first."""
+    documents: dict[bytes, None] = {}
+
+    def include(record: ProtocolModel) -> None:
+        documents[o._encode(record)] = None
+
+    def outcome(ref: o.ArtifactRef, subject: o.ArtifactRef | None = None) -> None:
+        result = (
+            records.read(ref, o.MetricResult)
+            if subject is None
+            else records.read(ref, o.VerificationResult)
+        )
+        owner = o.ArtifactRef(digest=result.producer.digest)
+        execution = records.read(owner, o.Execution)
+        assignment = records.read(execution.assignment, o.Assignment)
+        if (
+            len(assignment.calls) != 1
+            or result.producer != owner.select(0)
+            or records.lookup("assignment", assignment.scope) != execution.assignment
+            or records.lookup("execution", execution.assignment.digest) != owner
+            or records.lookup("result", execution.assignment.digest) != ref
+            or any(
+                records.lookup("worker", worker) != owner for worker in execution.starts
+            )
+        ):
+            raise o.PublicationError("invalid stage metric ownership")
+        call = assignment.calls[0]
+        include(records.read(call.definition, o.Definition))
+        arguments = call.arguments
+        if subject is not None:
+            if not arguments or arguments[0] != ("subject", subject):
+                raise o.PublicationError("metric audit belongs to another result")
+            arguments = arguments[1:]
+        for _, data in arguments:
+            include(records.read(data, o.Data))
+        include(assignment)
+        include(execution)
+        include(result)
+
+    for ref in refs:
+        outcome(ref)
+        for check in records.checks(ref):
+            outcome(check, ref)
+    return b"\n".join(documents)
+
+
+def metric_snapshot(db: sqlite3.Connection, raw: bytes) -> o.Records:
+    """Rebuild trusted bindings through the same publication checks as a live run."""
+    records = o.Records(db, initialize=True)
+    for document in raw.split(b"\n"):
+        record = o._decode(document)
+        if isinstance(record, o.Data | o.Definition):
+            records.publish(record)
+        elif isinstance(record, o.Assignment):
+            records.issue(record)
+        elif isinstance(record, o.Execution):
+            records.start(record)
+        elif isinstance(record, o.MetricResult):
+            records.complete(record)
+        elif isinstance(record, o.VerificationResult):
+            check = records.complete(record)
+            call = records.read(record.producer, o.Application)
+            # The primary verdict binds the original authorization. Later checks
+            # are additional observations and never replace the primary receipt.
+            (_, subject), _, (_, proof) = call.arguments
+            if not records.checks(subject):
+                records.attach("authorization", subject, records.read(proof, o.Data))
+            records.link_check(subject, check)
+        else:
+            raise o.PublicationError("unexpected record in metric evidence")
+    db.execute("PRAGMA query_only = ON")
+    return records
 
 
 def display(row: RecordedMetric) -> dict[str, Any]:

@@ -321,6 +321,7 @@ def test_extended_examples_execute_complete_workflows(
     independent = None
     proof_ref = None
     proof = None
+    losses: list[RecordedMetric] = []
     if example == "evaluation.py":
         provider = InMemoryViperCloudProvider(root)
         cloud = install_in_memory_cloud(monkeypatch, root, provider)
@@ -400,6 +401,16 @@ def test_extended_examples_execute_complete_workflows(
             assert [pair[1] for pair in pairs] == [8.0, 12.0]
             assert [pair[0] for pair in pairs] == pytest.approx([8.0, 12.0], abs=0.001)
             candidate = predictions[0]
+            # Keep the producer's original citations before taking it offline.
+            history = next(
+                ref
+                for ref in _successful_attempt(root, candidate).measurement_files
+                if ref.stored_at.path.endswith("/train.mean_squared_error.jsonl")
+            )
+            losses = [
+                RecordedMetric.model_validate_json(line)
+                for line in ArtifactStore(root).read(history).splitlines()
+            ]
             model = artifact(candidate)
             proof_ref = model._input.benchmark_result
             assert proof_ref is not None
@@ -598,6 +609,17 @@ def test_extended_examples_execute_complete_workflows(
             )
             assert tuple(verified.resolved_stages) == ("eval",)
             assert store.read(proof_ref) == serialize_document(proof)
+        # The new registry must serve every original occurrence independently.
+        monkeypatch.chdir(fresh)
+        assert len(losses) == 20
+        for epoch, row in enumerate(losses, start=1):
+            entry = public_metrics.stage_recording(row)
+            assert entry is not None and entry.position == epoch - 1
+            loss = public_metrics.load(entry.ref)
+            assert loss.ref == entry.ref
+            assert loss.metric_id == "mean_squared_error"
+            assert loss.epoch == loss.step == epoch
+            assert loss.bits == row.fields[0][1]
 
 
 @pytest.mark.documentation(

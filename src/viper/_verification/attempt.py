@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+import sqlite3
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
-from .._measurement import citations
+from .._measurement import (
+    citations,
+    metric_evidence,
+    metric_evidence_path,
+    metric_snapshot,
+)
 from .._storage_registry import StorageRegistryError
 from ..artifact_values import (
     ResolvedSingleFileArtifact,
@@ -42,7 +49,7 @@ from ..metrics import (
     recorded_id,
     stage_recording,
 )
-from ..ontology import PublicationError, Records
+from ..ontology import ArtifactRef, PublicationError, Records
 from ..references import (
     PlanFile,
     ResolvedFileRef,
@@ -79,7 +86,12 @@ from ..stages import (
     StageInvocationReceipt,
     StageResult,
 )
-from ..storage import ArtifactStore, LocalStoreError, local_artifact_store
+from ..storage import (
+    ArtifactStore,
+    LocalStoreError,
+    local_artifact_store,
+    snapshot_file,
+)
 from ..workspace import (
     captured_input_snapshot_path,
     stage_context_binding,
@@ -622,6 +634,53 @@ def interrupted_metric_stage(
     return failure.stage_id
 
 
+@contextmanager
+def stage_metric_records(
+    refs: tuple[ArtifactRef, ...],
+    location: StoredFile,
+    fetcher: StorageFetcher | None,
+) -> Iterator[Records]:
+    """Verify one sealed stream before retaining its original owners locally."""
+    root = getattr(fetcher, "repository_root", None)
+    store = getattr(fetcher, "store", None)
+    if store is None:
+        store = (
+            local_artifact_store(location)
+            if root is None and is_local_file(location)
+            else ArtifactStore(root)
+        )
+    path = metric_evidence_path(location.path)
+    inventory = getattr(fetcher, "snapshot_files", store.snapshot_files)
+    members = inventory(location.snapshot)
+    member = next((item for item in members if item.path == path), None)
+    if member is None:
+        raise VerificationError("missing stage metric evidence in attempt snapshot")
+
+    # A warm registry can supply the exact sealed bytes without another transfer.
+    with ExitStack() as stack:
+        try:
+            current = stack.enter_context(store.transaction())
+            candidate = metric_evidence(current, refs)
+        except (StorageRegistryError, PublicationError, sqlite3.OperationalError):
+            # A new workspace may have only the storage inventory so far.
+            pass
+        else:
+            if snapshot_file(path, candidate) == member:
+                yield current
+                return
+
+    raw = storage.read_snapshot_file(location.snapshot, member, fetcher=fetcher)
+    with closing(sqlite3.connect(":memory:")) as db:
+        recovered = metric_snapshot(db, raw)
+        if metric_evidence(recovered, refs) != raw:
+            raise PublicationError("different metric evidence or publication order")
+        # The caller checks every occurrence against the original stream. Any
+        # exception here discards the scratch database without publishing it.
+        yield recovered
+        with store.transaction(write=True) as destination:
+            destination.retain(db)
+
+
 def _verify_measurement_stream(
     stream: tuple[RecordedMetric, ...],
     metric: MetricSpec,
@@ -637,22 +696,15 @@ def _verify_measurement_stream(
     if stage_recording(stream[0]) is None:
         raise VerificationError("missing stage metric receipt")
     try:
-        # Bundles supply their own authenticated record snapshot. An absent
-        # record must fail even if this machine still holds the original run.
-        metric_records = getattr(fetcher, "metric_records", None)
-        if metric_records is not None:
-            with metric_records(citations(stream, metric)) as records:
-                citations(stream, metric, records)
-            return
-        # A cloud file has no local workspace address. Prefer the verifier's
-        # workspace even for local files when restoring a run elsewhere.
-        root = getattr(fetcher, "repository_root", None)
-        store = (
-            local_artifact_store(location)
-            if root is None and is_local_file(location)
-            else ArtifactStore(root)
+        refs = citations(stream, metric)
+        # Bundle verification must never fall through to the ambient registry.
+        reader = getattr(fetcher, "metric_records", None)
+        source = (
+            reader(refs, location)
+            if reader is not None
+            else stage_metric_records(refs, location, fetcher)
         )
-        with Records.transaction(store.registry) as records:
+        with source as records:
             citations(stream, metric, records)
     except VerificationError:
         raise

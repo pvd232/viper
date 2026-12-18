@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from .._measurement import citations, metric_evidence, metric_evidence_path
 from .._offload import current_session
 from .._terminal import terminal_reference_path
 from ..journal import DurableJournal
+from ..metrics import RecordedMetric, stage_recording
 from ..references import (
     BenchmarkFile,
     InvocationFile,
@@ -63,11 +65,25 @@ def publish_attempt_files(
 ]:
     """Publish one terminal journal and every available attempt-owned file."""
     files = dict(log_files)
-    for path in (*measurement_paths, *metric_verification_paths):
+    store = ArtifactStore(root)
+    for path in measurement_paths:
+        relative = path.relative_to(root).as_posix()
+        files[relative] = raw = path.read_bytes()
+        stream = tuple(
+            RecordedMetric.model_validate_json(line)
+            for line in raw.splitlines()
+            if line.strip()
+        )
+        # Independent metrics have their own production and replay receipts.
+        if stream and stage_recording(stream[0]) is not None:
+            with store.transaction() as records:
+                refs = citations(stream, None, records)
+                files[metric_evidence_path(relative)] = metric_evidence(records, refs)
+    for path in metric_verification_paths:
         files[path.relative_to(root).as_posix()] = path.read_bytes()
     journal_path = f"{run_root}/attempts/{attempt_id}/journal.jsonl"
     files[journal_path] = journal.path.read_bytes()
-    references = ArtifactStore(root).write(
+    references = store.write(
         files, destination=destination if current_session() is None else None
     )
     journal_file = references[journal_path]

@@ -301,7 +301,7 @@ private def m__local_scope : Module :=
 private def m__measurement : Module :=
   ⟨"_measurement.py", [
 
-  ], ["citations", "display", "observations"]⟩
+  ], ["citations", "metric_evidence_path", "metric_evidence", "metric_snapshot", "display", "observations"]⟩
 
 private def m__metric_access : Module :=
   ⟨"_metric_access.py", [
@@ -1343,7 +1343,7 @@ private def m__verification____init__ : Module :=
 private def m__verification__attempt : Module :=
   ⟨"_verification/attempt.py", [
 
-  ], ["_verify_effective_env", "_verify_declared_file_access", "_verify_invocations", "verify_download_retrieval", "verify_download_identities", "verify_input_application", "verify_producer_binding", "verify_stage_application", "verify_attempt_stages", "verify_attempt_journal", "interrupted_metric_stage", "_verify_measurement_stream", "verify_attempt_files", "verify_measurement_stage_times", "verify_external_inputs"]⟩
+  ], ["_verify_effective_env", "_verify_declared_file_access", "_verify_invocations", "verify_download_retrieval", "verify_download_identities", "verify_input_application", "verify_producer_binding", "verify_stage_application", "verify_attempt_stages", "verify_attempt_journal", "interrupted_metric_stage", "stage_metric_records", "_verify_measurement_stream", "verify_attempt_files", "verify_measurement_stage_times", "verify_external_inputs"]⟩
 
 private def m__verification__diagnostic : Module :=
   ⟨"_verification/diagnostic.py", [
@@ -2036,7 +2036,7 @@ private def m_execution___export : Module :=
   ⟨"execution/_export.py", [
     ⟨"_RecordingFetcher", .implementation, [], [], ["__init__", "__call__", "read_executable_source", "read", "_retain_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩,
     ⟨"_BundleFetcher", .implementation, [], [], ["__init__", "__call__", "read", "read_executable_source", "_read_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩
-  ], ["_canonical_json", "_source_key", "_host_source", "_metric_evidence", "_metric_snapshot", "_entry", "_manifest_bytes", "_source_repository", "export", "_load_manifest", "verify"]⟩
+  ], ["_canonical_json", "_source_key", "_host_source", "_entry", "_manifest_bytes", "_source_repository", "export", "_load_manifest", "verify"]⟩
 
 private def m_execution___materialization : Module :=
   ⟨"execution/_materialization.py", [
