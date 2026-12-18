@@ -30,6 +30,14 @@ records from repeating that call, such as eight separate pairs of results.
 
 | File | Responsibility |
 | --- | --- |
+| [Methods/CheckDependency.lean](../../lean/Methods/CheckDependency.lean) | Check field dependencies and ordered occurrences within a run. |
+| [Methods/CheckMetrics.lean](../../lean/Methods/CheckMetrics.lean) | Exercise production metric definitions on mathematical fixtures. |
+| [Methods/CheckResult.lean](../../lean/Methods/CheckResult.lean) | Check exact conversions of scientific result fields. |
+| [Methods/KMeans.lean](../../lean/Methods/KMeans.lean) | Define Lloyd iteration and its returned assignments. |
+| [Methods/KMeansJSON.lean](../../lean/Methods/KMeansJSON.lean) | Decode exact coordinates and encode the clustering result. |
+| [Methods/Metrics.lean](../../lean/Methods/Metrics.lean) | Define the registered mean squared error and silhouette metrics. |
+| [Methods/MetricsJSON.lean](../../lean/Methods/MetricsJSON.lean) | Encode and decode exact metric requests and results. |
+| [Portable/Certification/Specification.lean](../../lean/Portable/Certification/Specification.lean) | Independently check the supported array expression against a Lean specification. |
 | [Resolution.lean](../../lean/Resolution.lean) | Prove that a lookup returns the right value, finds every existing key and gives at most one answer per key. |
 | [Artifact.lean](../../lean/Artifact.lean) | Collect the reusable checks for tables, stream windows and groups of lookups in one import. |
 | [Artifact/Core.lean](../../lean/Artifact/Core.lean) | Define how a checker accepts a value for a key or confirms that the key is missing. |
@@ -233,6 +241,19 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 
 | File | Responsibility |
 | --- | --- |
+| [_deferred.py](../../src/viper/_deferred.py) | Defer imports across optional backends and cyclic dependencies. |
+| [_generation_cache.py](../../src/viper/_generation_cache.py) | Reuse completed storage generation checks across publication processes. |
+| [_lean_replay.py](../../src/viper/_lean_replay.py) | Build and replay an exact set of Lean modules in parallel. |
+| [_methods.py](../../src/viper/_methods.py) | Pin registered calculations and encode their input packets. |
+| [_mse.py](../../src/viper/_mse.py) | Recognize the supported mean squared error expression. |
+| [_rate_compiler.py](../../src/viper/_rate_compiler.py) | Compare Boolean array means with the Lean decision table. |
+| [_rational_spec.py](../../src/viper/_rational_spec.py) | Check the identity of an exact scalar program before evaluation. |
+| [_registered.py](../../src/viper/_registered.py) | Connect registered computations to stage occurrences and receipts. |
+| [_result.py](../../src/viper/_result.py) | Carry typed scientific data alongside scalar summaries. |
+| [_spec_compiler.py](../../src/viper/_spec_compiler.py) | Inspect the Python implementation before translating expressions for Lean. |
+| [computations.py](../../src/viper/computations.py) | Expose shared types for registered calculations and results. |
+| [methods.py](../../src/viper/methods.py) | Expose the registered clustering method. |
+| [specifications.py](../../src/viper/specifications.py) | Identify project Lean definitions and their pinned source files. |
 | [metrics.py](../../src/viper/metrics.py) | Declare a metric, record its argument types, run it and compare the resulting measurements. |
 | [_metric_access.py](../../src/viper/_metric_access.py) | Read scientific values from saved result fields. |
 | [_metric_records.py](../../src/viper/_metric_records.py) | Publish and replay one metric occurrence in the registry. |
@@ -342,6 +363,10 @@ The examples run separately from the library. Their paths are relative to the [e
 
 | File | Responsibility |
 | --- | --- |
+| [benchmarks/packed-fit/PackedFit.lean](../../benchmarks/packed-fit/PackedFit.lean) | Check the packed control fit against the canonical representation. |
+| [benchmarks/packed-fit/benchmark.py](../../benchmarks/packed-fit/benchmark.py) | Time repeated cosine comparisons on a preloaded control fit. |
+| [benchmark_field_provenance.py](../../tools/benchmark_field_provenance.py) | Measure publication replay for equal scores in a sealed run. |
+| [verify_field_provenance.py](../../tools/verify_field_provenance.py) | Check the field provenance contract and implementation checklist. |
 | [setup.py](../../setup.py) | Prepare versioned package-description links and installation instructions for distribution. |
 | [tools/generate_lean_models.py](../../tools/generate_lean_models.py) | Turn the Lean description into Python classes and a list of operations. Compare them with existing files unless the user requests a rewrite. |
 | [tools/verify_lean.py](../../tools/verify_lean.py) | Build Lean, replay proofs, check the axioms used by the listed theorems and compare the generated files. |
