@@ -992,7 +992,27 @@ def compiler : List Boundary := [
   ⟨"_portable_trace.py", "Rewrite", "checks", "Preserve original guard visits when factoring a dot product",
     test [0,1,0,2] [0,1,0,1] (· == [0,1,0,2])⟩,
   ⟨"_portable_trace.py", "Selection", "winner", "Keep the selected occurrence when two plan costs tie",
-    test 0 1 (· == 0)⟩
+    test 0 1 (· == 0)⟩,
+  ⟨"_metric_call.py", "SpecificationObservation", "exact", "Keep distinct exact ratios even when their rounded words agree",
+    test "1/1" "9007199254740993/9007199254740992" (· == "1/1")⟩,
+  ⟨"_metric_numpy.py", "_RationalCall", "invocation", "Bind identical scalar inputs to distinct worker invocations",
+    test "first" "second" (· == "first")⟩,
+  ⟨"_metric_numpy.py", "_RationalReply", "job", "Reject a reply copied from another rational evaluation",
+    test "expected" "other" (· == "expected")⟩,
+  ⟨"_metric_signature.py", "SpecificationBinding", "plan", "Reject a changed compiled plan under the same Lean definition",
+    test "bound" "changed" (· == "bound")⟩,
+  ⟨"_rate_compiler.py", "RatePlan", "columns", "Replay both masks in input order even when their lengths agree",
+    test [0,1] [1,0] (· == [0,1])⟩,
+  ⟨"_rational_spec.py", "RationalPlan", "packet", "Preserve a denominator guard when a quotient simplifies to one",
+    test "x/x" "1" (· == "x/x")⟩,
+  ⟨"publication.py", "_Claim", "result", "Reject a different result reference with identical displayed numbers",
+    test "expected" "other" (· == "expected")⟩,
+  ⟨"specifications.py", "BooleanRates", "definition", "Select the intended rate declaration in a module with several definitions",
+    test "QC.retain" "QC.exclude" (· == "QC.retain")⟩,
+  ⟨"specifications.py", "_Contract", "tables", "Detect disagreement on a single Boolean input combination",
+    test [0,0,1,1] [0,1,1,1] (· == [0,0,1,1])⟩,
+  ⟨"specifications.py", "RationalSpec", "inputs", "Preserve operand order for noncommutative expressions",
+    test ["x","y"] ["y","x"] (· == ["x","y"])⟩
 ]
 
 theorem compiler_inventory : compiler.map Runtime.key = Reduction.compiler := by

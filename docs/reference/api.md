@@ -294,6 +294,87 @@ and `at_most()` declare independent benchmark confirmation and criteria.
 Version 2 of [MetricSpec](../../src/viper/metrics.py) records the signature.
 VIPER rejects earlier records that omit it.
 
+### Verify a measurement and its document
+
+Use `@metric(specification=...)` for standalone or stage measurements.
+Start from a trusted project and a local Lean 4.37 toolchain. The preview
+wheel includes the checker and its compiled definitions. For a source checkout,
+run `lake build verifyPortableOutput` in VIPER's `lean` directory.
+The project supplies a typed [Lean reference](../../src/viper/specifications.py)
+whose fingerprint covers the declaration, source dependencies and build settings.
+
+For a project supplying `PopulationRate.rate` as a rational specification, the
+following example checks the mathematical definition before using any data.
+
+```python
+from fractions import Fraction
+from pathlib import Path
+
+from bami.proofs import PopulationRate
+from viper import metrics, publication
+
+
+@metrics.metric(specification=PopulationRate.rate)
+def population_rate(kept: Fraction, total: Fraction) -> Fraction:
+    return kept / total
+
+
+plan = metrics.compile(population_rate)
+ref = metrics.evaluate(plan, 2, 3)
+result = metrics.load(ref)
+report = publication.document(metric=population_rate, result=result)
+Path("rate.html").write_bytes(report)
+publication.verify(Path("rate.html").read_bytes(), metric=population_rate, result=result)
+```
+
+Save the declared function in a Python source file. Select the expected metric and
+the original result reference independently of the submitted document. The
+[publication API](../../src/viper/publication.py) replays stored inputs, checks
+exact fractions and produces the table, figure and method citation from the same
+occurrence. Verification reconstructs the entire HTML byte sequence. Generic
+diagnostic views and arbitrary HTML are outside this guarantee.
+
+The [Lean compiler](../../lean/Portable/Certification/Specification.lean)
+checks two families of expressions.
+
+- A scalar rational function accepts integers or fractions. Use a single
+  return expression with named inputs, integer literals, unary minus, addition,
+  subtraction, multiplication and division. Division between integer constants
+  would introduce a Python float and is rejected. Lean must prove equality of
+  optional rational values for every input, including undefined cases.
+- Two Boolean means consume aligned one-dimensional NumPy Boolean arrays.
+  Use pointwise inversion, AND, OR or XOR followed by named means and an
+  explicit empty-input guard. Lean checks all four row states against the
+  reviewed project adapter. Execution also checks the actual NumPy result
+  against exact counts.
+
+An unsupported expression, failed proof or timeout stops compilation.
+An undefined result yields `None` from `plan.evaluate(...)`.
+`metrics.evaluate(...)` requires a publishable reference and raises for that case.
+Project Lean modules may use the standard library.
+
+Declare `metrics=(metrics.measure(population_rate),)` on the stage. Inside its
+implementation, evaluate the declared function once and use the returned value.
+
+```python
+result = context.metrics[population_rate].evaluate(
+    kept, total, epoch=epoch, step=step, require_certified=True
+)
+rate = result.exact("value")
+```
+
+The stage binds the compiled plan and specification before evaluation. Calling
+`.log()` on this declaration raises `MetricError`. A later reader can load the
+same occurrence with `metrics.load(result.ref)` and use it for publication.
+
+To verify on a second host, transfer the document and its evidence store,
+including the hidden `.viper` directory. Use the same project sources and an
+independently trusted result reference. The reader compiles the metric locally,
+replays the saved inputs, and compares every byte of the document. If the local
+checker differs, a successful `publication.verify` writes a separate receipt
+on the result, so the reader needs a writable store. The original checker,
+verification and HTML stay intact.
+
 ### Compare programs from one saved file
 
 In the [cosine example](../explanation/architecture.md), a model saves a

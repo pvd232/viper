@@ -64,6 +64,31 @@ class _Wheel(bdist_wheel):
         return "py3", "none", host
 
 
+def _install_proof_modules(lean: Path, destination: Path) -> None:
+    """Ship the compiled definitions used by the project-specific Lean proof."""
+    root = (lean / ".lake/build/lib/lean").resolve()
+    pending = [root / "Portable/Certification/Specification.olean"]
+    visited: set[Path] = set()
+    while pending:
+        module = pending.pop()
+        if module in visited or not module.is_relative_to(root):
+            continue
+        visited.add(module)
+        relative = module.relative_to(root)
+        output = destination / relative
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(module, output)
+        # Ask the pinned toolchain for imports. Its standard library stays
+        # with the toolchain, exactly as in a developer checkout.
+        deps = subprocess.check_output(
+            ["lean", "--deps", str(relative.with_suffix(".lean"))],
+            cwd=lean,
+            env={**os.environ, "LEAN_PATH": str(root)},
+            text=True,
+        )
+        pending.extend(Path(path) for path in deps.splitlines())
+
+
 class _BuildPackage(build_py):
     """Bundle compiled artifacts only in installed distributions."""
 
@@ -102,6 +127,7 @@ class _BuildPackage(build_py):
             )
         checkers = ("verifyPortableOutput", "verifyScreen")
         subprocess.run(["lake", "build", *checkers], cwd=lean, env=env, check=True)
+        _install_proof_modules(lean, target / "lean")
         for checker in checkers:
             destination = target / checker
             shutil.copyfile(lean / ".lake/build/bin" / checker, destination)

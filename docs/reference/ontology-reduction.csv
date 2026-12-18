@@ -469,7 +469,7 @@ metrics.py,MeasurementAddress,run_id attempt_id stage_id file ordinal,_ontology.
 metrics.py,Measurement,run_id attempt_id stage_id metric_id value measured_at epoch step,_ontology.py,Result,result,producer=producer fields=fields,registered_context,"Result[Recording, ordered finite binary64 fields] and the original stage occurrence when issued"
 metrics.py,MetricError,,metrics.py,MetricError,failure,,identity,
 metrics.py,MetricContext,config inputs artifacts,metrics.py,_MetricInputs,execution,config=arguments inputs=arguments artifacts=fields,registered_context,Bind config and named dependencies internally before invoking the declared callable
-metrics.py,MetricDefinition,metric_id mode joint,metrics.py,MetricDefinition,definition,metric_id=definition mode=definition joint=definition,identity,
+metrics.py,MetricDefinition,metric_id mode joint,metrics.py,MetricDefinition,definition,metric_id=definition mode=definition joint=definition specification=definition,role_required,Bind the Lean specification to the stage metric signature
 metrics.py,StatefulMetric,,metrics.py,StatefulMetric,implementation,,identity,
 metrics.py,MetricHandle,,metrics.py,MetricHandle,implementation,,identity,
 metrics.py,MeasurementSink,,metrics.py,MeasurementSink,implementation,,identity,

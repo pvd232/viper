@@ -418,13 +418,79 @@ def stage_service() -> Iterator[None]:
                 child.wait()
 
 
+class _RationalCall(ProtocolModel):
+    """A closed scalar job sent to the evaluator opened before the stage."""
+
+    checker: _FileIdentity
+    invocation: str
+    inputs: tuple[str, ...]
+    scalar: dict[str, Any]
+    values: tuple[tuple[str, str], ...]
+
+
+class _RationalReply(ProtocolModel):
+    """Tie one exact result or undefined decision to a unique checker request."""
+
+    job: SHA256
+    checker: SHA256
+    value: tuple[str, str, str] | None
+
+
+def rational_values(packet: dict[str, Any], expected: str) -> object:
+    """Use the pinned stage evaluator when the caller has declared file access."""
+    active = _service.get()
+    if active is None:
+        value, pin = checker.specification(packet, rational=True)
+        if pin != expected:
+            raise VerificationError("compiler changed during evaluation")
+        return value
+
+    pin, child = active
+    if pin is None or pin.sha256 != expected:
+        raise VerificationError("VR-STOP stage checker changed")
+    call = _RationalCall(checker=pin, invocation=uuid.uuid4().hex, **packet)
+    request = canonical_json_bytes(call)
+    assert child.stdin and child.stdout
+    child.stdin.write(request)
+    child.stdin.flush()
+    raw = child.stdout.readline()
+    if not raw:
+        raise VerificationError("VR-STOP rational evaluator failed")
+    answer = _RationalReply.model_validate_json(raw, strict=True)
+    if (
+        answer.job != hashlib.sha256(request).hexdigest()
+        or answer.checker != pin.sha256
+        or canonical_json_bytes(answer) != raw
+    ):
+        raise VerificationError("VR-STOP stale rational reply")
+    return list(answer.value) if answer.value is not None else None
+
+
 def serve() -> None:
     """Process typed data with fixed worker commands and checker paths."""
+    requests = TypeAdapter(_Call | _RationalCall)
     for line in sys.stdin.buffer:
-        call = _Call.model_validate_json(line)
-        if call.request.checker != _checker_pin():
-            raise VerificationError("VR-STOP stage checker changed")
-        sys.stdout.buffer.write(canonical_json_bytes(_calculate(call)))
+        call = requests.validate_json(line)
+        if isinstance(call, _RationalCall):
+            if call.checker != _checker_pin():
+                raise VerificationError("VR-STOP stage checker changed")
+            packet = call.model_dump(mode="json", exclude={"checker", "invocation"})
+            value, digest = checker.specification(packet, rational=True)
+            if digest != call.checker.sha256:
+                raise VerificationError("VR-STOP rational compiler changed")
+            reply = _RationalReply.model_validate(
+                {
+                    "job": hashlib.sha256(line).hexdigest(),
+                    "checker": digest,
+                    "value": value,
+                }
+            )
+            answer = canonical_json_bytes(reply)
+        else:
+            if call.request.checker != _checker_pin():
+                raise VerificationError("VR-STOP stage checker changed")
+            answer = canonical_json_bytes(_calculate(call))
+        sys.stdout.buffer.write(answer)
         sys.stdout.buffer.flush()
 
 

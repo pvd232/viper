@@ -24,7 +24,7 @@ from pydantic import (
 from . import ontology as o
 from ._discovery import terminal_records
 from ._measurement import citations, display, observations
-from ._metric_call import Observation, PortableObservation
+from ._metric_call import Observation, PortableObservation, SpecificationObservation
 from ._projections import CATALOG
 from ._schema import (
     SHA256,
@@ -158,7 +158,7 @@ class CatalogMeasurement(BaseModel):
 
     def model_post_init(self, context: object) -> None:
         """Check scalar or named values against the certified result."""
-        if isinstance(self.observation, PortableObservation):
+        if isinstance(self.observation, PortableObservation | SpecificationObservation):
             if isinstance(self.value, dict):
                 if tuple((name, x.hex()) for name, x in self.value.items()) != tuple(
                     (k, float(q).hex()) for k, q in self.observation.exact

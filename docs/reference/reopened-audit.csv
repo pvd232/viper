@@ -45,6 +45,7 @@ _metric_call.py,NativeObservation,observation,,independent observation,Distingui
 _metric_call.py,WorkerTrace,evidence,,independent observation,Distinguish repeated evaluation from a single shared evaluation via visits
 _metric_call.py,Arithmetic,evidence,,independent observation,Require two different worker execution IDs via executions
 _metric_call.py,PortableObservation,observation,,independent observation,Check the claimed receipt against the recomputed checksum via receipt
+_metric_call.py,SpecificationObservation,observation,,independent observation,Keep distinct exact ratios even when their rounded words agree via exact
 _metric_call.py,Group,representation,,independent observation,Preserve selected row order under an unchanged file identity via rows
 _metric_call.py,_Rows,selector,,independent observation,Bind equal row bytes to the original selection within their source via _group
 _metric_call.py,_Preview,view,,independent observation,Expose the eligibility decision before evaluation via eligible
@@ -56,7 +57,10 @@ _metric_numpy.py,CheckerUnavailable,failure,,independent observation,A missing r
 _metric_numpy.py,_Job,execution,,independent observation,Choose sharing or independent occurrence evaluation via mode
 _metric_numpy.py,_Reply,result,,independent observation,Bind a reply to the current worker execution via trace
 _metric_numpy.py,_Call,application,,independent observation,Require the second use of a repeated operand in the checked request via program
+_metric_numpy.py,_RationalCall,application,,independent observation,Bind identical scalar inputs to distinct worker invocations via invocation
+_metric_numpy.py,_RationalReply,result,,independent observation,Reject a reply copied from another rational evaluation via job
 _metric_signature.py,MetricSignature,signature,,independent observation,Reject a positional prefix longer than the declared argument list via validate_roles
+_metric_signature.py,SpecificationBinding,signature,,independent observation,Reject a changed compiled plan under the same Lean definition via plan
 _metric_signature.py,ArraySignature,signature,,independent observation,Determine whether the first argument can be supplied by keyword via positional_only
 _modules.py,_SourceLoader,implementation,,independent observation,Use current source bytes after a same-length edit at the same timestamp via get_code
 _modules.py,_WorkspaceImports,implementation,,independent observation,Confine the source loader to modules in the selected workspace via find_spec
@@ -182,6 +186,8 @@ _portable_types.py,Rational,representation,,independent observation,Require the 
 _portable_types.py,Expression,definition,,independent observation,Permit host branching only on concrete truth values via __bool__
 _portable_wide.py,Dot,implementation,,independent observation,Charge a second reduction for a split residual above the direct tail limit via calls
 _progress.py,Reporter,implementation,,independent observation,With changing detail emit after ten elapsed seconds via tick
+_rate_compiler.py,RatePlan,definition,,independent observation,Replay both masks in input order even when their lengths agree via columns
+_rational_spec.py,RationalPlan,definition,,independent observation,Preserve a denominator guard when a quotient simplifies to one via packet
 _schema.py,ProtocolModel,representation,,independent observation,Reject an unexpected protocol field via @base
 _source.py,RunFetcher,implementation,,independent observation,Route local reads without invoking the cloud service via _route
 _storage_locks.py,PayloadLocks,implementation,,independent observation,Deny exclusive cleanup when a reader retains the payload via exclusive
@@ -411,6 +417,7 @@ outputs.py,OutputDraft,signature,,independent observation,Require a loader for a
 outputs.py,OutputSpec,signature,,independent observation,Pin the output to its declared storage member via path
 preflight.py,PreflightCheck,verification,,independent observation,Classify a blocking preflight failure via status
 preflight.py,PreflightReport,view,,independent observation,Admit the plan only when every blocking check passed via ready
+publication.py,_Claim,view,,independent observation,Reject a different result reference with identical displayed numbers via result
 randomness.py,PythonRNGState,value,,independent observation,Return a cached Python Gaussian without advancing the stream via gaussian_cache
 randomness.py,PCG64GeneratorState,value,PCG64InternalState PCG64GeneratorState,independent observation,Read the buffered low bit with a pending 32-bit draw via uinteger
 randomness.py,LegacyNumPyRNGState,value,LegacyNumPyRNGState,independent observation,Twist the MT19937 array before the next draw via position
@@ -486,6 +493,9 @@ runtime.py,NumericalRuntimeContext,execution,,independent observation,Verify the
 runtime.py,ExecutionContext,execution,CPUBackendContext ExecutionContext,independent observation,Compare the observed backend with a CPU request via backend
 runtime.py,RuntimeInitialization,execution,RuntimeInitialization,independent observation,Bind a live generator for a stage parameter via numpy_generators
 serialization.py,UniqueKeySafeLoader,representation,,independent observation,Reject repeated YAML keys for either safe backend via @base
+specifications.py,BooleanRates,definition,,independent observation,Select the intended rate declaration in a module with several definitions via definition
+specifications.py,_Contract,signature,,independent observation,Detect disagreement on a single Boolean input combination via tables
+specifications.py,RationalSpec,definition,,independent observation,Preserve operand order for noncommutative expressions via inputs
 stages.py,_StageMetrics,view,,independent observation,Reject a different callable registered under an equal metric ID via __getitem__
 stages.py,StageContext,execution,,independent observation,Permit a file read for a single file rather than an artifact directory via input_file
 stages.py,StageImplementationRef,reference,StageDependencyRef StageImplementationRef,independent observation,Verify a frozen transitive source file when the entry point is unchanged via dependencies

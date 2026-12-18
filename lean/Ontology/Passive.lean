@@ -27,6 +27,7 @@ def direct (source : Layout) : List String :=
   | ("_diagnostic.py", "DiagnosticReceipt") => ["authorization", "record_sha256", "bitwise_anchor"]
   | ("http.py", "ResolvedExternalExecutable") => ["spec", "executable_paths"]
   | ("http.py", "RuntimeHttpCredential") => ["request", "credential", "workspace", "destination", "policy", "config", "executables"]
+  | ("metrics.py", "MetricDefinition") => ["metric_id", "mode", "joint", "specification"]
   | ("keys.py", "Train") => ["kind", "metric_ids", "objective", "config"]
   | ("keys.py", "Eval") => ["kind", "eval_id", "metric_ids", "objective", "split_inputs", "config"]
   | ("knowledge.py", "JournalEncoderFile") => ["model_id", "revision", "pooling", "normalization", "prompt", "truncation", "max_tokens", "dimensions", "device", "dtype", "attention", "threads", "transformers_version", "torch_version", "python_version", "platform", "tokenizers_version", "safetensors_version", "files"]

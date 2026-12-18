@@ -13,7 +13,15 @@ from uuid import uuid4
 from pydantic import AwareDatetime, Field, TypeAdapter
 
 from . import ontology as o
-from ._metric_call import BoundPlan, NativeObservation, PortableObservation, Result
+from ._batch_publication import _checked, _complete, _start
+from ._metric_batch import exact
+from ._metric_call import (
+    BoundPlan,
+    NativeObservation,
+    PortableObservation,
+    Result,
+    SpecificationObservation,
+)
 from ._metric_numpy import (
     _Call,
     _checker_pin,
@@ -92,14 +100,14 @@ def _coordinates(records, stage):
     return (("recording", records.publish(data)),)
 
 
-def _recording(records, metric, app, *, expected=None):
+def _recording(records, metric, app, *, expected=None, batch=False):
     """Decode the same immutable recording for result loading and run verification."""
     from .metrics import recording_coordinates  # noqa: PLC0415
 
-    if len(app.arguments) == 1 and expected is None:
+    if not batch and len(app.arguments) == 1 and expected is None:
         return None
     if (
-        len(app.arguments) != 2
+        (len(app.arguments) < 2 if batch else len(app.arguments) != 2)
         or app.arguments[-1][0] != "recording"
         or app.arguments[-1][1].selector
     ):
@@ -129,6 +137,133 @@ def _recording(records, metric, app, *, expected=None):
     ):
         raise VerificationError("different stage or recorded fields")
     return coords
+
+
+def issue_stage_batch(definition, mapping, coordinates):
+    """Commit the proof inputs and coordinates in the stage's active registry."""
+    if _active.get() is None:
+        raise VerificationError("expected an active stage")
+    if tuple(mapping) != definition.inputs or "recording" in mapping:
+        raise VerificationError("invalid stage specification inputs")
+    stage_definition = definition.model_copy(
+        update={"inputs": (*definition.inputs, "recording")}
+    )
+    with _records(write=True) as records:
+        row = {**mapping, **dict(_coordinates(records, coordinates))}
+        return _start(records, stage_definition, (row,), 1)
+
+
+def _issued_call(
+    records: o.Records, ref: o.ArtifactRef, producer: o.ArtifactRef
+) -> o.Application:
+    """Check the complete registered origin of a single measurement or verdict."""
+    owner = o.ArtifactRef(digest=producer.digest)
+    execution = records.read(owner, o.Execution)
+    assignment = records.read(execution.assignment, o.Assignment)
+    if (
+        producer != owner.select(0)
+        or len(assignment.calls) != 1
+        or len(execution.starts) != 1
+        or records.lookup("assignment", assignment.scope) != execution.assignment
+        or records.lookup("execution", execution.assignment.digest) != owner
+        or records.lookup("result", execution.assignment.digest, 0) != ref
+        or records.lookup("worker", execution.starts[0]) != owner
+    ):
+        raise VerificationError("different measurement or verification occurrence")
+    return assignment.calls[0]
+
+
+def _specification_record(records, ref, metric, app, *, expected=None):
+    """Authenticate a single-call batch, its verifier and original stage identity."""
+    coords = _recording(records, metric, app, expected=expected, batch=True)
+    if coords is None:
+        raise VerificationError("missing stage recording")
+    owner = o.ArtifactRef(digest=metric.producer.digest)
+    checks = records.checks(owner)
+    if (
+        len(checks) != 1
+        or _issued_call(records, ref, metric.producer) != app
+        or records.lookup("authorization", ref.digest) is not None
+        or any(
+            records.read(c, o.VerificationResult).fields.decision == "failed"
+            for c in records.checks(ref)
+        )
+    ):
+        raise VerificationError("different stage specification occurrence")
+    (values,) = exact(records, owner, checks[0])
+    verdict = records.read(checks[0], o.VerificationResult)
+    call = _issued_call(records, checks[0], verdict.producer)
+    checker = records.read(call.definition, o.Definition)
+    scope = records.read(call.arguments[1][1], o.Data)
+    definition = records.read(app.definition, o.Definition)
+    body = json.loads(scope.content)
+    if (
+        type(body) is not list
+        or verdict.fields.reason != scope.format
+        or checker.outputs != ("verdict",)
+        or any(ref.selector for _, ref in call.arguments)
+        or definition.nullable
+    ):
+        raise VerificationError("invalid stage verification scope")
+    if scope.format == "viper/boolean-rates/1" and len(body) == 7:
+        kind = "boolean-rates"
+        name, _, inputs, outputs, _, digest, identity = body
+        if (
+            inputs != list(definition.inputs[:-1])
+            or outputs != list(definition.outputs)
+            or not coords[-1]
+        ):
+            raise VerificationError("different Boolean rate signature")
+        input_format = "viper/boolean-column/1"
+    elif scope.format == "viper/rational-specification/1" and len(body) == 5:
+        kind = "rational"
+        name, digest, identity, packet, _ = body
+        request = json.loads(packet) if type(packet) is str else None
+        if (
+            type(request) is not dict
+            or request.get("inputs") != list(definition.inputs[:-1])
+            or definition.outputs != ("value",)
+            or coords[-1]
+        ):
+            raise VerificationError("different rational signature")
+        input_format = "viper/rational-input/1"
+    else:
+        raise VerificationError("unsupported stage specification scope")
+    if identity != definition.implementation or any(
+        arg.selector or records.read(arg, o.Data).format != input_format
+        for _, arg in app.arguments[:-1]
+    ):
+        raise VerificationError("different stage specification inputs")
+    observation = SpecificationObservation(
+        kind=kind,
+        definition=name,
+        specification_sha256=digest,
+        checker_sha256=checker.implementation,
+        owner=owner.digest,
+        plan=identity,
+        receipt=checks[0].digest,
+        fields=definition.outputs,
+        exact=values,
+        words=metric.fields,
+    )
+    return coords, observation
+
+
+def publish_stage_batch(owner, values, checker, verify, reason, coordinates):
+    """Use the standalone verifier and retain its exact receipt beside the stage."""
+    if _active.get() is None:
+        raise VerificationError("expected an active stage")
+    rows, scope = _checked(values, verify)
+    with _records(write=True) as records:
+        _, (ref,) = _complete(records, owner, rows, checker, scope, reason)
+        metric = records.read(ref, o.MetricResult)
+        app = records.read(metric.producer, o.Application)
+        coords, obs = _specification_record(
+            records, ref, metric, app, expected=coordinates
+        )
+        measured = _bind(metric, ref, exact=obs.exact, stage=coords)
+        fields = tuple((key, float(q)) for key, q in obs.exact)
+        return measured, Result(fields, obs, named=coords[-1])
 
 
 def _native_observation(records, ref, metric, app):
@@ -176,6 +311,13 @@ def validate_recording(records, row, detail):
     if metric.fields != row.fields:
         raise o.PublicationError("different stage or recorded fields")
     try:
+        if isinstance(obs, SpecificationObservation):
+            _, actual = _specification_record(
+                records, ref, metric, app, expected=coords
+            )
+            if actual != obs:
+                raise o.PublicationError("different stage specification receipt")
+            return
         _recording(records, metric, app, expected=coords)
         if isinstance(obs, PortableObservation):
             if expression(records, ref) != obs:
@@ -405,8 +547,9 @@ def load(ref: o.ArtifactRef) -> o.MetricResult:
             return _bind(
                 metric, ref, native=native_obs, stage=_recording(records, metric, app)
             )
-        if tuple(k for k, _ in app.arguments) == ("request", "recording"):
-            raise VerificationError("missing metric recording authorization")
+        if len(app.arguments) >= 2 and app.arguments[-1][0] == "recording":
+            coords, obs = _specification_record(records, ref, metric, app)
+            return _bind(metric, ref, exact=obs.exact, stage=coords)
         if records.lookup("portable", ref.digest) is None:
             return checked_fields(records, ref) or _bind(metric, ref)
     from ._portable_run import evidence  # noqa: PLC0415

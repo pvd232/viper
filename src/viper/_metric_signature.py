@@ -11,7 +11,7 @@ from typing import Any, Literal, get_type_hints
 from pydantic import Field, model_validator
 
 from ._entity_probe import Probe
-from ._schema import ProtocolModel, Symbol
+from ._schema import SHA256, ProtocolModel, Symbol
 from .references import CallableRef, _FileIdentity
 
 JointRule = Literal["allow_aliases", "distinct_keys", "increasing_keys"]
@@ -50,6 +50,17 @@ class MetricSignature(ProtocolModel):
         ).encode()
 
 
+class SpecificationBinding(ProtocolModel):
+    """Freeze the checked mathematical declaration and its compiled Python identity."""
+
+    kind: Literal["boolean-rates", "rational"]
+    definition: str = Field(
+        pattern=r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$"
+    )
+    specification_sha256: SHA256
+    plan: SHA256
+
+
 class ArraySignature(ProtocolModel):
     """Preserve parameter order, calling conventions and defaults for array metrics."""
 
@@ -59,12 +70,19 @@ class ArraySignature(ProtocolModel):
     keyword_only: tuple[Symbol, ...]
     optional: tuple[Symbol, ...]
     annotated: bool = Field(strict=True)
+    specification: SpecificationBinding | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def check_layout(self) -> ArraySignature:
         """Require the parameter partition and defaults in declaration order."""
         if (
-            len(set(self.names)) != len(self.names)
+            (
+                self.specification is not None
+                and (self.positional_only or self.keyword_only or self.optional)
+            )
+            or len(set(self.names)) != len(self.names)
             or self.positional_only + len(self.keyword_only) > len(self.names)
             or (
                 self.keyword_only
@@ -112,8 +130,15 @@ def _array_annotation(node: ast.expr | None) -> bool:
     )
 
 
-def _direct_parameters(args: ast.arguments) -> bool:
+def _direct_parameters(
+    args: ast.arguments, specification: SpecificationBinding | None = None
+) -> bool:
     """Treat a declared keyword-only config separately from metric operands."""
+    if specification is not None and specification.kind == "rational":
+        return all(
+            p.annotation is None or _annotation(p.annotation) in ("Fraction", "int")
+            for p in (*args.posonlyargs, *args.args, *args.kwonlyargs)
+        )
     return all(
         _array_annotation(p.annotation) for p in (*args.posonlyargs, *args.args)
     ) and all(
@@ -121,7 +146,9 @@ def _direct_parameters(args: ast.arguments) -> bool:
     )
 
 
-def _array_shape(fn: ast.FunctionDef) -> ArraySignature:
+def _array_shape(
+    fn: ast.FunctionDef, specification: SpecificationBinding | None = None
+) -> ArraySignature:
     """Keep entity declarations and context annotations out of array inference."""
     args = fn.args
     params = [*args.posonlyargs, *args.args, *args.kwonlyargs]
@@ -130,7 +157,7 @@ def _array_shape(fn: ast.FunctionDef) -> ArraySignature:
         or args.vararg
         or args.kwarg
         or any(p.arg in ("epoch", "step", "require_certified") for p in params)
-        or not _direct_parameters(args)
+        or not _direct_parameters(args, specification)
         or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
     ):
         raise ValueError("invalid array signature")
@@ -148,6 +175,7 @@ def _array_shape(fn: ast.FunctionDef) -> ArraySignature:
         keyword_only=tuple(p.arg for p in args.kwonlyargs),
         optional=tuple(p.arg for p in optional),
         annotated=params[0].annotation is not None,
+        specification=specification,
     )
 
 
@@ -188,17 +216,36 @@ def _context_role(param: ast.arg) -> bool:
     ).split(".")[-1] in ("MetricContext", "_MetricInputs")
 
 
-def _metric_decorator(fn: ast.FunctionDef | ast.ClassDef) -> bool:
+def _metric_decorator(
+    fn: ast.FunctionDef | ast.ClassDef,
+    specification: SpecificationBinding | None = None,
+) -> bool:
     """Recognize a single bare or configured metric declaration."""
     if len(fn.decorator_list) != 1:
         return False
     target = fn.decorator_list[0]
     if isinstance(target, ast.Call):
-        if target.args or any(
-            kw.arg not in ("metric_id", "joint") for kw in target.keywords
+        keys = [kw.arg for kw in target.keywords]
+        if target.args or len(set(keys)) != len(keys):
+            return False
+        allowed = (
+            {"metric_id", "joint"}
+            if specification is None
+            else {"metric_id", "specification"}
+        )
+        if not set(keys) <= allowed or ("specification" in keys) != (
+            specification is not None
         ):
             return False
+        if specification is not None:
+            binding = target.keywords[keys.index("specification")].value
+            while isinstance(binding, ast.Attribute):
+                binding = binding.value
+            if not isinstance(binding, ast.Name):
+                return False
         target = target.func
+    elif specification is not None:
+        return False
     return (
         isinstance(target, ast.Name)
         and target.id == "metric"
@@ -238,8 +285,8 @@ def check_source(raw: bytes, implementation: CallableRef, signature: Signature) 
         if (
             policies
             or (params and _context_role(params[0]))
-            or not _metric_decorator(fn)
-            or _array_shape(fn) != signature
+            or not _metric_decorator(fn, signature.specification)
+            or _array_shape(fn, signature.specification) != signature
         ):
             raise ValueError("VR-ENTRY: signature differs from array declaration")
         return
@@ -293,7 +340,11 @@ def check_source(raw: bytes, implementation: CallableRef, signature: Signature) 
 
 
 def derive(
-    root: Path, fn: Any, implementation: CallableRef, joint: JointRule | None
+    root: Path,
+    fn: Any,
+    implementation: CallableRef,
+    joint: JointRule | None,
+    specification: SpecificationBinding | None = None,
 ) -> Signature:
     """Resolve actual code parameters and class identity during trusted authoring."""
     if (
@@ -310,8 +361,10 @@ def derive(
         params = [*fn_args.posonlyargs, *fn_args.args]
         if params and _context_role(params[0]):
             raise ValueError("metric signature requires direct inputs")
-        if _direct_parameters(fn_args):
-            shape = _array_shape(_function(ast.parse(raw), implementation.symbol))
+        if _direct_parameters(fn_args, specification):
+            shape = _array_shape(
+                _function(ast.parse(raw), implementation.symbol), specification
+            )
             if (
                 code.co_name != implementation.symbol
                 or Path(code.co_filename).resolve()
@@ -337,6 +390,8 @@ def derive(
                 raise ValueError("VR-ENTRY: array signature differs from callable")
             check_source(raw, implementation, shape)
             return shape
+    if specification is not None:
+        raise ValueError("proof-bound operands differ from the supported signature")
     if (
         not names
         or fn.__defaults__

@@ -182,7 +182,47 @@ class PortableObservation(Arithmetic):
             raise ValueError("VR-STATUS changed portable scalar")
 
 
-Observation = NativeObservation | PortableObservation
+class SpecificationObservation(ProtocolModel):
+    """Bind a checked stage occurrence to its original proof and exact outputs."""
+
+    route: Literal["specification"] = "specification"
+    status: Literal["certified"] = "certified"
+    kind: Literal["boolean-rates", "rational"]
+    definition: str = Field(min_length=1)
+    specification_sha256: SHA256
+    checker_sha256: SHA256
+    owner: SHA256
+    plan: SHA256
+    receipt: SHA256
+    fields: tuple[str, ...] = Field(min_length=1)
+    exact: ExactFields
+    words: FieldBits
+    reason: None = None
+    operation: None = None
+    line: None = None
+
+    @model_validator(mode="after")
+    def validate_output(self) -> SpecificationObservation:
+        """Require ordered fields with their unique binary64 encodings."""
+        if (
+            len(set(self.fields)) != len(self.fields)
+            or tuple(k for k, _ in self.exact) != self.fields
+            or self.words
+            != tuple(
+                (k, int.from_bytes(struct.pack(">d", float(q)), "big"))
+                for k, q in self.exact
+            )
+        ):
+            raise ValueError("inconsistent specification fields")
+        return self
+
+    def check_scalar(self, value: float) -> None:
+        """Verify the indexed scalar against the original exact fraction."""
+        if self.fields != ("value",) or value.hex() != float(self.exact[0][1]).hex():
+            raise ValueError("changed specification scalar")
+
+
+Observation = NativeObservation | PortableObservation | SpecificationObservation
 
 
 @dataclass(frozen=True, slots=True)

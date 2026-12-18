@@ -266,6 +266,10 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
                     "derived",
                     "Reconstruct selection, ordered roots and exact signs on replay",
                 ),
+                ("metrics.py", "MetricDefinition"): (
+                    "role_required",
+                    "Bind the Lean specification to the stage metric signature",
+                ),
                 ("knowledge.py", "DiagnosticSignature"): (
                     "derived",
                     "Field selection supplies the metric name and resolves the value",
@@ -857,7 +861,22 @@ def review(
     # The reviewed keys are frozen independently of regenerated CSVs.
     # Lean proves that the final group follows Reduction.compiler exactly.
     # Pin both inventories so compiler additions cannot hide an original omission.
-    compiler = {(p, n) for p, n, *_ in behavior[-56:]}
+    specification_keys = {
+        ("_metric_call.py", "SpecificationObservation"),
+        ("_metric_numpy.py", "_RationalCall"),
+        ("_metric_numpy.py", "_RationalReply"),
+        ("_metric_signature.py", "SpecificationBinding"),
+        ("_rate_compiler.py", "RatePlan"),
+        ("_rational_spec.py", "RationalPlan"),
+        ("publication.py", "_Claim"),
+        ("specifications.py", "BooleanRates"),
+        ("specifications.py", "_Contract"),
+        ("specifications.py", "RationalSpec"),
+    }
+    previous = behavior[: -len(specification_keys)]
+    if {(p, n) for p, n, *_ in behavior[len(previous) :]} != specification_keys:
+        raise ValueError("changed specification decision coverage")
+    compiler = {(p, n) for p, n, *_ in previous[-56:]}
     additions = "\n".join(f"{p}:{n}" for p, n in sorted(compiler))
     if hashlib.sha256(additions.encode()).hexdigest() != (
         "fd0d422b839b68cbb8729e6b34b8347593de255a6e3a0d8236a73f5eb4d28631"
@@ -873,7 +892,7 @@ def review(
     historical = ("benchmark.py", "RunArtifactDraft")
     if not artifact_keys <= extra or historical in extra:
         raise ValueError("changed saved output decision coverage")
-    original = (extra - compiler - artifact_keys) | {historical}
+    original = (extra - compiler - specification_keys - artifact_keys) | {historical}
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(original))
     expected = "6cc327c4a8ba915a57c28848a55dcfa299e0d1ef88d500226b634a91bf78eb64"
     if hashlib.sha256(reviewed.encode()).hexdigest() != expected:

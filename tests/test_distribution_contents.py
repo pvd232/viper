@@ -162,6 +162,8 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         "viper/_native/radix.so",
         "viper/_native/verifyPortableOutput",
         "viper/_native/verifyScreen",
+        "viper/_native/lean/Portable/Certification/Specification.olean",
+        "viper/_native/lean/Portable/RationalDecoder.olean",
         "viper/_native/LICENSE",
         "viper/_native/LICENSES",
         "viper/catalog.py",
@@ -172,6 +174,7 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
     } <= set(wheel_members)
     assert {
         "lean/VerifyPortableOutput.lean",
+        "lean/Portable/Certification/Specification.lean",
         "lean/VerifyScreen.lean",
         "llms.txt",
         "CHANGELOG.md",

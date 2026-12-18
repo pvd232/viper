@@ -1,3 +1,4 @@
+import Portable.Certification.Specification
 import Ontology.Behavior
 import Ontology.Lifecycle
 import Ontology.Computation
@@ -513,6 +514,9 @@ run_cmd do
     ``Portable.Certification.ColumnPlans.positiveSum,
     ``Portable.Certification.ColumnPlans.scaledVariance,
     ``Portable.Certification.ColumnPlans.diffBound,
+    ``Portable.Certification.Specification.matchesRows_iff,
+    ``Portable.Certification.Specification.all_rows,
+    ``Portable.Certification.Specification.interpret_agrees,
     ``Portable.Certification.Scientific.certified_iff,
     ``Portable.Certification.Scientific.ambiguous,
     ``Portable.Certification.Scientific.selected_member,
@@ -901,6 +905,9 @@ run_cmd do
     ``Portable.Certification.Routing.rejection_iff,
     ``Portable.Certification.Routing.portable_iff,
     ``Portable.Certification.Routing.repeated_failure,
+    ``Portable.Certification.Specification.matchesRows_iff,
+    ``Portable.Certification.Specification.all_rows,
+    ``Portable.Certification.Specification.interpret_agrees,
     ``Portable.Certification.Scientific.certified_iff,
     ``Portable.Certification.Scientific.ambiguous,
     ``Portable.Certification.Scientific.selected_member,

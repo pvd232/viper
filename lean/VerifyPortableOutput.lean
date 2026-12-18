@@ -1,3 +1,4 @@
+import Portable.Certification.Specification
 import Portable.Certification.PlanReplay
 import Portable.Certification.WorkerReplay
 import Portable.Certification.Arithmetic
@@ -100,6 +101,16 @@ def main (args : List String) : IO UInt32 := do
       else Portable.Certification.OutputCheck.checkPacket packet
     match verdict with
     | .ok accepted => IO.println accepted; return if accepted then 0 else 1
+    | .error reason => IO.eprintln reason; return 2
+  | ["--compile-rational-spec"] =>
+    let text ← (← IO.getStdin).readToEnd
+    match Lean.Json.parse text >>= Portable.Certification.Specification.compileRational with
+    | .ok value => IO.println value.compress; return 0
+    | .error reason => IO.eprintln reason; return 2
+  | ["--check-specification"] =>
+    let text ← (← IO.getStdin).readToEnd
+    match Lean.Json.parse text >>= Portable.Certification.Specification.checkRates with
+    | .ok value => IO.println value.compress; return 0
     | .error reason => IO.eprintln reason; return 2
   | ["--check-source"] =>
     let text ← (← IO.getStdin).readToEnd

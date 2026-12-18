@@ -437,8 +437,15 @@ def test_complete_library_has_consumer_evidence() -> None:
     }
     with (directory / "counterexamples.csv").open(newline="", encoding="utf-8") as file:
         cases = [r for r in csv.DictReader(file) if r["scope"] == "behavior"]
-    # Original library, compiler and readers, then the two saved artifact views.
-    assert len(cases) == len({r["name"] for r in cases}) == 242 + 56 + 2
+    # Original library, compiler and readers, saved artifact views, specifications.
+    assert len(cases) == len({r["name"] for r in cases}) == 242 + 56 + 2 + 10
+    assert {
+        "_metric_signature.SpecificationBinding",
+        "_metric_call.SpecificationObservation",
+        "publication._Claim",
+    } <= {r["name"] for r in cases}
+    for owner in ("metrics.MetricDefinition", "_metric_signature.ArraySignature"):
+        assert ("definition", "specification") in PROJECTIONS["viper." + owner][1]
     assert {
         "artifact_values.Artifact",
         "execution.results._RunOutputs",

@@ -29,6 +29,7 @@ from ._entity_probe import Probe
 from ._metric_call import (
     Observation,
     PortableObservation,
+    SpecificationObservation,
     _Preview,
     _Rows,
     execute_bound,
@@ -44,6 +45,7 @@ from ._metric_signature import (
     JointRule,
     MetricSignature,
     Signature,
+    SpecificationBinding,
     check_assignments,
     check_source,
     derive,
@@ -51,6 +53,10 @@ from ._metric_signature import (
 from ._modules import execute_source
 from ._ontology import ArtifactRef, MetricResult, Recording, Result, VerificationResult
 from ._portable_types import Binary64
+from ._rate_compiler import RatePlan
+from ._rate_compiler import check as check_rates
+from ._rational_spec import RationalPlan
+from ._rational_spec import check as check_rational
 from ._schema import (
     ProtocolModel,
 )
@@ -59,6 +65,7 @@ from .config import ConfigTypeRef, MetricConfig
 from .ids import HumanId, MetricId, RunId, StageId
 from .references import CallableRef, ResolvedFileRef, mismatch
 from .roles import DataRole
+from .specifications import BooleanRates, RationalSpec
 
 MetricKind = Literal["training", "evaluation", "diagnostic"]
 
@@ -130,6 +137,12 @@ class MetricSpec(ProtocolModel):
         _validate_metric_lifecycle(
             self.mode, self.dependencies, self.comparator, ValueError
         )
+        if (
+            isinstance(self.signature, ArraySignature)
+            and self.signature.specification is not None
+            and (self.dependencies or self.config != MetricConfig())
+        ):
+            raise ValueError("proof-bound metrics take only their declared operands")
         if self.dependencies:
             if not isinstance(self.signature, ArraySignature):
                 raise ValueError("VR-ENTRY: recomputation requires named dependencies")
@@ -227,7 +240,10 @@ def check_recording(result: Result[Any, Any]) -> None:
         or (not entry.named and obs.fields != ("value",))
     ):
         raise ValueError("invalid stage recording")
-    if isinstance(obs, PortableObservation) and row.fields != obs.words:
+    if (
+        isinstance(obs, (PortableObservation, SpecificationObservation))
+        and row.fields != obs.words
+    ):
         raise ValueError("recorded values differ from the verified result")
 
 
@@ -255,6 +271,7 @@ class MetricDefinition:
     metric_id: MetricId
     mode: MetricMode
     joint: JointRule | None
+    specification: BooleanRates | RationalSpec | None = None
 
 
 MetricCallable = Callable[..., float]
@@ -270,6 +287,7 @@ def metric(
     *,
     metric_id: MetricId | None = None,
     joint: JointRule | None = None,
+    specification: BooleanRates | RationalSpec | None = None,
 ) -> Callable[[Decorated], Decorated]: ...
 
 
@@ -279,11 +297,13 @@ def metric(
     *,
     metric_id: MetricId | None = None,
     joint: JointRule | None = None,
+    specification: BooleanRates | RationalSpec | None = None,
 ) -> Decorated | Callable[[Decorated], Decorated]:
     """Declare a metric by decorating a function or StatefulMetric subclass.
 
     Use @metric for ordinary declarations. An explicit metric_id preserves an
-    established persisted identifier across renames.
+    established persisted identifier across renames. In the source preview,
+    specification binds a stateless function to a Lean contract.
     """
 
     def decorate(value: Decorated) -> Decorated:
@@ -302,7 +322,13 @@ def metric(
         selected = TypeAdapter(MetricId).validate_python(
             name if metric_id is None else metric_id
         )
-        definition = MetricDefinition(selected, lifecycle, joint)
+        if specification is not None and (
+            not isinstance(specification, (BooleanRates, RationalSpec))
+            or stateful
+            or joint is not None
+        ):
+            raise MetricError("a Lean specification requires a stateless metric")
+        definition = MetricDefinition(selected, lifecycle, joint, specification)
         setattr(value, "__viper_metric__", definition)
         return value
 
@@ -376,6 +402,22 @@ def _constructor_kind(
     raise MetricError("stateful metric signature permits only keyword-only config")
 
 
+def _proof_binding(plan: RatePlan | RationalPlan) -> SpecificationBinding:
+    return SpecificationBinding(
+        kind="rational" if isinstance(plan, RationalPlan) else "boolean-rates",
+        definition=plan.spec.definition,
+        specification_sha256=plan.spec.sha256,
+        plan=plan.identity,
+    )
+
+
+def _compile_specification(implementation: DecoratedMetric) -> RatePlan | RationalPlan:
+    plan = compile(implementation)
+    if not isinstance(plan, (RatePlan, RationalPlan)):
+        raise MetricError("expected a checked Lean specification")
+    return plan
+
+
 def freeze_signature(
     root: Path, implementation: CallableRef, fn: DecoratedMetric
 ) -> Signature:
@@ -385,7 +427,14 @@ def freeze_signature(
         _constructor_kind(fn)
         return "stateful"
     try:
-        return derive(root, fn, implementation, definition.joint)
+        binding = None
+        if definition.specification is not None:
+            if not definition.specification.root.resolve().is_relative_to(
+                root.resolve()
+            ):
+                raise MetricError("Lean metric specification must be in the workspace")
+            binding = _proof_binding(_compile_specification(fn))
+        return derive(root, fn, implementation, definition.joint, binding)
     except (TypeError, ValueError, OSError) as exc:
         raise MetricError(f"metric signature: {exc}") from exc
 
@@ -522,6 +571,19 @@ class MetricHandle:
         self._check_update: Callable[[], None] | None = None
         self._check_entry: Callable[[], None] | None = None
         self._sink = sink
+        self._proof: RatePlan | RationalPlan | None = None
+        declaration = getattr(implementation, "__viper_metric__", None)
+        if getattr(declaration, "specification", None) is not None:
+            self._proof = _compile_specification(implementation)
+        if signature is not None:
+            expected = (
+                signature.specification
+                if isinstance(signature, ArraySignature)
+                else None
+            )
+            actual = _proof_binding(self._proof) if self._proof else None
+            if actual != expected:
+                raise MetricError("metric differs from the frozen Lean specification")
         self._bound: StatefulMetric[Any] | tuple[Callable[..., Any], _MetricInputs[Any]]
         if inspect.isclass(implementation):
             if not issubclass(implementation, StatefulMetric):
@@ -557,6 +619,8 @@ class MetricHandle:
         gradient graph. The result has native status and reason "observed".
         Read result.value immediately or use metrics.load(result.ref) later.
         """
+        if self._proof is not None:
+            raise MetricError("proof-bound metrics require evaluate instead of log")
         if isinstance(self._bound, StatefulMetric):
             raise MetricError("use update and evaluate for an accumulated metric")
         if self._check_entry is not None:
@@ -608,6 +672,13 @@ class MetricHandle:
             signature.bind(*args, **kwargs)
         except TypeError as exc:
             raise MetricError("VR-ENTRY: invalid signature binding") from exc
+        if self._proof is not None:
+            named = self._proof.fields != ("value",)
+            measurement, result = self._proof.evaluate_stage(
+                args, kwargs, self._sink.coordinates(stamp, named)
+            )
+            self._sink.append_result(measurement.ref, result, stamp, named)
+            return measurement
         if require_certified:
             args, kwargs = snapshot_inputs(args, kwargs)
         plan = prepare(fn, args, kwargs)
@@ -665,7 +736,9 @@ def bind_stage_metric(
         update_code, compute_code = update.__code__, compute.__code__
     else:
         code = implementation.__code__
+    declaration = metric_definition(implementation)
     handle = MetricHandle(implementation, sink, context, spec.signature)
+    proof = handle._proof
     if spec.signature == "stateful":
         state = cast(StatefulMetric[Any], handle._bound)
 
@@ -684,15 +757,37 @@ def bind_stage_metric(
     def check_entry() -> None:
         if spec.signature == "stateful":
             check_methods()
-        elif implementation.__code__ is not code:
+        elif (
+            implementation.__code__ is not code
+            or implementation.__name__ != spec.implementation.symbol
+        ):
             raise MetricError("VR-ENTRY: stage metric changed after binding")
         if (
-            mismatch(
+            metric_definition(implementation) is not declaration
+            or handle._proof is not proof
+            or declaration.metric_id != spec.metric_id
+            or mismatch(
                 path.read_bytes(), spec.implementation.bytes, spec.implementation.sha256
             )
-            or freeze_signature(repository_root, spec.implementation, implementation)
-            != spec.signature
         ):
+            raise MetricError("VR-ENTRY: stage metric changed after binding")
+        # Precompiled proof plans run within the stage file boundary. Check the
+        # live Python signature there without launching Lean or opening its files.
+        if proof is not None:
+            if declaration.specification is not proof.spec:
+                raise MetricError("VR-ENTRY: stage specification changed after binding")
+            actual = derive(
+                repository_root,
+                implementation,
+                spec.implementation,
+                declaration.joint,
+                _proof_binding(proof),
+            )
+        else:
+            actual = freeze_signature(
+                repository_root, spec.implementation, implementation
+            )
+        if actual != spec.signature:
             raise MetricError("VR-ENTRY: stage metric changed after binding")
 
     handle._check_entry = check_entry
@@ -869,6 +964,12 @@ def measure(
 ) -> MetricDraft[MetricConfigT | MetricConfig]:
     """Configure a decorated metric for a stage or a file-based evaluation."""
     definition = metric_definition(implementation)
+    if definition.specification is not None and (
+        dependencies
+        or comparator is not None
+        or (config is not None and config != MetricConfig())
+    ):
+        raise MetricError("proof-bound metrics take only their declared operands")
     selected_config = MetricConfig() if config is None else config
     _validate_metric_lifecycle(definition.mode, dependencies, comparator, MetricError)
     return MetricDraft(
@@ -920,18 +1021,30 @@ class MetricObjectiveSpec(ProtocolModel):
     direction: ObjectiveDirection
 
 
-def compile(fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> _Preview:
+def compile(
+    fn: Callable[..., Any], /, *args: Any, **kwargs: Any
+) -> _Preview | RatePlan | RationalPlan:
     """Inspect a function and bind its inputs for repeated evaluation.
 
     Check plan.eligible and plan.reason before calling metrics.evaluate(plan).
-    Compilation alone records no measurement.
+    Compilation alone records no measurement. A Boolean rate specification
+    also supports compile(fn) without data. Its plan.evaluate(left, right)
+    returns a verified MetricResult or None for the empty population.
     """
     inspect_metric(fn)
+    spec = getattr(getattr(fn, "__viper_metric__", None), "specification", None)
+    if isinstance(spec, RationalSpec):
+        return check_rational(fn, *args, **kwargs)
+    if spec is not None:
+        return check_rates(fn, *args, **kwargs)
     return _Preview(prepare(fn, args, kwargs, reusable=True))
 
 
 def evaluate(
-    fn: Callable[..., Any] | _Preview, /, *args: Any, **kwargs: Any
+    fn: Callable[..., Any] | _Preview | RatePlan | RationalPlan,
+    /,
+    *args: Any,
+    **kwargs: Any,
 ) -> ArtifactRef:
     """Evaluate a function with inputs or a previously compiled plan.
 
@@ -940,6 +1053,17 @@ def evaluate(
     """
     from . import _metric_records as records  # noqa: PLC0415
 
+    if (
+        callable(fn)
+        and getattr(getattr(fn, "__viper_metric__", None), "specification", None)
+        is not None
+    ):
+        fn = compile(fn)
+    if isinstance(fn, (RatePlan, RationalPlan)):
+        result = fn.evaluate(*args, **kwargs)
+        if result is None:
+            raise MetricError("undefined metric has no measurement to reference")
+        return result.ref
     reuse = isinstance(fn, _Preview)
     if reuse:
         if args or kwargs:

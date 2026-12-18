@@ -19,6 +19,8 @@ def _run(
         "VR-SCALAR",
         "VR-V2",
         "VR-SOURCE",
+        "VR-SPEC",
+        "VR-RATIONAL-SPEC",
         "VR-PLAN-INVENTORY",
         "VR-V2-REPLAY",
         "VR-PLAN",
@@ -32,7 +34,11 @@ def _run(
     reply: bytes | None,
 ) -> bytes:
     """Send separate request and wire text without accepting partial stdout."""
-    if rule == "VR-PLAN-INVENTORY":
+    if rule == "VR-SPEC":
+        mode = "--check-specification"
+    elif rule == "VR-RATIONAL-SPEC":
+        mode = "--compile-rational-spec"
+    elif rule == "VR-PLAN-INVENTORY":
         mode = "--verify-plan-inventory"
     elif rule == "VR-V2-REPLAY":
         mode = "--verify-v2-replay"
@@ -76,7 +82,7 @@ def _run(
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         raise VerificationError(f"{rule} cannot replay request") from exc
     if (
-        rule in ("VR-SCALAR", "VR-V2", "VR-SOURCE")
+        rule in ("VR-SCALAR", "VR-V2", "VR-SOURCE", "VR-SPEC", "VR-RATIONAL-SPEC")
         and result.returncode == 2
         and not result.stdout
     ):
@@ -140,3 +146,21 @@ def confirm(
     """Only a literal affirmative response from the pinned checker can release."""
     if _run(rule, binary, expected, packet, None) != b"true\n":
         raise VerificationError(f"{rule} invalid decision")
+
+
+def specification(packet: object, *, rational: bool = False) -> tuple[object, str]:
+    """Compile the supplied program with the trusted VIPER Lean binary."""
+    from ._metric_numpy import _checker_pin  # noqa: PLC0415
+    from ._portable_run import installed_checker  # noqa: PLC0415
+
+    pin = _checker_pin()
+    if pin is None:
+        raise VerificationError("missing VIPER Lean compiler")
+    reply = _run(
+        "VR-RATIONAL-SPEC" if rational else "VR-SPEC",
+        installed_checker(),
+        pin,
+        packet,
+        None,
+    )
+    return json.loads(reply), pin.sha256

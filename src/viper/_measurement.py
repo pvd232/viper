@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import struct
 from collections.abc import Iterator
@@ -10,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from . import ontology as o
+from ._metric_call import SpecificationObservation
+from ._metric_signature import ArraySignature
 from ._schema import ProtocolModel
 from .metrics import (
     MetricSpec,
@@ -40,6 +43,13 @@ def citations(
     if metric is not None and metric.metric_id != recorded_id(first):
         raise o.PublicationError("different metric definition")
     first_entry = stage_recording(first)
+    spec = (
+        metric.signature.specification
+        if metric is not None and isinstance(metric.signature, ArraySignature)
+        else None
+    )
+    if spec is not None and first_entry is None:
+        raise o.PublicationError("missing metric specification proof")
     if first_entry:
         refs = []
         for position, row in enumerate(stream):
@@ -52,6 +62,23 @@ def citations(
                 or tuple(k for k, _ in row.fields) != tuple(k for k, _ in first.fields)
             ):
                 raise o.PublicationError("inconsistent stage metric stream")
+            if metric is not None:
+                obs = detail.observation
+                if isinstance(obs, SpecificationObservation):
+                    if spec is None or (
+                        spec.kind,
+                        spec.definition,
+                        spec.specification_sha256,
+                        spec.plan,
+                    ) != (
+                        obs.kind,
+                        obs.definition,
+                        obs.specification_sha256,
+                        obs.plan,
+                    ):
+                        raise o.PublicationError("different metric specification")
+                elif spec is not None:
+                    raise o.PublicationError("missing metric specification proof")
             ref = detail.ref
             if (
                 row.producer.run_id,
@@ -165,14 +192,32 @@ def metric_evidence(records: o.Records, refs: tuple[o.ArtifactRef, ...]) -> byte
             if not arguments or arguments[0] != ("subject", subject):
                 raise o.PublicationError("metric audit belongs to another result")
             arguments = arguments[1:]
-        for _, data in arguments:
-            include(records.read(data, o.Data))
+        for key, data in arguments:
+            item = records.read(data, o.Data)
+            if (
+                subject is not None
+                and key == "evidence"
+                and item.format == "viper/metric-batch/2"
+            ):
+                # The batch directory links the exact fractions by content hash.
+                source, count, blocks = json.loads(item.content)
+                if source != subject.digest or count != 1 or len(blocks) != 1:
+                    raise o.PublicationError("invalid stage batch evidence")
+                block = records.read(o.ArtifactRef(digest=blocks[0]), o.Data)
+                if block.format != "viper/metric-fields/1":
+                    raise o.PublicationError("unexpected batch field block")
+                include(block)
+            include(item)
         include(assignment)
         include(execution)
         include(result)
 
     for ref in refs:
         outcome(ref)
+        result = records.read(ref, o.MetricResult)
+        owner = o.ArtifactRef(digest=result.producer.digest)
+        for check in records.checks(owner):
+            outcome(check, owner)
         for check in records.checks(ref):
             outcome(check, ref)
     return b"\n".join(documents)
@@ -197,8 +242,12 @@ def metric_snapshot(db: sqlite3.Connection, raw: bytes) -> o.Records:
             # The primary verdict binds the original authorization. Later checks
             # are additional observations and never replace the primary receipt.
             (_, subject), _, (_, proof) = call.arguments
-            if not records.checks(subject):
-                records.attach("authorization", subject, records.read(proof, o.Data))
+            receipt = records.read(proof, o.Data)
+            if (
+                not records.checks(subject)
+                and receipt.format == "viper/array-evidence/1"
+            ):
+                records.attach("authorization", subject, receipt)
             records.link_check(subject, check)
         else:
             raise o.PublicationError("unexpected record in metric evidence")

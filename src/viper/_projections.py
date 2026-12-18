@@ -62,6 +62,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._metric_call.WorkerTrace': ('evidence', (('producer', 'job'), ('behavior', 'mode'), ('definition', 'nodes'), ('arguments', 'occurrences'), ('evidence', 'visits'), ('evidence', 'plans'), ('evidence', 'costs'), ('evidence', 'winner'))),  # noqa: E501
     'viper._metric_call.Arithmetic': ('evidence', (('context', 'route'), ('context', 'status'), ('context', 'framework'), ('context', 'frontend_version'), ('context', 'backend'), ('context', 'guarantee'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('fields', 'fields'), ('evidence', 'source_sha256'), ('context', 'numpy_version'), ('evidence', 'checker_sha256'), ('evidence', 'executions'), ('evidence', 'traces'), ('fields', 'exact'), ('fields', 'words'))),  # noqa: E501
     'viper._metric_call.PortableObservation': ('observation', (('evidence', 'receipt'),)),  # noqa: E501
+    'viper._metric_call.SpecificationObservation': ('observation', (('context', 'route'), ('context', 'status'), ('definition', 'kind'), ('definition', 'definition'), ('definition', 'specification_sha256'), ('evidence', 'checker_sha256'), ('producer', 'owner'), ('definition', 'plan'), ('evidence', 'receipt'), ('fields', 'fields'), ('fields', 'exact'), ('fields', 'words'), ('behavior', 'reason'), ('behavior', 'operation'), ('context', 'line'))),  # noqa: E501
     'viper._metric_call.Group': ('representation', (('source', 'file'), ('selector', 'columns'), ('selector', 'rows'), ('value', 'value'), ('source', 'origin'))),  # noqa: E501
     'viper._metric_call._Rows': ('selector', (('source', '_group'),)),  # noqa: E501
     'viper._metric_call._Preview': ('view', (('definition', '_plan'),)),  # noqa: E501
@@ -73,8 +74,11 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._metric_numpy._Job': ('execution', (('producer', 'owner'), ('definition', 'plan'), ('producer', 'execution'), ('behavior', 'mode'), ('value', 'request'))),  # noqa: E501
     'viper._metric_numpy._Reply': ('result', (('evidence', 'trace'), ('fields', 'exact'))),  # noqa: E501
     'viper._metric_numpy._Call': ('application', (('producer', 'starts'), ('value', 'request'), ('definition', 'program'), ('producer', 'owner'), ('definition', 'plan'), ('source', 'sources'), ('evidence', 'source_sha256'), ('context', 'numpy_version'), ('context', 'framework'), ('context', 'frontend_version'))),  # noqa: E501
+    'viper._metric_numpy._RationalCall': ('application', (('evidence', 'checker'), ('producer', 'invocation'), ('arguments', 'inputs'), ('definition', 'scalar'), ('arguments', 'values'))),  # noqa: E501
+    'viper._metric_numpy._RationalReply': ('result', (('producer', 'job'), ('evidence', 'checker'), ('fields', 'value'))),  # noqa: E501
     'viper._metric_signature.MetricSignature': ('signature', (('constraints', 'names'), ('constraints', 'positional_only'), ('constraints', 'value_type'), ('constraints', 'result'), ('constraints', 'joint'))),  # noqa: E501
-    'viper._metric_signature.ArraySignature': ('signature', (('context', 'version'), ('value', 'names'), ('value', 'positional_only'), ('value', 'keyword_only'), ('value', 'optional'), ('value', 'annotated'))),  # noqa: E501
+    'viper._metric_signature.SpecificationBinding': ('signature', (('constraints', 'kind'), ('definition', 'definition'), ('definition', 'specification_sha256'), ('definition', 'plan'))),  # noqa: E501
+    'viper._metric_signature.ArraySignature': ('signature', (('context', 'version'), ('value', 'names'), ('value', 'positional_only'), ('value', 'keyword_only'), ('value', 'optional'), ('value', 'annotated'), ('definition', 'specification'))),  # noqa: E501
     'viper._modules._SourceLoader': ('implementation', ()),  # noqa: E501
     'viper._modules._WorkspaceImports': ('implementation', ()),  # noqa: E501
     'viper._occurrence.ObservationModel': ('observation', (('selector', 'ordinal'), ('selector', 'field'), ('fields', 'binding'), ('fields', 'outcome'))),  # noqa: E501
@@ -199,6 +203,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_types.Expression': ('definition', ()),  # noqa: E501
     'viper._portable_wide.Dot': ('implementation', (('behavior', 'span'), ('behavior', 'left'), ('behavior', 'right'), ('behavior', 'direct'))),  # noqa: E501
     'viper._progress.Reporter': ('implementation', ()),  # noqa: E501
+    'viper._rate_compiler.RatePlan': ('definition', (('behavior', 'fn'), ('definition', 'spec'), ('constraints', 'contract'), ('definition', 'identity'), ('evidence', 'checker'), ('arguments', 'columns'))),  # noqa: E501
+    'viper._rational_spec.RationalPlan': ('definition', (('behavior', 'fn'), ('definition', 'spec'), ('definition', 'packet'), ('evidence', 'proof'), ('definition', 'identity'), ('evidence', 'checker'), ('arguments', 'arguments'))),  # noqa: E501
     'viper._schema.ProtocolModel': ('representation', ()),  # noqa: E501
     'viper._source.RunFetcher': ('implementation', ()),  # noqa: E501
     'viper._storage_locks.PayloadLocks': ('implementation', ()),  # noqa: E501
@@ -413,7 +419,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.metrics._StageRecording': ('evidence', (('definition', 'metric_id'), ('source', 'ref'), ('evidence', 'observation'), ('selector', 'position'), ('definition', 'named'))),  # noqa: E501
     'viper.metrics.MetricError': ('failure', ()),  # noqa: E501
     'viper.metrics._MetricInputs': ('execution', (('arguments', 'config'), ('arguments', 'inputs'), ('fields', 'artifacts'))),  # noqa: E501
-    'viper.metrics.MetricDefinition': ('definition', (('definition', 'metric_id'), ('definition', 'mode'), ('definition', 'joint'))),  # noqa: E501
+    'viper.metrics.MetricDefinition': ('definition', (('definition', 'metric_id'), ('definition', 'mode'), ('definition', 'joint'), ('definition', 'specification'))),  # noqa: E501
     'viper.metrics.StatefulMetric': ('implementation', ()),  # noqa: E501
     'viper.metrics.MetricHandle': ('implementation', ()),  # noqa: E501
     'viper.metrics.MeasurementSink': ('implementation', ()),  # noqa: E501
@@ -428,6 +434,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.outputs.OutputSpec': ('signature', (('context', 'kind'), ('storage', 'path'), ('constraints', 'relative_path'), ('constraints', 'loader'), ('constraints', 'data_role'), ('constraints', 'entity'))),  # noqa: E501
     'viper.preflight.PreflightCheck': ('verification', (('evidence', 'code'), ('evidence', 'status'), ('evidence', 'target'), ('evidence', 'message'))),  # noqa: E501
     'viper.preflight.PreflightReport': ('view', (('producer', 'run_id'), ('fields', 'checks'))),  # noqa: E501
+    'viper.publication._Claim': ('view', (('definition', 'plan'), ('source', 'result'), ('evidence', 'verification'), ('evidence', 'origin_checker'), ('fields', 'rows'))),  # noqa: E501
     'viper.randomness.PythonRNGState': ('value', (('context', 'version'), ('value', 'internal_state'), ('value', 'gaussian_cache'))),  # noqa: E501
     'viper.randomness.PCG64GeneratorState': ('value', (('value', 'state'), ('value', 'inc'), ('value', 'has_uint32'), ('value', 'uinteger'))),  # noqa: E501
     'viper.randomness.LegacyNumPyRNGState': ('value', (('value', 'keys'), ('value', 'position'), ('value', 'has_gaussian'), ('value', 'cached_gaussian'))),  # noqa: E501
@@ -503,6 +510,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runtime.ExecutionContext': ('execution', (('context', 'host'), ('context', 'cpu'), ('context', 'backend'), ('context', 'numerical_runtime'))),  # noqa: E501
     'viper.runtime.RuntimeInitialization': ('execution', (('context', 'numpy_generators'), ('context', 'jax_keys'), ('context', 'generators'))),  # noqa: E501
     'viper.serialization.UniqueKeySafeLoader': ('representation', ()),  # noqa: E501
+    'viper.specifications.BooleanRates': ('definition', (('storage', 'root'), ('source', 'module'), ('behavior', 'exporter'), ('definition', 'definition'), ('evidence', 'sha256'))),  # noqa: E501
+    'viper.specifications._Contract': ('signature', (('arguments', 'inputs'), ('fields', 'fields'), ('definition', 'tables'), ('evidence', 'theorem'))),  # noqa: E501
+    'viper.specifications.RationalSpec': ('definition', (('storage', 'root'), ('source', 'module'), ('definition', 'definition'), ('constraints', 'inputs'), ('evidence', 'sha256'), ('source', 'imports'))),  # noqa: E501
     'viper.stages._StageMetrics': ('view', ()),  # noqa: E501
     'viper.stages.StageContext': ('execution', (('arguments', 'config'), ('arguments', 'inputs'), ('fields', 'outputs'), ('context', 'metrics'), ('context', 'numpy_generators'), ('context', 'jax_keys'))),  # noqa: E501
     'viper.stages.StageImplementationRef': ('reference', (('arguments', 'dependencies'),)),  # noqa: E501

@@ -261,7 +261,17 @@ def compiler : List Qualified := [
   ("_portable_screen.py", "Witness"),
   ("_portable_tensors.py", "SymbolicOnly"),
   ("_portable_trace.py", "Rewrite"),
-  ("_portable_trace.py", "Selection")
+  ("_portable_trace.py", "Selection"),
+  ("_metric_call.py", "SpecificationObservation"),
+  ("_metric_numpy.py", "_RationalCall"),
+  ("_metric_numpy.py", "_RationalReply"),
+  ("_metric_signature.py", "SpecificationBinding"),
+  ("_rate_compiler.py", "RatePlan"),
+  ("_rational_spec.py", "RationalPlan"),
+  ("publication.py", "_Claim"),
+  ("specifications.py", "BooleanRates"),
+  ("specifications.py", "_Contract"),
+  ("specifications.py", "RationalSpec")
 ]
 
 theorem compiler_distinct : compiler.Nodup := by decide +kernel

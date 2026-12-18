@@ -540,3 +540,13 @@ behavior,_portable_screen.Witness,propose,Reject reversed endpoints before refin
 behavior,_portable_tensors.SymbolicOnly,__torch_dispatch__,Reject tensor arithmetic during the symbolic probe,0 / 1,True,False
 behavior,_portable_trace.Rewrite,checks,Preserve original guard visits when factoring a dot product,"[0,1,0,2] / [0,1,0,1]",True,False
 behavior,_portable_trace.Selection,winner,Keep the selected occurrence when two plan costs tie,0 / 1,True,False
+behavior,_metric_call.SpecificationObservation,exact,Keep distinct exact ratios even when their rounded words agree,"""1/1"" / ""9007199254740993/9007199254740992""",True,False
+behavior,_metric_numpy._RationalCall,invocation,Bind identical scalar inputs to distinct worker invocations,"""first"" / ""second""",True,False
+behavior,_metric_numpy._RationalReply,job,Reject a reply copied from another rational evaluation,"""expected"" / ""other""",True,False
+behavior,_metric_signature.SpecificationBinding,plan,Reject a changed compiled plan under the same Lean definition,"""bound"" / ""changed""",True,False
+behavior,_rate_compiler.RatePlan,columns,Replay both masks in input order even when their lengths agree,"[0,1] / [1,0]",True,False
+behavior,_rational_spec.RationalPlan,packet,Preserve a denominator guard when a quotient simplifies to one,"""x/x"" / ""1""",True,False
+behavior,publication._Claim,result,Reject a different result reference with identical displayed numbers,"""expected"" / ""other""",True,False
+behavior,specifications.BooleanRates,definition,Select the intended rate declaration in a module with several definitions,"""QC.retain"" / ""QC.exclude""",True,False
+behavior,specifications._Contract,tables,Detect disagreement on a single Boolean input combination,"[0,0,1,1] / [0,1,1,1]",True,False
+behavior,specifications.RationalSpec,inputs,Preserve operand order for noncommutative expressions,"[""x"",""y""] / [""y"",""x""]",True,False

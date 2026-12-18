@@ -16,3 +16,8 @@ def packaged(name: str) -> Path | None:
 def checker(name: str) -> Path:
     """Never search PATH or a project's working directory for a verifier."""
     return packaged(name) or _ROOT / "lean/.lake/build/bin" / name
+
+
+def proof_modules() -> Path:
+    """Use the Lean definitions shipped with this checker for project proofs."""
+    return packaged("lean") or _ROOT / "lean/.lake/build/lib/lean"
