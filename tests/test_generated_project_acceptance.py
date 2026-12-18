@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -129,6 +130,15 @@ def _candidate_wheel(tmp_path: Path) -> Path:
             and "__pycache__" not in path.parts
             and not path.is_relative_to(runtime / "_native")
         }
+        if packaged != expected and runtime == (project / "src/viper").resolve():
+            # Release builds emit linked Python through ast.unparse. Require the
+            # complete canonical tree, including all non-Python source bytes.
+            expected = {
+                name: (ast.unparse(ast.parse(data)) + "\n").encode()
+                if name.endswith(".py") and name != "viper/_projections.py"
+                else data
+                for name, data in expected.items()
+            }
         assert packaged == expected, f"candidate wheel differs from {runtime}"
     return wheel
 
