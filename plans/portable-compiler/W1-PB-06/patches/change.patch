@@ -1,3 +1,23 @@
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index c8a9f45551983ea2db3ccc193c46967745d5c366..da9540ab8938eb8d3ddb9f4025ff0ba5b39cd636 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -56,6 +56,15 @@ Run these checks from the repository root with the environment active.
+ | After changing a definition or proof | `make check-lean` | Builds the checkers, replays the proofs, audits their assumptions and compares generated files with the checked-in copies. |
+ | After reviewing a change to the schema | `python tools/generate_lean_models.py --write` | Rewrites the generated files. Inspect the diff and rerun `make check-lean`. |
+
++[The verification script](tools/verify_lean.py) uses the same source-derived
++module list for the Lake build and [kernel replay](lean/VerifyModules.lean).
++The runner checks each compiled path under the local Lake build and calls
++Lean's `replayFromImports` once per target. It allows up to four concurrent
++module replays. Use `LEAN_NUM_THREADS=1 make check-lean` for serial replay.
++The check fails if the completed module names differ from the build list,
++including multiplicity. Standalone entry points have separate build or
++execution steps.
++
+ Add new theorems that justify a check to `claims` in the
+ [axiom audit](lean/VerifyAxioms.lean). To run just the audit after a build,
+ use `lake -q lean VerifyAxioms.lean` from the [Lean directory](lean/).
 diff --git a/docs/engineering/cpu-correspondence.md b/docs/engineering/cpu-correspondence.md
 index 7ee2202f6d89eba51b02897337514d922a62e50a..d6e461e23e9dd1a15a75027baeaf8c0a1cc6981e 100644
 --- a/docs/engineering/cpu-correspondence.md
@@ -11,11 +31,11 @@ index 7ee2202f6d89eba51b02897337514d922a62e50a..d6e461e23e9dd1a15a75027baeaf8c0a
 +programs and their prices without invoking the selector. Lean independently rebuilds the graph and alternatives from the original
 +formula and ordered row keys. The Python reconstruction is a proposal that
 +must match the independent result.
- 
+
  ## Independent bounds and replay
- 
+
 @@ -59,8 +60,61 @@ evidence require their original checker and reader for historical replay.
- 
+
  The proofs start at decoded expressions, selected inputs and submitted
  evidence. The host still supplies file identity checks, capture, authorization,
 -physical traces and persistent storage. These checks do not establish a
@@ -78,10 +98,26 @@ index 7ee2202f6d89eba51b02897337514d922a62e50a..d6e461e23e9dd1a15a75027baeaf8c0a
 +boundaries with real workers and deliberate faults. Physical instruction
 +execution and storage remain external to the Lean semantics.
 diff --git a/docs/reference/component-index.md b/docs/reference/component-index.md
-index c95b4e1840fc90f3dd667ed59df82b0f05d8aa8d..59879e0f1fdb271e7fb628b15247d2ce35168e73 100644
+index c95b4e1840fc90f3dd667ed59df82b0f05d8aa8d..a3a5f531a196bd29bf0ab80c36393064c3ef3d31 100644
 --- a/docs/reference/component-index.md
 +++ b/docs/reference/component-index.md
-@@ -573,6 +573,8 @@ The files under [plans](../../plans/) belong to individual change proposals. The
+@@ -107,6 +107,7 @@ Both need to decide which 64-bit number is closest to an exact answer.
+ | --- | --- |
+ | [GenerateSchema.lean](../../lean/GenerateSchema.lean) | Read the observation fields and the arguments of each expression operation and write their descriptions as JSON. |
+ | [VerifyAxioms.lean](../../lean/VerifyAxioms.lean) | Fail the build if a listed theorem depends on an unapproved axiom, even through another theorem. |
++| [VerifyModules.lean](../../lean/VerifyModules.lean) | Resolve exact compiled modules and replay them with a bounded number of concurrent tasks. |
+ | [VerifyPortableOutput.lean](../../lean/VerifyPortableOutput.lean) | Run the fixed example, evaluate a worker’s request or verify a separate report. |
+ | [VerifyColumns32.lean](../../lean/VerifyColumns32.lean) | Audit complete signed binary32 column packets offline. |
+ | [VerifyScreen.lean](../../lean/VerifyScreen.lean) | Accept only a complete certified moment packet on standard input. |
+@@ -395,6 +396,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
+ | [test_public_api.py](../../tests/test_public_api.py) | Check public operation resolution and installed type metadata. |
+ | [test_readme_workflow.py](../../tests/test_readme_workflow.py) | Execute the public CPU quickstart shown in the repository README. |
+ | [test_release_tools.py](../../tests/test_release_tools.py) | Tests for package metadata and deterministic index verification. |
++| [test_lean_replay.py](../../tests/test_lean_replay.py) | Check exact replay coverage, invalid paths and task failures against Lean. |
+ | [test_workflow_documentation.py](../../tests/test_workflow_documentation.py) | Verify documented release and continuous-integration workflows. |
+
+ ### Tests for plans, execution and provenance
+@@ -573,6 +575,8 @@ The files under [plans](../../plans/) belong to individual change proposals. The
  | [Coordinates.lean](../../lean/Portable/Certification/Coordinates.lean) | Prove the coordinates laws used in portable evaluation. |
  | [Arithmetic.lean](../../lean/Portable/Certification/Arithmetic.lean) | Bind signed enclosures, retry decisions and worker reports to the original v1 request. |
  | [OutputCheck.lean](../../lean/Portable/Certification/OutputCheck.lean) | Check ordered v2 outputs against the expanded rational expression at either binary width. |
@@ -90,6 +126,28 @@ index c95b4e1840fc90f3dd667ed59df82b0f05d8aa8d..59879e0f1fdb271e7fb628b15247d2ce
  | [Planning.lean](../../lean/Portable/Certification/Planning.lean) | Prove legal plan composition and deterministic minimum selection. |
  | [RationalReplay.lean](../../lean/Portable/Certification/RationalReplay.lean) | Prove exact v2 replay and preservation of individual uses. |
  | [Cost.lean](../../lean/Portable/Certification/Cost.lean) | Prove the cost laws used in portable evaluation. |
+diff --git a/lean/Ontology/Library.lean b/lean/Ontology/Library.lean
+index 6348d66ef4e5eacf3440041a2d469baeada60d45..0a9479d78a30da753beaa16593ac5b1fcfe7d967 100644
+--- a/lean/Ontology/Library.lean
++++ b/lean/Ontology/Library.lean
+@@ -981,7 +981,7 @@ private def m__portable_rational_replay : Module :=
+       ⟨"measurement", .value, (.name "_Reply"), none⟩,
+       ⟨"verification", .value, (.name "_Reply"), none⟩
+     ], []⟩
+-  ], ["_output", "_calculate", "run_worker", "_dispatch", "_bind", "_audit", "execute", "receipt_identity", "load", "audit"]⟩
++  ], ["_reply_tape", "_calculate", "run_worker", "_dispatch", "_bind", "_audit", "execute", "receipt_identity", "load", "audit"]⟩
+
+ private def m__portable_resident : Module :=
+   ⟨"_portable_resident.py", [
+@@ -1260,7 +1260,7 @@ private def m__portable_trace : Module :=
+       ⟨"roots", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "Index")]), (.name "...")]), (some "Field(min_length=1, description='Requested field names and their producing nodes.')")⟩,
+       ⟨"visits", .evidence, (.specialize "tuple" [(.specialize "tuple" [(.name "Index"), (.name "Index"), (.name "Index")]), (.name "...")]), (some "Field(min_length=1, description='Actual tile, slot and node for every computation.')")⟩
+     ], []⟩
+-  ], ["_selection", "_physical", "scope", "_operation", "_describe", "calculate", "encode_result", "digest", "_check_factor", "reconstruct", "check"]⟩
++  ], ["_selection", "_physical", "scope", "_operation", "_describe", "calculate", "encode_result", "digest", "_check_factor", "inventory_packet", "reconstruct", "check"]⟩
+
+ private def m__portable_tree : Module :=
+   ⟨"_portable_tree.py", [
 diff --git a/lean/Portable/Certification/PlanReplay.lean b/lean/Portable/Certification/PlanReplay.lean
 new file mode 100644
 index 0000000000000000000000000000000000000000..b04872c8b32a3f014b51cf29dcdd60405bfe1e55
@@ -710,6 +768,70 @@ index c4249c6cce7651f51f8230113078296b5b31fbed..250ea387e3feb4448ad250123884c8d3
 +    unless !ty.hasMVar && actual.levelParams.isEmpty &&
 +        (batchStatement actual.type).equal (batchStatement ty) do
 +      throwError "{target} type changed: {actual.type}"
+diff --git a/lean/VerifyModules.lean b/lean/VerifyModules.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..20edd01989d84bc413fc91b84ebf1ace89e90d40
+--- /dev/null
++++ b/lean/VerifyModules.lean
+@@ -0,0 +1,58 @@
++import LeanChecker
++
++/-! Replay only the library modules selected by the build in tools/verify_lean.py.
++LeanChecker already defines main. Use a process-local JSON list and #eval so the
++toolchain's own replayFromImports checks all module parts and kernel declarations. -/
++open Lean
++
++namespace VerifyModules
++
++private def targets : IO (Array Name) := do
++  let some raw ← IO.getEnv "VIPER_REPLAY_MODULES"
++    | throw <| IO.userError "missing VIPER_REPLAY_MODULES"
++  let names ← IO.ofExcept (Json.parse raw >>= fromJson? (α := Array String))
++  if names.isEmpty then throw <| IO.userError "empty replay inventory"
++  let root := (← IO.FS.realPath (← IO.currentDir)) / ".lake" / "build" / "lib" / "lean"
++  let mut seen : NameSet := {}
++  let mut result := #[]
++  for text in names do
++    let m := text.toName
++    if m.isAnonymous || (text.splitOn ".").any (·.isEmpty) ||
++        text.contains '/' || text.contains '\\' then
++      throw <| IO.userError s!"invalid module name '{text}'"
++    if seen.contains m then throw <| IO.userError s!"duplicate replay target {m}"
++    seen := seen.insert m
++    let expected := modToFilePath root m "olean"
++    if !(← expected.pathExists) then
++      throw <| IO.userError s!"missing compiled module {m} at {expected}"
++    let actual ← IO.FS.realPath (← findOLean m)
++    if actual != expected then
++      throw <| IO.userError s!"unexpected module path for {m}: {actual}, expected {expected}"
++    result := result.push m
++  return result
++
++private unsafe def replay (m : Name) : IO Name := do
++  try
++    replayFromImports m
++    return m
++  catch e =>
++    throw <| IO.userError s!"kernel replay failed for {m}: {e}"
++
++private unsafe def run : IO Unit := do
++  let modules ← targets
++  let threads := (← IO.getEnv "LEAN_NUM_THREADS").bind String.toNat?
++  let limit := max 1 (min 4 (threads.getD 4))
++  let mut active : List (Task (Except IO.Error Name)) := []
++  for m in modules do
++    let t ← IO.asTask (replay m)
++    if active.length + 1 >= limit then
++      let (done, remaining) ← IO.waitAny' (t :: active)
++      IO.println s!"replaying {← IO.ofExcept done}"
++      active := remaining
++    else
++      active := t :: active
++  for t in active do
++    IO.println s!"replaying {← IO.ofExcept (← IO.wait t)}"
++
++#eval run
++end VerifyModules
 diff --git a/lean/VerifyPortableOutput.lean b/lean/VerifyPortableOutput.lean
 index 4952b2c117253d1e3c9e189019f21fb76a4470f2..51a0e9b88a13ffa4fadab89f8eee5d56c508bda4 100644
 --- a/lean/VerifyPortableOutput.lean
@@ -772,8 +894,8 @@ index d6324ad58dba635026d11e8bffd586a7641117f2..fa3be7ac14529212671b2c84d5e0b1dc
          raise VerificationError(f"{rule} cannot replay request") from exc
      try:
 @@ -119,7 +125,14 @@ def evaluate_exact(
- 
- 
+
+
  def confirm(
 -    rule: Literal["VR-PLAN", "VR-OUTPUT", "VR-ORIGINAL", "VR-WORDS"],
 +    rule: Literal[
@@ -806,8 +928,8 @@ index 0b2bc858f3867b0775c3afd6cf65ecf545cbfd18..6087323fbda6c5f096355d0910f3c2d2
 +++ b/src/viper/_portable_rational_replay.py
 @@ -74,10 +74,14 @@ class Record(ProtocolModel):
      verification: _Reply
- 
- 
+
+
 -def _output(result: Result) -> list[object]:
 +def _reply_tape(result: Result, mode: graph.Mode) -> tuple[object, object]:
      """Bind both the rational and the sign, including underflow to signed zero."""
@@ -818,8 +940,8 @@ index 0b2bc858f3867b0775c3afd6cf65ecf545cbfd18..6087323fbda6c5f096355d0910f3c2d2
 +        raise VerificationError("VR-V2 unexpected sharing policy")
 +    answer = "value", (result.bits, (q.numerator, (q.denominator, result.negative)))
 +    return answer, (trace.occurrences, (trace.nodes, trace.visits))
- 
- 
+
+
  def _calculate(request: Request, files: Files, record: Record | None = None) -> Result:
 @@ -105,13 +109,19 @@ def _calculate(request: Request, files: Files, record: Record | None = None) ->
              left, right = record.measurement.result, record.verification.result
@@ -846,6 +968,27 @@ index 0b2bc858f3867b0775c3afd6cf65ecf545cbfd18..6087323fbda6c5f096355d0910f3c2d2
                  )
              except VerificationError as exc:
                  raise VerificationError("VR-V2 reconstructed answer rejected") from exc
+diff --git a/src/viper/_portable_screen.py b/src/viper/_portable_screen.py
+index cc691b82ced8cbafbfe950e3b725d052a2d0d188..cf56ce136a1bd66c43f2775551787b4401894368 100644
+--- a/src/viper/_portable_screen.py
++++ b/src/viper/_portable_screen.py
+@@ -3,7 +3,6 @@
+ from __future__ import annotations
+
+ import struct
+-import subprocess
+ import uuid
+ from collections.abc import Callable
+ from dataclasses import dataclass
+@@ -12,6 +11,8 @@ from threading import Lock
+
+ import numpy as np
+
++from . import _subprocess as subprocess
++
+ _CHECKER = (
+     Path(__file__).resolve().parents[2]
+     / "lean"
 diff --git a/src/viper/_portable_trace.py b/src/viper/_portable_trace.py
 index 233b724f4213126845e588192babaf497ef6e7c4..0bef0ceb4c25d22e982964407c985a7d7b560a7c 100644
 --- a/src/viper/_portable_trace.py
@@ -856,17 +999,17 @@ index 233b724f4213126845e588192babaf497ef6e7c4..0bef0ceb4c25d22e982964407c985a7d
  from fractions import Fraction
 +from pathlib import Path
  from typing import Annotated, Literal
- 
+
  from pydantic import ConfigDict, Field, TypeAdapter
- 
+
 +from . import _portable_checker as verifier
  from . import _portable_planning as planning
  from . import _portable_scheduling as scheduling
  from . import _portable_sharing as sharing
 @@ -279,7 +281,53 @@ def _check_factor(g: sharing.Graph, factor: planning.Factor) -> None:
          raise VerificationError("VR-PLAN proof changes coefficients or visits")
- 
- 
+
+
 -def reconstruct(g: sharing.Graph) -> planning.Decision:
 +def inventory_packet(
 +    g: sharing.Graph, decision: planning.Decision, request: bytes, plan: Plan
@@ -933,9 +1076,143 @@ index 233b724f4213126845e588192babaf497ef6e7c4..0bef0ceb4c25d22e982964407c985a7d
 +        inventory_packet(g, decision, request, plan),
 +    )
 +    return decision
- 
- 
+
+
  def check(
+diff --git a/tests/conftest.py b/tests/conftest.py
+index db7371faf025fc62c6cbae917ddf4c22b0589c8c..972a4c4697fa215df0cba972221538571b0bd090 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -31,6 +31,7 @@ TIER_BY_MODULE = {
+     "test_api_json": "unit",
+     "test_artifact_validation": "contract",
+     "test_entity_resolution": "integration",
++    "test_lean_replay": "integration",
+     "test_metric_signature": "integration",
+     "test_bound_measurement": "integration",
+     "test_diagnostic_imports": "integration",
+@@ -164,6 +165,7 @@ DOMAIN_BY_MODULE = {
+     "test_api_json": "domain_application",
+     "test_artifact_validation": "domain_artifacts",
+     "test_entity_resolution": "domain_artifacts",
++    "test_lean_replay": "domain_verification",
+     "test_metric_signature": "domain_artifacts",
+     "test_bound_measurement": "domain_artifacts",
+     "test_diagnostic_imports": "domain_metrics",
+diff --git a/tests/test_lean_replay.py b/tests/test_lean_replay.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..709b4d4a1955be1d98494b0c291307e4310b2d8c
+--- /dev/null
++++ b/tests/test_lean_replay.py
+@@ -0,0 +1,88 @@
++"""Exercise exact module selection against the pinned Lean checker."""
++
++import json
++import os
++from pathlib import Path
++
++import pytest
++
++from tools import verify_lean
++from viper import _subprocess as subprocess
++
++
++def _run(
++    root: Path, modules: list[str], *, threads: int = 1
++) -> subprocess.CompletedProcess[str]:
++    build = root / ".lake/build/lib/lean"
++    return subprocess.run(
++        ["lean", verify_lean.LEAN / "VerifyModules.lean"],
++        cwd=root,
++        env={
++            **os.environ,
++            "LEAN_PATH": str(build),
++            "LEAN_NUM_THREADS": str(threads),
++            "VIPER_REPLAY_MODULES": json.dumps(modules),
++        },
++        text=True,
++        capture_output=True,
++        timeout=120,
++    )
++
++
++@pytest.fixture(scope="module")
++def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
++    """Compile a real module alongside an invalid, unrequested descendant."""
++    tmp_path = tmp_path_factory.mktemp("replay")
++    (tmp_path / "lean-toolchain").write_bytes(
++        (verify_lean.LEAN / "lean-toolchain").read_bytes()
++    )
++    build = tmp_path / ".lake/build/lib/lean"
++    (build / "Sample").mkdir(parents=True)
++    (tmp_path / "Sample.lean").write_text("theorem sample : 1 = 1 := rfl\n")
++    subprocess.run(
++        ["lean", "-o", build / "Sample.olean", "Sample.lean"],
++        cwd=tmp_path,
++        check=True,
++        timeout=120,
++    )
++    (build / "Sample/Stale.olean").write_bytes(b"invalid")
++    (build / "Alias.olean").symlink_to(build / "Sample.olean")
++    return tmp_path
++
++
++def test_only_replay_exact_names(project: Path) -> None:
++    """A prefix match would also try to load the malformed descendant."""
++    result = _run(project, ["Sample"])
++    assert result.returncode == 0, result.stdout + result.stderr
++    assert result.stdout.splitlines() == ["replaying Sample"]
++
++
++@pytest.mark.parametrize(
++    ("names", "error"),
++    [
++        ([], "empty replay inventory"),
++        (["Sample", "Sample"], "duplicate replay target"),
++        (["Sample.Absent"], "missing compiled module"),
++        (["Sample", "Sample.Stale"], "kernel replay failed for Sample.Stale"),
++    ],
++)
++def test_invalid_inventory(project: Path, names: list[str], error: str) -> None:
++    """Reject omissions, duplicates and errors returned by a replay task."""
++    result = _run(project, names, threads=4)
++    assert result.returncode != 0
++    assert error in result.stdout + result.stderr
++
++
++def test_reject_redirected_artifact(project: Path) -> None:
++    """The target's compiled contents must resolve inside the expected tree."""
++    result = _run(project, ["Alias"])
++    assert result.returncode != 0
++    assert "unexpected module path" in result.stdout + result.stderr
++
++
++def test_detect_repeated_output(monkeypatch: pytest.MonkeyPatch) -> None:
++    """A repeated success cannot replace a missing module with the same count."""
++    result = subprocess.CompletedProcess([], 0, stdout="replaying A\nreplaying A\n")
++    monkeypatch.setattr(verify_lean.subprocess, "run", lambda *a, **kw: result)
++    with pytest.raises(RuntimeError, match="coverage mismatch"):
++        verify_lean._replay(["A", "B"])
+diff --git a/tests/test_portable_columns.py b/tests/test_portable_columns.py
+index 8633fa678fe592798bc7a9af4411672d5e4d64db..ffdfc3690d4c01098f3f727831e1fe665d122ab3 100644
+--- a/tests/test_portable_columns.py
++++ b/tests/test_portable_columns.py
+@@ -2,7 +2,6 @@
+
+ import ctypes
+ import struct
+-import subprocess
+ from concurrent.futures import ThreadPoolExecutor
+ from fractions import Fraction as Q
+
+@@ -13,6 +12,7 @@ from viper import _portable_columns as cc
+ from viper import _portable_radix as radix
+ from viper import _portable_screen as screen
+ from viper import _portable_tree as t
++from viper import _subprocess as subprocess
+ from viper._portable_types import Rational
+
+ _X, _Y, _Z = (t.ScalarInput(binding=k) for k in "xyz")
 diff --git a/tests/test_portable_independent_verification.py b/tests/test_portable_independent_verification.py
 index eddf91438d6a00e324c39f9e29a50af3d0023343..3d752074fa54cf0d7385bdca36ecb7c01ea23dbc 100644
 --- a/tests/test_portable_independent_verification.py
@@ -1078,3 +1355,65 @@ index f03291975839fd9928870dc21ee9daf8273c74cb..1b9d6c634530ad5973e0d802750277c6
 +    assert "div" in [op for op, _ in trace.nodes]
 +    assert "div" not in [trace.nodes[i][0] for _, i in trace.visits]
 +    assert len({scope for scope, _ in trace.visits}) == 7
+diff --git a/tools/verify_lean.py b/tools/verify_lean.py
+index d3f90a66f2b11156073007eaef7a004b7dc6bc53..10fb4a2a6455e2b1f1728ff47bbe66255f56847d 100644
+--- a/tools/verify_lean.py
++++ b/tools/verify_lean.py
+@@ -1,13 +1,40 @@
+ """Build VIPER's Lean targets, replay proofs and check all generated schemas."""
+
++import json
++import os
+ import subprocess
+ import sys
++from collections import Counter
+ from pathlib import Path
+
+ ROOT = Path(__file__).resolve().parents[1]
+ LEAN = ROOT / "lean"
+
+
++def _replay(modules: list[str]) -> None:
++    """Require one successful kernel replay per build target, in any order."""
++    result = subprocess.run(
++        ["lake", "env", "lean", "VerifyModules.lean"],
++        cwd=LEAN,
++        env={**os.environ, "VIPER_REPLAY_MODULES": json.dumps(modules)},
++        stdout=subprocess.PIPE,
++        text=True,
++    )
++    sys.stdout.write(result.stdout)
++    result.check_returncode()
++    observed = Counter(
++        line.removeprefix("replaying ")
++        for line in result.stdout.splitlines()
++        if line.startswith("replaying ")
++    )
++    expected = Counter(modules)
++    if not expected or observed != expected:
++        raise RuntimeError(
++            f"Kernel replay coverage mismatch. Missing {expected - observed}, "
++            f"unexpected {observed - expected}"
++        )
++
++
+ def main() -> None:
+     """Replay library modules and check standalone entry points separately."""
+     modules = []
+@@ -21,6 +48,7 @@ def main() -> None:
+             "VerifyColumns32.lean",
+             "VerifyPortableOutput.lean",
+             "VerifyAxioms.lean",
++            "VerifyModules.lean",
+             "GenerateSchema.lean",
+             "GenerateLibrary.lean",
+         }:
+@@ -40,7 +68,7 @@ def main() -> None:
+         cwd=LEAN,
+         check=True,
+     )
+-    subprocess.run(["lake", "env", "leanchecker", "-v", *modules], cwd=LEAN, check=True)
++    _replay(modules)
+     subprocess.run(["lake", "-q", "lean", "VerifyAxioms.lean"], cwd=LEAN, check=True)
+     subprocess.run(
+         [sys.executable, ROOT / "tools/generate_library.py"], cwd=ROOT, check=True

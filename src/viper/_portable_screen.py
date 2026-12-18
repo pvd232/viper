@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import struct
-import subprocess
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +10,8 @@ from pathlib import Path
 from threading import Lock
 
 import numpy as np
+
+from . import _subprocess as subprocess
 
 _CHECKER = (
     Path(__file__).resolve().parents[2]

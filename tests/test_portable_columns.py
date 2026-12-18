@@ -2,7 +2,6 @@
 
 import ctypes
 import struct
-import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction as Q
 
@@ -13,6 +12,7 @@ from viper import _portable_columns as cc
 from viper import _portable_radix as radix
 from viper import _portable_screen as screen
 from viper import _portable_tree as t
+from viper import _subprocess as subprocess
 from viper._portable_types import Rational
 
 _X, _Y, _Z = (t.ScalarInput(binding=k) for k in "xyz")
