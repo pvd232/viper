@@ -53,6 +53,7 @@ private def m__cli_render : Module :=
 private def m__cloud : Module :=
   ⟨"_cloud.py", [
     ⟨"ViperCloudError", .failure, ["RuntimeError"], [], []⟩,
+    ⟨"MissingGcsPayload", .failure, ["ViperCloudError"], [], []⟩,
     ⟨"CloudRateLimitError", .failure, ["ViperCloudError"], [], ["__init__"]⟩,
     ⟨"ViperCloudDestination", .locator, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'viper_cloud'")]), (some "Field(default='viper_cloud', description='Discriminator selecting ViperCloud publication.')")⟩,
@@ -270,6 +271,11 @@ private def m__gcs_progress : Module :=
     ], []⟩
   ], ["format_gcs_progress_event", "stderr_gcs_progress"]⟩
 
+private def m__generation_cache : Module :=
+  ⟨"_generation_cache.py", [
+    ⟨"GenerationProof", .implementation, [], [], ["__init__", "matches", "save"]⟩
+  ], ["private_cache"]⟩
+
 private def m__git_proof : Module :=
   ⟨"_git_proof.py", [
     ⟨"GitFileProof", .evidence, ["ProtocolModel"], [
@@ -440,7 +446,7 @@ private def m__metric_call : Module :=
       ⟨"evidence", .evidence, (.name "Observation"), none⟩,
       ⟨"named", .definition, (.name "bool"), (some "False")⟩
     ], ["value", "status"]⟩
-  ], ["_framework", "_array", "_names", "_cell_guard", "_builtin_class", "_gradient", "_quantization", "_guard_item", "_guard", "_source", "_binding", "_module_members", "_foreign_operation", "_library_function", "_limit", "_unwrap", "_check_option", "_operands", "prepare", "_scalar", "execute_bound", "_failure", "observed_scalar", "stateful_observation", "inspect_metric", "_row_values", "_selected_value", "selected_rows", "snapshot_inputs"]⟩
+  ], ["_framework", "_array", "_names", "_cell_guard", "_builtin_class", "_gradient", "_quantization", "_guard_item", "_guard", "_source", "_binding", "_module_members", "_foreign_operation", "_library_function", "_limit", "_unwrap", "_check_option", "_operands", "prepare", "_scalar", "execute_bound", "project_result", "native_output", "_failure", "observed_scalar", "stateful_observation", "inspect_metric", "_row_values", "_selected_value", "selected_rows", "snapshot_inputs"]⟩
 
 private def m__metric_numpy : Module :=
   ⟨"_metric_numpy.py", [
@@ -520,7 +526,7 @@ private def m__metric_signature : Module :=
       ⟨"joint", .constraints, (.name "JointRule"), none⟩
     ], ["validate_roles", "wire"]⟩,
     ⟨"SpecificationBinding", .signature, ["ProtocolModel"], [
-      ⟨"kind", .constraints, (.specialize "Literal" [(.name "'boolean-rates'"), (.name "'rational'"), (.name "'registered'")]), none⟩,
+      ⟨"kind", .constraints, (.specialize "Literal" [(.name "'boolean-rates'"), (.name "'rational'"), (.name "'registered'"), (.name "'project-lean'")]), none⟩,
       ⟨"definition", .definition, (.name "str"), (some "Field(pattern='^[A-Za-z][A-Za-z0-9_]*(\\\\.[A-Za-z][A-Za-z0-9_]*)+$')")⟩,
       ⟨"specification_sha256", .definition, (.name "SHA256"), none⟩,
       ⟨"plan", .definition, (.name "SHA256"), none⟩
@@ -534,7 +540,7 @@ private def m__metric_signature : Module :=
       ⟨"annotated", .value, (.name "bool"), (some "Field(strict=True)")⟩,
       ⟨"specification", .definition, (.either (.name "SpecificationBinding") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩
     ], ["check_layout"]⟩
-  ], ["registered_reference", "registered_implementation", "registered_signature", "_array_annotation", "_direct_parameters", "_array_shape", "_annotation", "_function", "_context_role", "_metric_decorator", "check_source", "derive", "check_assignments"]⟩
+  ], ["registered_reference", "registered_implementation", "registered_signature", "_array_annotation", "_direct_parameters", "project_is_stub", "_array_shape", "_annotation", "_function", "_context_role", "_metric_decorator", "check_source", "derive", "check_assignments"]⟩
 
 private def m__modules : Module :=
   ⟨"_modules.py", [
@@ -663,7 +669,7 @@ private def m__packed_diagnostics : Module :=
 private def m__paper_build : Module :=
   ⟨"_paper_build.py", [
 
-  ], ["_digest", "_paths", "_inputs", "_receipt", "_publish", "build", "verify"]⟩
+  ], ["_digest", "_paths", "_inputs", "_evidence", "_prepare", "_check_metadata", "_receipt", "_publish", "build", "verify"]⟩
 
 private def m__plan_formulas : Module :=
   ⟨"_plan_formulas.py", [
@@ -1378,6 +1384,22 @@ private def m__progress : Module :=
   ⟨"_progress.py", [
     ⟨"Reporter", .implementation, [], [], ["__init__", "_write", "stage", "update", "tick", "run"]⟩
   ], ["duration", "size", "machine_output", "active", "reporting", "transfer"]⟩
+
+private def m__project_lean : Module :=
+  ⟨"_project_lean.py", [
+    ⟨"ProjectPlan", .definition, [], [
+      ⟨"spec", .definition, (.name "LeanDefinition"), none⟩,
+      ⟨"identity", .definition, (.name "str"), none⟩,
+      ⟨"parameter", .arguments, (.name "str"), none⟩,
+      ⟨"python_sha256", .evidence, (.either (.name "str") (.name "None")), none⟩
+    ], ["bind", "argument", "evaluate"]⟩,
+    ⟨"_Worker", .implementation, [], [
+      ⟨"child", .context, (.specialize "subprocess.Popen" [(.name "bytes")]), none⟩,
+      ⟨"challenge", .evidence, (.name "str"), none⟩,
+      ⟨"solution", .evidence, (.name "str"), none⟩,
+      ⟨"failed", .context, (.name "bool"), (some "False")⟩
+    ], ["read", "call"]⟩
+  ], ["_sha", "_policy", "_identity", "_limited", "_sandbox", "_run", "_export", "_compare", "_start", "project_service"]⟩
 
 private def m__rate_compiler : Module :=
   ⟨"_rate_compiler.py", [
@@ -2441,7 +2463,7 @@ private def m_experiments : Module :=
 private def m_gcs : Module :=
   ⟨"gcs.py", [
     ⟨"_DigestWriter", .implementation, [], [], ["__init__", "write"]⟩,
-    ⟨"GcsProvider", .implementation, ["ViperCloudProvider"], [], ["__init__", "for_identity", "configure_transfer", "_emit_progress", "_run_parallel", "_revision_prefix", "_file_key", "_manifest_key", "write_discovery", "read_discovery", "iter_discovery", "_upload_exact", "_matches", "_verified_generation", "_load_manifest", "publish_revision", "_member", "_event", "fetch", "fetch_to_path", "_download", "_download_python_to_path", "_download_sliced_to_path", "read_manifest", "file_version", "verify_file"]⟩
+    ⟨"GcsProvider", .implementation, ["ViperCloudProvider"], [], ["__init__", "for_identity", "configure_transfer", "_emit_progress", "_run_parallel", "_revision_prefix", "_file_key", "_manifest_key", "write_discovery", "read_discovery", "iter_discovery", "_check_source", "_upload_exact", "_matches", "_verified_generation", "_load_manifest", "publish_revision", "_member", "_event", "fetch", "fetch_to_path", "_download", "_download_python_to_path", "_download_sliced_to_path", "read_manifest", "file_version", "verify_file"]⟩
   ], []⟩
 
 private def m_http : Module :=
@@ -2885,7 +2907,7 @@ private def m_metrics : Module :=
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"mode", .definition, (.name "MetricMode"), none⟩,
       ⟨"joint", .definition, (.either (.name "JointRule") (.name "None")), none⟩,
-      ⟨"specification", .definition, (.either (.either (.either (.name "BooleanRates") (.name "RationalSpec")) (.name "_methods.Computation")) (.name "None")), (some "None")⟩,
+      ⟨"specification", .definition, (.either (.name "_Specification") (.name "None")), (some "None")⟩,
       ⟨"requires", .constraints, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.specialize "Callable" [(.name "..."), (.name "Any")]), (.name "str")]), (.name "...")]), (some "()")⟩,
       ⟨"same_result", .constraints, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "()")⟩
     ], []⟩,
@@ -2911,7 +2933,7 @@ private def m_metrics : Module :=
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"direction", .definition, (.name "ObjectiveDirection"), none⟩
     ], []⟩
-  ], ["_validate_metric_lifecycle", "validate_dependencies", "_finite", "stage_recording", "recorded_id", "recorded_value", "recorded_observation", "check_recording", "observation", "observation", "observation", "metric", "_declare", "load_metric_object", "_load_metric_source", "load_metric", "metric_definition", "_constructor_kind", "_proof_binding", "_compile_specification", "verify_metric_projects", "freeze_signature", "validate_assignments", "validate_metric_definition", "_stage_declaration", "_validated_metric", "validate_metric_definitions", "_load_declaration", "_with_config", "bind_stage_metric", "bind_stage_metrics", "_bind_validated_metric", "compare_metric_values", "recording_coordinates", "measure", "is_recomputed_metric", "min", "max", "invoke_metric", "compile", "compile_many", "evaluate", "load", "audit", "select_rows"]⟩
+  ], ["_validate_metric_lifecycle", "validate_dependencies", "_finite", "stage_recording", "recorded_id", "recorded_value", "recorded_observation", "check_recording", "metric", "metric", "metric", "_declare", "load_metric_object", "_load_metric_source", "load_metric", "metric_definition", "_constructor_kind", "_proof_binding", "_compile_specification", "verify_metric_projects", "freeze_signature", "validate_assignments", "validate_metric_definition", "_stage_declaration", "_validated_metric", "validate_metric_definitions", "_load_declaration", "_with_config", "bind_stage_metric", "bind_stage_metrics", "_bind_validated_metric", "compare_metric_values", "recording_coordinates", "measure", "is_recomputed_metric", "min", "max", "invoke_metric", "compile", "compile_many", "evaluate", "load", "audit", "select_rows"]⟩
 
 private def m_ontology : Module :=
   ⟨"ontology.py", [
@@ -3449,6 +3471,12 @@ private def m_serialization : Module :=
 
 private def m_specifications : Module :=
   ⟨"specifications.py", [
+    ⟨"LeanDefinition", .definition, [], [
+      ⟨"root", .storage, (.name "Path"), none⟩,
+      ⟨"definition", .definition, (.name "str"), none⟩,
+      ⟨"theorems", .constraints, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
+      ⟨"sha256", .evidence, (.name "str"), none⟩
+    ], ["snapshot", "fingerprint", "digest"]⟩,
     ⟨"BooleanRates", .definition, [], [
       ⟨"root", .storage, (.name "Path"), none⟩,
       ⟨"module", .source, (.name "str"), none⟩,
@@ -3683,6 +3711,7 @@ def library : List Module := [
   m__file_identity,
   m__framework,
   m__gcs_progress,
+  m__generation_cache,
   m__git_proof,
   m__graph,
   m__jax_runtime,
@@ -3739,6 +3768,7 @@ def library : List Module := [
   m__portable_types,
   m__portable_wide,
   m__progress,
+  m__project_lean,
   m__rate_compiler,
   m__rational_spec,
   m__registered,

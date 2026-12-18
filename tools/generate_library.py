@@ -892,6 +892,11 @@ def review(
         ("_metric_numpy.py", "_RegisteredCall"),
         ("_metric_numpy.py", "_RegisteredReply"),
         ("_registered.py", "RegisteredPlan"),
+        ("_cloud.py", "MissingGcsPayload"),
+        ("_generation_cache.py", "GenerationProof"),
+        ("specifications.py", "LeanDefinition"),
+        ("_project_lean.py", "ProjectPlan"),
+        ("_project_lean.py", "_Worker"),
     }
     previous = behavior[: -len(specification_keys)]
     if {(p, n) for p, n, *_ in behavior[len(previous) :]} != specification_keys:

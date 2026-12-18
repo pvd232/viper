@@ -19,6 +19,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._array_formula._Formula': ('representation', (('definition', '_node'), ('constraints', '_axis'))),  # noqa: E501
     'viper._batch_publication.Publication': ('execution', (('storage', '_records'), ('evidence', 'verification'), ('fields', 'measurements'), ('fields', '_results'), ('fields', '_diagnostics'))),  # noqa: E501
     'viper._cloud.ViperCloudError': ('failure', ()),  # noqa: E501
+    'viper._cloud.MissingGcsPayload': ('failure', ()),  # noqa: E501
     'viper._cloud.CloudRateLimitError': ('failure', ()),  # noqa: E501
     'viper._cloud.ViperCloudDestination': ('locator', (('context', 'kind'), ('producer', 'owner'), ('storage', 'workspace'))),  # noqa: E501
     'viper._cloud.GcsRepository': ('locator', (('storage', 'provider'), ('storage', 'bucket'), ('storage', 'prefix'))),  # noqa: E501
@@ -52,6 +53,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._entity_resolution._Index': ('implementation', (('producer', 'owner'), ('source', 'source'), ('storage', 'file'), ('behavior', 'reference'), ('behavior', 'positions'), ('behavior', 'genes'), ('behavior', 'rows'), ('behavior', 'value_type'))),  # noqa: E501
     'viper._entity_resolution.EntityWorker': ('implementation', ()),  # noqa: E501
     'viper._gcs_progress.GcsProgressEvent': ('observation', (('fields', 'phase'), ('storage', 'bucket'), ('selector', 'key'), ('producer', 'owner'), ('storage', 'workspace'), ('fields', 'revision'), ('storage', 'path'), ('fields', 'bytes'), ('fields', 'file_count'))),  # noqa: E501
+    'viper._generation_cache.GenerationProof': ('implementation', ()),  # noqa: E501
     'viper._git_proof.GitFileProof': ('evidence', (('evidence', 'reference'), ('evidence', 'commit_object'), ('evidence', 'tree_objects'))),  # noqa: E501
     'viper._graph._ReadBudget': ('implementation', ()),  # noqa: E501
     'viper._graph.PromotionInventory': ('evidence', (('context', 'schema_version'), ('evidence', 'roots'), ('evidence', 'supporting_roots'), ('evidence', 'required_files'))),  # noqa: E501
@@ -206,6 +208,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_types.Expression': ('definition', ()),  # noqa: E501
     'viper._portable_wide.Dot': ('implementation', (('behavior', 'span'), ('behavior', 'left'), ('behavior', 'right'), ('behavior', 'direct'))),  # noqa: E501
     'viper._progress.Reporter': ('implementation', ()),  # noqa: E501
+    'viper._project_lean.ProjectPlan': ('definition', (('definition', 'spec'), ('definition', 'identity'), ('arguments', 'parameter'), ('evidence', 'python_sha256'))),  # noqa: E501
+    'viper._project_lean._Worker': ('implementation', (('context', 'child'), ('evidence', 'challenge'), ('evidence', 'solution'), ('context', 'failed'))),  # noqa: E501
     'viper._rate_compiler.RatePlan': ('definition', (('behavior', 'fn'), ('definition', 'spec'), ('constraints', 'contract'), ('definition', 'identity'), ('evidence', 'checker'), ('arguments', 'columns'))),  # noqa: E501
     'viper._rational_spec.RationalPlan': ('definition', (('behavior', 'fn'), ('definition', 'spec'), ('definition', 'packet'), ('evidence', 'proof'), ('definition', 'identity'), ('evidence', 'checker'), ('source', 'source_digest'), ('constraints', 'bindings'), ('constraints', 'same_result'), ('arguments', 'arguments'))),  # noqa: E501
     'viper._registered.RegisteredPlan': ('definition', (('definition', 'spec'), ('definition', 'identity'), ('evidence', 'checker'), ('source', 'source'))),  # noqa: E501
@@ -518,6 +522,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runtime.ExecutionContext': ('execution', (('context', 'host'), ('context', 'cpu'), ('context', 'backend'), ('context', 'numerical_runtime'))),  # noqa: E501
     'viper.runtime.RuntimeInitialization': ('execution', (('context', 'numpy_generators'), ('context', 'jax_keys'), ('context', 'generators'))),  # noqa: E501
     'viper.serialization.UniqueKeySafeLoader': ('representation', ()),  # noqa: E501
+    'viper.specifications.LeanDefinition': ('definition', (('storage', 'root'), ('definition', 'definition'), ('constraints', 'theorems'), ('evidence', 'sha256'))),  # noqa: E501
     'viper.specifications.BooleanRates': ('definition', (('storage', 'root'), ('source', 'module'), ('behavior', 'exporter'), ('definition', 'definition'), ('evidence', 'sha256'))),  # noqa: E501
     'viper.specifications._Contract': ('signature', (('arguments', 'inputs'), ('fields', 'fields'), ('definition', 'tables'), ('evidence', 'theorem'))),  # noqa: E501
     'viper.specifications.RationalSpec': ('definition', (('storage', 'root'), ('source', 'module'), ('definition', 'definition'), ('constraints', 'inputs'), ('evidence', 'sha256'), ('source', 'imports'))),  # noqa: E501

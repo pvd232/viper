@@ -250,9 +250,17 @@ Input-root verification establishes provenance origin.
 
 ## Metrics and benchmarks
 
-Apply `@observation` to a function or a `StatefulMetric` subclass. VIPER infers
+Apply `@metric` to a function or a `StatefulMetric` subclass. VIPER infers
 the lifecycle. The function name supplies the default saved ID. Set
-`@observation(metric_id="stable_id")` when a rename should preserve that ID.
+`@metric(metric_id="stable_id")` when a rename should preserve that ID.
+`@observation` is an alias for the same decorator.
+
+The specification is optional. Without one, VIPER uses the ordinary compiler
+and records the reason for any native fallback. The saved array signature
+omits the specification field. A declared specification remains mandatory
+during replay. `compile_many`, verified input dependencies and verified
+publication still require explicit bindings. An exact expression certificate
+alone covers the calculation on the selected inputs.
 
 `measure()` supplies configuration and optional recomputation dependencies.
 Pass the resulting draft to `stage(computations=...)`. Inside the stage, select
@@ -310,8 +318,17 @@ includes the Lean source, signature, diagnostic and reload checks.
    literal in the declaration. Changing either file or the selected names
    requires a new review.
 3. Attach `@metric(specification=spec)` to a typed declaration such as
-   `def factorial(n: int) -> int: ...`. The ellipsis is required. Declare the
-   metric in the stage and call `context.evaluate(factorial, 5)` for 120.
+   `def factorial(n: int) -> int: ...`. Declare the metric in the stage
+   and call `context.evaluate(factorial, 5)` for 120.
+
+An ellipsis selects direct Lean evaluation. With a Python body such as
+`return math.factorial(n)`, VIPER first inspects the call. The array compiler
+currently has no exact route for a standalone Python integer. On a supported
+fallback, VIPER evaluates the pinned Lean definition and calls Python once.
+It checks exact integer equality before recording a result. A mismatch,
+exception, failed admission or changed binding stops the call. Agreement
+applies only to the supplied input. The plan digest distinguishes these
+two modes and binds the Python source for a comparison.
 
 This route needs Linux, a working `/usr/bin/bwrap`, `/usr/bin/prlimit`, and
 the official Lean 4.37.0 toolchain in the default Elan directory. VIPER
@@ -342,7 +359,7 @@ Use `@metric(specification=...)` to bind a calculation to a Lean definition.
 Standalone calls support exploration. Publication requires the exact occurrence
 in a successful stage. Declare each direct measurement you intend to use and
 evaluate it at least once. An evaluation stage requires exactly one per declaration.
-An ordinary `@observation` can track training history without a publication claim.
+An ordinary `@metric` can track training history without a publication claim.
 Start from a trusted project and a local Lean 4.37 toolchain. The preview
 wheel includes the checker and its compiled definitions. For a source checkout,
 run `lake build verifyPortableOutput` in VIPER's `lean` directory.

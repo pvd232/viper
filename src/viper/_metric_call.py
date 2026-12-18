@@ -19,7 +19,7 @@ import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import numpy as np
 from pydantic import Field, model_validator
@@ -30,6 +30,10 @@ from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
 from .artifact_values import _FileObject, _Reader
 from .references import _FileIdentity
+
+if TYPE_CHECKING:
+    from ._project_lean import ProjectPlan
+
 
 Reason = Literal[
     "unverified_lean",
@@ -1036,6 +1040,7 @@ def execute_bound(
     scalar: bool = False,
     reusable: bool = False,
     publish: Callable[[BoundPlan, str], Any] | None = None,
+    fallback: ProjectPlan | None = None,
 ) -> Any:
     """Recheck guards and enter the original callable once, without retry."""
     if plan.reason == "unavailable_checker":
@@ -1069,6 +1074,17 @@ def execute_bound(
         )
     if plan.reason is None:
         raise _failure("VR-NATIVE missing capability decision")
+    if fallback is not None:
+        # Only an unsupported operation or input can select the fallback.
+        # A failed checker, changed binding or Python error must propagate.
+        if plan.reason not in (
+            "unsupported_control_flow",
+            "unsupported_operation",
+            "unsupported_option",
+            "unbound_inputs",
+        ):
+            raise metrics.MetricError(f"invalid Lean fallback route: {plan.reason}")
+        return project_result(fallback, plan._args, dict(plan._kwargs), plan._fn)
     raw = plan._fn(
         *map(_unwrap, plan._args), **{k: _unwrap(v) for k, v in plan._kwargs}
     )
@@ -1082,6 +1098,32 @@ def execute_bound(
         plan.digest,
         plan.sources,
         scalar,
+    )
+
+
+def project_result(
+    project: ProjectPlan,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    implementation: Callable[..., Any] | None = None,
+) -> Result:
+    """Compare exact integers before conversion to a recorded binary64 scalar."""
+    if (implementation is None) != (project.python_sha256 is None):
+        raise metrics.MetricError("project Lean evaluation mode changed")
+    raw, sources = project.evaluate(*args, **kwargs)
+    if implementation is not None:
+        actual = implementation(*args, **kwargs)
+        if type(actual) is not int or actual != raw:
+            raise metrics.MetricError("Python result disagrees with project Lean")
+    return native_output(
+        raw,
+        "Lean",
+        "unverified_lean",
+        project.spec.definition,
+        None,
+        uuid.uuid4().hex,
+        project.identity,
+        sources,
     )
 
 

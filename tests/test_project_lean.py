@@ -49,6 +49,26 @@ _needs_sandbox = pytest.mark.skipif(
 )
 
 
+def test_project_plan_binds_the_python_implementation(tmp_path: Path) -> None:
+    """A fallback, a changed body and direct evaluation have distinct plans."""
+    spec = _spec(tmp_path)
+
+    @metrics.metric(specification=spec)
+    def first(n: int) -> int:
+        return n
+
+    @metrics.metric(specification=spec)
+    def second(n: int) -> int:
+        return n + 1
+
+    direct = _plan(spec)
+    a, b = metrics.compile_many(first, second)
+    assert isinstance(a, project.ProjectPlan) and isinstance(b, project.ProjectPlan)
+    assert len({direct.identity, a.identity, b.identity}) == 3
+    assert direct.python_sha256 is None
+    assert a.python_sha256 and b.python_sha256
+
+
 def test_preflight_and_missing_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Planning reads source, rejects stale pins and never launches an evaluator."""
     spec = _spec(tmp_path)
@@ -70,13 +90,30 @@ def test_preflight_and_missing_sandbox(tmp_path: Path, monkeypatch: pytest.Monke
 
 
 @_needs_sandbox
-def test_recursive_project_stage(tmp_path: Path) -> None:
+@pytest.mark.parametrize("fallback", [False, True], ids=["direct", "fallback"])
+def test_recursive_project_stage(tmp_path: Path, fallback: bool) -> None:
     """Check a declared diagnostic, strict rejection, reload and publication."""
     spec = _spec(tmp_path)
+    body = (
+        """
+    if n == 1:
+        raise AssertionError("strict mode executed the Python body")
+    if n == 2:
+        return 42
+    if n == 3:
+        raise ArithmeticError("python error")
+    if n == 4:
+        return 24.0
+    return math.factorial(n)
+"""
+        if fallback
+        else " ..."
+    )
     run_documented_script(
         tmp_path,
         "lean_recursive",
         """
+import math
 from pathlib import Path
 from viper import execution, metrics, publication, artifact
 from viper.authoring import plan, stage
@@ -92,7 +129,7 @@ spec = LeanDefinition(Path(__file__).resolve().parents[1] / "lean",
                       "Demo.fac", ("Demo.base", "Demo.step"), "PIN")
 
 @metrics.metric(specification=spec)
-def factorial(n: int) -> int: ...
+def factorial(n: int) -> int:BODY
 
 @diagnostic(config=DiagnosticConfig)
 def calculate(context: StageContext[DiagnosticConfig]) -> None:
@@ -102,6 +139,20 @@ def calculate(context: StageContext[DiagnosticConfig]) -> None:
         assert "unverified_lean" in str(exc)
     else:
         raise AssertionError("strict evaluation accepted a native result")
+    if FALLBACK:
+        for value in (2, 4):
+            try:
+                context.evaluate(factorial, value)
+            except metrics.MetricError as exc:
+                assert "disagrees" in str(exc)
+            else:
+                raise AssertionError("mismatch accepted")
+        try:
+            context.evaluate(factorial, 3)
+        except ArithmeticError as exc:
+            assert str(exc) == "python error"
+        else:
+            raise AssertionError("Python exception suppressed")
     first = context.evaluate(factorial, 5)
     second = context.evaluate(factorial, n=10)
     assert first.value == 120 and second.value == 3628800 and first.ref != second.ref
@@ -112,7 +163,9 @@ selected = stage(
     outputs={"summary": output(relative_path="summary.txt", data_role=DataRole.TRAIN)},
     computations=(factorial,),
 )
-""".replace("PIN", spec.sha256),
+""".replace("PIN", spec.sha256)
+        .replace("BODY", body)
+        .replace("FALLBACK", str(fallback)),
         """
 preview, = metrics.compile_many(factorial)
 assert not preview.eligible and preview.reason == "unverified_lean"

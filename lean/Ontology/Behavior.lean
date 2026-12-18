@@ -1028,7 +1028,17 @@ def compiler : List Boundary := [
   ⟨"_metric_numpy.py", "_RegisteredReply", "job", "Reject a registered service reply from another invocation",
     test "expected" "other" (· == "expected")⟩,
   ⟨"_registered.py", "RegisteredPlan", "identity", "Bind a registered evaluator to the selected implementation",
-    test "expected" "changed" (· == "expected")⟩
+    test "expected" "changed" (· == "expected")⟩,
+  ⟨"_cloud.py", "MissingGcsPayload", "@exception", "Try a verified copy only for a missing payload",
+    test "missing" "denied" (· == "missing")⟩,
+  ⟨"_generation_cache.py", "GenerationProof", "matches", "Recheck the payload after a generation change",
+    test 4 5 (· == 4)⟩,
+  ⟨"specifications.py", "LeanDefinition", "theorems", "Bind the complete ordered set of requested obligations",
+    test ["base", "step"] ["base"] (· == ["base", "step"])⟩,
+  ⟨"_project_lean.py", "ProjectPlan", "python_sha256", "Require a Python comparison only for an implementation body",
+    test "implementation" "" (· != "")⟩,
+  ⟨"_project_lean.py", "_Worker", "failed", "Reject reuse after an incomplete Lean response",
+    test false true (· == false)⟩
 ]
 
 theorem compiler_inventory : compiler.map Runtime.key = Reduction.compiler := by

@@ -96,8 +96,8 @@ class LeanDefinition:
     """Declare a pinned Nat → Nat definition and its recurrence obligations.
 
     The root contains Challenge.lean and Solution.lean. Only VIPER's managed
-    stage evaluator can execute this binding. The Python declaration supplies
-    the argument name and type. Its body is an ellipsis.
+    stage evaluator can execute this binding. Use an ellipsis for direct Lean
+    evaluation or a Python body to compare results on unsupported calls.
     """
 
     root: Path

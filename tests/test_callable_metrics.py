@@ -6,13 +6,16 @@ import py_compile
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import pytest
 
 from viper import metrics as public_metrics
+from viper import publication
 from viper._metric_records import stage_results
 from viper._verification.plan import verify_metric_signature
 from viper.authoring import _compile_metric
 from viper.config import BuildConfig, MetricConfig
+from viper.evidence import VerificationError
 from viper.metrics import (
     MeasurementSink,
     MetricError,
@@ -43,13 +46,20 @@ def _sink(root: Path, metric_id: str) -> MeasurementSink:
 
 @pytest.mark.parametrize(
     "declaration",
-    ["@observation", "@observation()", '@observation(metric_id="stable")'],
+    [
+        "@observation",
+        "@observation()",
+        '@observation(metric_id="stable")',
+        "@metric",
+        "@metric()",
+        '@metric(metric_id="stable")',
+    ],
 )
 @pytest.mark.parametrize("separate", [False, True])
 @pytest.mark.usefixtures("metric_workspace")
 def test_call_by_declaration(tmp_path: Path, declaration: str, separate: bool) -> None:
     """Honor the actual stage import and reject a copied name or a second import."""
-    metric_source = f"""from viper.metrics import observation
+    metric_source = f"""from viper.metrics import metric, observation
 
 {declaration}
 def score(x):
@@ -108,6 +118,31 @@ def run(context):
     assert row.fields[0][0] == "value"
     assert row.producer.step == 4
     assert recorded_value(row) == 3.0
+
+
+@pytest.mark.usefixtures("metric_workspace")
+def test_plain_metric_native_policy(tmp_path: Path) -> None:
+    """Unsupported calls keep their native status through reload and publication."""
+
+    @public_metrics.metric
+    def score(x):
+        return np.abs(x).mean()
+
+    sink = _sink(tmp_path, "score")
+    handle = MetricHandle(score, sink, _MetricInputs(MetricConfig()))
+    x = np.array([-1, 3], dtype=np.float32)
+    with pytest.raises(MetricError, match="unsupported_operation"):
+        handle.evaluate(x, require_certified=True)
+    assert not sink.path.exists()
+    result = handle.evaluate(x)
+    loaded = public_metrics.load(result.ref)
+    assert (loaded.value, loaded.status, loaded.reason) == (
+        2.0,
+        "native",
+        "unsupported_operation",
+    )
+    with pytest.raises(VerificationError, match="requires a Lean specification"):
+        publication.verify_result(computation=score, result=loaded)
 
 
 @pytest.mark.usefixtures("metric_workspace")

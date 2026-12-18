@@ -77,6 +77,11 @@ def citations(
                         or obs.sources[0] != spec.specification_sha256
                     ):
                         raise o.PublicationError("different native Lean evaluation")
+                elif (
+                    isinstance(obs, NativeObservation)
+                    and obs.reason == "unverified_lean"
+                ):
+                    raise o.PublicationError("missing project Lean binding")
                 elif isinstance(obs, SpecificationObservation):
                     if spec is None or (
                         spec.kind,

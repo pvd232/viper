@@ -2,6 +2,7 @@ module,current,concept,passive sources,decision,question or next obligation
 _array_formula.py,_Formula,representation,,independent observation,Reject elementwise operations on reordered coordinate axes via _axis
 _batch_publication.py,Publication,execution,,independent observation,Bind a summary to the verification of its own batch via verification
 _cloud.py,ViperCloudError,failure,,independent observation,Handle a provider failure separately from invalid local input via @exception
+_cloud.py,MissingGcsPayload,failure,,independent observation,Try a verified copy only for a missing payload via @exception
 _cloud.py,CloudRateLimitError,failure,,independent observation,Permit the first retry at five seconds when the provider delay has elapsed via __init__
 _cloud.py,ViperCloudDestination,locator,ViperCloudDestination,independent observation,Route the run to the requested logical workspace via workspace
 _cloud.py,GcsRepository,locator,GcsRepository,independent observation,Select the configured bucket before constructing a cloud key via bucket
@@ -35,6 +36,7 @@ _entity_resolution.py,_Table,implementation,,independent observation,Check origi
 _entity_resolution.py,_Index,implementation,,independent observation,Require the observed key at the witness row independently of the requested key via read_metric_input
 _entity_resolution.py,EntityWorker,implementation,,independent observation,Resolve the requested key only in the current authenticated index via resolve
 _gcs_progress.py,GcsProgressEvent,observation,GcsProgressEvent,independent observation,Count a transfer once when its upload finishes via phase
+_generation_cache.py,GenerationProof,implementation,,independent observation,Recheck the payload after a generation change via matches
 _git_proof.py,GitFileProof,evidence,,independent observation,Require the next Git directory object on a two-component path via tree_objects
 _graph.py,_ReadBudget,implementation,,independent observation,Fail discovery once the read budget is exceeded via check
 _graph.py,PromotionInventory,evidence,PromotionInventory,independent observation,Ensure all dependencies are present at publication via required_files
@@ -189,6 +191,8 @@ _portable_types.py,Rational,representation,,independent observation,Require the 
 _portable_types.py,Expression,definition,,independent observation,Permit host branching only on concrete truth values via __bool__
 _portable_wide.py,Dot,implementation,,independent observation,Charge a second reduction for a split residual above the direct tail limit via calls
 _progress.py,Reporter,implementation,,independent observation,With changing detail emit after ten elapsed seconds via tick
+_project_lean.py,ProjectPlan,definition,,independent observation,Require a Python comparison only for an implementation body via python_sha256
+_project_lean.py,_Worker,implementation,,independent observation,Reject reuse after an incomplete Lean response via failed
 _rate_compiler.py,RatePlan,definition,,independent observation,Replay both masks in input order even when their lengths agree via columns
 _rational_spec.py,RationalPlan,definition,,independent observation,Preserve a denominator guard when a quotient simplifies to one via packet
 _registered.py,RegisteredPlan,definition,,independent observation,Bind a registered evaluator to the selected implementation via identity
@@ -501,6 +505,7 @@ runtime.py,NumericalRuntimeContext,execution,,independent observation,Verify the
 runtime.py,ExecutionContext,execution,CPUBackendContext ExecutionContext,independent observation,Compare the observed backend with a CPU request via backend
 runtime.py,RuntimeInitialization,execution,RuntimeInitialization,independent observation,Bind a live generator for a stage parameter via numpy_generators
 serialization.py,UniqueKeySafeLoader,representation,,independent observation,Reject repeated YAML keys for either safe backend via @base
+specifications.py,LeanDefinition,definition,,independent observation,Bind the complete ordered set of requested obligations via theorems
 specifications.py,BooleanRates,definition,,independent observation,Select the intended rate declaration in a module with several definitions via definition
 specifications.py,_Contract,signature,,independent observation,Detect disagreement on a single Boolean input combination via tables
 specifications.py,RationalSpec,definition,,independent observation,Preserve operand order for noncommutative expressions via inputs

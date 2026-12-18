@@ -9,7 +9,6 @@ import os
 import re
 import struct
 import sys
-import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -38,9 +37,9 @@ from ._metric_call import (
     _Rows,
     execute_bound,
     inspect_metric,
-    native_output,
     observed_scalar,
     prepare,
+    project_result,
     selected_rows,
     snapshot_inputs,
     stateful_observation,
@@ -277,6 +276,9 @@ class _MetricInputs(Generic[MetricConfigT]):
         object.__setattr__(self, "artifacts", ReadInputs(self.artifacts))
 
 
+_Specification = BooleanRates | RationalSpec | LeanDefinition | _methods.Computation
+
+
 @dataclass(frozen=True)
 class MetricDefinition:
     """Store authoring metadata attached to one metric implementation."""
@@ -284,9 +286,7 @@ class MetricDefinition:
     metric_id: MetricId
     mode: MetricMode
     joint: JointRule | None
-    specification: (
-        BooleanRates | RationalSpec | LeanDefinition | _methods.Computation | None
-    ) = None
+    specification: _Specification | None = None
 
     requires: tuple[tuple[str, Callable[..., Any], str], ...] = ()
     same_result: tuple[str, ...] = ()
@@ -297,47 +297,49 @@ Decorated = TypeVar("Decorated", bound=Callable[..., Any] | type[Any])
 
 
 @overload
-def observation(implementation: Decorated, /) -> Decorated: ...
+def metric(implementation: Decorated, /) -> Decorated: ...
 
 
 @overload
-def observation(
+def metric(
     *,
+    specification: _Specification | None = None,
     metric_id: MetricId | None = None,
     joint: JointRule | None = None,
+    requires: Mapping[str, tuple[Callable[..., Any], str]] | None = None,
+    same_result: tuple[str, ...] = (),
 ) -> Callable[[Decorated], Decorated]: ...
 
 
-def observation(
+def metric(
     implementation: Decorated | None = None,
     /,
     *,
+    specification: _Specification | None = None,
     metric_id: MetricId | None = None,
     joint: JointRule | None = None,
-) -> Decorated | Callable[[Decorated], Decorated]:
-    """Declare a measurement without a publication specification."""
-    decorate = _declare(metric_id=metric_id, joint=joint, specification=None)
-    return decorate if implementation is None else decorate(implementation)
-
-
-def metric(
-    *,
-    specification: BooleanRates | RationalSpec | LeanDefinition | _methods.Computation,
-    metric_id: MetricId | None = None,
     requires: Mapping[str, tuple[Callable[..., Any], str]] | None = None,
     same_result: tuple[str, ...] = (),
-) -> Callable[[Decorated], Decorated]:
-    """Pin a Lean computation and the sources of its required rational inputs.
+) -> Decorated | Callable[[Decorated], Decorated]:
+    """Declare a Python metric, optionally binding a mathematical specification.
 
-    Map argument names to (producer, field). List arguments in same_result
-    when they must cite the very same occurrence of that producer.
+    A project LeanDefinition on a Python function checks unsupported natural
+    number calls against Lean. An ellipsis body delegates directly to Lean.
+    Rational specifications can require selected fields from prior results.
     """
+    if specification is not None and joint is not None:
+        raise TypeError("a Lean specification excludes joint entity rules")
     if (requires is not None or same_result) and type(
         specification
     ) is not RationalSpec:
         raise TypeError("source requirements need a rational receiving specification")
     if type(same_result) is not tuple:
         raise TypeError("same_result must be a tuple of input names")
+    if specification is None:
+        decorate = _declare(metric_id=metric_id, joint=joint, specification=None)
+        return decorate if implementation is None else decorate(implementation)
+    if implementation is not None:
+        raise TypeError("configure the specification before applying the decorator")
     if isinstance(specification, RationalSpec):
         declared = {} if requires is None else dict(requires)
         if not declared.keys() <= set(specification.inputs):
@@ -372,27 +374,24 @@ def metric(
             requires=tuple(bindings),
             same_result=tuple(n for n in specification.inputs if n in same_result),
         )
-    if _methods.registered(specification):
-        if specification is not mean_squared_error:
+    if isinstance(specification, (BooleanRates, LeanDefinition)):
+        _methods.check_name(specification.definition)
+    elif specification is not mean_squared_error:
+        if _methods.registered(specification):
             raise TypeError("custom implementations require a supported Lean compiler")
-        return _declare(metric_id=metric_id, joint=None, specification=specification)
-    if type(specification) not in (BooleanRates, RationalSpec, LeanDefinition):
-        raise TypeError("metric requires a Lean specification")
-    _methods.check_name(
-        cast(BooleanRates | RationalSpec | LeanDefinition, specification).definition
-    )
+        raise TypeError("unsupported metric specification")
     return _declare(metric_id=metric_id, joint=None, specification=specification)
+
+
+# Retain the original spelling for existing experiments and import paths.
+observation = metric
 
 
 def _declare(
     *,
     metric_id: MetricId | None,
     joint: JointRule | None,
-    specification: BooleanRates
-    | RationalSpec
-    | LeanDefinition
-    | _methods.Computation
-    | None,
+    specification: _Specification | None,
     requires: tuple[tuple[str, Callable[..., Any], str], ...] = (),
     same_result: tuple[str, ...] = (),
 ) -> Callable[[Decorated], Decorated]:
@@ -855,22 +854,17 @@ class MetricHandle:
                 signature.bind(*args, **kwargs)
             except TypeError as exc:
                 raise MetricError("VR-ENTRY: invalid signature binding") from exc
+        project = None
         if isinstance(self._proof, ProjectPlan):
+            project = self._proof
             if require_certified:
                 raise MetricError("certification required: unverified_lean")
-            raw, sources = self._proof.evaluate(*args, **kwargs)
-            result = native_output(
-                raw,
-                "Lean",
-                "unverified_lean",
-                self._proof.spec.definition,
-                None,
-                uuid.uuid4().hex,
-                self._proof.identity,
-                sources,
-            )
-            return self._publish_native(result, stamp)
-        if self._proof is not None:
+            if project.python_sha256 is None:
+                return self._publish_native(
+                    project_result(project, args, kwargs), stamp
+                )
+            project.argument(*args, **kwargs)
+        elif self._proof is not None:
             named = self._proof.fields != ("value",)
             measurement, result = self._proof.evaluate_stage(
                 args, kwargs, self._sink.coordinates(stamp, named)
@@ -883,7 +877,7 @@ class MetricHandle:
         if plan.expression is None:
             if require_certified:
                 raise MetricError(f"certification required: {plan.reason}")
-            return self._publish_native(execute_bound(plan), stamp)
+            return self._publish_native(execute_bound(plan, fallback=project), stamp)
 
         named = plan.expression.trace.named
         coordinates = self._sink.coordinates(stamp, named)

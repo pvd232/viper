@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -10,6 +12,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -19,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ._metric_signature import project_is_stub
 from .specifications import LeanDefinition
 
 _VERSION = "4.37.0"
@@ -66,6 +70,7 @@ class ProjectPlan:
     spec: LeanDefinition
     identity: str
     parameter: str
+    python_sha256: str | None
     eligible = False
     reason = "unverified_lean"
 
@@ -77,11 +82,16 @@ class ProjectPlan:
         if fn.__code__.co_argcount != 1:
             raise ValueError("expected one natural argument")
         argument = fn.__code__.co_varnames[0]
-        identity = _sha(json.dumps([spec.sha256, _policy(), argument]).encode())
-        return cls(spec, identity, argument)
+        source = textwrap.dedent(inspect.getsource(fn))
+        declaration = ast.parse(source).body[0]
+        if not isinstance(declaration, ast.FunctionDef):
+            raise ValueError("expected a project Lean function")
+        digest = None if project_is_stub(declaration) else _sha(source.encode())
+        identity = _identity(spec, argument, digest)
+        return cls(spec, identity, argument, digest)
 
-    def evaluate(self, *args: Any, **kwargs: Any) -> tuple[int, tuple[str, ...]]:
-        """Dispatch a scalar to the fixed evaluator without invoking the Python stub."""
+    def argument(self, *args: Any, **kwargs: Any) -> int:
+        """Validate the exact domain before inspecting or dispatching a call."""
         if len(args) == 1 and not kwargs:
             value = args[0]
         elif not args and tuple(kwargs) == (self.parameter,):
@@ -90,6 +100,11 @@ class ProjectPlan:
             raise ValueError("expected one natural argument")
         if type(value) is not int or not 0 <= value <= _MAX_NAT:
             raise ValueError("expected an exact nonnegative integer within 53 bits")
+        return value
+
+    def evaluate(self, *args: Any, **kwargs: Any) -> tuple[int, tuple[str, ...]]:
+        """Dispatch a scalar to the fixed evaluator without invoking Python."""
+        value = self.argument(*args, **kwargs)
         worker = _active.get().get(self.identity)
         if worker is None:
             raise ValueError("Lean metric requires an admitted stage evaluator")
@@ -101,6 +116,14 @@ class ProjectPlan:
             _sha(str(value).encode()),
             _sha(str(result).encode()),
         )
+
+
+def _identity(spec: LeanDefinition, parameter: str, python_sha256: str | None) -> str:
+    """Keep direct calls and checks of distinct Python implementations separate."""
+    fields = [spec.sha256, _policy(), parameter]
+    if python_sha256 is not None:
+        fields.extend(("python-fallback", python_sha256))
+    return _sha(json.dumps(fields).encode())
 
 
 def _limited(argv: list[str]) -> list[str]:
@@ -323,8 +346,8 @@ class _Worker:
 def _start(plan: ProjectPlan) -> Iterator[_Worker]:
     spec = plan.spec
     sources = spec.snapshot()
-    if spec.digest(sources) != spec.sha256 or plan.identity != _sha(
-        json.dumps([spec.sha256, _policy(), plan.parameter]).encode()
+    if spec.digest(sources) != spec.sha256 or plan.identity != _identity(
+        spec, plan.parameter, plan.python_sha256
     ):
         raise ValueError("Lean source or evaluator policy changed")
     if sys.platform != "linux" or not Path(_BWRAP).is_file():

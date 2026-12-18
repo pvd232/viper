@@ -15,17 +15,22 @@ Choose the operation that matches where your value comes from.
 
 ## Declare a metric
 
-For a project-defined recursive function over natural numbers, use the
-[direct Lean binding](../reference/api.md#evaluate-a-project-lean-definition).
-The Python declaration supplies only the argument name and type.
+Use `@metric` on a Python function or a `StatefulMetric` subclass.
+The original `@observation` spelling is an alias. Each declared direct
+measurement must produce a result.
 
-Use `@metric(specification=...)` for a Lean-backed calculation. The
-[publication workflow](../reference/api.md) uses a result from a successful
-stage. For training history or calculations without a publication specification,
-use `@observation`. Each declared direct measurement must produce a result.
+For a stateless function, VIPER tries to compile the calculation with its
+inputs. A supported expression can receive an exact certificate. For an
+unsupported call, VIPER records the native result and the reason. Use
+`require_certified=True` to reject native execution.
 
-Use `@observation` on a function to compute a value from its arguments. For a
-calculation that accumulates observations, decorate a `StatefulMetric` subclass.
+Add `@metric(specification=...)` to bind a particular mathematical definition.
+For a project [Lean definition](../reference/api.md#evaluate-a-project-lean-definition)
+over natural numbers, a Python body requests a comparison on each unsupported
+call. An ellipsis delegates the calculation directly to Lean. The
+[publication workflow](../reference/api.md#verify-a-measurement-and-its-document)
+requires a supported specification and a verified stage result.
+
 VIPER infers the lifecycle from the declaration. The function name supplies
 the default ID in saved results. An explicit `metric_id` keeps that ID stable
 across a rename.
@@ -48,10 +53,10 @@ The training function passes predictions and targets to `evaluate()`.
 The same metric function accepts those two arguments in an ordinary Python call.
 
 ```python
-from viper.metrics import measure, min, max, observation
+from viper.metrics import measure, min, max, metric
 
 
-@observation
+@metric
 def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],

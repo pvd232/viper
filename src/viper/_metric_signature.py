@@ -197,11 +197,21 @@ def _array_annotation(node: ast.expr | None) -> bool:
 
 
 def _direct_parameters(
-    args: ast.arguments, specification: SpecificationBinding | None = None
+    fn: ast.FunctionDef, specification: SpecificationBinding | None = None
 ) -> bool:
-    """Treat a declared keyword-only config separately from metric operands."""
-    if specification is not None and specification.kind == "project-lean":
-        return len(args.args) == 1 and _annotation(args.args[0].annotation) == "int"
+    """Allow the same unary integer signature with or without a Lean binding."""
+    args = fn.args
+    project = specification is not None and specification.kind == "project-lean"
+    if project or specification is None:
+        match args.args:
+            case [ast.arg(annotation=ast.Name(id="int") | ast.Constant(value="int"))]:
+                return (
+                    not args.posonlyargs
+                    and not args.kwonlyargs
+                    and _annotation(fn.returns) == "int"
+                )
+        if project:
+            return False
     if specification is not None and specification.kind == "rational":
         return all(
             p.annotation is None or _annotation(p.annotation) in ("Fraction", "int")
@@ -214,30 +224,35 @@ def _direct_parameters(
     )
 
 
+def project_is_stub(fn: ast.FunctionDef) -> bool:
+    """Distinguish direct Lean execution from a Python implementation."""
+    body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+    if (
+        len(body) == 1
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and body[0].value.value is Ellipsis
+    ):
+        return True
+    if not any(isinstance(n, ast.Return) for n in ast.walk(fn)):
+        raise ValueError("expected a Python return or an ellipsis body")
+    return False
+
+
 def _array_shape(
     fn: ast.FunctionDef, specification: SpecificationBinding | None = None
 ) -> ArraySignature:
     """Keep entity declarations and context annotations out of array inference."""
     args = fn.args
     if specification is not None and specification.kind == "project-lean":
-        body = fn.body
-        if ast.get_docstring(fn) is not None:
-            body = body[1:]
-        if (
-            len(body) != 1
-            or not isinstance(body[0], ast.Expr)
-            or not isinstance(body[0].value, ast.Constant)
-            or body[0].value.value is not Ellipsis
-            or _annotation(fn.returns) != "int"
-        ):
-            raise ValueError("use an int → int stub with an ellipsis body")
+        project_is_stub(fn)
     params = [*args.posonlyargs, *args.args, *args.kwonlyargs]
     if (
         not params
         or args.vararg
         or args.kwarg
         or any(p.arg in ("epoch", "step", "require_certified") for p in params)
-        or not _direct_parameters(args, specification)
+        or not _direct_parameters(fn, specification)
         or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
     ):
         raise ValueError("invalid array signature")
@@ -303,38 +318,40 @@ def _metric_decorator(
     """Recognize a single bare or configured metric declaration."""
     if len(fn.decorator_list) != 1:
         return False
-    target = fn.decorator_list[0]
-    if isinstance(target, ast.Call):
-        keys = [kw.arg for kw in target.keywords]
-        if target.args or len(set(keys)) != len(keys):
-            return False
-        allowed = (
-            {"metric_id", "joint"}
-            if specification is None
-            else {"metric_id", "specification"}
-        )
-        if specification is not None and specification.kind == "rational":
-            allowed.update(("requires", "same_result"))
-        if not set(keys) <= allowed or ("specification" in keys) != (
-            specification is not None
-        ):
-            return False
-        if specification is not None:
-            binding = target.keywords[keys.index("specification")].value
-            while isinstance(binding, ast.Attribute):
-                binding = binding.value
-            if not isinstance(binding, ast.Name):
-                return False
-        target = target.func
-    elif specification is not None:
-        return False
-    decorator = "metric" if specification is not None else "observation"
-    return (
-        isinstance(target, ast.Name)
-        and target.id == decorator
-        or isinstance(target, ast.Attribute)
-        and target.attr == decorator
+    declaration = fn.decorator_list[0]
+    call = declaration if isinstance(declaration, ast.Call) else None
+    target = call.func if call else declaration
+    name = (
+        target.id
+        if isinstance(target, ast.Name)
+        else target.attr
+        if isinstance(target, ast.Attribute)
+        else None
     )
+    if name not in ("metric", "observation"):
+        return False
+    if call is None:
+        return specification is None
+    keys = {kw.arg: kw.value for kw in call.keywords}
+    if call.args or len(keys) != len(call.keywords):
+        return False
+    if specification is None:
+        # Omission and literal None are unambiguous. A named binding must
+        # never disappear from a saved signature, even if it resolves to None.
+        if "specification" in keys:
+            value = keys.pop("specification")
+            if not isinstance(value, ast.Constant) or value.value is not None:
+                return False
+        return keys.keys() <= {"metric_id", "joint"}
+    if "specification" not in keys:
+        return False
+    allowed = {"specification", "metric_id"}
+    if specification.kind == "rational":
+        allowed.update(("requires", "same_result"))
+    binding = keys["specification"]
+    while isinstance(binding, ast.Attribute):
+        binding = binding.value
+    return keys.keys() <= allowed and isinstance(binding, ast.Name)
 
 
 def check_source(raw: bytes, implementation: CallableRef, signature: Signature) -> None:
@@ -440,14 +457,12 @@ def derive(
     names = code.co_varnames[: code.co_argcount]
     raw = (root / implementation.path).read_bytes()
     if joint is None and (names or code.co_kwonlyargcount):
-        fn_args = _function(ast.parse(raw), implementation.symbol).args
-        params = [*fn_args.posonlyargs, *fn_args.args]
+        declaration = _function(ast.parse(raw), implementation.symbol)
+        params = [*declaration.args.posonlyargs, *declaration.args.args]
         if params and _context_role(params[0]):
             raise ValueError("metric signature requires direct inputs")
-        if _direct_parameters(fn_args, specification):
-            shape = _array_shape(
-                _function(ast.parse(raw), implementation.symbol), specification
-            )
+        if _direct_parameters(declaration, specification):
+            shape = _array_shape(declaration, specification)
             if (
                 code.co_name != implementation.symbol
                 or Path(code.co_filename).resolve()

@@ -279,7 +279,12 @@ def compiler : List Qualified := [
   ("_result.py", "Selected"),
   ("_metric_numpy.py", "_RegisteredCall"),
   ("_metric_numpy.py", "_RegisteredReply"),
-  ("_registered.py", "RegisteredPlan")
+  ("_registered.py", "RegisteredPlan"),
+  ("_cloud.py", "MissingGcsPayload"),
+  ("_generation_cache.py", "GenerationProof"),
+  ("specifications.py", "LeanDefinition"),
+  ("_project_lean.py", "ProjectPlan"),
+  ("_project_lean.py", "_Worker")
 ]
 
 theorem compiler_distinct : compiler.Nodup := by decide +kernel

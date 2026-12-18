@@ -12,6 +12,8 @@ from pydantic import ValidationError
 
 from tests.fixtures import metric_source, metric_spec
 from viper import _methods, config, methods, metrics
+from viper._verification.plan import verify_metric_signature
+from viper.authoring import _compile_metric
 from viper.benchmark import at_least
 from viper.computations import Computation, Result
 from viper.metrics import (
@@ -73,16 +75,41 @@ def test_metric_dependency_uses_data_role_in_schema_and_serialization() -> None:
 @pytest.mark.parametrize(
     "declaration", ["@metric", "@metric()", "@metric(specification=None)"]
 )
-def test_metric_requires_a_specification(tmp_path: Path, declaration: str) -> None:
-    """A missing Lean specification cannot silently create an observation."""
+def test_metric_without_specification(tmp_path: Path, declaration: str) -> None:
+    """A Python-only metric freezes the existing optional array signature."""
     source = tmp_path / "unspecified.py"
     source.write_text(
         "from viper.metrics import metric\n"
         f"{declaration}\n"
-        "def score(x):\n    return x\n"
+        "def score(x: int) -> int:\n    return x\n"
     )
-    with pytest.raises(TypeError):
-        load_metric(source, "score")
+    fn = load_metric(source, "score")
+    frozen = _compile_metric(tmp_path, measure(fn))
+    assert "specification" not in frozen.model_dump()["signature"]
+    assert MetricSpec.model_validate_json(frozen.model_dump_json()) == frozen
+    verify_metric_signature(frozen, source.read_bytes())
+    assert fn(3) == 3
+    with pytest.raises(metrics.MetricError, match="Lean specification"):
+        metrics.compile_many(fn)
+    with pytest.raises(ValueError, match="signature"):
+        metrics.check_source(
+            source.read_bytes().replace(
+                declaration.encode(), b"@metric(specification=spec)"
+            ),
+            frozen.implementation,
+            frozen.signature,
+        )
+
+
+def test_unbound_metric_keeps_proof_requirements() -> None:
+    """Reject unsupported declarations rather than silently dropping bindings."""
+    assert observation is metrics.metric
+    with pytest.raises(TypeError, match="rational"):
+        metrics.metric(requires={})
+    with pytest.raises(TypeError, match="rational"):
+        metrics.metric(same_result=("a", "b"))
+    with pytest.raises(TypeError, match="unsupported"):
+        metrics.metric(specification=object())  # type: ignore[arg-type]
 
 
 def test_decorators_define_stateless_and_stateful_metrics() -> None:

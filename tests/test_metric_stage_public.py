@@ -79,7 +79,7 @@ from viper.roles import DataRole
 from viper.stages import build, StageContext
 from examples.workflow_functions import load_text
 
-@metrics.observation
+@metrics.metric
 def pair_score(x: NDArray[np.float32], y: NDArray[np.float32]):
     a, b = x.mean(axis=0), y.mean(axis=0)
     return {"dot": a @ b, "twice": (a @ b) * 2}

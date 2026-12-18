@@ -558,3 +558,8 @@ behavior,_result.Selected,ref,Retain the producing result when two selections ag
 behavior,_metric_numpy._RegisteredCall,name,Select the intended registered method for the same input packet,"""mse"" / ""silhouette""",True,False
 behavior,_metric_numpy._RegisteredReply,job,Reject a registered service reply from another invocation,"""expected"" / ""other""",True,False
 behavior,_registered.RegisteredPlan,identity,Bind a registered evaluator to the selected implementation,"""expected"" / ""changed""",True,False
+behavior,_cloud.MissingGcsPayload,@exception,Try a verified copy only for a missing payload,"""missing"" / ""denied""",True,False
+behavior,_generation_cache.GenerationProof,matches,Recheck the payload after a generation change,4 / 5,True,False
+behavior,specifications.LeanDefinition,theorems,Bind the complete ordered set of requested obligations,"[""base"",""step""] / [""base""]",True,False
+behavior,_project_lean.ProjectPlan,python_sha256,Require a Python comparison only for an implementation body,"""implementation"" / """"",True,False
+behavior,_project_lean._Worker,failed,Reject reuse after an incomplete Lean response,false / true,True,False
