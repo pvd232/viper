@@ -372,7 +372,7 @@ class ComputationApplication(StageApplication):
         return self
 
 
-class BuildOrDiagnosticApplication(ComputationApplication):
+class _BuildOrDiagnosticApplication(ComputationApplication):
     """Bind a non-optimizing computation to its own stage config."""
 
     kind: Literal["build", "diagnostic"]
@@ -509,7 +509,10 @@ class EvalApplication(ComputationApplication):
 
 
 ComputationApplicationUnion = (
-    BuildOrDiagnosticApplication | EmbedApplication | TrainApplication | EvalApplication
+    _BuildOrDiagnosticApplication
+    | EmbedApplication
+    | TrainApplication
+    | EvalApplication
 )
 
 

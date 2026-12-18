@@ -122,15 +122,6 @@ def _successful_attempt(root: Path, run: Path) -> RunAttempt:
     raise AssertionError("the run has no recorded successful attempt")
 
 
-def _lineage(root: Path, run: Path) -> api.LineageSuccess:
-    """Read the verified reuse graph for one saved run."""
-    return api.lineage(
-        root=root,
-        path=run,
-        trusted_source_repositories=frozenset({str(read_source(root).repository)}),
-    )
-
-
 def _independent_stage(
     root: Path,
     parent: Path,
@@ -438,7 +429,7 @@ def test_extended_examples_execute_complete_workflows(
             assert any(
                 node.reuse_key_sha256 is not None
                 for path in runs
-                for node in _lineage(root, path).result.nodes
+                for node in api.lineage(run=path, root=root).nodes
                 if node.kind == "stage"
             )
         elif example == "download_training.py":
@@ -515,7 +506,7 @@ def test_extended_examples_execute_complete_workflows(
             nodes = [
                 node
                 for path in runs
-                for node in _lineage(root, path).result.nodes
+                for node in api.lineage(run=path, root=root).nodes
                 if node.kind == "stage"
             ]
             assert len(nodes) == 2

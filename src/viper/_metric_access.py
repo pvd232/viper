@@ -23,15 +23,45 @@ class MetricAccess:
 
     @property
     def value(self) -> float | None:
+        bits = self.bits
+        return None if bits is None else struct.unpack(">d", bits.to_bytes(8, "big"))[0]
+
+    @property
+    def bits(self) -> int | None:
+        """Read the original unsigned binary64 encoding of a scalar."""
         if len(self.fields) != 1:
             raise ValueError("select one named metric field")
-        return self[self.fields[0][0]]
+        return self.fields[0][1]
 
     @property
     def status(self) -> str:
-        if getattr(self, "_payload", None) != (self.producer, self.fields):
+        # Pydantic copies with updates bypass validation. Python also compares
+        # True == 1 and 0.0 == 0, so equality alone cannot protect the evidence.
+        payload = getattr(self, "_payload", None)
+        if (
+            payload is None
+            or payload[0] is not self.producer
+            or payload[1] is not self.fields
+        ):
             return "unverified"
         return getattr(self, "_status", "unverified")
+
+    @property
+    def metric_id(self) -> str | None:
+        """Return the stage declaration ID when this occurrence has a recording."""
+        return (
+            getattr(self, "_metric_id", None) if self.status != "unverified" else None
+        )
+
+    @property
+    def epoch(self) -> int | None:
+        """Return the epoch supplied at the recording boundary."""
+        return getattr(self, "_epoch", None) if self.status != "unverified" else None
+
+    @property
+    def step(self) -> int | None:
+        """Return the step supplied at the recording boundary."""
+        return getattr(self, "_step", None) if self.status != "unverified" else None
 
     @property
     def reason(self) -> str | None:

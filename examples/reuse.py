@@ -1,6 +1,7 @@
 """Compare default verified reuse with forced computation using real training."""
 
 import hashlib
+from pathlib import Path
 
 from examples.cpu_quickstart import fit, load_json, load_state, mse, study
 from viper import api, execution
@@ -8,7 +9,6 @@ from viper.artifact_values import StageArtifactRef
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.metrics import min
 from viper.outputs import output
-from viper.repository import resolve_root
 from viper.roles import DataRole
 
 forced_training = stage(
@@ -41,7 +41,6 @@ forced_study = experiment(
 
 
 if __name__ == "__main__":
-    root = resolve_root()
     digests = []
     for label, selected in (
         ("first", study),
@@ -50,19 +49,13 @@ if __name__ == "__main__":
     ):
         draft = plan(experiment=selected)
         result = execution.run(draft)
-        trusted = frozenset({str(draft.source.repository)})
-        checked = api.verify_run(
-            root=root, path=result.path, trusted_source_repositories=trusted
-        )
-        graph = api.lineage(
-            root=root, path=result.path, trusted_source_repositories=trusted
-        )
-        reused = sum(node.reuse_key_sha256 is not None for node in graph.result.nodes)
+        checked = api.verify_run(run=result.path)
+        graph = api.lineage(run=result.reference)
+        reused = sum(node.reuse_key_sha256 is not None for node in graph.nodes)
         restored = execution.restore(
             result.reference,
-            root=root,
             artifacts=(StageArtifactRef(stage_id="train", artifact_name="model"),),
-            output=root / "restored" / f"{checked.run_id}.json",
+            output=Path("restored") / f"{checked.run_id}.json",
         )
         model = restored.artifacts[0].files[0].path
         digests.append(hashlib.sha256(model.read_bytes()).hexdigest())

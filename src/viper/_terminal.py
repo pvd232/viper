@@ -360,3 +360,25 @@ def resolve_run_reference(
     ):
         raise RestoreError("indexed run differs from its canonical manifest")
     return item.run
+
+
+def read_run_document(
+    selected: RunKey, *, root: Path, fetcher: StorageFetcher | None = None
+) -> tuple[bytes, RunResult]:
+    """Read a normalized run key, authenticating references before parsing."""
+    if isinstance(selected, Path):
+        _, path = resolve_execution_path(selected, root, require_git=False)
+        raw = path.read_bytes()
+        return raw, RunResult.model_validate(parse_yaml_bytes(raw))
+
+    reference = resolve_run_reference(selected, root=root)
+    if fetcher is None:
+        with local_terminal_fetcher(root) as reader:
+            raw = read_verified_bytes(reader, reference)
+    else:
+        raw = read_verified_bytes(fetcher, reference)
+    document = RunResult.model_validate(parse_yaml_bytes(raw))
+    terminal = Path(document.spec.stored_at.path).with_name("resolved.yaml")
+    if reference.stored_at.path != terminal.as_posix():
+        raise RestoreError("run reference differs from its plan location")
+    return raw, document

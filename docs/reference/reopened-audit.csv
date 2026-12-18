@@ -219,6 +219,7 @@ api.py,InitWorkspaceSuccess,result,InitWorkspaceSuccess,projection witnessed,Ide
 api.py,LocalRunPath,locator,LocalRunPath,projection witnessed,Confine a local run under the workspace via path
 api.py,ViperCloudRunReference,locator,ViperCloudRunReference,projection witnessed,Resolve a sealed remote document via uri
 api.py,ArtifactPolicySuccess,result,ArtifactPolicySuccess,projection witnessed,Recover the chosen policy for an exact artifact via preference
+api.py,_Operation,signature,,independent observation,Unwrap a single response payload for Python while preserving a structured success via __call__
 artifact_loaders.py,ArtifactLoaderError,failure,,independent observation,Report loader failure separately from a source lookup miss via @exception
 artifact_loaders.py,ArtifactLoaderWorkerContext,execution,,independent observation,Confine the result path to the disposable worker root via validate_paths
 artifact_values.py,StageArtifactRef,reference,StageArtifactRef FutureInputRef,independent observation,Check the checkpoint output within its producing stage via artifact_name
@@ -492,7 +493,7 @@ stages.py,StageInvocationReceipt,evidence,,independent observation,Admit only a 
 stages.py,StageApplication,application,,independent observation,Reject two outputs assigned to the same path via validate_output_paths
 stages.py,DownloadApplication,application,,independent observation,Require a single file named for the request via validate_download_outputs
 stages.py,ComputationApplication,application,,independent observation,Prevent an output from overwriting a materialized input via validate_local_path_collisions
-stages.py,BuildOrDiagnosticApplication,application,BuildApplication DiagnosticApplication,independent observation,Allow an intermediate output from build while reserving diagnostic outputs for terminal use via kind
+stages.py,_BuildOrDiagnosticApplication,application,BuildApplication DiagnosticApplication,independent observation,Allow an intermediate output from build while reserving diagnostic outputs for terminal use via kind
 stages.py,EmbedApplication,application,,independent observation,Require the objective to occur among the declared embedding metrics via validate_objective
 stages.py,TrainApplication,application,Train,independent observation,Require the model and resume checkpoint together when resuming training via validate_training_contract
 stages.py,EvalApplication,application,Eval,independent observation,Identify the declared evaluation split for the same model via split_inputs

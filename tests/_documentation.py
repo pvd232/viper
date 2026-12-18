@@ -11,7 +11,6 @@ from urllib.parse import unquote
 
 from pydantic import BaseModel
 
-import tests._compiler as portable
 import viper.api as api
 import viper.artifact_values as artifact_values
 import viper.artifacts as artifacts
@@ -19,6 +18,7 @@ import viper.authoring as authoring
 import viper.benchmark as benchmark
 import viper.catalog as catalog
 import viper.cloud as cloud
+import viper.compiler as compiler
 import viper.config as config
 import viper.diagnostics as diagnostics
 import viper.execution as execution
@@ -55,6 +55,7 @@ DOCUMENTED_MODULES = {
         benchmark,
         catalog,
         cloud,
+        compiler,
         config,
         diagnostics,
         execution,
@@ -65,7 +66,6 @@ DOCUMENTED_MODULES = {
         knowledge,
         metrics,
         outputs,
-        portable,
         randomness,
         references,
         repository,

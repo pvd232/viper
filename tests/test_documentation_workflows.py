@@ -283,7 +283,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
                 }
             """).strip(),
             f"exec({catalog[0]!r}, scope)",
-            "assert scope['refresh'].result.accepted == 3",
+            "assert scope['refresh'].accepted == 3",
             f"exec({catalog[2]!r}, scope)",
             "assert scope['query'].cursor is not None",
             "assert scope['page'].next_cursor is None",
@@ -534,8 +534,8 @@ def test_documented_journal_publication_and_similarity(tmp_path: Path) -> None:
         (
             "resolved = execution.run(plan(experiment=study))",
             blocks[0],
-            "assert result.result.source is not None\nassert "
-            "result.result.assertions\nassert result.result.vectors",
+            "assert result.source is not None\nassert "
+            "result.assertions\nassert result.vectors",
             blocks[1],
             "assert matches.items\nassert "
             "all(match.source.record.value.source is not None for "
@@ -554,7 +554,7 @@ def test_documented_journal_publication_and_similarity(tmp_path: Path) -> None:
                 cli_result = json.loads(completed.stdout)
                 assert cli_result["result"][
                     "source"
-                ] == result.result.source.model_dump(mode="json")
+                ] == result.source.model_dump(mode="json")
             """).strip(),
             f"request = {request!r}",
             dedent(r"""

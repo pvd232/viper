@@ -105,7 +105,7 @@ def test_log_and_control_flow_run(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("metric_workspace")
 def test_double_invocation(tmp_path: Path) -> None:
     """Count updates and computes across scheduled repetitions, including effects."""
-    events = []
+    events: list[tuple[str] | tuple[str, float]] = []
 
     @metric(metric_id="running")
     class Running(StatefulMetric):
@@ -123,12 +123,22 @@ def test_double_invocation(tmp_path: Path) -> None:
 
     context = _MetricInputs(MetricConfig())
     path = tmp_path / "rows"
-    handle = MetricHandle(Running, sink(path), context)
+    measurement = metrics.MeasurementSink(
+        path,
+        run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",
+        attempt_id=1,
+        stage_id="measure",
+        metric_id="running",
+    )
+    handle = MetricHandle(Running, measurement, context)
     for step in (1, 2, 3):
         handle.update(step)
         ref = handle.record(step=step)
         row = RecordedMetric.model_validate_json(path.read_bytes().splitlines()[-1])
-        assert metrics.load(ref).value == recorded_value(row)
+        saved = metrics.load(ref)
+        assert saved.value == recorded_value(row)
+        assert saved.bits == row.fields[0][1]
+        assert (saved.metric_id, saved.epoch, saved.step) == ("running", None, step)
         obs = recorded_observation(row)
         assert obs is not None and obs.status == "native"
     assert events == [
@@ -193,11 +203,19 @@ def test_partial_certification(tmp_path: Path, monkeypatch) -> None:
         saved = metrics.load(ref)
         assert saved.status == "native" and saved.reason == result.evidence.reason
         assert saved.operation == "torch.log" and saved.line == result.evidence.line
+        assert (saved.metric_id, saved.epoch, saved.step) == (
+            "restart_separation",
+            None,
+            None,
+        )
+        with pytest.raises(ValueError, match="named"):
+            _ = saved.bits
         assert tuple((name, saved[name]) for name in ("z", "a")) == result.fields
         with pytest.raises(ValueError, match="verified numerical evidence"):
             saved.exact("z")
         record = RecordedMetric.model_validate_json(path.read_bytes())
-        assert metrics.stage_recording(record).ref == ref
+        recording = metrics.stage_recording(record)
+        assert recording is not None and recording.ref == ref
     project = Path(__file__).resolve().parents[1] / "lean"
     subprocess.run(["lake", "build", "verifyPortableOutput"], cwd=project, check=True)
     checker = project / ".lake/build/bin/verifyPortableOutput"

@@ -1,14 +1,12 @@
 # VIPER Python API
 
-VIPER provides two ways to use Python:
+Use the domain modules to declare and execute experiments. Import each public
+object from the module that defines it. For inspection, `api.search_runs()`
+returns a page, `api.lineage(run=run_id)` returns a graph, and
+`api.compare_runs(left=first.path, right=second.path)` returns a comparison.
 
-- workspace authors use domain modules to declare and execute experiments;
-- tools and agents use typed request and result models from `viper.api`.
-
-Import each public object from the module that defines it.
-
-Protocol 3 places a search page, environment diagnosis or knowledge publication
-in `result`. The operation chooses the payload type. Python properties derive
+Tools that need operation status and structured failures use `api.dispatch()`.
+Its response preserves the protocol envelope. Python properties derive
 `identical` from the ordered changes, `ready` from the checks, and `terminal`
 and `next_states` from the recorded attempt state. JSON carries their inputs.
 The [schema audit](../explanation/lean-ontology.md#field-only-declarations)
@@ -160,10 +158,11 @@ as a tuple to `experiment(replicates=...)`. Duplicate names are rejected.
 Mappings are also accepted; their keys must agree with explicitly named
 objects. See [the complete declarations](../how-to/variants-and-replicates.md).
 
-For a complete factorial experiment, pass the factors and a variant factory to
-`matrix()`. It calls the factory once per Cartesian-product cell in factor and
-level declaration order. The factory must return a named variant whose levels
-match that cell; omitted cells and duplicate variant IDs are rejected.
+For a complete factorial experiment, `matrix(factors, factory)` calls the
+factory once per combination in factor and level declaration order. The
+factory receives a read-only mapping of factor names to levels. Read each
+choice by name, e.g. `levels["training_rows"]`, and pass `levels=levels` to
+`variant()`. Return a uniquely named variant for every combination.
 
 ## Naming conventions
 
@@ -250,8 +249,17 @@ the lifecycle. The function name supplies the default saved ID. Set
 Pass the resulting draft to `stage(metrics=...)`. Inside the stage, use
 `context.metrics[loss].record(values)` with the decorated function `loss`.
 Each call returns an `ArtifactRef`. Use `result = metrics.load(ref)` and
-`result.value` for a scalar or `result["name"]` for a named field. Each
-accumulator update changes in-memory state. Calling `record()` publishes its
+`result.value` for a scalar or `result["name"]` for a named field.
+`result.bits` returns the scalar’s original binary64 encoding, preserving
+the sign of zero. Both scalar properties reject multiple fields. Use
+`result.exact("name")` for a certified field’s exact rational value.
+
+For a stage recording, `result.metric_id` identifies the declaration, even
+when its output has another name. `result.epoch` and `result.step` preserve
+the supplied training coordinates. Unspecified coordinates and identifiers
+unavailable outside a stage return `None`.
+
+Each accumulator update changes in-memory state. Calling `record()` publishes its
 current value. The catalog keeps the original zero-based position within
 each stage metric stream, including when the epoch and step repeat.
 
@@ -689,6 +697,18 @@ and benchmarks, preserving existing entries. The CLI equivalent is
 `catalog-sync`; MCP exposes `catalog_sync` in execute mode.
 New native cloud-managed runs use direct queued publication.
 
+For extensions that work with ontology records, `store = ArtifactStore()`
+uses the same workspace discovery as the rest of VIPER. Use
+`store.publish(record)` for a data object, definition or bound application.
+`store.read_record(ref, expected, producer=producer)` checks the requested
+type and optional producer. For a metric’s numerical evidence, use
+`metrics.load(ref)`.
+
+When a group must commit together, use `with store.transaction(write=True) as records:`
+and perform every read and publication in the group through `records`.
+An exception leaving the block rolls back the group. The default
+`store.transaction()` opens a read-only snapshot.
+
 For standalone files, `ArtifactStore().write(files)` publishes the mapping's
 exact logical keys and returns immutable references. Use `read(reference)`,
 `read("inputs/file.ref.json")`, or `read("datasets/file.bin")` to retrieve bytes.
@@ -736,14 +756,25 @@ checkout-owned CodeQL adapters.
 
 ## Typed operations
 
-The Python API accepts keyword arguments. The CLI and MCP supply the same
-arguments as a JSON object. Lean declares each signature once, including
-field types, constraints and defaults. Python-only fetchers stay local.
+Direct Python calls accept keyword arguments and return the domain value.
+For example, `api.search_runs().items` reads the current page and
+`api.status(run_id=run_id).state` reads the latest attempt state.
+Python emits warnings for payloads with protocol warnings.
 
-Protocol version 4 names each input schema `<operation>.request`. Preflight,
-status, lineage, comparisons and the verified pointer count expose their
-domain value through `result`. The terminal run path and attempt number
-determine `resolved_attempt`, which Python computes on access.
+`api.verify_run(run=...)`, `api.lineage(run=...)`, `api.export_run(run=..., output=...)`
+and `api.restore_artifacts(run=...)` accept the same [run keys](#reopen-a-run-or-select-a-saved-output).
+Use `api.compare_runs(left=first.run_id, right=second.path)` to mix keys.
+Verification uses the caller’s local Git history by default. A manifest
+selects evidence without granting trust to its source. Use `root=`, or
+`left_root=` and `right_root=` for comparisons, to select other checkouts.
+Supply `trusted_source_repositories=` to explicitly authorize repositories
+for retrieval. An empty set grants no source trust.
+
+The table describes protocol version 4. CLI, MCP and `dispatch()` receive
+typed requests and return the full response. Lean defines the transport
+operands and the mapping to Python run keys. Python fetchers stay local.
+The terminal run path and attempt number determine `resolved_attempt`,
+which Python computes on access.
 
 | Operation | Request | Success | CLI |
 | --- | --- | --- | --- |
@@ -801,7 +832,7 @@ handler, and returns one typed success or `ViperFailure`.
 
 ## Failures and discovery
 
-Every success contains `status="ok"`, its operation name, and warnings. Expected
+Every protocol success contains `status="ok"`, its operation name, and warnings. Expected
 operation failures use `ViperFailure` with an origin, stable code, public message,
 redacted details, and warnings.
 

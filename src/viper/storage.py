@@ -7,7 +7,7 @@ import os
 import shutil
 import tomllib
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Literal, TypeVar
 
@@ -21,6 +21,7 @@ from pydantic import (
 from viper._discovery import committed_copy_version
 from viper._offload import copy_matches_target
 
+from . import ontology as _records
 from ._cloud import (
     GcsRepository,
     LocalSource,
@@ -91,6 +92,7 @@ from .repository import PathError, find_root, resolve_path
 from .serialization import document_digest, synchronize_directory, write_synchronized
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
+_Record = TypeVar("_Record")
 _Terminal = TypeVar("_Terminal", RunFile, BenchmarkFile)
 
 
@@ -225,6 +227,37 @@ class ArtifactStore:
             tuple[tuple[PublicationTarget, ViperCloud], ...] | None
         ) = None
         self._discovered: dict[StageResultSnapshotRef, tuple[SnapshotCopy, ...]] = {}
+
+    def transaction(
+        self, *, write: bool = False
+    ) -> AbstractContextManager[_records.Records]:
+        """Read one snapshot or commit a group of dependent records atomically.
+
+        Use the yielded records for all operations in the group. Raising an
+        exception before leaving the context rolls back the whole group.
+        """
+        return _records.Records.transaction(self.registry, write=write)
+
+    def read_record(
+        self,
+        ref: _records.ArtifactRef,
+        expected: type[_Record],
+        *,
+        producer: _records.ArtifactRef | None = None,
+    ) -> _Record:
+        """Authenticate a record's type and optional producer in one read.
+
+        Use metrics.load for numerical evidence and exact values.
+        """
+        with self.transaction() as records:
+            return records.read(ref, expected, producer=producer)
+
+    def publish(
+        self, record: _records.Data | _records.Definition | _records.Application
+    ) -> _records.ArtifactRef:
+        """Publish one data object, definition or bound application."""
+        with self.transaction(write=True) as records:
+            return records.publish(record)
 
     def discovery_clients(self) -> tuple[tuple[PublicationTarget, ViperCloud], ...]:
         """Open the configured discovery targets."""

@@ -9,6 +9,7 @@ import pytest
 from tests.test_documentation_workflows import run_documented_script
 from viper import _metric_numpy, _metric_records, metrics
 from viper import _portable_rational_graph as graph
+from viper.config import MetricConfig
 from viper.evidence import VerificationError
 
 
@@ -78,7 +79,14 @@ entries=[stage_recording(RecordedMetric.model_validate_json(line))
 assert len(entries)==3
 assert all(entry.observation.status=="certified" for entry in entries)
 ref,=[e.ref for e in entries if e.metric_id=="pair_score"]
-assert metrics.load(ref).exact("dot")==4
+named=metrics.load(ref)
+assert named.exact("dot")==4
+assert (named.metric_id,named.epoch,named.step)==("pair_score",1,2)
+with pytest.raises(ValueError,match="named"):
+    _=named.bits
+changed=named.model_copy(update={"fields":named.fields[::-1]})
+assert changed.status=="unverified"
+assert (changed.metric_id,changed.epoch,changed.step)==(None,None,None)
 catalog=Catalog()
 items=catalog.measurements().items
 item,=[i for i in items if i.metric_id=="pair_score"]
@@ -88,10 +96,52 @@ rows=sorted((i for i in items if i.metric_id=="scalar_score"),key=lambda i:i.pos
 assert [(r.position,r.epoch,r.step,r.value) for r in rows]==[(0,1,2,4.),(1,1,2,4.)]
 refs=[e.ref for e in entries if e.metric_id=="scalar_score"]
 assert [r.citation for r in rows]==refs
-assert all(metrics.load(r.citation).exact("value")==4 for r in rows)
+left,right=(metrics.load(r.citation) for r in rows)
+assert left.exact("value")==right.exact("value")==4
+assert left.producer!=right.producer
+assert left.bits==right.bits==0x4010000000000000
+assert (left.metric_id,left.epoch,left.step)==("scalar_score",1,2)
+assert set(left.model_dump())=={"producer","fields"}
+changed=left.model_copy(update={"producer":right.producer})
+assert changed.status=="unverified"
+assert (changed.metric_id,changed.epoch,changed.step)==(None,None,None)
 """,
         files={"matrix.bin": "\x00\x00\x00@" * 2},
     )
+
+
+@pytest.mark.usefixtures("metric_workspace")
+def test_recording_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recover native scalar bits and reject invalid occurrence coordinates."""
+
+    def reading(x):
+        return x
+
+    sink = metrics.MeasurementSink(
+        tmp_path / "readings",
+        run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",
+        attempt_id=1,
+        stage_id="train",
+        metric_id="loss",
+    )
+    handle = metrics.MetricHandle(reading, sink, metrics._MetricInputs(MetricConfig()))
+    ref = handle.record(-0.0, epoch=0, step=42)
+    saved = metrics.load(ref)
+    assert saved.status == "native" and saved.bits == 1 << 63
+    assert (saved.metric_id, saved.epoch, saved.step) == ("loss", 0, 42)
+    assert set(saved.model_dump()) == {"producer", "fields"}
+    altered = saved.model_copy(update={"fields": (("value", float(1 << 63)),)})
+    assert altered.fields == saved.fields and altered.status == "unverified"
+    assert (altered.metric_id, altered.epoch, altered.step) == (None, None, None)
+    coordinates = _metric_records._coordinates
+    monkeypatch.setattr(
+        _metric_records,
+        "_coordinates",
+        lambda records, stage: coordinates(records, (*stage[:4], -1, *stage[5:])),
+    )
+    forged = handle.record(1.0, step=1)
+    with pytest.raises(VerificationError, match="stage recording"):
+        metrics.load(forged)
 
 
 def _comparison(x, y, z, w):
@@ -127,6 +177,7 @@ def test_public_results_and_sharing(tmp_path, monkeypatch):
     plan = metrics.compile(_comparison, **groups)
     assert plan.eligible and plan.fields[-1] == "gap"
     assert not any(hasattr(plan, x) for x in ("expression", "route", "sources"))
+    assert plan._plan.expression is not None
     request = plan._plan.expression.request
 
     roots = tuple(n for _, n in request.fields)
@@ -154,6 +205,7 @@ def test_public_results_and_sharing(tmp_path, monkeypatch):
     ref = metrics.evaluate(plan)
     repeated = metrics.evaluate(_comparison, **groups)
     saved = metrics.load(ref)
+    assert (saved.metric_id, saved.epoch, saved.step) == (None, None, None)
     assert ref != repeated and metrics.load(repeated).fields == saved.fields
     assert tuple(saved.exact(k) for k in plan.fields) == exact
     with pytest.raises(ValueError, match="named"):
@@ -165,7 +217,9 @@ def test_public_results_and_sharing(tmp_path, monkeypatch):
     check = metrics.audit(ref)
     assert check.fields.decision == "passed" and check.subject == ref
     with _metric_records._records() as records:
-        shared, reference = _metric_records.expression(records, ref).traces
+        observation = _metric_records.expression(records, ref)
+        assert observation is not None and observation.traces is not None
+        shared, reference = observation.traces
 
         def visits(trace, name):
             return sum(

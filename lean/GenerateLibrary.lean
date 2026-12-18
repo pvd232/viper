@@ -51,7 +51,8 @@ def main : IO UInt32 := do
   let views := (library.filter fun m => m.path == "api.py").flatMap Module.declarations
   unless Ontology.Operations.accepts views && Ontology.Operations.validSignatures do
     throw (IO.userError "missing API consumer or ambiguous operation")
-  IO.println (Lean.toJson Ontology.Operations.endpoints).compress
+  IO.println (Lean.toJson (Ontology.Operations.endpoints.map fun e =>
+    (Ontology.Operations.pythonEndpoint e, e.inputs.map Ontology.Operations.Operand.name))).compress
   IO.println (Lean.toJson Ontology.Operations.witnesses).compress
   unless Ontology.Runtime.accepts library do
     throw (IO.userError "runtime obligation and declared boundary differ")

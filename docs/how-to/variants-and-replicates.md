@@ -26,6 +26,8 @@ CSV rows after the header, and writes them to `context.outputs["dataset"]`.
 ```python
 """Compare training on two or three rows across two replicate seeds."""
 
+from collections.abc import Mapping
+
 from examples.cpu_quickstart import fit, load_json, load_state, mse
 from examples.workflow_functions import RowLimit, limit_rows, load_text
 from viper import execution
@@ -42,18 +44,19 @@ from viper.authoring import (
 )
 from viper.metrics import min
 from viper.outputs import output
-from viper.repository import resolve_root
 from viper.roles import DataRole
 
-training_rows = factor("training_rows", levels=("two", "three"))
+row_counts = {"two": 2, "three": 3}
+training_rows = factor("training_rows", levels=tuple(row_counts))
 
 
-def training_variant(name: str, rows: int, level: str) -> VariantDraft:
+def training_variant(levels: Mapping[str, str]) -> VariantDraft:
     """Connect row selection to the complete quickstart training function."""
+    size = levels["training_rows"]
     prepared = stage(
         limit_rows,
         stage_id="prepare",
-        config=RowLimit(rows=rows),
+        config=RowLimit(rows=row_counts[size]),
         inputs=(
             input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),
         ),
@@ -72,19 +75,18 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
                 relative_path="model.json", loader=load_json, data_role=DataRole.TRAIN
             ),
             "resume_state": output(
-                relative_path="resume_state.pt", loader=load_state, data_role=DataRole.TRAIN
+                relative_path="resume_state.pt",
+                loader=load_state,
+                data_role=DataRole.TRAIN,
             ),
         },
         metrics=(mse,),
         objective=min(mse),
     )
     return variant(
-        name,
-        levels=(training_rows.level(level),),
-        stages=(
-            prepared,
-            training,
-        ),
+        f"{size}_rows",
+        levels=levels,
+        stages=(prepared, training),
         estimator=training.outputs["model"],
     )
 
@@ -92,22 +94,14 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
 study = experiment(
     experiment_id="training_rows",
     factors=(training_rows,),
-    variants=matrix(
-        (training_rows,),
-        lambda cell: training_variant(
-            f"{cell[0][1]}_rows",
-            2 if cell[0][1] == "two" else 3,
-            cell[0][1],
-        ),
-    ),
+    variants=matrix((training_rows,), training_variant),
     replicates=(replicate(seed=7), replicate(seed=19)),
 )
 
 
 if __name__ == "__main__":
     drafts = expand(study)
-    root = resolve_root()
-    batch = execution.run_many(drafts, root=root, max_concurrency=2)
+    batch = execution.run_many(drafts, max_concurrency=2)
     for entry in batch.runs:
         if entry.result is not None:
             print(f"{entry.run_id}: {entry.result.status} {entry.result.path}")
@@ -129,16 +123,16 @@ preserve declaration order and reject duplicate names. Mappings remain useful
 when building experiments from a configuration file; a mapping key must agree
 with any name on its value.
 
-Each factor lists the permitted labels for one experimental choice. Here
-`training_rows.level(level)` selects `two` or `three` and retains the factor's
-name. An unknown level is rejected. `RowLimit.rows` actually controls
-which rows the function writes; the labels describe that choice. Every variant
-must assign one level to every declared factor.
+Each factor lists the permitted labels for one experimental choice. In this
+example, `levels["training_rows"]` selects `"two"` or `"three"`. The
+`row_counts` mapping supplies the corresponding number to `RowLimit.rows`.
 
-`matrix()` enumerates every combination in the declared factor and level order.
-Its factory receives the ordered factor and level pairs for one cell and must
-return a uniquely named variant with exactly those levels. It rejects an
-omitted cell, changed levels, or a repeated variant ID before `experiment()`.
+`matrix()` calls `training_variant` once for each combination in factor and
+level declaration order. The function receives a read-only mapping from factor
+names to selected levels. Read the choices by name and pass `levels=levels`
+directly to `variant()`. Each combination requires a uniquely named variant
+with exactly the supplied choices. VIPER rejects omitted combinations,
+changed levels and duplicate variant IDs before building the experiment.
 
 `expand()` creates one plan for each variant-replicate pair and generates their
 run IDs. `run_many()` saves the plans and executes the batch. To run one pair

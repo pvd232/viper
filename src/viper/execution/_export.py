@@ -19,7 +19,8 @@ from pydantic import TypeAdapter, ValidationError
 
 from .. import ontology as o
 from .._schema import SHA256, ProtocolModel, RelPath
-from .._source import RunFetcher
+from .._source import RunFetcher, run_source_policy
+from .._terminal import read_run_document, run_key
 from .._verification.storage import fetch_git_file_bytes
 from .._verified_cache import verify_resolved_file_bytes
 from ..config import Config, ConfigTypeRef
@@ -28,6 +29,7 @@ from ..http import ExternalExecutableSpec
 from ..references import (
     GitFileRef,
     ResolvedFileRef,
+    RunKey,
     SnapshotFileRef,
     StageResultSnapshotRef,
     StorageRef,
@@ -37,7 +39,6 @@ from ..repository import (
     RootError,
     read_local_git_source,
     read_source,
-    resolve_execution_path,
     resolve_root,
 )
 from ..runs import RunPlan, RunResult
@@ -81,11 +82,8 @@ def _host_source(spec: ConfigTypeRef | ExternalExecutableSpec) -> dict[str, Any]
 class _RecordingFetcher:
     """Record every immutable payload read through the normal execution fetcher."""
 
-    def __init__(
-        self, delegate: RunFetcher, *, local_source: Path | None = None
-    ) -> None:
+    def __init__(self, delegate: RunFetcher) -> None:
         self.delegate = delegate
-        self.local_source = local_source
         self.repository_root = delegate.repository_root
         self.payloads: dict[str, tuple[dict[str, Any], bytes]] = {}
         self.snapshots: dict[str, tuple[tuple[RelPath, str], ...]] = {}
@@ -96,15 +94,7 @@ class _RecordingFetcher:
         key = _source_key(source)
         if key in self.payloads:
             return self.payloads[key][1]
-        if self.local_source is not None and isinstance(location, GitFileRef):
-            try:
-                raw = read_local_git_source(self.local_source, location)
-            except (OSError, ValueError) as exc:
-                raise VerificationError(
-                    "source requires the pinned local Git history"
-                ) from exc
-        else:
-            raw = self.delegate(location)
+        raw = self.delegate(location)
         self.payloads[key] = (source, raw)
         return raw
 
@@ -112,10 +102,6 @@ class _RecordingFetcher:
         self, location: GitFileRef, policy: VerificationPolicy
     ) -> bytes:
         """Save source code only after the reader verifies that it can be trusted."""
-        if self.local_source is not None:
-            if not policy.permits_source(location.repository):
-                raise VerificationError("executable source requires explicit approval")
-            return self(location)
         return self._retain_local(
             location.model_dump(mode="json"),
             self.delegate.read_executable_source(location, policy),
@@ -123,10 +109,6 @@ class _RecordingFetcher:
 
     def read(self, reference: ResolvedFileRef) -> bytes:
         """Resolve and retain the exact referenced bytes for portable export."""
-        if self.local_source is not None and isinstance(
-            reference.stored_at, GitFileRef
-        ):
-            return verify_resolved_file_bytes(reference, self(reference.stored_at))
         return self._retain_local(
             reference.stored_at.model_dump(mode="json"), self.delegate.read(reference)
         )
@@ -467,7 +449,7 @@ def _source_repository(
 
 
 def export_run(
-    resolved_run_path: Path,
+    run: RunKey,
     output: Path,
     *,
     root: Path | None = None,
@@ -480,54 +462,32 @@ def export_run(
     replaces that default and permits approved Git retrieval.
     """
     checkout = root
-    if root is None:
-        root, terminal_path = resolve_execution_path(
-            resolved_run_path, require_git=False
-        )
-    else:
-        root = root.resolve()
-        terminal_path = (root / resolved_run_path).resolve()
+    root, selected = run_key(run, root)
     destination = output.resolve()
-    if not terminal_path.is_relative_to(root):
-        raise RunExportError("resolved run path is outside the workspace root")
     if destination.exists() or destination.is_symlink():
         raise RunExportError("bundle output already exists")
-    terminal_raw = terminal_path.read_bytes()
     try:
-        resolved_run = RunResult.model_validate(parse_yaml_bytes(terminal_raw))
+        terminal_raw, resolved_run = read_run_document(selected, root=root)
     except (yaml.YAMLError, ValueError, TypeError) as exc:
         raise RunExportError("terminal run document is invalid") from exc
     # The submitted run can locate evidence but cannot nominate its own trust root.
-    local_source = None
-    if trusted_source_repositories is None:
-        try:
-            local_source = resolve_root(checkout)
-            trusted_source_repositories = frozenset(
-                {str(read_source(local_source).repository)}
-            )
-        except (OSError, ValueError) as exc:
-            raise RunExportError(
-                "export requires a local Git workspace or explicit source trust"
-            ) from exc
+    try:
+        policy, local_source = run_source_policy(checkout, trusted_source_repositories)
+    except VerificationError as exc:
+        raise RunExportError(
+            "export requires a local Git workspace or explicit source trust"
+        ) from exc
     store = ArtifactStore(root)
     source_repository = _source_repository(
         resolved_run,
         repository_root=root,
         store=store,
     )
-    delegate = RunFetcher(
-        root,
-        store,
-        source_repository,
-    )
-    recording = _RecordingFetcher(delegate, local_source=local_source)
-    verify_run_result(
-        resolved_run,
-        policy=VerificationPolicy(
-            trusted_source_repositories=trusted_source_repositories
-        ),
-        fetcher=recording,
-    )
+    with RunFetcher(
+        root, store, source_repository, local_source=local_source
+    ) as reader:
+        recording = _RecordingFetcher(reader)
+        verify_run_result(resolved_run, policy=policy, fetcher=recording)
     payloads = recording.payloads
     entries = [_entry("root/resolved.yaml", {"kind": "root_run"}, terminal_raw)]
     objects: dict[RelPath, bytes] = {"root/resolved.yaml": terminal_raw}

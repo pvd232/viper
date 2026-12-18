@@ -7,18 +7,36 @@ import sqlite3
 import struct
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import uuid4
+
+from pydantic import AwareDatetime, Field, TypeAdapter
 
 from . import ontology as o
 from ._metric_call import BoundPlan, NativeObservation, PortableObservation, Result
 from ._metric_numpy import _Call, _checker_pin, execute_call, replay_call
+from ._ontology import Position, Recording
 from .evidence import VerificationError
+from .ids import MetricId, RunId, StageId
 from .storage import ArtifactStore
 
 _REQUEST = "viper/array-request/1"
 _RECEIPT = "viper/array-evidence/1"
 _NATIVE = "viper/native-observation/1"
+_RECORDING = "viper/metric-recording/1"
+_COORDINATES = TypeAdapter(
+    tuple[
+        RunId,
+        Annotated[int, Field(gt=0)],
+        StageId,
+        MetricId,
+        Position,
+        Position | None,
+        Position | None,
+        AwareDatetime,
+        bool,
+    ]
+)
 
 
 _active: ContextVar[sqlite3.Connection | None] = ContextVar(
@@ -39,7 +57,7 @@ def _records(*, write=False):
         with connection:
             yield o.Records(connection)
     else:
-        with o.Records.transaction(ArtifactStore().registry, write=write) as records:
+        with ArtifactStore().transaction(write=write) as records:
             yield records
 
 
@@ -54,9 +72,7 @@ def stage_results(root):
         finally:
             _active.reset(token)
         if db.execute("SELECT 1 FROM records LIMIT 1").fetchone():
-            with o.Records.transaction(
-                ArtifactStore(root).registry, write=True
-            ) as records:
+            with ArtifactStore(root).transaction(write=True) as records:
                 records.retain(db)
 
 
@@ -64,10 +80,81 @@ def _coordinates(records, stage):
     if stage is None:
         return ()
     data = o.Data(
-        format="viper/metric-recording/1",
+        format=_RECORDING,
         content=json.dumps(stage, separators=(",", ":")).encode(),
     )
     return (("recording", records.publish(data)),)
+
+
+def _recording(records, metric, app, *, expected=None):
+    """Decode the same immutable recording for result loading and run verification."""
+    from .metrics import recording_coordinates  # noqa: PLC0415
+
+    if len(app.arguments) == 1 and expected is None:
+        return {}
+    if (
+        len(app.arguments) != 2
+        or app.arguments[-1][0] != "recording"
+        or app.arguments[-1][1].selector
+    ):
+        raise VerificationError("expected a whole stage recording")
+    data = records.read(app.arguments[-1][1], o.Data)
+    if data.format != _RECORDING:
+        raise VerificationError("unknown stage recording")
+    try:
+        run, attempt, stage, metric_id, position, epoch, step, measured_at, named = (
+            _COORDINATES.validate_json(data.content, strict=True)
+        )
+        stamp = Recording(
+            run_id=run,
+            attempt_id=attempt,
+            stage_id=stage,
+            epoch=epoch,
+            step=step,
+            measured_at=measured_at,
+        )
+    except ValueError as exc:
+        raise VerificationError("invalid stage recording") from exc
+    coords = recording_coordinates(stamp, metric_id, position, named)
+    if (
+        (expected is not None and coords != expected)
+        or json.dumps(coords, separators=(",", ":")).encode() != data.content
+        or (not named and tuple(k for k, _ in metric.fields) != ("value",))
+    ):
+        raise VerificationError("different stage or recorded fields")
+    return {"_metric_id": metric_id, "_epoch": epoch, "_step": step}
+
+
+def _native_observation(records, ref, metric, app):
+    """Resolve one native producer and check its immutable observation and bindings."""
+    if tuple(k for k, _ in app.arguments) not in (
+        ("observation",),
+        ("observation", "recording"),
+    ):
+        raise VerificationError("unexpected native arguments")
+    saved = records.read(app.arguments[0][1], o.Data)
+    if saved.format != _NATIVE:
+        raise VerificationError("unexpected native observation")
+    obs = NativeObservation.model_validate_json(saved.content)
+    owner = o.ArtifactRef(digest=metric.producer.digest)
+    execution = records.read(owner, o.Execution)
+    assignment = records.read(execution.assignment, o.Assignment)
+    if (
+        assignment.scope != obs.owner
+        or assignment.calls != (app,)
+        or metric.producer != owner.select(0)
+        or len(execution.starts) != 1
+        or records.lookup("assignment", obs.owner) != execution.assignment
+        or records.lookup("execution", execution.assignment.digest) != owner
+        or records.lookup("worker", execution.starts[0]) != owner
+        or records.lookup("result", execution.assignment.digest) != ref
+        or records.read(app.definition, o.Definition).implementation != obs.plan
+        or records.lookup("authorization", ref.digest) is not None
+        or records.checks(ref)
+        or obs.fields != tuple(k for k, _ in metric.fields)
+    ):
+        raise VerificationError("different native metric occurrence")
+    return obs
 
 
 def validate_recording(records, row, detail):
@@ -80,45 +167,17 @@ def validate_recording(records, row, detail):
     coords = recording_coordinates(
         row.producer, detail.metric_id, detail.position, detail.named
     )
-    data = o.Data(
-        format="viper/metric-recording/1",
-        content=json.dumps(coords, separators=(",", ":")).encode(),
-    )
-    if (
-        metric.fields != row.fields
-        or len(app.arguments) != 2
-        or app.arguments[-1]
-        != (
-            "recording",
-            o.reference(data),
-        )
-    ):
+    if metric.fields != row.fields:
         raise o.PublicationError("different stage or recorded fields")
-    if isinstance(obs, PortableObservation):
-        if expression(records, ref) != obs:
-            raise o.PublicationError("different verified metric occurrence")
-    else:
-        saved = records.read(app.arguments[0][1], o.Data)
-        owner = o.ArtifactRef(digest=metric.producer.digest)
-        execution = records.read(owner, o.Execution)
-        assignment = records.read(execution.assignment, o.Assignment)
-        if (
-            assignment.scope != obs.owner
-            or assignment.calls != (app,)
-            or metric.producer != owner.select(0)
-            or len(execution.starts) != 1
-            or records.lookup("assignment", obs.owner) != execution.assignment
-            or records.lookup("execution", execution.assignment.digest) != owner
-            or records.lookup("worker", execution.starts[0]) != owner
-            or records.lookup("result", execution.assignment.digest) != ref
-            or records.read(app.definition, o.Definition).implementation != obs.plan
-            or records.lookup("authorization", ref.digest) is not None
-            or records.checks(ref)
-            or app.arguments[0][0] != "observation"
-            or saved.format != _NATIVE
-            or NativeObservation.model_validate_json(saved.content) != obs
-        ):
+    try:
+        _recording(records, metric, app, expected=coords)
+        if isinstance(obs, PortableObservation):
+            if expression(records, ref) != obs:
+                raise o.PublicationError("different verified metric occurrence")
+        elif _native_observation(records, ref, metric, app) != obs:
             raise o.PublicationError("different native metric occurrence")
+    except VerificationError as exc:
+        raise o.PublicationError(str(exc)) from exc
 
 
 def _verdict(
@@ -269,7 +328,7 @@ def _check(records, ref, metric, app, proof):
     return call, obs
 
 
-def _bind(metric, exact):
+def _bind(metric, exact, *, recording=None):
     if (
         tuple(
             (
@@ -285,6 +344,7 @@ def _bind(metric, exact):
         raise VerificationError("exact values disagree with recorded fields")
     return metric.model_copy(
         update={
+            **(recording or {}),
             "_exact": tuple(exact),
             "_status": "certified",
             "_payload": (metric.producer, metric.fields),
@@ -301,19 +361,15 @@ def load(ref: o.ArtifactRef) -> o.MetricResult:
         proof = records.lookup("authorization", ref.digest)
         if proof is not None:
             _, obs = _check(records, ref, metric, app, proof)
-            return _bind(metric, obs.exact)
+            return _bind(metric, obs.exact, recording=_recording(records, metric, app))
         if tuple(k for k, _ in app.arguments) in (
             ("observation",),
             ("observation", "recording"),
         ):
-            data = records.read(app.arguments[0][1], o.Data)
-            if data.format != _NATIVE:
-                raise VerificationError("unexpected native observation")
-            native_obs = NativeObservation.model_validate_json(data.content)
-            if native_obs.fields != tuple(k for k, _ in metric.fields):
-                raise VerificationError("changed native field order")
+            native_obs = _native_observation(records, ref, metric, app)
             return metric.model_copy(
                 update={
+                    **_recording(records, metric, app),
                     "_status": "native",
                     "_reason": native_obs.reason,
                     "_line": native_obs.line,
@@ -321,6 +377,8 @@ def load(ref: o.ArtifactRef) -> o.MetricResult:
                     "_payload": (metric.producer, metric.fields),
                 }
             )
+        if tuple(k for k, _ in app.arguments) == ("request", "recording"):
+            raise VerificationError("missing metric recording authorization")
         if records.lookup("portable", ref.digest) is None:
             return checked_fields(records, ref) or metric
     from ._portable_run import evidence  # noqa: PLC0415

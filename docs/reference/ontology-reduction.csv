@@ -594,9 +594,9 @@ stages.py,StageInvocationReceipt,implementation context context_digest started_a
 stages.py,StageApplication,kind schema_version env metric_ids outputs,stages.py,StageApplication,application,kind=context schema_version=context env=arguments metric_ids=arguments outputs=arguments,identity,
 stages.py,DownloadApplication,kind inputs http policy,stages.py,DownloadApplication,application,kind=context inputs=arguments http=arguments policy=constraints,identity,
 stages.py,ComputationApplication,implementation config_type reuse file_access inputs input_roots,stages.py,ComputationApplication,application,implementation=arguments config_type=arguments reuse=arguments file_access=arguments inputs=arguments input_roots=arguments,identity,
-stages.py,BuildApplication,kind config,stages.py,BuildOrDiagnosticApplication,application,kind=context config=arguments,role_required,Select build configuration with the required kind
+stages.py,BuildApplication,kind config,stages.py,_BuildOrDiagnosticApplication,application,kind=context config=arguments,role_required,Select build configuration with the required kind
 stages.py,EmbedApplication,kind objective config,stages.py,EmbedApplication,application,kind=context objective=arguments config=arguments,identity,
-stages.py,DiagnosticApplication,kind config,stages.py,BuildOrDiagnosticApplication,application,kind=context config=arguments,role_required,Select diagnostic configuration and terminal-only use with the required kind
+stages.py,DiagnosticApplication,kind config,stages.py,_BuildOrDiagnosticApplication,application,kind=context config=arguments,role_required,Select diagnostic configuration and terminal-only use with the required kind
 stages.py,TrainApplication,kind metric_ids objective config,stages.py,TrainApplication,application,kind=context metric_ids=arguments objective=arguments config=arguments,identity,
 stages.py,EvalApplication,kind eval_id metric_ids objective split_inputs config,stages.py,EvalApplication,application,kind=context eval_id=arguments metric_ids=arguments objective=arguments split_inputs=arguments config=arguments,identity,
 stages.py,StageResult,schema_version kind application artifacts completed_at,stages.py,StageResult,result,schema_version=context kind=context application=arguments artifacts=fields completed_at=producer,identity,

@@ -305,7 +305,7 @@ private def m__measurement : Module :=
 
 private def m__metric_access : Module :=
   ⟨"_metric_access.py", [
-    ⟨"MetricAccess", .view, [], [], ["__getitem__", "value", "status", "reason", "operation", "line", "exact"]⟩,
+    ⟨"MetricAccess", .view, [], [], ["__getitem__", "value", "bits", "status", "metric_id", "epoch", "step", "reason", "operation", "line", "exact"]⟩,
     ⟨"VerificationAccess", .view, [], [], ["subject"]⟩
   ], []⟩
 
@@ -441,7 +441,7 @@ private def m__metric_numpy : Module :=
 private def m__metric_records : Module :=
   ⟨"_metric_records.py", [
 
-  ], ["require_workspace", "_records", "stage_results", "_coordinates", "validate_recording", "_verdict", "publish", "native", "_check", "_bind", "load", "audit", "read_references", "expression", "checked_fields"]⟩
+  ], ["require_workspace", "_records", "stage_results", "_coordinates", "_recording", "_native_observation", "validate_recording", "_verdict", "publish", "native", "_check", "_bind", "load", "audit", "read_references", "expression", "checked_fields"]⟩
 
 private def m__metric_signature : Module :=
   ⟨"_metric_signature.py", [
@@ -1301,7 +1301,7 @@ private def m__schema : Module :=
 private def m__source : Module :=
   ⟨"_source.py", [
     ⟨"RunFetcher", .implementation, [], [], ["__init__", "close", "__enter__", "__exit__", "_reader_hold", "_cloud_service", "_hold", "_record_path", "_local_git_file", "_actual_git_file", "_git_object", "_restore_git_payload", "_git_file", "read_executable_source", "_route", "__call__", "_access", "read", "path", "observe_path", "open", "remember_path", "read_verified_producer", "remember_verified_producer", "snapshot_files", "list_snapshot_files"]⟩
-  ], ["run_git", "resolve_git_file"]⟩
+  ], ["run_git", "run_source_policy", "resolve_git_file"]⟩
 
 private def m__source_closure : Module :=
   ⟨"_source_closure.py", [
@@ -1328,7 +1328,7 @@ private def m__subprocess : Module :=
 private def m__terminal : Module :=
   ⟨"_terminal.py", [
     ⟨"RestoreError", .failure, ["RuntimeError"], [], []⟩
-  ], ["terminal_reference_path", "read_verified_bytes", "_terminal_path", "_terminal_reference", "_terminal_bytes", "_terminal_plan", "local_terminal_fetcher", "_terminal_reader", "read_local_run_terminal", "read_local_benchmark_terminal", "resolve_benchmark_reference", "_cloud_run_reference", "run_key", "resolve_run_reference"]⟩
+  ], ["terminal_reference_path", "read_verified_bytes", "_terminal_path", "_terminal_reference", "_terminal_bytes", "_terminal_plan", "local_terminal_fetcher", "_terminal_reader", "read_local_run_terminal", "read_local_benchmark_terminal", "resolve_benchmark_reference", "_cloud_run_reference", "run_key", "resolve_run_reference", "read_run_document"]⟩
 
 private def m__torch_runtime : Module :=
   ⟨"_torch_runtime.py", [
@@ -1534,8 +1534,9 @@ private def m_api : Module :=
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'artifact_policy'")]), (some "'artifact_policy'")⟩,
       ⟨"artifact", .source, (.name "StageArtifactRef"), none⟩,
       ⟨"preference", .fields, (.name "RetentionPreference"), none⟩
-    ], []⟩
-  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "export_run", "_policy", "_verify_document", "verify_run", "lineage", "compare_runs", "verify_benchmark", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
+    ], []⟩,
+    ⟨"_Operation", .signature, ["Protocol"], [], ["__call__", "__call__"]⟩
+  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "export_run", "_policy", "_verify_document", "_verify_run", "verify_run", "lineage", "compare_runs", "verify_benchmark", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
 
 private def m_artifact_loaders : Module :=
   ⟨"artifact_loaders.py", [
@@ -3314,7 +3315,7 @@ private def m_stages : Module :=
       ⟨"inputs", .arguments, (.specialize "dict" [(.name "InputName"), (.name "InputRef")]), (some "Field(default_factory=dict, description='Named values required by the computation.')")⟩,
       ⟨"input_roots", .arguments, (.specialize "Literal" [(.name "'any'"), (.name "'download'")]), (some "Field(default='any', description='Required terminal provenance root kind for every transitive stage input.')")⟩
     ], ["validate_local_path_collisions"]⟩,
-    ⟨"BuildOrDiagnosticApplication", .application, ["ComputationApplication"], [
+    ⟨"_BuildOrDiagnosticApplication", .application, ["ComputationApplication"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'build'"), (.name "'diagnostic'")]), none⟩,
       ⟨"config", .arguments, (.either (.name "BuildConfig") (.name "DiagnosticConfig")), none⟩
     ], ["bind_config"]⟩,
@@ -3377,7 +3378,7 @@ private def m_storage : Module :=
       ⟨"cache_bytes", .constraints, (.name "int"), (some "Field(gt=0, strict=True, description=\"Maximum bytes kept in the copy's download cache.\")")⟩,
       ⟨"connections", .constraints, (.name "int"), (some "Field(gt=0, strict=True, description='Maximum active connections used by a transfer client.')")⟩
     ], []⟩,
-    ⟨"ArtifactStore", .implementation, [], [], ["__init__", "discovery_clients", "discover_terminal", "discover_snapshot", "_matches_committed_version", "_discovered_remotes", "_check_remote_member", "discover_git", "write", "_publish", "capture", "hold", "record_path", "adopt_verified_reference", "_observe", "snapshot", "resolved_files", "_local_snapshot", "_register_snapshot", "_snapshot_record", "snapshot_files", "list_snapshot_files", "reference", "resolve", "read", "read_resolved", "_check_git_reference", "cache_verified_bytes", "_download", "_resolve", "_target", "_cloud"]⟩
+    ⟨"ArtifactStore", .implementation, [], [], ["__init__", "transaction", "read_record", "publish", "discovery_clients", "discover_terminal", "discover_snapshot", "_matches_committed_version", "_discovered_remotes", "_check_remote_member", "discover_git", "write", "_publish", "capture", "hold", "record_path", "adopt_verified_reference", "_observe", "snapshot", "resolved_files", "_local_snapshot", "_register_snapshot", "_snapshot_record", "snapshot_files", "list_snapshot_files", "reference", "resolve", "read", "read_resolved", "_check_git_reference", "cache_verified_bytes", "_download", "_resolve", "_target", "_cloud"]⟩
   ], ["content_revision", "storage_root", "local_artifact_store", "_parse_storage_destination", "load_storage_settings", "_check_destination", "workflow", "_publish_git_sources", "_restore_holds", "import_publication_copies", "_import_git_file_proofs", "read_publication_source", "viper_cloud", "_gcs_progress_sink", "bind_run_destination", "snapshot_file"]⟩
 
 private def m_test_impact : Module :=

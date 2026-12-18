@@ -27,21 +27,19 @@ computation in a new run.
 
 Use a refresh to index older or imported runs, rebuild a deleted catalog, or
 recover from a registration warning. `runs` contains the two results returned by
-`execution.run()`. `root` is the workspace path, and `trusted` contains its source
-repository URL. Verify and
-index the selected runs before querying them:
+`execution.run()`. `trusted` contains the source repository URL you approve
+for these runs. Verify and index the selected runs before querying them.
 
 ```python
 from viper import api
 from viper.catalog import catalog
 
 refresh = api.catalog_refresh(
-    root=root,
     run_paths=tuple(result.path for result in runs),
     trusted_source_repositories=trusted,
 )
-index = catalog(root=root)
-print(refresh.result.accepted)
+index = catalog()
+print(refresh.accepted)
 ```
 
 Refresh rebuilds `.viper/catalog.sqlite3` in a SQLite write transaction.
@@ -151,8 +149,8 @@ from viper.artifacts import ArtifactStorageStatus
 status = artifact_status(
     run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", artifact="atlas"
 )
-assert isinstance(status.result, ArtifactStorageStatus)
-print(status.result.preference)
+assert isinstance(status, ArtifactStorageStatus)
+print(status.preference)
 ```
 
 The write operation `viper.api.artifact_policy()`
@@ -163,7 +161,7 @@ or `inherit`. See [the matching CLI commands](cloud-storage.md#local-availabilit
 returns the same `ArtifactStorageStatus` value. For batches,
 `artifact_storage_many()` shares copy observations across the supplied catalog
 rows. `artifact_status(query=ArtifactQuery(...))` returns a
-`CatalogPage[ArtifactStorageStatus]` in `result`; the query is exclusive with
+`CatalogPage[ArtifactStorageStatus]`. Pass either a query or the pair
 `run_id` and `artifact`. Inspection reads the local
 catalog, storage registry, and recorded backing proofs, then observes filesystem
 metadata. It runs outside the publication and restoration workflows.
@@ -185,14 +183,14 @@ through [`viper artifact-policy`](cloud-storage.md#local-availability-and-retent
 
 ## Publish an observation
 
-`knowledge(root=root)` opens the knowledge store. In the complete example,
+`knowledge()` opens the knowledge store. In the complete example,
 `left` is one completed run and `weight` is read from its restored model:
 
 ```python
 from datetime import UTC, datetime
 from viper.knowledge import AssertionQuery, JournalAssertion, JournalEvidence, knowledge
 
-store = knowledge(root=root)
+store = knowledge()
 publication = store.publish(
     JournalAssertion(
         assertion_id="fitted_slope",

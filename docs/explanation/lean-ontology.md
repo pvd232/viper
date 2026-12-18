@@ -123,9 +123,10 @@ any emitted class outside the declared inventory. The 556-class column
 describes the earlier derived branch. The current model links the 624
 baseline declarations to 461 distinct primary destinations. Three more
 declarations express the recording context and the metric and verification
-specializations of `Result`. The separate 55-declaration inventory covers
-the compiler, metric access, publication, input readers and source loading.
-Together they account for all 519 current Python classes.
+specializations of `Result`. The separate 56-declaration inventory covers
+the compiler, Python operation signatures, metric access, publication, input
+readers and source loading. Together they account for all 520 current
+Python classes.
 
 The [library](../../lean/Ontology/Library.lean) gives each class a concept
 and each field an ordered role. The [publication checks](../../lean/Ontology/Publication.lean)

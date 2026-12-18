@@ -319,11 +319,38 @@ theorem witnessed (ds : List Declaration) (ok : accepts ds = true)
   obtain ⟨⟨ne,_⟩,d,mem,name,slot⟩ := h
   exact ⟨d,mem,name,projection_required _ _ slot _ _ ne⟩
 
+/-- A completed run has one Python key type. Keep the transport operands
+and their trust requirements independent of local checkout discovery. -/
+private def pythonOperand (op : String) (p : Operand) : Operand :=
+  match op, p.name with
+  | "verify_run", "path" | "lineage", "path" | "export_run", "resolved_run"
+  | "restore", "run_reference" => ⟨"run", "RunKey", none⟩
+  | "restore", "repository_root" => {p with name := "root"}
+  | "compare_runs", "left_path" => ⟨"left", "RunKey", none⟩
+  | "compare_runs", "right_path" => ⟨"right", "RunKey", none⟩
+  | "verify_run", "trusted_source_repositories"
+  | "lineage", "trusted_source_repositories"
+  | "export_run", "trusted_source_repositories"
+  | "compare_runs", "trusted_source_repositories" =>
+      ⟨p.name, "frozenset[str] | None", some "None"⟩
+  | _, _ => p
+
+def pythonEndpoint (e : Endpoint) : Endpoint :=
+  { e with inputs := e.inputs.map (pythonOperand e.operation) }
+
+/-- Each local parameter corresponds to exactly one wire slot in order. -/
+theorem operand_order (e : Endpoint) :
+    (pythonEndpoint e).inputs.length = e.inputs.length := by
+  simp [pythonEndpoint]
+
+private def closedInputs (e : Endpoint) : Bool :=
+  decide (e.inputs.map Operand.name).Nodup &&
+    e.inputs.all fun p => !(["fetcher","left_fetcher","right_fetcher"].contains p.name)
+
 def validSignatures : Bool :=
   decide (endpoints.map Endpoint.operation).Nodup &&
   decide (endpoints.map Endpoint.handler).Nodup &&
-  endpoints.all fun e => decide (e.inputs.map Operand.name).Nodup &&
-    e.inputs.all fun p => !(["fetcher","left_fetcher","right_fetcher"].contains p.name)
+  endpoints.all fun e => closedInputs e && closedInputs (pythonEndpoint e)
 
 theorem signatures_closed : validSignatures = true := by decide +kernel
 

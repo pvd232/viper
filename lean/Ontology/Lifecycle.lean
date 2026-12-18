@@ -316,7 +316,7 @@ def boundaries : List Boundary := [
     test [("util.py","a")] [("util.py","b")] (fun fs => fs.lookup "util.py" == some "a")⟩,
   ⟨"stages.py", "StageContextBinding", "attempt_id", "Reject the same stage context replayed outside its attempt",
     test 1 2 (· == 1)⟩,
-  ⟨"stages.py", "BuildOrDiagnosticApplication", "kind", "Allow an intermediate output from build while reserving diagnostic outputs for terminal use",
+  ⟨"stages.py", "_BuildOrDiagnosticApplication", "kind", "Allow an intermediate output from build while reserving diagnostic outputs for terminal use",
     test "build" "diagnostic" (· == "build")⟩,
   ⟨"stages.py", "StageResult", "application", "Match a completed stage to the frozen application that produced it",
     test "application-a" "application-b" (· == "application-a")⟩,

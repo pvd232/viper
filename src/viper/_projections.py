@@ -7,6 +7,7 @@ SummaryField = Literal['denominator', 'ties', 'mean', 'reversal_fraction']  # no
 SUMMARY_FIELDS = ('denominator', 'ties', 'mean', 'reversal_fraction')  # noqa: E501
 SUMMARY_NULLABLE = ('mean', 'reversal_fraction')  # noqa: E501
 OUTPUT_KIND: dict[str, str] = {'metric': 'metric', 'stage': 'references', 'verification': 'verification', 'diagnostic': 'references', 'report': 'references'}  # noqa: E501
+WIRE_NAMES: dict[str, dict[str, str]] = {'export_run': {'run': 'resolved_run'}, 'restore': {'run': 'run_reference', 'root': 'repository_root'}, 'lineage': {'run': 'path'}, 'compare_runs': {'left': 'left_path', 'right': 'right_path'}, 'verify_run': {'run': 'path'}}  # noqa: E501
 WIRE_SHAPES: dict[str, str] = {'ArtifactRef': 'reference', 'Definition': 'definition', 'Application': 'application', 'Assignment': 'authorization', 'Execution': 'execution', 'Data': 'representation', 'Verdict': 'verification', 'Recording': 'provenance', 'Result': 'result', 'MetricResult': 'result', 'VerificationResult': 'result', 'History': 'representation'}  # noqa: E501
 STORAGE = ('CREATE TABLE payloads ( sha256 TEXT NOT NULL, bytes INTEGER NOT NULL CHECK (bytes >= 0), PRIMARY KEY (sha256, bytes) )', 'CREATE TABLE snapshots ( key TEXT PRIMARY KEY NOT NULL, inventory BLOB NOT NULL )', 'CREATE TABLE snapshot_members ( snapshot_key TEXT NOT NULL REFERENCES snapshots(key), path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (snapshot_key, path), FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes) )', "CREATE TABLE local_bindings ( path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, custody TEXT NOT NULL CHECK (custody IN ('output', 'cache', 'external')), retired INTEGER NOT NULL CHECK (retired IN (0, 1)), PRIMARY KEY (path, sha256, bytes), FOREIGN KEY (sha256, bytes) REFERENCES payloads(sha256, bytes) )", 'CREATE INDEX members_by_payload ON snapshot_members(sha256, bytes)', 'CREATE INDEX bindings_by_payload ON local_bindings(sha256, bytes)', 'CREATE UNIQUE INDEX active_binding_by_path ON local_bindings(path) WHERE retired = 0')  # noqa: E501
 RETENTION = ("CREATE TABLE IF NOT EXISTS artifact_versions ( key TEXT PRIMARY KEY, snapshot_key TEXT NOT NULL, preference TEXT NOT NULL DEFAULT 'inherit' CHECK (preference IN ('inherit', 'keep', 'offload')), UNIQUE (key, snapshot_key), FOREIGN KEY (snapshot_key) REFERENCES snapshots(key) )", 'CREATE TABLE IF NOT EXISTS artifact_members ( artifact_key TEXT NOT NULL, snapshot_key TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (artifact_key, path), FOREIGN KEY (artifact_key, snapshot_key) REFERENCES artifact_versions(key, snapshot_key), FOREIGN KEY (snapshot_key, path) REFERENCES snapshot_members(snapshot_key, path) )', 'CREATE INDEX IF NOT EXISTS subscribers_by_member ON artifact_members(snapshot_key, path)')  # noqa: E501
@@ -235,6 +236,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.api.LocalRunPath': ('locator', (('context', 'kind'), ('storage', 'path'))),  # noqa: E501
     'viper.api.ViperCloudRunReference': ('locator', (('context', 'kind'), ('storage', 'uri'))),  # noqa: E501
     'viper.api.ArtifactPolicySuccess': ('result', (('definition', 'operation'), ('source', 'artifact'), ('fields', 'preference'))),  # noqa: E501
+    'viper.api._Operation': ('signature', ()),  # noqa: E501
     'viper.artifact_loaders.ArtifactLoaderError': ('failure', ()),  # noqa: E501
     'viper.artifact_loaders.ArtifactLoaderWorkerContext': ('execution', (('context', 'workspace_root'), ('context', 'loader'), ('context', 'loader_path'), ('context', 'artifact_name'), ('context', 'members'), ('producer', 'run'), ('context', 'result_path'))),  # noqa: E501
     'viper.artifact_values.StageArtifactRef': ('reference', (('producer', 'stage_id'), ('selector', 'artifact_name'))),  # noqa: E501
@@ -508,7 +510,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.stages.StageApplication': ('application', (('context', 'kind'), ('context', 'schema_version'), ('arguments', 'env'), ('arguments', 'metric_ids'), ('arguments', 'outputs'))),  # noqa: E501
     'viper.stages.DownloadApplication': ('application', (('context', 'kind'), ('arguments', 'inputs'), ('arguments', 'http'), ('constraints', 'policy'))),  # noqa: E501
     'viper.stages.ComputationApplication': ('application', (('arguments', 'implementation'), ('arguments', 'config_type'), ('arguments', 'reuse'), ('arguments', 'file_access'), ('arguments', 'inputs'), ('arguments', 'input_roots'))),  # noqa: E501
-    'viper.stages.BuildOrDiagnosticApplication': ('application', (('context', 'kind'), ('arguments', 'config'))),  # noqa: E501
+    'viper.stages._BuildOrDiagnosticApplication': ('application', (('context', 'kind'), ('arguments', 'config'))),  # noqa: E501
     'viper.stages.EmbedApplication': ('application', (('context', 'kind'), ('arguments', 'objective'), ('arguments', 'config'))),  # noqa: E501
     'viper.stages.TrainApplication': ('application', (('context', 'kind'), ('arguments', 'metric_ids'), ('arguments', 'objective'), ('arguments', 'config'))),  # noqa: E501
     'viper.stages.EvalApplication': ('application', (('context', 'kind'), ('arguments', 'eval_id'), ('arguments', 'metric_ids'), ('arguments', 'objective'), ('arguments', 'split_inputs'), ('arguments', 'config'))),  # noqa: E501
@@ -725,7 +727,6 @@ PRODUCTS = frozenset((
     'viper.runtime.RuntimeInitialization',
     'viper.runtime.TorchCUDAControls',
     'viper.runtime.TorchDeterminismSpec',
-    'viper.stages.BuildOrDiagnosticApplication',
     'viper.stages.ComputationResult',
     'viper.stages.EvalApplication',
     'viper.stages.StageContextBinding',
@@ -733,6 +734,7 @@ PRODUCTS = frozenset((
     'viper.stages.StageImplementationRef',
     'viper.stages.StageResult',
     'viper.stages.TrainApplication',
+    'viper.stages._BuildOrDiagnosticApplication',
     'viper.storage.StorageSettings',
     'viper.storage.TransferLimits',
     'viper.test_impact.TestSelection',

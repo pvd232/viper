@@ -164,7 +164,6 @@ from viper.serialization import (
     serialize_document,
 )
 from viper.stages import (
-    BuildOrDiagnosticApplication,
     ComputationApplicationUnion,
     ComputationResult,
     DownloadApplication,
@@ -174,6 +173,7 @@ from viper.stages import (
     StageFileAccessReceipt,
     StageInvocationReceipt,
     TrainApplication,
+    _BuildOrDiagnosticApplication,
 )
 from viper.stages import EvalApplication as EvaluateSpec
 from viper.storage import ArtifactStore
@@ -1309,7 +1309,7 @@ def build_complete_fixture(
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
     run_root = f"experiments/model_eval/runs/baseline/{run_id}"
     external_source = "inputs/raw/benchmark-training.bin"
-    build = BuildOrDiagnosticApplication(
+    build = _BuildOrDiagnosticApplication(
         kind="build",
         file_access="declared"
         if benchmark_enabled and unrestricted_stage != "build"
@@ -2289,7 +2289,7 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
         (f".viper/pointers/{producer_run.sha256}/train/{keys.MODEL}.pointer.yaml"),
         pointer,
     )
-    stage = BuildOrDiagnosticApplication.model_construct(
+    stage = _BuildOrDiagnosticApplication.model_construct(
         kind="build",
         inputs={
             "prior": StoredInputRef(
@@ -2437,7 +2437,7 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
     current_run = verified_source.plan.run.model_copy(
         update={"run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAC"}
     )
-    producer_spec = BuildOrDiagnosticApplication.model_construct(
+    producer_spec = _BuildOrDiagnosticApplication.model_construct(
         kind="build",
         inputs={},
         outputs=verified_source.plan.stages["train"].outputs,
@@ -2457,7 +2457,7 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         snapshot=source_stage.snapshot,
         resolved_spec=source_stage.resolved_spec,
     )
-    consumer_spec = BuildOrDiagnosticApplication.model_construct(
+    consumer_spec = _BuildOrDiagnosticApplication.model_construct(
         kind="build",
         inputs={
             "model": StageArtifactRef(
@@ -2508,7 +2508,7 @@ def test_download_source_closure_rejects_future_cycle() -> None:
     template_output = verified.plan.stages["train"].outputs[keys.MODEL]
     stage_a_ref = template_stage_ref.model_copy(update={"stage_id": "stage_a"})
     stage_b_ref = template_stage_ref.model_copy(update={"stage_id": "stage_b"})
-    stage_a = BuildOrDiagnosticApplication.model_construct(
+    stage_a = _BuildOrDiagnosticApplication.model_construct(
         kind="build",
         inputs={
             "source": StageArtifactRef(
@@ -2518,7 +2518,7 @@ def test_download_source_closure_rejects_future_cycle() -> None:
         },
         outputs={"out": template_output},
     )
-    stage_b = BuildOrDiagnosticApplication.model_construct(
+    stage_b = _BuildOrDiagnosticApplication.model_construct(
         kind="build",
         inputs={
             "source": StageArtifactRef(
@@ -2540,7 +2540,7 @@ def test_download_source_closure_rejects_future_cycle() -> None:
         inputs={"source": ResolvedProducerInputRef(producer=stage_a_ref, name="out")},
         artifacts={"out": template_artifact},
     )
-    consumer = BuildOrDiagnosticApplication.model_construct(
+    consumer = _BuildOrDiagnosticApplication.model_construct(
         kind="build",
         inputs={
             "source": StageArtifactRef(
@@ -2588,7 +2588,7 @@ def test_download_source_closure_visits_shared_ancestry_once(
     for level in range(depth):
         stage_id = f"join_{level}"
         stage_ref = references["train"].model_copy(update={"stage_id": stage_id})
-        spec = BuildOrDiagnosticApplication.model_construct(
+        spec = _BuildOrDiagnosticApplication.model_construct(
             kind="build",
             inputs={
                 name: StageArtifactRef(stage_id=previous, artifact_name=output_name)
@@ -2613,7 +2613,7 @@ def test_download_source_closure_visits_shared_ancestry_once(
             result,
         )
         previous, output_name = stage_id, "out"
-    consumer = BuildOrDiagnosticApplication.model_construct(
+    consumer = _BuildOrDiagnosticApplication.model_construct(
         kind="build",
         inputs={"source": StageArtifactRef(stage_id=previous, artifact_name="out")},
     )
@@ -4128,7 +4128,7 @@ def test_download_source_closure_shares_two_producer_branches() -> None:
         )
     receipt = verification.verify_download_source_closure(
         "consumer",
-        BuildOrDiagnosticApplication.model_construct(kind="build", inputs=inputs),
+        _BuildOrDiagnosticApplication.model_construct(kind="build", inputs=inputs),
         run=RunPlan.model_construct(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAF"),
         attempt_id=1,
         resolved_inputs=resolved_inputs,

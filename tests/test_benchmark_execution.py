@@ -685,7 +685,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     monkeypatch.setattr(reader, "path", materialize)
     monkeypatch.setattr(reader, "list_snapshot_files", store.list_snapshot_files)
     refresh = catalog_refresh(**request, fetcher=reader)
-    assert (refresh.result.accepted, refresh.result.rejected) == (2, 0)
+    assert (refresh.accepted, refresh.rejected) == (2, 0)
     index = Catalog(root)
     assert index.runs().items[0].run == original
     result = index.benchmarks().items[0]

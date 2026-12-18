@@ -19,10 +19,9 @@ to code, inputs, or settings require a new plan.
 
 ```python
 from pathlib import Path
-from viper import execution
-from viper.repository import resolve_root
 
-root = resolve_root()
+from viper import execution
+
 plan_path = Path("experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/spec.yaml")
 retried = execution.retry(plan_path)
 print(retried.status)
@@ -37,15 +36,14 @@ explains failure handling.
 Use the `result:` path printed by the CPU quickstart:
 
 ```python
+from pathlib import Path
+
 from viper import execution
-from viper.repository import resolve_root
 from viper.artifact_values import StageArtifactRef
 
-root = resolve_root()
-run_path = root / "experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml"
+run_path = Path("experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml")
 restored = execution.restore(
     run_path,
-    root=root,
     artifacts=(StageArtifactRef(stage_id="train", artifact_name="model"),),
 )
 for artifact in restored.artifacts:
@@ -62,9 +60,8 @@ immutable storage reference. Restoration therefore remains independent of the
 local or cloud storage layout.
 
 When a new plan consumes artifacts from the completed run, call
-`execution.resolve_run_reference(run_path, root=root)` after defining `root` and
-`run_path` as above. Pass the resulting immutable reference to the prior-run
-input.
+`execution.resolve_run_reference(run_path)` and pass the resulting immutable
+reference to the prior-run input.
 
 VIPER checks every selected source and existing destination before writing; it
 rejects overlapping paths or different existing bytes. Payloads are copied in
@@ -82,47 +79,36 @@ from pathlib import Path
 
 from viper import api
 from viper.inspection import attempt_status
-from viper.repository import read_source, resolve_root
 
-root = resolve_root()
-run_path = root / "experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml"
+run_path = Path("experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml")
 journal_path = Path("<JOURNAL_PATH>")
-trusted = frozenset({str(read_source(root).repository)})
 print(attempt_status(journal_path).state)
-graph = api.lineage(
-    root=root, path=run_path, trusted_source_repositories=trusted
-)
-for edge in graph.result.edges:
+graph = api.lineage(run=run_path)
+for edge in graph.edges:
     print(edge)
 ```
 
 The journal reports attempt progress. Lineage verifies the run and identifies
-its stage, artifact, and reuse relationships.
+its stage, artifact, and reuse relationships. For an indexed run, you can pass
+`api.lineage(run="<YOUR_RUN_ID>")`. Both lineage and comparison use the active
+checkout's Git history to verify source by default. For external sources, pass
+`trusted_source_repositories` with the set of repositories you approve.
 
 ## Compare two runs
 
 Select the two saved results to compare:
 
 ```python
-from viper import api
-from viper.repository import read_source, resolve_root
+from pathlib import Path
 
-root = resolve_root()
-baseline_path = (
-    root / "experiments/cpu_quickstart/runs/baseline/<FIRST_RUN_ID>/resolved.yaml"
-)
-candidate_path = (
-    root / "experiments/cpu_quickstart/runs/baseline/<SECOND_RUN_ID>/resolved.yaml"
-)
-trusted = frozenset({str(read_source(root).repository)})
+from viper import api
+
+runs = Path("experiments/cpu_quickstart/runs/baseline")
 comparison = api.compare_runs(
-    left_root=root,
-    right_root=root,
-    left_path=baseline_path,
-    right_path=candidate_path,
-    trusted_source_repositories=trusted,
+    left=runs / "<FIRST_RUN_ID>" / "resolved.yaml",
+    right=runs / "<SECOND_RUN_ID>" / "resolved.yaml",
 )
-for change in comparison.result.changes:
+for change in comparison.changes:
     print(change)
 ```
 

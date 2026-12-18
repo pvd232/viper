@@ -27,6 +27,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+import viper.api as run_api
 import viper.artifacts as artifact_access
 import viper.config as current_config
 import viper.execution as execution_module
@@ -2757,6 +2758,59 @@ def test_retry_unstarted_plan_preserves_attempt_history(tmp_path: Path) -> None:
     assert not tuple((root / ".viper/workspaces" / frozen.run.run_id).glob("attempt-*"))
     assert not (root / "build_calls.txt").exists()
     assert not (root / "embed_calls.txt").exists()
+
+
+def test_saved_run_api_resolves_keys_and_limits_implicit_source_trust(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use one saved stage across all run APIs without trusting a submitted path."""
+    root = tmp_path / "project"
+    parent = _freeze_retry_plan(root)
+    build = execution_module.stage(root / parent.run.stages[0].spec)
+    manifest = build.path.relative_to(root)
+    external_git = Mock(side_effect=AssertionError("unexpected Git fetch"))
+    monkeypatch.setattr("viper._source.fetch_git_file_bytes", external_git)
+    monkeypatch.setattr(
+        "viper._verification.storage.fetch_git_file_bytes", external_git
+    )
+    monkeypatch.chdir(root / "project")
+    assert run_api.verify_run(run=build.run_id).run_id == build.run_id
+    assert run_api.lineage(run=str(manifest)).run_id == build.run_id
+    assert run_api.compare_runs(left=build.reference, right=manifest).identical
+    restored = run_api.restore_artifacts(run=build.run_id, output=Path("by-id.bin"))
+    assert restored.run == build.reference
+    assert (root / "by-id.bin").read_bytes() == b"features"
+    exported = run_api.export_run(run=build.run_id, output=tmp_path / "bundle")
+    assert (exported.bundle_path / "root/resolved.yaml").read_bytes() == (
+        build.path.read_bytes()
+    )
+    with pytest.raises(run_api.ViperError) as denied:
+        run_api.verify_run(run=build.path, trusted_source_repositories=frozenset())
+    assert denied.value.failure.code == "verification_failed"
+
+    monkeypatch.chdir(tmp_path)
+    # A manifest locates data. Only the caller can authorize its source.
+    with pytest.raises(run_api.ViperError) as outside:
+        run_api.verify_run(run=build.path)
+    assert outside.value.failure.code == "verification_failed"
+    assert run_api.verify_run(run=build.reference, root=root).run_id == build.run_id
+    with scoped_local_resolution(root):
+        assert run_api.verify_run(run=build.run_id).run_id == build.run_id
+
+    # A matching origin and warm registry cannot replace the pinned source commit.
+    checkout = tmp_path / "other"
+    checkout.mkdir()
+    (checkout / "viper.toml").write_bytes((root / "viper.toml").read_bytes())
+    run_git(checkout, "init", "--quiet")
+    run_git(checkout, "config", "user.email", "viper@example.com")
+    run_git(checkout, "config", "user.name", "VIPER Test")
+    run_git(checkout, "remote", "add", "origin", REPOSITORY)
+    run_git(checkout, "commit", "--allow-empty", "-m", "unrelated history")
+    monkeypatch.chdir(checkout)
+    with pytest.raises(run_api.ViperError) as unrelated:
+        run_api.verify_run(run=build.path)
+    assert unrelated.value.failure.code == "verification_failed"
+    external_git.assert_not_called()
 
 
 def test_stage_runs_are_complete_independent_runs(

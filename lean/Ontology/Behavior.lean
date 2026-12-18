@@ -761,9 +761,11 @@ def group4 : List Boundary := [
 ]
 
 
-/-- Compiler additions retain a separate, ordered inventory. The original
+/-- Compiler and API additions retain a separate, ordered inventory. The original
 four cohorts keep their own decision coverage and their original digest. -/
 def compiler : List Boundary := [
+  ⟨"api.py", "_Operation", "__call__", "Unwrap a single response payload for Python while preserving a structured success",
+    test "Response" "RunCompletion" (· == "Response")⟩,
   ⟨"_array_formula.py", "_Formula", "_axis", "Reject elementwise operations on reordered coordinate axes",
     test ["x","y"] ["y","x"] (· == ["x","y"])⟩,
   ⟨"_batch_publication.py", "Publication", "verification", "Bind a summary to the verification of its own batch",

@@ -41,8 +41,8 @@ def changes : List Reduction := [
   (("keys.py", "Eval"), ("stages.py", "EvalApplication"), .derived, "Select the fixed model, test and predictions names by evaluation role"),
   (("knowledge.py", "JournalEncoderFile"), ("knowledge.py", "JournalEncoderSpec"), .derived, "Pin the inventory with SnapshotFileRef and validate its member paths"),
   (("stages.py", "StageDependencyRef"), ("stages.py", "StageImplementationRef"), .derived, "Use SnapshotFileRef under nonempty Python source constraints"),
-  (("stages.py", "BuildApplication"), ("stages.py", "BuildOrDiagnosticApplication"), .role_required, "Select build configuration with the required kind"),
-  (("stages.py", "DiagnosticApplication"), ("stages.py", "BuildOrDiagnosticApplication"), .role_required, "Select diagnostic configuration and terminal-only use with the required kind"),
+  (("stages.py", "BuildApplication"), ("stages.py", "_BuildOrDiagnosticApplication"), .role_required, "Select build configuration with the required kind"),
+  (("stages.py", "DiagnosticApplication"), ("stages.py", "_BuildOrDiagnosticApplication"), .role_required, "Select diagnostic configuration and terminal-only use with the required kind"),
   (("_portable_plan.py", "Argument"), ("_portable_plan.py", "Plan"), .derived, "Zip first-use formula requirements with the ordered keys"),
   (("_portable_planning.py", "Factor"), ("_portable_planning.py", "Program"), .derived, "Reconstruct permitted coefficients and operand order at the original graph node"),
   (("_portable_planning.py", "Candidate"), ("_portable_planning.py", "Program"), .derived, "Record the reachable source nodes on the lowered program"),
@@ -201,9 +201,10 @@ def changes : List Reduction := [
   (("runtime.py", "ExecutionPolicyRef"), ("runs.py", "RunPlan"), .derived, "execution_policy uses the active ExecutionMode")
 ]
 
-/-- Independently enumerate post-baseline compiler types. The original 624
+/-- Independently enumerate compiler and API additions since the baseline. The original 624
 declarations and their mandatory reductions remain fixed. -/
 def compiler : List Qualified := [
+  ("api.py", "_Operation"),
   ("_array_formula.py", "_Formula"),
   ("_batch_publication.py", "Publication"),
   ("_metric_access.py", "MetricAccess"),

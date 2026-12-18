@@ -4,10 +4,11 @@ import hashlib
 import importlib.util
 import os
 import sys
+from collections.abc import Mapping
 from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, cast, get_args
 from unittest.mock import patch
 
 import pytest
@@ -89,7 +90,7 @@ from viper.runtime import (
 )
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import (
-    BuildOrDiagnosticApplication,
+    ComputationApplication,
     DownloadApplication,
     StageContext,
     StageFileAccessMode,
@@ -531,7 +532,7 @@ def test_workspace_source_freeze_preserves_exact_reference_fields(
             "bytes": len(raw),
         }
         assert (
-            isinstance(application, BuildOrDiagnosticApplication)
+            isinstance(application, ComputationApplication)
             and application.kind == "build"
         )
         assert isinstance(http_spec, authoring.WorkspaceHttpImplementationSpec)
@@ -1919,55 +1920,60 @@ def test_named_factor_levels_preserve_identity_and_reject_ambiguous_choices() ->
 
 
 def test_matrix_builds_complete_cartesian_variants_in_order() -> None:
-    """Build every matrix cell in factor and level declaration order."""
+    """Pass one read-only mapping per combination, preserving declaration order."""
     model = factor("model", levels=("small", "large"))
     precision = factor("precision", levels=("fp32", "bf16", "int8"))
-    seen: list[tuple[tuple[str, str], ...]] = []
+    seen: list[Mapping[str, str]] = []
 
-    def build(cell: authoring.MatrixCell) -> VariantDraft:
-        levels = cell
+    def build(levels: Mapping[str, str]) -> VariantDraft:
         seen.append(levels)
         return variant(
-            "_".join(level for _, level in levels),
-            levels=cell,
+            f"{levels['model']}_{levels['precision']}",
+            levels=levels,
             stages=(example_training,),
             estimator=example_training.outputs["model"],
         )
 
     variants = matrix((model, precision), build)
-
     expected = [
         (("model", model_level), ("precision", precision_level))
         for model_level in ("small", "large")
         for precision_level in ("fp32", "bf16", "int8")
     ]
-    assert seen == expected
+    assert [tuple(levels.items()) for levels in seen] == expected
     assert [tuple(item.levels.items()) for item in variants] == expected
+    with pytest.raises(TypeError):
+        cast(Any, seen[0])["model"] = "large"
+    with pytest.raises(KeyError):
+        _ = seen[0]["missing"]
+    assert get_args(authoring.MatrixFactory)[1] is VariantDraft
+    assert not hasattr(authoring, "MatrixCell")
 
 
 def test_matrix_rejects_incomplete_mismatched_or_duplicate_cells() -> None:
-    """Reject every factory result that does not identify its assigned cell."""
+    """Require a uniquely named variant with exactly the selected levels."""
     model = factor("model", levels=("small", "large"))
     precision = factor("precision", levels=("fp32", "bf16"))
 
-    def omitted(
-        cell: authoring.MatrixCell,
-    ) -> VariantDraft | None:
-        if cell[0][1] == "large" and cell[1][1] == "bf16":
+    def omitted(levels: Mapping[str, str]) -> VariantDraft | None:
+        if levels["model"] == "large" and levels["precision"] == "bf16":
             return None
         return variant(
-            f"{cell[0][1]}_{cell[1][1]}",
-            levels=cell,
+            f"{levels['model']}_{levels['precision']}",
+            levels=levels,
             stages=(example_training,),
             estimator=example_training.outputs["model"],
         )
 
     with pytest.raises(ValueError, match="omitted matrix cell"):
-        matrix((model, precision), omitted)
+        matrix((model, precision), cast(Any, omitted))
 
-    def mismatched(cell: authoring.MatrixCell) -> VariantDraft:
+    with pytest.raises(TypeError, match="must return a variant"):
+        matrix((model, precision), cast(Any, lambda levels: levels))
+
+    def mismatched(levels: Mapping[str, str]) -> VariantDraft:
         return variant(
-            f"{cell[0][1]}_{cell[1][1]}",
+            f"{levels['model']}_{levels['precision']}",
             levels=(model.level("small"), precision.level("fp32")),
             stages=(example_training,),
             estimator=example_training.outputs["model"],
@@ -1976,10 +1982,10 @@ def test_matrix_rejects_incomplete_mismatched_or_duplicate_cells() -> None:
     with pytest.raises(ValueError, match="levels that differ"):
         matrix((model, precision), mismatched)
 
-    def duplicate(cell: authoring.MatrixCell) -> VariantDraft:
+    def duplicate(levels: Mapping[str, str]) -> VariantDraft:
         return variant(
             "same_id",
-            levels=cell,
+            levels=levels,
             stages=(example_training,),
             estimator=example_training.outputs["model"],
         )

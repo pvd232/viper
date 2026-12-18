@@ -148,19 +148,18 @@ from viper.catalog import RunQuery, catalog
 from viper.repository import read_source, resolve_root
 
 root = resolve_root()
-rows = catalog(root=root).runs(RunQuery(statuses=("succeeded",), limit=1)).items
+rows = catalog().runs(RunQuery(statuses=("succeeded",), limit=1)).items
 if not rows:
     raise RuntimeError("Run an experiment first or index its saved result.")
 run = rows[0]
 result = api.publish_run_journal(
-    root=root,
     resolved_run=root / run.run.stored_at.path,
     trusted_source_repositories=frozenset({str(read_source(root).repository)}),
 )
-print("retained source:", result.result.source)
-print("passages:", len(result.result.assertions))
-print("vectors:", len(result.result.vectors))
-print("skipped:", result.result.skipped)
+print("retained source:", result.source)
+print("passages:", len(result.assertions))
+print("vectors:", len(result.vectors))
+print("skipped:", result.skipped)
 ```
 
 Review source before granting trust. Publication verifies the saved evidence

@@ -12,6 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
+from types import MappingProxyType
 from typing import Annotated, Any, Literal, TypeVar, overload
 
 from pydantic import (
@@ -484,8 +485,7 @@ def factor(
     return FactorDraft(factor_id=factor_id, levels=levels)
 
 
-MatrixCell = tuple[tuple[FactorId, LevelId], ...]
-MatrixFactory = Callable[[MatrixCell], VariantDraft | None]
+MatrixFactory = Callable[[Mapping[FactorId, LevelId]], VariantDraft]
 
 
 def matrix(
@@ -494,9 +494,9 @@ def matrix(
 ) -> tuple[VariantDraft, ...]:
     """Build one variant for every factor-level cell in declaration order.
 
-    The factory receives a tuple containing one selected level per factor.
-    Returning ``None`` omits that cell and is rejected. The returned variant
-    must retain exactly the supplied levels and have a unique ID.
+    The factory receives a read-only mapping from factor names to selected
+    levels. Read by name and pass the mapping directly to ``variant(levels=...)``.
+    Each combination requires a uniquely named variant with those levels.
     """
     named_factors = _named_drafts(factors, "factor_id")
     if not named_factors:
@@ -506,11 +506,14 @@ def matrix(
     variant_ids: set[VariantId] = set()
     factor_ids = tuple(named_factors)
     for level_ids in product(*(item.levels for item in named_factors.values())):
-        cell = tuple(zip(factor_ids, level_ids, strict=True))
-        built = factory(cell)
-        expected_levels = dict(cell)
+        expected_levels = dict(zip(factor_ids, level_ids, strict=True))
+        built = factory(MappingProxyType(expected_levels))
         if built is None:
             raise ValueError(f"variant factory omitted matrix cell {expected_levels!r}")
+        if not isinstance(built, VariantDraft):
+            raise TypeError(
+                f"matrix factory must return a variant for {expected_levels!r}"
+            )
         if built.levels != expected_levels:
             raise ValueError(
                 "variant factory returned levels that differ from matrix cell "
@@ -529,7 +532,7 @@ def variant(
     variant_id: VariantId | None = None,
     *,
     levels: tuple[tuple[FactorId, LevelId], ...]
-    | dict[FactorId, LevelId]
+    | Mapping[FactorId, LevelId]
     | None = None,
     stages: tuple[StageDraft, ...] | dict[StageId, StageDraft],
     estimator: StageDraftOutputRef,
@@ -542,8 +545,8 @@ def variant(
     unnamed stages. Duplicate or conflicting names are rejected.
     """
     selected_levels: dict[FactorId, LevelId] = {}
-    if isinstance(levels, dict):
-        selected_levels = levels
+    if isinstance(levels, Mapping):
+        selected_levels = dict(levels)
     elif levels is not None:
         for factor_id, level_id in levels:
             if factor_id in selected_levels:

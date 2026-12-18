@@ -70,7 +70,7 @@ def issue(
     if not marker.exists():
         with marker.open("x") as workspace:
             workspace.write(ROOT_FILES["viper.toml"])
-    with o.Records.transaction(ArtifactStore(root).registry, write=True) as records:
+    with ArtifactStore(root).transaction(write=True) as records:
         return _start(records, metric, arguments, workers)
 
 
@@ -225,11 +225,11 @@ def publish(
     """Commit dependent results together and retain dispatch on failure."""
     store = ArtifactStore(root)
     rows, scope = _checked(values, verify)
-    with o.Records.transaction(store.registry, write=True) as records:
+    with store.transaction(write=True) as records:
         proof, refs = _complete(records, execution, rows, checker, scope, reason)
         yield Publication(records, proof, refs)
 
 
 def read(root: Path | None):
     """Open an authenticated read-only snapshot for independent policy replay."""
-    return o.Records.transaction(ArtifactStore(root).registry)
+    return ArtifactStore(root).transaction()

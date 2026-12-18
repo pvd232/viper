@@ -234,7 +234,7 @@ lifecycle,resume.DataLoaderResumeState,state_dict,Restore the next sample after 
 lifecycle,runs.AttemptFailure,stage_id,Attribute a failed attempt to the active stage,"""train"" / ""eval""",True,False
 lifecycle,stages.StageImplementationRef,dependencies,Verify a frozen transitive source file when the entry point is unchanged,"[[""util.py"",""a""]] / [[""util.py"",""b""]]",True,False
 lifecycle,stages.StageContextBinding,attempt_id,Reject the same stage context replayed outside its attempt,1 / 2,True,False
-lifecycle,stages.BuildOrDiagnosticApplication,kind,Allow an intermediate output from build while reserving diagnostic outputs for terminal use,"""build"" / ""diagnostic""",True,False
+lifecycle,stages._BuildOrDiagnosticApplication,kind,Allow an intermediate output from build while reserving diagnostic outputs for terminal use,"""build"" / ""diagnostic""",True,False
 lifecycle,stages.StageResult,application,Match a completed stage to the frozen application that produced it,"""application-a"" / ""application-b""",True,False
 lifecycle,stages.StageDefinition,config_type,Require the loaded decorator to bind the expected config class,"""BuildConfig"" / ""DiagnosticConfig""",True,False
 lifecycle,test_impact.TestSelection,unresolved,Distinguish complete test coverage from a declaration with no known observer,"[] / [""unobserved""]",True,False
@@ -482,6 +482,7 @@ behavior,verification._ProofWalk,walk,Reject reentry on an active owner even wit
 behavior,verification.VerificationSession,verify_producer,Keep structural producer proofs separate from execution results,"""structural proof"" / ""execution proof""",True,False
 behavior,workspace.RunWorkspaceLock,acquire,Prevent simultaneous run ownership across different attempts,false / true,True,False
 behavior,workspace.AttemptWorkspace,resolve,Reject a resolved path outside this attempt even if its name matches,"[""attempt-1"",""logs""] / [""attempt-2"",""logs""]",True,False
+behavior,api._Operation,__call__,Unwrap a single response payload for Python while preserving a structured success,"""Response"" / ""RunCompletion""",True,False
 behavior,_array_formula._Formula,_axis,Reject elementwise operations on reordered coordinate axes,"[""x"",""y""] / [""y"",""x""]",True,False
 behavior,_batch_publication.Publication,verification,Bind a summary to the verification of its own batch,"""batch-A"" / ""batch-B""",True,False
 behavior,_metric_access.MetricAccess,exact,Require authenticated exact evidence before exposing a rational value,"""certified"" / ""native""",True,False

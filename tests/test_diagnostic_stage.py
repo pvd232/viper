@@ -12,7 +12,7 @@ import viper.config as config
 import viper.metrics as metrics
 import viper.outputs as outputs
 import viper.stages as stages
-from viper.artifact_values import _FileObject
+from viper.artifact_values import Readable
 from viper.roles import DataRole
 
 PAIR_BLOCK_ID = "P2-PAC-04"
@@ -25,6 +25,7 @@ def test_diagnostic_has_one_public_identifier() -> None:
     assert hasattr(stages, "diagnostic")
     assert not hasattr(config, "DiagnoseConfig")
     assert not hasattr(stages, "diagnose")
+    assert not hasattr(stages, "BuildOrDiagnosticApplication")
 
 
 def test_diagnostic_decorator_binds_the_diagnostic_kind() -> None:
@@ -50,13 +51,16 @@ def test_diagnostic_spec_is_in_frozen_and_resolved_unions() -> None:
     resolved_mapping = TypeAdapter(stages.StageResultUnion).json_schema()[
         "discriminator"
     ]["mapping"]
-    assert "BuildOrDiagnosticApplication" in spec_mapping["diagnostic"]
+    assert spec_mapping["diagnostic"] == spec_mapping["build"]
+    assert spec_mapping["diagnostic"] != spec_mapping["eval"]
     assert "ComputationResult" in resolved_mapping["diagnostic"]
 
 
 def test_diagnostic_spec_has_no_optimization_objective() -> None:
-    """Keep diagnostics descriptive rather than optimizing."""
-    assert "objective" not in stages.BuildOrDiagnosticApplication.model_fields
+    """Keep diagnostics descriptive and reject optimization objectives."""
+    schema = TypeAdapter(stages.StageApplicationUnion).json_schema()
+    selected = schema["discriminator"]["mapping"]["diagnostic"].split("/")[-1]
+    assert "objective" not in schema["$defs"][selected]["properties"]
 
 
 def test_diagnostic_output_can_be_terminal_result() -> None:
@@ -69,7 +73,7 @@ def test_diagnostic_output_can_be_terminal_result() -> None:
     def inspect_model(context: object) -> None:
         del context
 
-    def load_bytes(path: _FileObject) -> bytes:
+    def load_bytes(path: Readable) -> bytes:
         return path.read_bytes()
 
     diagnostic_stage = authoring.stage(
@@ -107,7 +111,7 @@ def test_diagnostic_output_cannot_feed_a_later_stage() -> None:
     def consume_report(context: object) -> None:
         del context
 
-    def load_bytes(path: _FileObject) -> bytes:
+    def load_bytes(path: Readable) -> bytes:
         return path.read_bytes()
 
     diagnostic_stage = authoring.stage(
@@ -164,4 +168,4 @@ def test_diagnostic_rejects_an_objective_field() -> None:
     """Reject persisted diagnostic documents that request optimization."""
     payload = {"kind": "diagnostic", "schema_version": 1, "objective": {}}
     with pytest.raises(ValidationError, match="objective"):
-        stages.BuildOrDiagnosticApplication.model_validate(payload)
+        TypeAdapter(stages.StageApplicationUnion).validate_python(payload)

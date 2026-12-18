@@ -40,7 +40,7 @@ from .references import (
     is_local_file,
     same_git_repository,
 )
-from .repository import read_local_git_source, read_source
+from .repository import read_local_git_source, read_source, resolve_root
 from .storage import (
     ArtifactStore,
     LocalStoreError,
@@ -60,6 +60,22 @@ def run_git(repository_root: Path, *arguments: str) -> bytes:
         raise VerificationError("local Git evidence could not be read") from exc
 
 
+def run_source_policy(
+    checkout: Path | None, trusted_source_repositories: frozenset[str] | None
+) -> tuple[VerificationPolicy, Path | None]:
+    """Use only the caller's checkout history unless trust is explicit."""
+    if trusted_source_repositories is not None:
+        return VerificationPolicy(trusted_source_repositories), None
+    try:
+        local = resolve_root(checkout)
+        repository = str(read_source(local).repository)
+    except (OSError, ValueError) as exc:
+        raise VerificationError(
+            "run verification requires a local Git workspace or explicit source trust"
+        ) from exc
+    return VerificationPolicy(frozenset({repository})), local
+
+
 class RunFetcher:
     """Read files and remember checks already completed during this execution."""
 
@@ -70,6 +86,7 @@ class RunFetcher:
         source_repository: str,
         *,
         cache_root: Path | None = None,
+        local_source: Path | None = None,
     ) -> None:
         """Set up file access for one execution.
 
@@ -85,6 +102,7 @@ class RunFetcher:
             raise ValueError("scoped file store belongs to another workspace")
         self.store = store
         self.source_repository = source_repository
+        self._local_source = local_source
         self.cache_root = (
             cache_root or self.repository_root / ".viper/cache"
         ).resolve()
@@ -227,6 +245,15 @@ class RunFetcher:
         self, location: GitFileRef, *, authenticate: bool = False
     ) -> tuple[Path, bytes]:
         """Read Git itself before accepting an unproved file coordinate."""
+        if self._local_source is not None:
+            try:
+                return self._local_source, read_local_git_source(
+                    self._local_source, location
+                )
+            except (OSError, ValueError) as exc:
+                raise VerificationError(
+                    "source requires the pinned local Git history"
+                ) from exc
         try:
             return self._local_git_file(location, authenticate=authenticate)
         except VerificationError:
@@ -269,6 +296,11 @@ class RunFetcher:
         """Resolve only bytes proved to belong to this pinned Git address."""
         try:
             proof = self.store.registry.git_file_proof(location)
+            if self._local_source is not None:
+                # A cached proof or a matching URL cannot authorize new source.
+                authenticate = (
+                    location not in self._authenticated_files or proof is None
+                )
             fetched = (
                 self._actual_git_file(location, authenticate=True)
                 if authenticate
@@ -297,6 +329,8 @@ class RunFetcher:
                 self.store.registry.register_git_file(proof, raw)
                 self._hold(reference)
                 path = self.store.cache_verified_bytes(reference, raw)
+                if authenticate:
+                    self._authenticated_files.add(location)
             else:
                 assert proof is not None
                 reference = proof.reference
@@ -329,7 +363,6 @@ class RunFetcher:
                 raise VerificationError(
                     "executable source requires the pinned commit in Git"
                 ) from error
-            self._authenticated_files.add(location)
             return raw
         return self(location)
 

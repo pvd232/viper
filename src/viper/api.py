@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import sqlite3
+import warnings
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import wraps
 from inspect import Parameter, signature
 from pathlib import Path
@@ -14,11 +15,13 @@ from typing import (
     Generic,
     Literal,
     ParamSpec,
+    Protocol,
     Self,
     TypeVar,
     cast,
     get_args,
     get_type_hints,
+    overload,
 )
 
 import yaml
@@ -37,10 +40,16 @@ from pydantic_core import core_schema
 
 from ._artifact_selection import select_artifact
 from ._offload import PublicationError, PublicationRetryError
+from ._projections import WIRE_NAMES as _WIRE_NAMES
 from ._schema import ArtifactName
-from ._source import RunFetcher, run_git
+from ._source import RunFetcher, run_git, run_source_policy
 from ._storage_registry import StorageRegistryError
-from ._terminal import read_local_benchmark_terminal, read_local_run_terminal
+from ._terminal import (
+    read_local_benchmark_terminal,
+    read_local_run_terminal,
+    read_run_document,
+    run_key,
+)
 from .artifact_values import ArtifactPointer, StageArtifactRef
 from .artifacts import ArtifactStorageStatus, artifact_storage, artifact_storage_many
 from .authoring import StageSelectionError, run_artifact
@@ -65,6 +74,7 @@ from .evidence import (
     StorageFetcher,
     VerificationError,
     VerificationPolicy,
+    VerifiedRunResult,
 )
 from .execution import stage as execute_stage_run
 from .execution._attempt import execute_attempt as execute_run
@@ -114,12 +124,12 @@ from .references import (
     PlanFile,
     ResolvedFileRef,
     RunFile,
+    RunKey,
 )
 from .repository import (
     InitConflict,
     InitError,
     PathError,
-    resolve_execution_path,
     resolve_path,
     resolve_root,
     workspace_package_name,
@@ -684,10 +694,11 @@ def _check_selection(operation: OperationName, args: dict[str, Any]) -> dict[str
 
 
 def _request_adapter(
-    operation: OperationName, handler: Handler
+    operation: OperationName, handler: Handler, *, wire: bool = False
 ) -> TypeAdapter[dict[str, Any]]:
-    """Compile named operands to a closed object schema without invoking the handler."""
+    """Validate the public signature or its explicit transport operands."""
     hints = get_type_hints(handler, include_extras=True)
+    aliases = _WIRE_NAMES.get(operation, {}) if wire else {}
 
     def schema(_: Any, build: GetCoreSchemaHandler) -> core_schema.CoreSchema:
         fields: dict[str, core_schema.TypedDictField] = {}
@@ -696,11 +707,20 @@ def _request_adapter(
                 raise TypeError("operation arguments must be keyword-only")
             if name in _LOCAL:
                 continue
-            field = build.generate_schema(hints[name])
+            annotation = hints[name]
             required = param.default is Parameter.empty
+            if name in aliases and name != "root":
+                annotation = RestoreRequestReference if operation == "restore" else Path
+                required = True
+            if aliases and name == "trusted_source_repositories":
+                annotation = Annotated[frozenset[str], Field(min_length=1)]
+                required = True
+            field = build.generate_schema(annotation)
             if not required:
                 field = core_schema.with_default_schema(field, default=param.default)
-            fields[name] = core_schema.typed_dict_field(field, required=required)
+            fields[aliases.get(name, name)] = core_schema.typed_dict_field(
+                field, required=required
+            )
         return core_schema.no_info_after_validator_function(
             lambda args: _check_selection(operation, args),
             core_schema.typed_dict_schema(fields, extra_behavior="forbid"),
@@ -709,34 +729,79 @@ def _request_adapter(
     return TypeAdapter(Annotated[dict[str, Any], GetPydanticSchema(schema)])
 
 
-def _operation(
-    name: OperationName, effect: OperationEffect
-) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
-    """Use the same validation for direct Python calls and serialized operands."""
+class _Operation(Protocol):
+    """Preserve keyword completion while exposing the operation's direct value."""
 
-    def register(handler: Callable[_P, _R]) -> Callable[_P, _R]:
+    @overload
+    def __call__(
+        self, handler: Callable[_P, Response[_Op, _Payload]], /
+    ) -> Callable[_P, _Payload]: ...
+
+    @overload
+    def __call__(self, handler: Callable[_P, _R], /) -> Callable[_P, _R]: ...
+
+
+def _operation(name: OperationName, effect: OperationEffect) -> _Operation:
+    """Expose typed Python values and retain protocol responses for dispatch."""
+
+    def register(handler: Handler) -> Callable[..., Any]:
         if name in HANDLER_REGISTRY:
             raise ValueError(f"duplicate operation {name}")
         adapter = _request_adapter(name, handler)
-        dependencies = _LOCAL.intersection(signature(handler).parameters)
+        params = signature(handler)
+        dependencies = _LOCAL.intersection(params.parameters)
+        aliases = _WIRE_NAMES.get(name, {})
+        if not aliases.keys() <= params.parameters.keys():
+            raise TypeError(f"unknown Python selector for {name}")
+        wire_adapter = (
+            _request_adapter(name, handler, wire=True) if aliases else adapter
+        )
 
         @wraps(handler)
-        def invoke(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        def execute(**request: Any) -> SuccessModel:
+            # Dispatch has already validated transport arguments and applied
+            # workspace bindings. Translate only the declared wire selectors.
+            for parameter, key in aliases.items():
+                value = request.pop(key)
+                if isinstance(value, LocalRunPath):
+                    value = value.path
+                elif isinstance(value, ViperCloudRunReference):
+                    value = value.uri
+                request[parameter] = value
+            return handler(**request)
+
+        @wraps(handler)
+        def transport(**payload: Any) -> SuccessModel:
+            return execute(**wire_adapter.validate_python(payload))
+
+        @wraps(handler)
+        def invoke(*args: Any, **kwargs: Any) -> Any:
             if args:
                 raise TypeError("supply named operation arguments")
-            supplied = dict(kwargs)
-            local = {k: supplied.pop(k) for k in dependencies if k in supplied}
-            return cast(Callable[..., _R], handler)(
-                **adapter.validate_python(supplied), **local
-            )
+            local = {k: kwargs.pop(k) for k in dependencies if k in kwargs}
+            response = handler(**adapter.validate_python(kwargs), **local)
+            if isinstance(response, Response):
+                for warning in response.warnings:
+                    warnings.warn(warning, stacklevel=2)
+                return response.result
+            return response
 
-        _IMPLEMENTATIONS[name] = handler
-        HANDLER_REGISTRY[name] = invoke
-        REQUEST_REGISTRY[name] = adapter
+        success = get_type_hints(handler)["return"]
+        if issubclass(success, Response):
+            payload = success.model_fields["result"].annotation
+            invoke.__annotations__ = {
+                **get_type_hints(handler, include_extras=True),
+                "return": payload,
+            }
+            setattr(invoke, "__signature__", params.replace(return_annotation=payload))
+
+        _IMPLEMENTATIONS[name] = execute
+        HANDLER_REGISTRY[name] = transport
+        REQUEST_REGISTRY[name] = wire_adapter
         OPERATION_EFFECTS[name] = effect
         return invoke
 
-    return register
+    return cast(_Operation, register)
 
 
 @_operation("validate_stage", "excluded")
@@ -1268,25 +1333,18 @@ def retry_publication(
 @_operation("export_run", "excluded")
 def export_run(
     *,
-    resolved_run: Path,
+    run: RunKey,
     output: Path,
     root: Path | None = None,
-    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
+    trusted_source_repositories: frozenset[str] | None = None,
 ) -> ExportRunSuccess:
-    """Export one verified terminal run to a portable evidence bundle."""
-    repository_root = _root(root or resolved_run.absolute(), "export_run")
-    selected = (
-        resolved_run
-        if resolved_run.is_absolute()
-        else resolved_run.absolute()
-        if root is None
-        else repository_root / resolved_run
-    )
-    with _errors("export_run", path=resolved_run):
+    """Export a saved run by ID, manifest, cloud URI or immutable reference."""
+    path = run.stored_at.path if isinstance(run, RunFile) else run
+    with _errors("export_run", path=path):
         result = execute_run_export(
-            selected,
+            run,
             output,
-            root=repository_root,
+            root=root,
             trusted_source_repositories=trusted_source_repositories,
         )
     return ExportRunSuccess(operation="export_run", result=result)
@@ -1324,26 +1382,52 @@ def _verify_document(
         )
 
 
+def _verify_run(
+    run: RunKey,
+    root: Path | None,
+    trusted_source_repositories: frozenset[str] | None,
+    operation: OperationName,
+    fetcher: StorageFetcher | None,
+    **details: Any,
+) -> VerifiedRunResult:
+    """Resolve evidence and authorize source independently of submitted paths."""
+    path = run.stored_at.path if isinstance(run, RunFile) else run
+    with _errors(operation, **(details or {"path": path})), ExitStack() as readers:
+        workspace, selected = run_key(run, root)
+        workspace = _root(workspace, operation)
+        policy, local_source = run_source_policy(root, trusted_source_repositories)
+        if local_source is None:
+            reader = _local_fetcher(workspace, fetcher)
+        elif fetcher is not None:
+            raise VerificationError("a custom fetcher requires explicit source trust")
+        else:
+            reader = RunFetcher(
+                workspace,
+                ArtifactStore(workspace),
+                next(iter(policy.trusted_source_repositories)),
+                local_source=local_source,
+            )
+        if fetcher is None and isinstance(reader, RunFetcher):
+            readers.enter_context(reader)
+        _, document = read_run_document(selected, root=workspace, fetcher=reader)
+        return verify_run_result(document, policy=policy, fetcher=reader)
+
+
 @_operation("verify_run", "read_effect")
 def verify_run(
     *,
-    path: Path,
+    run: RunKey,
     root: Path | None = None,
-    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
+    trusted_source_repositories: frozenset[str] | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> VerifyRunSuccess:
-    """Verify a saved terminal run at path using user-approved source repository URLs.
+    """Verify a run by ID, manifest, cloud URI or immutable reference.
 
-    May retrieve files or execute artifact loaders.
+    Source defaults to the caller's local Git history. Pass approved repositories
+    for external retrieval or a custom fetcher. Verification may execute loaders.
     """
-    verified = _verify_document(
-        path,
-        root,
-        trusted_source_repositories,
-        "verify_run",
-        RunResult,
-        verify_run_result,
-        fetcher,
+    verified = _verify_run(
+        run, root, trusted_source_repositories, "verify_run", fetcher
     )
     return VerifyRunSuccess(
         run_id=verified.plan.run.run_id,
@@ -1357,21 +1441,13 @@ def verify_run(
 @_operation("lineage", "read_effect")
 def lineage(
     *,
-    path: Path,
+    run: RunKey,
     root: Path | None = None,
-    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
+    trusted_source_repositories: frozenset[str] | None = None,
     fetcher: StorageFetcher | None = None,
 ) -> LineageSuccess:
-    """Verify one terminal run and return its upstream lineage graph."""
-    verified = _verify_document(
-        path,
-        root,
-        trusted_source_repositories,
-        "lineage",
-        RunResult,
-        verify_run_result,
-        fetcher,
-    )
+    """Verify a saved run and return its upstream lineage graph."""
+    verified = _verify_run(run, root, trusted_source_repositories, "lineage", fetcher)
     result = build_lineage(verified)
     return LineageSuccess(operation="lineage", result=result)
 
@@ -1379,34 +1455,31 @@ def lineage(
 @_operation("compare_runs", "read_effect")
 def compare_runs(
     *,
-    left_path: Path,
-    right_path: Path,
+    left: RunKey,
+    right: RunKey,
     left_root: Path | None = None,
     right_root: Path | None = None,
-    trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
+    trusted_source_repositories: frozenset[str] | None = None,
     left_fetcher: StorageFetcher | None = None,
     right_fetcher: StorageFetcher | None = None,
 ) -> CompareRunsSuccess:
-    """Verify two terminal runs and compare all of their connected evidence."""
-    with _errors("compare_runs", left_path=left_path, right_path=right_path):
-        left, right = (
-            _verify_document(
-                path,
-                root,
-                trusted_source_repositories,
-                "compare_runs",
-                RunResult,
-                verify_run_result,
-                fetcher,
-                left_path=left_path,
-                right_path=right_path,
-            )
-            for root, path, fetcher in (
-                (left_root, left_path, left_fetcher),
-                (right_root, right_path, right_fetcher),
-            )
+    """Verify two saved runs and compare their connected evidence."""
+    verified_left, verified_right = (
+        _verify_run(
+            run,
+            root,
+            trusted_source_repositories,
+            "compare_runs",
+            fetcher,
+            left_path=left.stored_at.path if isinstance(left, RunFile) else left,
+            right_path=right.stored_at.path if isinstance(right, RunFile) else right,
         )
-    result = compare_verified_runs(left, right)
+        for root, run, fetcher in (
+            (left_root, left, left_fetcher),
+            (right_root, right, right_fetcher),
+        )
+    )
+    result = compare_verified_runs(verified_left, verified_right)
     return CompareRunsSuccess(operation="compare_runs", result=result)
 
 
@@ -1532,38 +1605,18 @@ def init_workspace(
 @_operation("restore", "execute")
 def restore_artifacts(
     *,
-    run_reference: RestoreRequestReference,
-    repository_root: Path | None = None,
+    run: RunKey,
+    root: Path | None = None,
     artifacts: tuple[StageArtifactRef, ...] = (),
     output: Path | None = None,
 ) -> RestoreSuccess:
-    """Restore selected verified artifacts from a saved run.
-
-    Specify stage_id and artifact_name, and an optional output destination.
-    """
-    selected = run_reference
-    if isinstance(selected, LocalRunPath) and repository_root is None:
-        with _errors("restore", path=selected.path):
-            repository_root, source = resolve_execution_path(
-                selected.path,
-                require_git=requires_git_root("restore"),
-                operation="write",
-            )
-    else:
-        repository_root = _root(repository_root, "restore")
-        if isinstance(selected, LocalRunPath):
-            source = selected.path
-        elif isinstance(selected, ViperCloudRunReference):
-            source = selected.uri
-        else:
-            source = selected
-    with _errors(
-        "restore",
-        path=selected.path if isinstance(selected, LocalRunPath) else repository_root,
-    ):
+    """Restore selected artifacts by run ID, manifest, cloud URI or reference."""
+    path = run.stored_at.path if isinstance(run, RunFile) else run
+    with _errors("restore", path=path):
+        workspace, selected = run_key(run, root)
         result = restore_run_artifacts(
-            source,
-            root=repository_root,
+            selected,
+            root=_root(workspace, "restore"),
             artifacts=artifacts,
             output=output,
         )
@@ -2094,7 +2147,7 @@ __all__ = sorted(
         *(
             handler.__name__
             for handler in HANDLER_REGISTRY.values()
-            if handler not in (run_request, retry_request, export_run)
+            if handler.__name__ not in ("run_request", "retry_request", "export_run")
         ),
     }
 )

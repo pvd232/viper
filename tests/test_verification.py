@@ -132,15 +132,16 @@ from viper.runtime import (
 )
 from viper.serialization import document_digest, semantic_document_digest
 from viper.stages import (
-    BuildOrDiagnosticApplication,
     ComputationApplicationUnion,
     ComputationResult,
     DownloadApplication,
     DownloadResult,
     EvalApplication,
+    StageApplicationUnion,
     StageContextBinding,
     StageInvocationReceipt,
     TrainApplication,
+    _BuildOrDiagnosticApplication,
 )
 from viper.storage import ArtifactStore
 from viper.verification import (
@@ -359,7 +360,7 @@ def run_spec(
         )
         if isinstance(spec, TrainApplication):
             documents[str(spec.implementation.path)] = b"def fit(context):\n    pass\n"
-        elif isinstance(spec, BuildOrDiagnosticApplication) and spec.kind == "build":
+        elif isinstance(spec, _BuildOrDiagnosticApplication) and spec.kind == "build":
             documents[str(spec.implementation.path)] = (
                 b"def build_prior(context):\n    pass\n"
             )
@@ -434,9 +435,9 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
     )
 
 
-def build_spec() -> BuildOrDiagnosticApplication:
+def build_spec() -> _BuildOrDiagnosticApplication:
     """Build a valid prior-construction request."""
-    return BuildOrDiagnosticApplication(
+    return _BuildOrDiagnosticApplication(
         kind="build",
         implementation=stage_implementation_ref(
             "domain/prior_builder.py",
@@ -485,7 +486,7 @@ def resolved_environment(lock_raw: bytes) -> ResolvedGCEEnv:
 def invocation_evidence(
     run: RunPlan,
     stage_id: str,
-    stage: TrainApplication | BuildOrDiagnosticApplication,
+    stage: TrainApplication | _BuildOrDiagnosticApplication,
     *,
     inputs: dict[str, str],
     started_at: datetime,
@@ -1280,7 +1281,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 "artifact_name": keys.MODEL,
             },
         }
-        consumer = BuildOrDiagnosticApplication.model_validate(consumer_payload)
+        consumer = _BuildOrDiagnosticApplication.model_validate(consumer_payload)
         run, documents = run_spec(
             [("train", first), ("train_02", second), ("build", consumer)]
         )
@@ -1946,7 +1947,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
     def test_plan_accepts_terminal_diagnostic_output(self) -> None:
         """Allow diagnostics as an ordinary run's terminal result."""
         build = build_spec()
-        diagnostic = BuildOrDiagnosticApplication(
+        diagnostic = _BuildOrDiagnosticApplication(
             kind="diagnostic",
             implementation=build.implementation,
             config_type=config_type_ref("diagnostic"),
@@ -2931,17 +2932,16 @@ def test_stage_tag_selects_config_before_decoding(kind: str) -> None:
         if kind == "build"
         else (config.DiagnosticConfig, config.BuildConfig)
     )
-    selected = BuildOrDiagnosticApplication.model_validate(fields)
+    application = TypeAdapter(StageApplicationUnion)
+    selected = application.validate_python(fields)
+    assert isinstance(selected, _BuildOrDiagnosticApplication)
     assert type(selected.config) is expected
-    assert (
-        BuildOrDiagnosticApplication.model_validate_json(selected.model_dump_json())
-        == selected
-    )
+    assert application.validate_json(selected.model_dump_json()) == selected
     with pytest.raises(ValidationError, match="config"):
-        BuildOrDiagnosticApplication.model_validate({**fields, "config": wrong()})
+        application.validate_python({**fields, "config": wrong()})
     del fields["kind"]
     with pytest.raises(ValidationError, match="kind"):
-        BuildOrDiagnosticApplication.model_validate(fields)
+        application.validate_python(fields)
 
 
 def test_proof_failure_retries_and_active_owner_beats_cache() -> None:

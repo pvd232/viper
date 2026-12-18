@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import (
     Any,
     Literal,
+    assert_type,
     cast,
     get_args,
     get_origin,
@@ -46,7 +47,6 @@ from viper.api import (
     HANDLER_REGISTRY,
     REQUEST_REGISTRY,
     CompareRunsSuccess,
-    LocalRunPath,
     OperationName,
     SuccessModel,
     ViperError,
@@ -86,7 +86,7 @@ from viper.execution.results import (
     ExperimentRunResult,
     RunExecutionResult,
 )
-from viper.inspection import Change
+from viper.inspection import AttemptJournalStatus, Change
 from viper.journal import DurableJournal
 from viper.knowledge import (
     CatalogKnowledgeRecord,
@@ -130,8 +130,8 @@ def test_compare_runs_resolves_each_workspace_once(
         for root in roots
     )
     request = dict(
-        left_path=paths[0],
-        right_path=paths[1],
+        left=paths[0],
+        right=paths[1],
         left_root=roots[0] if explicit_roots else None,
         right_root=roots[1] if explicit_roots else None,
         trusted_source_repositories=POLICY.trusted_source_repositories,
@@ -149,7 +149,7 @@ def test_compare_runs_resolves_each_workspace_once(
     result = api.compare_runs(
         **request, left_fetcher=store.fetch, right_fetcher=store.fetch
     )
-    assert result.result.identical
+    assert result.identical
     assert probes == list(roots)
 
     (roots[1] / "saved/resolved.yaml").write_text("invalid: document\n")
@@ -161,6 +161,22 @@ def test_compare_runs_resolves_each_workspace_once(
         "left_path": str(paths[0]),
         "right_path": str(paths[1]),
     }
+
+
+def test_python_return_types_match_transport_payloads() -> None:
+    """Expose the declared payload to introspection for every registered operation."""
+    for operation in api.OPERATIONS:
+        success = api.operation_success_model(operation)
+        expected = (
+            success.model_fields["result"].annotation
+            if issubclass(success, api.Response)
+            else success
+        )
+        python_call = getattr(api, HANDLER_REGISTRY[operation].__name__)
+        assert get_type_hints(python_call)["return"] == expected
+        assert (
+            inspect.signature(python_call, eval_str=True).return_annotation == expected
+        )
 
 
 def test_mcp_tool_schemas_match_typed_operations() -> None:
@@ -426,7 +442,7 @@ def test_knowledge_operations_match_python_cli_and_mcp(
     )
 
     assert published["result"]["record"]["sha256"]
-    assert cli_result["result"] == python_result.result.model_dump(mode="json")
+    assert cli_result["result"] == python_result.model_dump(mode="json")
     assert mcp_result.structured_content["result"] == cli_result["result"]
     read_tools = {tool.name for tool in tool_registry("read")}
     execute_tools = {tool.name for tool in tool_registry("execute")}
@@ -505,7 +521,9 @@ def test_failure_details_redact_credentials() -> None:
     assert value["details"]["secret_name"] == "<redacted>"
 
 
-def test_status_returns_latest_durable_attempt_state(tmp_path: Path) -> None:
+def test_status_returns_latest_durable_attempt_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Expose a local attempt journal through the typed API."""
     journal_path = tmp_path / "journal.jsonl"
     journal = DurableJournal(journal_path)
@@ -515,10 +533,21 @@ def test_status_returns_latest_durable_attempt_state(tmp_path: Path) -> None:
         recorded_at=datetime(2026, 8, 22, tzinfo=UTC),
     )
 
-    result = status(path=journal_path).result
+    result = assert_type(status(path=journal_path), AttemptJournalStatus)
 
     assert result.state == "allocated"
     assert result.next_states == ("preflighting", "terminal")
+
+    success = api.StatusSuccess
+    monkeypatch.setattr(
+        api, "StatusSuccess", lambda **kwargs: success(**kwargs, warnings=("stale",))
+    )
+    with pytest.warns(UserWarning, match="stale"):
+        assert status(path=journal_path) == result
+    response = dispatch("status", {"path": journal_path})
+    assert isinstance(response, success)
+    assert response.warnings == ("stale",)
+    assert response.result == result
 
 
 def test_restore_result_matches_python_api_and_cli(
@@ -572,8 +601,8 @@ def test_restore_result_matches_python_api_and_cli(
     monkeypatch.setattr("viper.api.restore_run_artifacts", fake_restore)
     monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
     request = dict(
-        run_reference=LocalRunPath(path=Path("runs/example/resolved.yaml")),
-        repository_root=tmp_path,
+        run=Path("runs/example/resolved.yaml"),
+        root=tmp_path,
         artifacts=(selector,),
         output=Path("model.bin"),
     )
@@ -595,7 +624,10 @@ def test_restore_result_matches_python_api_and_cli(
     output = capsys.readouterr().out
 
     assert status == 0
-    assert json.loads(output) == json.loads(result_json_bytes(direct))
+    assert direct == expected
+    assert json.loads(output) == api.RestoreSuccess(
+        operation="restore", result=direct
+    ).model_dump(mode="json")
     assert calls == [
         (
             tmp_path,
@@ -657,7 +689,7 @@ def test_restore_result_matches_python_api_and_cli(
     target.touch()
     for path in (Path("..") / manifest, manifest, target):
         restore_artifacts(
-            run_reference=LocalRunPath(path=path),
+            run=path,
             artifacts=(selector,),
             output=Path("model.bin"),
         )
@@ -739,8 +771,10 @@ def test_run_many_result_matches_python_api_and_cli(
     output = capsys.readouterr().out
 
     assert status == 0
-    assert direct.result == expected
-    assert json.loads(output) == json.loads(result_json_bytes(direct))
+    assert direct == expected
+    assert json.loads(output) == api.RunManySuccess(
+        operation="run_many", result=direct
+    ).model_dump(mode="json")
     assert calls == [
         (tmp_path, (run_spec,), 2, 5.0, True),
         (tmp_path, (run_spec,), 2, 5.0, True),
@@ -810,7 +844,10 @@ def test_catalog_result_matches_python_api_and_cli(
     output = capsys.readouterr().out
 
     assert status_code == 0
-    assert json.loads(output) == json.loads(result_json_bytes(direct))
+    assert direct == expected
+    assert json.loads(output) == api.CatalogRefreshSuccess(
+        operation="catalog_refresh", result=direct
+    ).model_dump(mode="json")
     assert calls == [(run_path,), (run_path,)]
 
     monkeypatch.setattr("viper.api.catalog", lambda root: Catalog(root))
@@ -822,7 +859,9 @@ def test_catalog_result_matches_python_api_and_cli(
     )
     output = capsys.readouterr().out
     assert status_code == 0
-    assert json.loads(output) == json.loads(result_json_bytes(search))
+    assert json.loads(output) == api.SearchRunsSuccess(
+        operation="search_runs", result=search
+    ).model_dump(mode="json")
 
 
 @pytest.mark.parametrize(
@@ -836,8 +875,10 @@ def test_configuration_only_workspace_queries_match_all_surfaces(
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     Catalog(tmp_path).refresh()
     request = REQUEST_REGISTRY[operation].validate_python({"root": tmp_path})
-    direct = HANDLER_REGISTRY[operation](**request)
-    expected = json.loads(result_json_bytes(direct))
+    response = HANDLER_REGISTRY[operation](**request)
+    assert isinstance(response, api.Response)
+    assert getattr(api, operation)(**request) == response.result
+    expected = json.loads(result_json_bytes(response))
     assert main(["--json", operation.replace("_", "-"), "--root", str(tmp_path)]) == 0
     assert json.loads(capsys.readouterr().out) == expected
     assert build_server(tmp_path, "read")
@@ -1186,7 +1227,7 @@ def test_knowledge_query_routes_to_the_selected_catalog_method(
         "catalog",
         lambda **kwargs: SimpleNamespace(**{typed.kind: search}),
     )
-    assert search_knowledge(**request).result == page
+    assert search_knowledge(**request) == page
     assert calls == [typed]
 
 

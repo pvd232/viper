@@ -1,5 +1,7 @@
 """Compare training on two or three rows across two replicate seeds."""
 
+from collections.abc import Mapping
+
 from examples.cpu_quickstart import fit, load_json, load_state, mse
 from examples.workflow_functions import RowLimit, limit_rows, load_text
 from viper import execution
@@ -16,18 +18,19 @@ from viper.authoring import (
 )
 from viper.metrics import min
 from viper.outputs import output
-from viper.repository import resolve_root
 from viper.roles import DataRole
 
-training_rows = factor("training_rows", levels=("two", "three"))
+row_counts = {"two": 2, "three": 3}
+training_rows = factor("training_rows", levels=tuple(row_counts))
 
 
-def training_variant(name: str, rows: int, level: str) -> VariantDraft:
+def training_variant(levels: Mapping[str, str]) -> VariantDraft:
     """Connect row selection to the complete quickstart training function."""
+    size = levels["training_rows"]
     prepared = stage(
         limit_rows,
         stage_id="prepare",
-        config=RowLimit(rows=rows),
+        config=RowLimit(rows=row_counts[size]),
         inputs=(
             input("dataset", path="examples/data/tiny.csv", data_role=DataRole.TRAIN),
         ),
@@ -55,12 +58,9 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
         objective=min(mse),
     )
     return variant(
-        name,
-        levels=(training_rows.level(level),),
-        stages=(
-            prepared,
-            training,
-        ),
+        f"{size}_rows",
+        levels=levels,
+        stages=(prepared, training),
         estimator=training.outputs["model"],
     )
 
@@ -68,22 +68,14 @@ def training_variant(name: str, rows: int, level: str) -> VariantDraft:
 study = experiment(
     experiment_id="training_rows",
     factors=(training_rows,),
-    variants=matrix(
-        (training_rows,),
-        lambda cell: training_variant(
-            f"{cell[0][1]}_rows",
-            2 if cell[0][1] == "two" else 3,
-            cell[0][1],
-        ),
-    ),
+    variants=matrix((training_rows,), training_variant),
     replicates=(replicate(seed=7), replicate(seed=19)),
 )
 
 
 if __name__ == "__main__":
     drafts = expand(study)
-    root = resolve_root()
-    batch = execution.run_many(drafts, root=root, max_concurrency=2)
+    batch = execution.run_many(drafts, max_concurrency=2)
     for entry in batch.runs:
         if entry.result is not None:
             print(f"{entry.run_id}: {entry.result.status} {entry.result.path}")

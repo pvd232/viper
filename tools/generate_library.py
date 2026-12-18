@@ -448,7 +448,10 @@ def library() -> tuple[list[Module], Schema, Bindings, list[Reduction], Evidence
             json.loads(routes),
             json.loads(products),
             json.loads(summary_schema),
-            json.loads(signatures),
+            [
+                dict(endpoint, wire_names=wire_names)
+                for endpoint, wire_names in json.loads(signatures)
+            ],
             json.loads(views),
             json.loads(runtime),
             json.loads(surfaces),
@@ -850,10 +853,10 @@ def review(
     # The reviewed keys are frozen independently of regenerated CSVs.
     # Lean proves that the final group follows Reduction.compiler exactly.
     # Pin both inventories so compiler additions cannot hide an original omission.
-    compiler = {(p, n) for p, n, *_ in behavior[-55:]}
+    compiler = {(p, n) for p, n, *_ in behavior[-56:]}
     additions = "\n".join(f"{p}:{n}" for p, n in sorted(compiler))
     if hashlib.sha256(additions.encode()).hexdigest() != (
-        "1a050d51975956d7f9f1c983da27598a8e4ce5d39d3cf60216aca93c25f9fa56"
+        "fd0d422b839b68cbb8729e6b34b8347593de255a6e3a0d8236a73f5eb4d28631"
     ):
         raise ValueError("changed compiler decision coverage")
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(extra - compiler))
@@ -872,6 +875,17 @@ def review(
 def index(modules: list[Module], schema: Schema, evidence: Evidence) -> str:
     """Generate the runtime projection vocabulary without importing host modules."""
     products = {tuple(p) for p in evidence[3]}
+    wire_names = {}
+    for endpoint in evidence[5]:
+        names_by_argument = {
+            arg["name"]: wire
+            for arg, wire in zip(
+                endpoint["inputs"], endpoint["wire_names"], strict=True
+            )
+            if arg["name"] != wire
+        }
+        if names_by_argument:
+            wire_names[endpoint["operation"]] = names_by_argument
     names = tuple(k for k, _ in evidence[4])
     nullable = tuple(k for k, optional in evidence[4] if optional)
     if not names or len(set(names)) != len(names):
@@ -886,6 +900,7 @@ def index(modules: list[Module], schema: Schema, evidence: Evidence) -> str:
         f"SUMMARY_FIELDS = {names!r}  # noqa: E501",
         f"SUMMARY_NULLABLE = {nullable!r}  # noqa: E501",
         f"OUTPUT_KIND: dict[str, str] = {dict(evidence[2])!r}  # noqa: E501",
+        f"WIRE_NAMES: dict[str, dict[str, str]] = {wire_names!r}  # noqa: E501",
         "WIRE_SHAPES: dict[str, str] = "
         f"{ {t[0]: t[1] for t in evidence[1]}!r}  # noqa: E501",
         *(f"{name} = {tuple(sql)!r}  # noqa: E501" for name, sql in schema.items()),

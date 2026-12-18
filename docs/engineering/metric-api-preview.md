@@ -15,7 +15,7 @@ the public API review.
 - Run bundles carry the evidence for their metric streams. The recipient
   supplies the trusted manifest digest and Git source history. Validation
   reconstructs the necessary records in an isolated registry.
-- The Lean generator now links 161 Python modules, 519 classes and 1,821
+- The Lean generator now links 161 Python modules, 520 classes and 1,821
   fields. The 259 original passive declarations remain in the audit.
 
 For an existing run, use `artifact(result.path)` or `artifact(result.run_id)`.
@@ -39,6 +39,7 @@ Pass `metrics=(metrics.measure(pair_score),)` when declaring the stage. Inside t
 ```python
 ref = context.metrics[pair_score].record(**groups, epoch=1, step=2)
 result = metrics.load(ref)
+print(result.metric_id, result.epoch, result.step)
 print(result.status, result["dot"])
 ```
 

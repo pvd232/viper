@@ -422,8 +422,10 @@ carry the same information.
 
 ### Migration
 
-Use `BuildOrDiagnosticApplication` with an explicit `kind`, and encode
-replicates as pairs. Stage dependencies and encoder members use
+Use [`@build` and `@diagnostic`](../../src/viper/stages.py) on the stage
+functions. The decorator supplies the `kind` in the saved plan. This tag
+selects the matching configuration and restricts diagnostic outputs to
+terminal use. Encode replicates as pairs. Stage dependencies and encoder members use
 `SnapshotFileRef` in canonical `sha256`, `bytes`, `path` order.
 Regenerate affected frozen documents and their digests from source.
 Benchmark writers supply the criterion directly and omit derived flags.
@@ -507,9 +509,10 @@ benchmark proofs retain separate scopes.
 
 The 253 previously open declarations were reviewed in groups of 116, 61,
 42 and 34. Twelve were retired and one generic worker outcome was added.
-The 242 resulting declarations have individual behavior witnesses. The
+The 242 resulting declarations have individual behavior witnesses. Another
+56 witnesses cover compiler and API additions. The
 [full inventory](reopened-audit.csv) includes prior reviews and has a
-decision for each of the 462 emitted classes. The generator rejects a
+decision for each of the 520 emitted classes. The generator rejects a
 declaration with no decision and detects drift in the set of behavior
 witnesses. The [reduction table](ontology-reduction.csv) records the
 destination of each original declaration.
