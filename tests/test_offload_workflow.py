@@ -25,7 +25,9 @@ from viper._cloud import (
     GcsRepository,
     SnapshotInventory,
     SnapshotSources,
+    ViperCloudError,
     manifest_revision,
+    restore_path,
 )
 from viper._offload import PublicationError, current_session, load_operation
 from viper._source import RunFetcher, run_git
@@ -35,6 +37,7 @@ from viper._verification.plan import verify_run_plan
 from viper.artifact_values import (
     ArtifactPointer,
     FileObject,
+    Readable,
     ResolvedBundleArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
@@ -469,13 +472,14 @@ def test_artifact_object_binds_before_opening_selected_payload(
     forbidden.assert_not_called()
     assert not (tmp_path / ".viper/store/objects").exists()
     if bundle:
-        assert not isinstance(value, FileObject)
+        assert not isinstance(value, Readable)
         assert tuple(value) == ("weights.bin", "z/config.json")
         selected = value["weights.bin"]
     else:
-        assert isinstance(value, FileObject)
+        assert isinstance(value, Readable)
         selected = value
-    assert selected.identity == FileIdentity(sha256=member.sha256, bytes=member.bytes)
+    assert isinstance(selected, Readable)
+    assert not hasattr(selected, "identity")
     assert not hasattr(selected, "path")
     with pytest.raises(LocalStoreError, match="unavailable"), selected.open():
         pytest.fail("absent bytes must not be served")
@@ -483,7 +487,7 @@ def test_artifact_object_binds_before_opening_selected_payload(
     # Populate the existing cache through a distinct immutable occurrence.
     store = ArtifactStore(tmp_path)
     resident = store.resolved_files({"independent/other.bin": b"weights"})[0]
-    identity = selected.identity
+    identity = FileIdentity(sha256=member.sha256, bytes=member.bytes)
     with workflow(tmp_path):
         with selected.open() as stream:
             assert stream.seekable() and not stream.writable()
@@ -500,7 +504,7 @@ def test_artifact_object_binds_before_opening_selected_payload(
     with PayloadLocks(tmp_path).exclusive(identity) as acquired:
         assert acquired
     if bundle:
-        assert not isinstance(value, FileObject)
+        assert not isinstance(value, Readable)
         with (
             pytest.raises(LocalStoreError, match="unavailable"),
             value["z/config.json"].open(),
@@ -565,7 +569,7 @@ def test_cloud_checkpoint_inference_manages_local_lifetime(
     model = torch.nn.Linear(2, 2, bias=False)
     assert not provider.fetch_to_path_calls
     weights = artifact_access.artifact(pointer.run)
-    assert isinstance(weights, FileObject)
+    assert isinstance(weights, Readable)
     with weights.open() as stream:
         model.load_state_dict(torch.load(stream, map_location="cpu", weights_only=True))
         with torch.inference_mode():
@@ -917,3 +921,32 @@ def test_publication_wait_respects_deadline_and_changes(monkeypatch, tmp_path, c
     for completed in (0, 0, 1):
         pauses.pause(operation, "timeout", completed)
     assert sleeps == pytest.approx([0.1, 0.2, 0.1])
+
+
+def test_restore_preserves_concurrent_destination(tmp_path: Path) -> None:
+    """An in-flight restore cannot replace a file that arrived first."""
+    target = tmp_path / "result"
+    with pytest.raises(ViperCloudError, match="already exists"):
+        with restore_path(tmp_path, Path("result")) as (_, temporary):
+            temporary.write_bytes(b"download")
+            target.write_bytes(b"other writer")
+    assert target.read_bytes() == b"other writer"
+    assert list(tmp_path.iterdir()) == [target]
+    with restore_path(tmp_path, Path("restored")) as (other, temporary):
+        temporary.write_bytes(b"complete")
+    assert other.read_bytes() == b"complete" and not temporary.exists()
+
+
+def test_publication_identity_requires_a_complete_gcs_target() -> None:
+    """Keep quota project and attached identity together at construction."""
+    from viper import cloud  # noqa: PLC0415
+
+    dest = cloud.ViperCloudDestination(owner="owner", workspace="models")
+    for repository in (
+        cloud.GcsRepository(bucket="saved"),
+        cloud.HuggingFaceRepository(repository="owner/data", repo_type="dataset"),
+    ):
+        with pytest.raises(ValueError, match="service account"):
+            cloud.PublicationTarget(
+                repository=repository, destination=dest, google_project_id="project"
+            )

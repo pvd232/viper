@@ -51,6 +51,7 @@ from .benchmark import (
     BenchmarkSpec,
     MetricCriterion,
     RunArtifactDraft,
+    _check_metric_bindings,
 )
 from .config import (
     Config,
@@ -1297,6 +1298,22 @@ def _compile_plan(
     experiment_draft = draft.experiment
     variant_draft = experiment_draft.variants[draft.variant]
     selected_seed = experiment_draft.replicates[draft.replicate]
+    if draft.benchmark is not None:
+        # Editable drafts can change after plan(). Recheck selections before
+        # freezing inputs or discarding callable identity in the wire format.
+        draft.benchmark.check_selections()
+        evaluations = [
+            stage.spec
+            for stage in variant_draft.stages.values()
+            if isinstance(stage.spec, ComputationDraft) and stage.spec.kind == "eval"
+        ]
+        if len(evaluations) != 1:
+            raise ValueError("benchmark plans require exactly one eval stage")
+        _check_metric_bindings(
+            draft.benchmark.metrics,
+            evaluations[0].metrics,
+            "benchmark metrics must match the evaluation metric definitions",
+        )
     metrics = _compile_metrics(repository_root, experiment_draft)
     experiment_spec = ExperimentSpec(
         experiment_id=experiment_draft.experiment_id,

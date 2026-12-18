@@ -170,3 +170,111 @@ def test_public_metric_round_trip(tmp_path, monkeypatch):
     )
     ref = metrics.evaluate(score, **groups)
     assert metrics.load(ref).exact("ratio") == Fraction(20, 3)
+
+
+def _positional(*values):
+    return values[0].sum()
+
+
+def _keywords(**values):
+    return values["x"].sum()
+
+
+@pytest.mark.parametrize("fn", [_positional, _keywords])
+def test_variadic_reuse(fn, tmp_path, monkeypatch):
+    """Guard each caller operand, without hashing temporary bind containers."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "viper.toml").touch()
+    value = np.asarray([3, 4], dtype="<f4")
+    args, kwargs = ((value,), {}) if fn is _positional else ((), {"x": value})
+    preview = metrics.compile(fn, *args, **kwargs)
+    assert not preview.eligible
+    assert metrics.load(metrics.evaluate(fn, *args, **kwargs)).status == "native"
+    assert metrics.load(metrics.evaluate(preview)).status == "native"
+    value[0] = 2
+    with pytest.raises(VerificationError, match="stale compilation"):
+        metrics.evaluate(preview)
+
+
+def _numpy_ops(x, y):
+    return np.matmul(x, y) + np.power(x, 2).sum() + np.true_divide(x, y).sum()
+
+
+def _torch_ops(x, y):
+    return torch.matmul(x, y) + torch.pow(x, 2).sum() + torch.true_divide(x, y).sum()
+
+
+def _jax_ops(x, y):
+    return jnp.matmul(x, y) + jnp.power(x, 2).sum() + jnp.true_divide(x, y).sum()
+
+
+@pytest.mark.parametrize(
+    "backend,fn", [("numpy", _numpy_ops), ("torch", _torch_ops), ("jax", _jax_ops)]
+)
+def test_public_vector_backend(backend, fn, tmp_path, monkeypatch):
+    """Run equivalent framework functions on source-bound vectors end to end."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "viper.toml").touch()
+    data = np.asarray(((3, 4), (2, 1)), dtype="<f4")
+    selected = metrics.select_rows(
+        tuple(map(bytes, data)),
+        columns=("p", "q"),
+        selections={"x": (0,), "y": (1,)},
+        source="vector",
+        backend=backend,
+        shape="vector",
+    )
+    preview = metrics.compile(fn, **selected)
+    assert preview.eligible
+    assert metrics.load(metrics.evaluate(preview)).exact("value") == Fraction(81, 2)
+
+
+def test_public_scalar_shape(tmp_path, monkeypatch):
+    """Only explicitly requested single-cell selections become scalars."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "viper.toml").touch()
+
+    def ratio(x, y):
+        return x / y
+
+    data = np.asarray(((3,), (2,)), dtype="<f4")
+    selected = metrics.select_rows(
+        tuple(map(bytes, data)),
+        columns=("p",),
+        selections={"x": (0,), "y": (1,)},
+        source="scalar",
+        shape="scalar",
+    )
+    assert metrics.load(metrics.evaluate(ratio, **selected)).exact("value") == Fraction(
+        3, 2
+    )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"shape": "vector"},
+        {"shape": "scalar"},
+        {"backend": "unknown"},
+        {"shape": "unknown"},
+    ],
+)
+def test_invalid_selections(options):
+    """Reject invalid backend names, shape names and incompatible ranks."""
+    data = np.asarray(((3, 4), (2, 1)), dtype="<f4")
+    with pytest.raises(VerificationError):
+        metrics.select_rows(
+            tuple(map(bytes, data)),
+            columns=("p", "q"),
+            selections={"x": (0, 1)},
+            source="invalid",
+            **options,
+        )
+
+
+@pytest.mark.parametrize("group", [(0, 0, 1), (1, 0)])
+def test_distinct_mean_members(group):
+    """Require the same ordered, unique selections at both public kernels."""
+    data = np.asarray(((3, 4), (2, 1)), dtype="<f4")
+    with pytest.raises(ValueError, match="strictly increasing"):
+        compiler.mean_products(data, [(group, (0,))])

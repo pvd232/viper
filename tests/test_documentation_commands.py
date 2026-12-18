@@ -20,7 +20,7 @@ from mcp.client.stdio import StdioServerParameters
 from tests._documentation import ROOT, code_blocks
 from tests.git_repository import REPOSITORY, run_git
 from viper import execution
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable
 from viper.artifacts import artifact
 from viper.authoring import experiment, plan, replicate, stage, variant
 from viper.catalog import catalog
@@ -249,7 +249,7 @@ def test_documented_run_commands_execute(
                 assert "atlas" in captured.out
 
     atlas = artifact(result.reference, "download", "atlas", root=root)
-    assert isinstance(atlas, FileObject)
+    assert isinstance(atlas, Readable)
     assert atlas.read_bytes() == b"atlas-payload\n"
 
 

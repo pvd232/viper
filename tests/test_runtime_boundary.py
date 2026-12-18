@@ -24,8 +24,7 @@ def _stateful_metric_type(metrics_module: Any) -> type[Any]:
     class TestMetric(metrics_module.StatefulMetric):
         """Accumulate raw values without constructing protocol records."""
 
-        def __init__(self, context: object) -> None:
-            del context
+        def __init__(self) -> None:
             self.total = 0.0
 
         def update(self, value: Any) -> None:
@@ -68,28 +67,25 @@ def test_metric_update_does_not_validate_or_persist(
     assert getattr(handle._bound, "total") == 2.5
 
 
-class _RecordingSink:
-    """Record append calls without performing file I/O."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[float, dict[str, object]]] = []
-
-    def append(self, value: float, **kwargs: object) -> object:
-        """Retain one measurement publication request."""
-        self.calls.append((value, kwargs))
-        return object()
-
-
-def test_metric_record_persists_one_measurement() -> None:
+@pytest.mark.usefixtures("metric_workspace")
+def test_metric_record_persists_one_measurement(tmp_path: Path) -> None:
     """Publish exactly one measurement at an explicit reporting boundary."""
-    sink = _RecordingSink()
+    sink = metrics.MeasurementSink(
+        tmp_path / "record",
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        attempt_id=1,
+        stage_id="train",
+        metric_id="score",
+    )
     handle = metrics.MetricHandle(
         _stateful_metric_type(metrics), cast("Any", sink), cast("Any", object())
     )
     handle.update(1.25)
     handle.update(2.75)
-    handle.record(epoch=2, step=40)
-    assert sink.calls == [(4.0, {"epoch": 2, "step": 40})]
+    ref = handle.record(epoch=2, step=40)
+    assert metrics.load(ref).value == 4
+    saved = metrics.RecordedMetric.model_validate_json(sink.path.read_bytes())
+    assert (saved.producer.epoch, saved.producer.step) == (2, 40)
 
 
 def test_measurement_sink_writes_expected_record(tmp_path: Path) -> None:

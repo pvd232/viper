@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from viper import compiler, metrics
+from viper import compiler, diagnostics, metrics
 from viper import ontology as o
 from viper.evidence import VerificationError
 from viper.storage import ArtifactStore
@@ -114,3 +114,81 @@ def test_exact_occurrences(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
             compiler.exact_batch(r, other, proof)
     for ref, ((field, value),) in (rows[0], rows[-1]):
         assert metrics.load(ref).exact(field) == value
+
+
+def _dispatch(root):
+    descriptor = o.Data(format="input", content=b"same")
+    definition = o.Definition(
+        purpose="metric", implementation="a" * 64, inputs=("x",), outputs=("q",)
+    )
+    return diagnostics.issue_batch(
+        root, metric=definition, arguments=[{"x": descriptor}] * 2, workers=2
+    )
+
+
+def _publish(root, owner, values, verify):
+    return diagnostics.publish_batch(
+        root, owner, values=values, checker="b" * 64, reason="checked", verify=verify
+    )
+
+
+def test_atomic_batch(tmp_path: Path) -> None:
+    """Durable starts survive rejected verification and a failed dependent report."""
+    owner = _dispatch(tmp_path)
+    with diagnostics.read_batch(tmp_path) as r:
+        execution = r.read(owner, o.Execution)
+        assert len(set(execution.starts)) == 2
+        request = execution.assignment.digest
+        assert r.lookup("execution", request) == owner
+        assert r.lookup("result", request) is None
+    values = ((("q", Fraction(1, 3)),),) * 2
+
+    def verify(rows):
+        if rows != values:
+            raise ValueError("independent mismatch")
+        return o.Data(format="scope", content=b"independent")
+
+    with pytest.raises(ValueError, match="independent mismatch"):
+        with _publish(tmp_path, owner, values[:1], verify):
+            pytest.fail("entered publication despite rejection")
+
+    with pytest.raises(VerificationError, match="diagnostics and views"):
+        with _publish(tmp_path, owner, values, verify) as batch:
+            first, second = batch.measurements
+            assert first != second
+            diagnostic = batch.diagnostic(
+                implementation="c" * 64, fields=(("one", first), ("two", second))
+            )
+            batch.report(
+                implementation="d" * 64, diagnostics={"all": diagnostic}, views={}
+            )
+    with diagnostics.read_batch(tmp_path) as r:
+        assert r.lookup("execution", request) == owner
+        assert r.lookup("result", request) is None
+        assert r.lookup("result", request, 1) is None
+        assert not r.checks(owner)
+        with pytest.raises(o.PublicationError):
+            r.resolve(diagnostic)
+
+    with _publish(tmp_path, owner, values, verify) as batch:
+        proof = batch.verification
+        first, second = batch.measurements
+        with pytest.raises(VerificationError, match="distinct"):
+            batch.diagnostic(
+                implementation="c" * 64, fields=(("a", first), ("b", first))
+            )
+        with pytest.raises(VerificationError, match="order"):
+            batch.diagnostic(
+                implementation="c" * 64,
+                fields=(("a", first), ("b", second)),
+                sources=(("x", second.select("q")), ("y", first.select("q"))),
+            )
+
+    with diagnostics.read_batch(tmp_path) as r:
+        assert r.checks(owner) == (proof,)
+        assert compiler.exact_batch(r, owner, proof) == values
+        assert r.lookup("result", request) == first
+        assert r.lookup("result", request, 1) == second
+    with pytest.raises(VerificationError, match="already published"):
+        with _publish(tmp_path, owner, values, verify):
+            pytest.fail("duplicate verdict")

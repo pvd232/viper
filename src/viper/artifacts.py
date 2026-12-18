@@ -18,7 +18,7 @@ from ._storage_registry import (
     StorageRegistry,
     StorageRegistryError,
 )
-from .artifact_values import ArtifactObject, StageArtifactRef
+from .artifact_values import InputValue, StageArtifactRef
 from .catalog import CatalogArtifact, CatalogFile
 from .execution._materialization import (
     bind_artifact,
@@ -233,7 +233,7 @@ def artifact(
     root: Path | None = None,
     benchmark_result: BenchmarkFile | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> ArtifactObject:
+) -> InputValue:
     """Open the declared estimator or a selected artifact from a saved run.
 
     Accept a catalog artifact, a run reference, or a local or discoverable result path.

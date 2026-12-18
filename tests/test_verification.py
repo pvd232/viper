@@ -37,10 +37,11 @@ from tests.fixtures import (
 )
 from tests.git_repository import run_git
 from viper import _subprocess as subprocess
-from viper import config, keys
+from viper import config, keys, metrics
 from viper._schema import NonEmptyStr
 from viper._source import RunFetcher
 from viper._verification.attempt import (
+    _verify_measurement_stream,
     verify_attempt_files,
 )
 from viper._verification.plan import (
@@ -1525,6 +1526,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             attempt,
             run,
             {"train": spec},
+            metric_specs=(metric_spec("training_loss", "evaluation"),),
             resolved_stages={},
             fetcher=lambda location: documents[location.path],
         )
@@ -1533,6 +1535,15 @@ class RunAndStageVerificationTests(unittest.TestCase):
         self.assertEqual(
             measurements[0].fields, (("training_loss", 4591870180066957722),)
         )
+        with self.assertRaisesRegex(VerificationError, "missing stage metric receipt"):
+            verify_attempt_files(
+                attempt,
+                run,
+                {"train": spec},
+                metric_specs=(metric_spec("training_loss", "training"),),
+                resolved_stages={},
+                fetcher=lambda location: documents[location.path],
+            )
 
         assert is_huggingface_file(attempt.log_files[0].stored_at)
         split_snapshot = attempt.model_copy(
@@ -1559,6 +1570,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 split_snapshot,
                 run,
                 {"train": spec},
+                metric_specs=(metric_spec("training_loss", "evaluation"),),
                 resolved_stages={},
                 fetcher=lambda location: documents[location.path],
             ),
@@ -1606,11 +1618,68 @@ class RunAndStageVerificationTests(unittest.TestCase):
             attempt,
             run,
             {"train": spec},
+            metric_specs=(),
             resolved_stages={},
             fetcher=lambda _: log_raw,
         )
 
         self.assertEqual(measurements, ())
+
+
+def test_stage_receipts_require_the_original_occurrences(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Equal readings in a cloud file still require distinct local attestations."""
+    workspace = tmp_path / "producing"
+    workspace.mkdir()
+    (workspace / "viper.toml").touch()
+    path = workspace / "observations.jsonl"
+    sink = metrics.MeasurementSink(
+        path, run_id=RUN_ID, attempt_id=1, stage_id="train", metric_id="loss"
+    )
+    with monkeypatch.context() as local:
+        local.chdir(workspace)
+        handle = metrics.MetricHandle(
+            _float_value, sink, metrics._MetricInputs(config.MetricConfig())
+        )
+        first = handle.record(2.0)
+        second = handle.record(2.0)
+    rows = tuple(
+        metrics.RecordedMetric.model_validate_json(line)
+        for line in path.read_bytes().splitlines()
+    )
+    spec = metric_spec("loss", "training")
+    location = StoredFile(snapshot=snapshot(), path="observations.jsonl")
+    with RunFetcher(workspace, ArtifactStore(workspace), "") as fetcher:
+        _verify_measurement_stream(rows, spec, location, fetcher)
+        wrong = metrics.RecordedMetric.model_validate_json(
+            rows[0].model_dump_json().replace(first.digest, second.digest)
+        )
+        stripped = metrics.RecordedMetric(
+            producer=rows[1].producer.model_copy(update={"evidence": None}),
+            fields=(("loss", rows[1].fields[0][1]),),
+        )
+        for invalid in (
+            rows[::-1],
+            (rows[0], rows[0]),
+            (wrong,),
+            rows[1:],
+            (rows[0], stripped),
+        ):
+            with pytest.raises(VerificationError, match="stage metric occurrence"):
+                _verify_measurement_stream(invalid, spec, location, fetcher)
+        with pytest.raises(VerificationError, match="independent metric"):
+            _verify_measurement_stream(
+                rows[:1], metric_spec("loss", "evaluation"), location, fetcher
+            )
+    with RunFetcher(tmp_path, ArtifactStore(tmp_path), "") as other:
+        with pytest.raises(VerificationError, match="stage metric registry"):
+            _verify_measurement_stream(rows, spec, location, other)
+
+
+def _float_value(value: float) -> float:
+    """Return a native reading for the recorded stream fixture."""
+    return float(value)
 
 
 def experiment_and_variant(

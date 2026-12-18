@@ -33,6 +33,10 @@ def pair_score(x: NDArray[np.float32], y: NDArray[np.float32]):
     a, b = x.mean(axis=0), y.mean(axis=0)
     return {"dot": a @ b, "twice": (a @ b) * 2}
 
+@metrics.metric
+def scalar_score(x: NDArray[np.float32], y: NDArray[np.float32]):
+    return x.mean(axis=0) @ y.mean(axis=0)
+
 @build(config=BuildConfig)
 def calculate(context: StageContext[BuildConfig]) -> None:
     source=context.input_file("matrix")
@@ -43,16 +47,20 @@ def calculate(context: StageContext[BuildConfig]) -> None:
     ref=context.metrics[pair_score].record(**groups,epoch=1,step=2)
     result=metrics.load(ref)
     assert result["dot"]==4 and result.exact("twice")==8
+    handle=context.metrics[scalar_score]
+    repeated=[handle.record(**groups,epoch=1,step=2) for _ in range(2)]
+    assert repeated[0]!=repeated[1]
+    assert all(metrics.load(r).exact("value")==4 for r in repeated)
     context.outputs["score"].write_text(ref.model_dump_json())
 
 selected=stage(calculate,stage_id="measure",file_access="declared",
     inputs=(input("matrix",path="matrix.bin",data_role=DataRole.TRAIN),),
     outputs={"score":output(relative_path="score.txt",loader=load_text,data_role=DataRole.TRAIN)},
-    metrics=(metrics.measure(pair_score),))
+    metrics=(metrics.measure(pair_score),metrics.measure(scalar_score)))
 """,
         """
 from viper.catalog import Catalog
-from viper.metrics import RecordedMetric, named_record
+from viper.metrics import RecordedMetric, stage_recording
 from pathlib import Path
 
 import pytest
@@ -62,15 +70,25 @@ from viper import metrics, _metric_records, _portable_rational_graph as graph
 from viper.evidence import VerificationError
 outcome=execution.run(plan(stage=selected))
 assert outcome.status=="succeeded",str(outcome.latest_attempt)[-2200:]
-file,=outcome.latest_attempt.measurement_files
-row=RecordedMetric.model_validate_json(Path(file.stored_at.path).read_bytes())
-name,ref,obs=named_record(row)
-assert name=="pair_score" and obs.status=="certified"
+files=outcome.latest_attempt.measurement_files
+assert len(files)==2
+entries=[stage_recording(RecordedMetric.model_validate_json(line))
+         for file in files
+         for line in Path(file.stored_at.path).read_bytes().splitlines()]
+assert len(entries)==3
+assert all(entry.observation.status=="certified" for entry in entries)
+ref,=[e.ref for e in entries if e.metric_id=="pair_score"]
 assert metrics.load(ref).exact("dot")==4
 catalog=Catalog()
-item,=catalog.measurements().items
+items=catalog.measurements().items
+item,=[i for i in items if i.metric_id=="pair_score"]
 assert item.citation==ref and item.value=={"dot":4.0,"twice":8.0}
 assert catalog.resolve(item.citation)==metrics.load(ref)
+rows=sorted((i for i in items if i.metric_id=="scalar_score"),key=lambda i:i.position)
+assert [(r.position,r.epoch,r.step,r.value) for r in rows]==[(0,1,2,4.),(1,1,2,4.)]
+refs=[e.ref for e in entries if e.metric_id=="scalar_score"]
+assert [r.citation for r in rows]==refs
+assert all(metrics.load(r.citation).exact("value")==4 for r in rows)
 """,
         files={"matrix.bin": "\x00\x00\x00@" * 2},
     )

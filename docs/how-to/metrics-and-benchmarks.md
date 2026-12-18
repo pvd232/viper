@@ -63,19 +63,19 @@ stage's function, `context` is the stage argument. Pass predictions and targets
 to the attached metric's handle:
 
 ```python
-from viper.metrics import recorded_value
+from viper import metrics
 
-measurement = context.metrics[mean_squared_error].record(
+ref = context.metrics[mean_squared_error].record(
     predictions=(1.0, 3.0),
     targets=(2.0, 5.0),
     epoch=1,
     step=1,
 )
-print(recorded_value(measurement))  # 2.5
+print(metrics.load(ref).value)  # 2.5
 ```
 
-`record()` calls the metric, saves its result, and returns the measurement.
-The metric receives the prediction and target arguments; `epoch` and `step`
+`record()` calls the metric, returns a reference to the saved result.
+The metric receives predictions and targets. The `epoch` and `step` arguments
 label the saved measurement. Here the squared errors are 1 and 4, so their
 mean is 2.5. The function rejects empty inputs and unequal sequence lengths.
 

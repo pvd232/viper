@@ -30,21 +30,25 @@ from ._metric_call import (
     Observation,
     PortableObservation,
     _Preview,
+    _Rows,
     execute_bound,
     inspect_metric,
     prepare,
     selected_rows,
     stateful_observation,
 )
+from ._metric_call import Result as _Evaluation
 from ._metric_signature import (
     ArraySignature,
     JointRule,
     MetricSignature,
     Signature,
     check_assignments,
+    check_source,
     derive,
 )
-from ._ontology import ArtifactRef, Recording, Result
+from ._modules import execute_source
+from ._ontology import ArtifactRef, MetricResult, Recording, Result, VerificationResult
 from ._portable_types import Binary64
 from ._schema import (
     ProtocolModel,
@@ -169,21 +173,28 @@ FiniteBinary64 = Annotated[Binary64, AfterValidator(_finite)]
 RecordedMetric = Result[
     Recording, Annotated[tuple[tuple[str, FiniteBinary64], ...], Field(min_length=1)]
 ]
-_named = TypeAdapter(tuple[MetricId, ArtifactRef, Observation])
 
 
-def named_record(
-    row: RecordedMetric,
-) -> tuple[MetricId, ArtifactRef, Observation] | None:
-    """A named observation carries its metric ID separately from the field names."""
+class _StageRecording(ProtocolModel):
+    """Bind the ordered observation to the exact result returned to its caller."""
+
+    metric_id: MetricId
+    ref: ArtifactRef
+    observation: Observation
+    position: int = Field(strict=True, ge=0)
+    named: bool = Field(strict=True)
+
+
+def stage_recording(row: RecordedMetric) -> _StageRecording | None:
+    """Read the stage receipt independently of a recomputed file measurement."""
     raw = row.producer.evidence
-    return _named.validate_json(raw) if raw and raw.startswith("[") else None
+    return _StageRecording.model_validate_json(raw) if raw is not None else None
 
 
 def recorded_id(row: RecordedMetric) -> MetricId:
-    """Read the declaration ID for a scalar or a group of named fields."""
-    named = named_record(row)
-    return named[0] if named else row.fields[0][0]
+    """Read the declaration ID independently of its output fields."""
+    entry = stage_recording(row)
+    return entry.metric_id if entry else row.fields[0][0]
 
 
 def recorded_value(row: RecordedMetric) -> float:
@@ -193,39 +204,30 @@ def recorded_value(row: RecordedMetric) -> float:
     return struct.unpack(">d", row.fields[0][1].to_bytes(8, "big"))[0]
 
 
-_observation = TypeAdapter(Observation)
-
-
 def recorded_observation(row: RecordedMetric) -> Observation | None:
-    """Read the typed route receipt carried by this producing call."""
-    data = row.producer.evidence
-    named = named_record(row)
-    if named:
-        return named[2]
-    return None if data is None else _observation.validate_json(data)
+    """Read the observation associated with the saved stage occurrence."""
+    entry = stage_recording(row)
+    return entry.observation if entry else None
 
 
 def check_recording(result: Result[Any, Any]) -> None:
-    """Check the scalar against the typed observation before exposing a result."""
+    """Validate every stage output and enforce the independent scalar shape."""
     row = cast(RecordedMetric, result)
-    named = named_record(row)
-    if named:
-        _, ref, obs = named
-        if ref.selector or obs.fields != tuple(k for k, _ in row.fields):
-            raise ValueError("invalid named recording")
-        if isinstance(obs, PortableObservation) and row.fields != obs.words:
-            raise ValueError("recorded values differ from the verified result")
+    entry = stage_recording(row)
+    if entry is None:
+        if len(row.fields) != 1:
+            raise ValueError("stage recordings require result evidence")
+        TypeAdapter(MetricId).validate_python(row.fields[0][0])
         return
-    if len(row.fields) != 1:
-        raise ValueError("named recordings require result evidence")
-    TypeAdapter(MetricId).validate_python(row.fields[0][0])
-    observation = recorded_observation(row)
-    if observation is None:
-        return
-    if observation.fields != ("value",) or len(row.fields) != 1:
-        raise ValueError("VR-NATIVE: measurement requires a scalar observation")
-    if isinstance(observation, PortableObservation):
-        observation.check_scalar(recorded_value(row))
+    obs = entry.observation
+    if (
+        entry.ref.selector
+        or obs.fields != tuple(k for k, _ in row.fields)
+        or (not entry.named and obs.fields != ("value",))
+    ):
+        raise ValueError("invalid stage recording")
+    if isinstance(obs, PortableObservation) and row.fields != obs.words:
+        raise ValueError("recorded values differ from the verified result")
 
 
 class MetricError(RuntimeError):
@@ -323,13 +325,18 @@ class StatefulMetric(ABC, Generic[MetricConfigT]):
 
 def load_metric_object(path: Path, symbol: str) -> Callable[..., Any] | type[Any]:
     """Load one top-level metric function or class from a local Python file."""
+    return _load_metric_source(path, symbol, path.read_bytes())
+
+
+def _load_metric_source(path: Path, symbol: str, raw: bytes) -> DecoratedMetric:
+    """Load the same source bytes that passed the frozen identity checks."""
     module_name = f"_viper_metric_{path.stem}_{abs(hash(path.resolve()))}"
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
         raise MetricError("metric module could not be loaded")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
-    spec.loader.exec_module(module)
+    execute_source(module, raw)
     value = getattr(module, symbol, None)
     if value is None or not callable(value):
         raise MetricError("metric symbol is absent or is not callable")
@@ -460,11 +467,16 @@ def _validated_metric(
         raise MetricError(f"metric implementation {difference[0]} differs")
     if committed_source is not None and raw != committed_source:
         raise MetricError("metric implementation differs from committed source")
+    if spec.signature == "stateful":
+        try:
+            check_source(raw, spec.implementation, spec.signature)
+        except (ValueError, SyntaxError) as exc:
+            raise MetricError(f"metric signature: {exc}") from exc
     implementation = _stage_declaration(
         stage_function, path, spec.implementation.symbol
     )
     if implementation is None:
-        implementation = load_metric_object(path, spec.implementation.symbol)
+        implementation = _load_metric_source(path, spec.implementation.symbol, raw)
     definition = metric_definition(implementation)
     if definition.metric_id != spec.metric_id:
         raise MetricError("metric decorator ID differs from MetricSpec")
@@ -502,6 +514,7 @@ class MetricHandle:
     ) -> None:
         """Instantiate a stateful metric or retain one stateless function."""
         self._implementation = implementation
+        self._check_update: Callable[[], None] | None = None
         self._check_entry: Callable[[], None] | None = None
         self._sink = sink
         self._bound: StatefulMetric[Any] | tuple[Callable[..., Any], _MetricInputs[Any]]
@@ -510,7 +523,9 @@ class MetricHandle:
                 raise MetricError("stateful metric class must subclass StatefulMetric")
             constructor = _constructor_kind(implementation)
             if constructor == "configured":
-                self._bound = implementation(config=context.config)
+                self._bound = cast(Callable[..., StatefulMetric[Any]], implementation)(
+                    config=context.config
+                )
             else:
                 self._bound = implementation()
         else:
@@ -520,6 +535,8 @@ class MetricHandle:
         """Advance one stateful metric with a stage observation."""
         if isinstance(self._bound, tuple):
             raise MetricError("stateless metric handles do not support update")
+        if self._check_update is not None:
+            self._check_update()
         self._bound.update(*args, **kwargs)
 
     def record(
@@ -528,48 +545,45 @@ class MetricHandle:
         epoch: int | None = None,
         step: int | None = None,
         **kwargs: Any,
-    ) -> RecordedMetric | ArtifactRef:
-        """Record one scalar observation or a published set of named fields."""
+    ) -> ArtifactRef:
+        """Publish a metric occurrence with its training coordinates."""
+        from . import _metric_records as records  # noqa: PLC0415
+
         if self._check_entry is not None:
             self._check_entry()
+        stamp = self._sink.stamp(epoch, step)
         if isinstance(self._bound, StatefulMetric):
             if args or kwargs:
                 raise MetricError("stateful metric record uses accumulated state only")
             observation = stateful_observation(self._bound.compute, ())
-            value = self._bound.compute()
+            value = float(self._bound.compute())
+            if not math.isfinite(value):
+                raise MetricError("stateful measurements must be finite")
+            result = _Evaluation((("value", value),), observation)
+            named = False
         else:
             fn, context = self._bound
             signature = inspect.signature(fn, follow_wrapped=False)
-
             kwargs = _with_config(signature, context.config, kwargs)
             try:
                 signature.bind(*args, **kwargs)
             except TypeError as exc:
                 raise MetricError("VR-ENTRY: invalid signature binding") from exc
             plan = prepare(fn, args, kwargs)
-            if plan.expression is not None and plan.expression.trace.named:
-                from ._metric_records import publish  # noqa: PLC0415
-
+            if plan.expression is not None:
+                named = plan.expression.trace.named
+                coordinates = self._sink.coordinates(stamp, named)
                 ref, result = execute_bound(
                     plan,
-                    publish=lambda p, owner: publish(
-                        p,
-                        owner,
-                        include_result=True,
-                        stage=self._sink.coordinates(epoch, step),
+                    publish=lambda p, owner: records.publish(
+                        p, owner, include_result=True, stage=coordinates
                     ),
                 )
-                self._sink.append_fields(ref, result, epoch=epoch, step=step)
-                return ref
+                return self._sink.append_result(ref, result, stamp, named)
             result = execute_bound(plan)
-            if result.evidence.fields != ("value",) or result.named:
-                from ._metric_records import native  # noqa: PLC0415
-
-                ref = native(result, stage=self._sink.coordinates(epoch, step))
-                self._sink.append_fields(ref, result, epoch=epoch, step=step)
-                return ref
-            value, observation = result.value, result.evidence
-        return self._sink.append(value, epoch=epoch, step=step, observation=observation)
+            named = result.named
+        ref = records.native(result, stage=self._sink.coordinates(stamp, named))
+        return self._sink.append_result(ref, result, stamp, named)
 
 
 def bind_stage_metric(
@@ -588,27 +602,47 @@ def bind_stage_metric(
     implementation = _validated_metric(
         repository_root, spec, stage_function=stage_function
     )
-    handle = MetricHandle(implementation, sink, context, spec.signature)
-    if isinstance(spec.signature, ArraySignature):
+    path = repository_root.resolve() / spec.implementation.path
+    if spec.signature == "stateful":
+        if not inspect.isclass(implementation) or not issubclass(
+            implementation, StatefulMetric
+        ):
+            raise MetricError("stateful metric requires an accumulator class")
+        update, compute = implementation.update, implementation.compute
+        update_code, compute_code = update.__code__, compute.__code__
+    else:
         code = implementation.__code__
-        path = repository_root.resolve() / spec.implementation.path
+    handle = MetricHandle(implementation, sink, context, spec.signature)
+    if spec.signature == "stateful":
+        state = cast(StatefulMetric[Any], handle._bound)
 
-        def check_entry() -> None:
+        def check_methods() -> None:
+            # Identity checks only. Training updates never read files or serialize.
             if (
-                implementation.__code__ is not code
-                or mismatch(
-                    path.read_bytes(),
-                    spec.implementation.bytes,
-                    spec.implementation.sha256,
-                )
-                or freeze_signature(
-                    repository_root, spec.implementation, implementation
-                )
-                != spec.signature
+                getattr(state.update, "__func__", None) is not update
+                or getattr(state.compute, "__func__", None) is not compute
+                or update.__code__ is not update_code
+                or compute.__code__ is not compute_code
             ):
                 raise MetricError("VR-ENTRY: stage metric changed after binding")
 
-        handle._check_entry = check_entry
+        handle._check_update = check_methods
+
+    def check_entry() -> None:
+        if spec.signature == "stateful":
+            check_methods()
+        elif implementation.__code__ is not code:
+            raise MetricError("VR-ENTRY: stage metric changed after binding")
+        if (
+            mismatch(
+                path.read_bytes(), spec.implementation.bytes, spec.implementation.sha256
+            )
+            or freeze_signature(repository_root, spec.implementation, implementation)
+            != spec.signature
+        ):
+            raise MetricError("VR-ENTRY: stage metric changed after binding")
+
+    handle._check_entry = check_entry
     return handle
 
 
@@ -625,6 +659,23 @@ def compare_metric_values(
             recorded, recomputed, rel_tol=0, abs_tol=comparator.tolerance
         )
     return math.isclose(recorded, recomputed, rel_tol=comparator.tolerance, abs_tol=0)
+
+
+def recording_coordinates(
+    stamp: Recording, metric_id: MetricId, position: int, named: bool
+) -> tuple[Any, ...]:
+    """Identify the exact stage observation independent of its storage location."""
+    return (
+        stamp.run_id,
+        stamp.attempt_id,
+        stamp.stage_id,
+        metric_id,
+        position,
+        stamp.epoch,
+        stamp.step,
+        stamp.measured_at.isoformat(),
+        named,
+    )
 
 
 class MeasurementSink:
@@ -645,13 +696,13 @@ class MeasurementSink:
         self.attempt_id = attempt_id
         self.stage_id = stage_id
         self.metric_id = metric_id
+        self._position = 0
 
     def append(
         self,
         value: float,
         *,
         measured_at: datetime | None = None,
-        observation: Observation | None = None,
         epoch: int | None = None,
         step: int | None = None,
     ) -> RecordedMetric:
@@ -664,38 +715,48 @@ class MeasurementSink:
                 measured_at=datetime.now(UTC) if measured_at is None else measured_at,
                 epoch=epoch,
                 step=step,
-                evidence=observation.model_dump_json() if observation else None,
             ),
             fields=((self.metric_id, int.from_bytes(struct.pack(">d", value), "big")),),
         )
         return self._write(measurement)
 
-    def coordinates(self, epoch, step):
-        """Keep stage ownership separate from the calculated field names."""
-        return self.run_id, self.attempt_id, self.stage_id, self.metric_id, epoch, step
+    def stamp(self, epoch: int | None, step: int | None) -> Recording:
+        """Validate coordinates before dispatch and bind a single timestamp."""
+        return Recording(
+            run_id=self.run_id,
+            attempt_id=self.attempt_id,
+            stage_id=self.stage_id,
+            epoch=epoch,
+            step=step,
+            measured_at=datetime.now(UTC),
+        )
 
-    def append_fields(self, ref, result, *, epoch, step):
-        """Retain the complete authorized occurrence, including singleton names."""
-        observation = result.evidence
-        return self._write(
+    def coordinates(self, stamp: Recording, named: bool) -> tuple[Any, ...]:
+        """Include original position even when time, value and step repeat."""
+        return recording_coordinates(stamp, self.metric_id, self._position, named)
+
+    def append_result(
+        self, ref: ArtifactRef, result: _Evaluation, stamp: Recording, named: bool
+    ) -> ArtifactRef:
+        """Use one receipt format for scalars, accumulators and named outputs."""
+        entry = _StageRecording(
+            metric_id=self.metric_id,
+            ref=ref,
+            observation=result.evidence,
+            position=self._position,
+            named=named,
+        )
+        self._write(
             RecordedMetric(
-                producer=Recording(
-                    run_id=self.run_id,
-                    attempt_id=self.attempt_id,
-                    stage_id=self.stage_id,
-                    epoch=epoch,
-                    step=step,
-                    measured_at=datetime.now(UTC),
-                    evidence=_named.dump_json(
-                        (self.metric_id, ref, observation)
-                    ).decode(),
-                ),
+                producer=stamp.model_copy(update={"evidence": entry.model_dump_json()}),
                 fields=tuple(
-                    (k, int.from_bytes(struct.pack(">d", x), "big"))
-                    for k, x in result.fields
+                    (key, int.from_bytes(struct.pack(">d", x), "big"))
+                    for key, x in result.fields
                 ),
             )
         )
+        self._position += 1
+        return ref
 
     def _write(self, measurement: RecordedMetric) -> RecordedMetric:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -806,13 +867,15 @@ class MetricObjectiveSpec(ProtocolModel):
     direction: ObjectiveDirection
 
 
-def compile(fn, /, *args, **kwargs):
+def compile(fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> _Preview:
     """Inspect a reusable stateless calculation without recording an occurrence."""
     inspect_metric(fn)
     return _Preview(prepare(fn, args, kwargs, reusable=True))
 
 
-def evaluate(fn, /, *args, **kwargs):
+def evaluate(
+    fn: Callable[..., Any] | _Preview, /, *args: Any, **kwargs: Any
+) -> ArtifactRef:
     """Evaluate once and return the published result reference."""
     from . import _metric_records as records  # noqa: PLC0415
 
@@ -830,24 +893,34 @@ def evaluate(fn, /, *args, **kwargs):
     return answer if isinstance(answer, ArtifactRef) else records.native(answer)
 
 
-def load(ref):
+def load(ref: ArtifactRef) -> MetricResult:
     """Read a stored metric without executing the original function."""
     from ._metric_records import load as resolve  # noqa: PLC0415
 
     return resolve(ref)
 
 
-def audit(ref):
+def audit(ref: ArtifactRef) -> VerificationResult:
     """Perform a new independent verification of a recorded calculation."""
     from ._metric_records import audit as verify  # noqa: PLC0415
 
     return verify(ref)
 
 
-def select_rows(rows, *, columns, selections, source):
+def select_rows(
+    rows: tuple[bytes, ...],
+    *,
+    columns: tuple[str, ...],
+    selections: Mapping[str, tuple[int, ...]],
+    source: str,
+    backend: Literal["numpy", "torch", "jax"] = "numpy",
+    shape: Literal["matrix", "vector", "scalar"] = "matrix",
+) -> dict[str, _Rows]:
     """Bind original positions to immutable little-endian float32 rows from an adapter.
 
     A selection carries its source occurrence. Each metric call rechecks both
     the row selection and its payload. Ordinary arrays keep native semantics.
     """
-    return selected_rows(rows, columns, selections, source)
+    return selected_rows(
+        rows, columns, selections, source, backend=backend, shape=shape
+    )

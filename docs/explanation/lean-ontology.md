@@ -70,9 +70,9 @@ This gives concrete rules for the Python schema.
 - A signature stores the ordered references to metric fields. The last selection
   gives the metric name. A preceding position distinguishes repeated observations.
   The registered owner supplies the value. A catalog filter preserves that path.
-- A native `RecordedMetric` specializes `Result` to a recording context and one
-  named binary64 field. `recorded_value(row)` decodes all 64 bits, including
-  negative zero. A worker receipt cites the result and retains both checks.
+- The internal measurement file stores ordered binary64 fields and training
+  coordinates. Each stage recording cites its own result, even when two rows
+  have the same value and step. `metrics.load(ref)` resolves that occurrence.
 - A file location describes how to obtain authenticated bytes. Nine document
   roles share the same layout. The role remains observable where the receiver
   must distinguish a run, a plan or another document.

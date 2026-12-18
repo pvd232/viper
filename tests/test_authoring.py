@@ -1001,6 +1001,18 @@ def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
         metrics=(selected_metric,),
         criteria=(at_least(selected_metric, 0.9),),
     )
+    changed = selected_metric.model_copy(
+        update={"config": config.MetricConfig.model_validate({"factor": 2})}
+    )
+    with pytest.raises(ValueError, match="benchmark criteria must select"):
+        benchmark(
+            benchmark_id="holdout",
+            eval_id="eval",
+            test=prior,
+            splits={"holdout": prior},
+            metrics=(selected_metric,),
+            criteria=(at_least(changed, 0.9),),
+        )
     existing, _ = _immutable_plan()
 
     selected = plan(
@@ -1102,6 +1114,47 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
 
     assert compiled[0].benchmark_id == "holdout"
     assert "benchmarks/holdout/spec.yaml" in compiled[1]
+
+    @metric(metric_id="training_loss")
+    def substitute(values):
+        return 0.0
+
+    assert selected.benchmark is not None
+    for replacement in (
+        measure(substitute),
+        measure(
+            loss.implementation,
+            config=config.MetricConfig.model_validate({"factor": 2}),
+        ),
+    ):
+        changed = selected.benchmark.model_copy(update={"metrics": (replacement,)})
+        with pytest.raises(ValueError, match="benchmark metrics must match"):
+            _compile_plan(tmp_path, selected.model_copy(update={"benchmark": changed}))
+
+
+def test_reject_unusable_stage_conventions() -> None:
+    """The worker invokes a stage synchronously with one positional argument."""
+
+    async def coroutine(context):
+        pass
+
+    async def async_generator(context):
+        yield context
+
+    def generator(context):
+        yield context
+
+    def keyword_only(*, context):
+        pass
+
+    def positional_only(context, /):
+        pass
+
+    decorate = build(config=config.BuildConfig)
+    for invalid in (coroutine, async_generator, generator, keyword_only):
+        with pytest.raises(TypeError, match="synchronous|positionally"):
+            decorate(invalid)
+    assert decorate(positional_only) is positional_only
 
 
 def test_experiment_expansion_is_canonical() -> None:

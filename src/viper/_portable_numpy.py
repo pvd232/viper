@@ -10,6 +10,7 @@ import ast
 import hashlib
 import inspect
 import math
+import sys
 import textwrap
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -101,10 +102,23 @@ _BINARY: dict[type[ast.operator], str] = {
     ast.MatMult: "matmul",
     ast.Pow: "power",
 }
-_FUNCTIONS = {
-    name: getattr(np, name)
-    for name in (*_REDUCTIONS, "dot", "square", *_BINARY.values())
-}
+# Resolve each spelling by actual library identity before canonicalizing its
+# semantics. Frontend admission and user-facing preview use the same vocabulary.
+_ALIASES = {"pow": "power", "true_divide": "divide"}
+OPERATION_NAMES = (*_REDUCTIONS, "dot", "square", *_BINARY.values(), *_ALIASES)
+_FUNCTIONS = {name: vars(np)[name] for name in OPERATION_NAMES if name in vars(np)}
+
+
+def operation_name(name: str) -> str:
+    """Use a shared wire name for equivalent framework entry points."""
+    return _ALIASES.get(name, name)
+
+
+def _loaded_dependency(name: str, *args: Any, **kwargs: Any) -> ModuleType:
+    """Allow C dispatch to resolve an already loaded numerical dependency only."""
+    if name not in ("torch", "numpy", "ml_dtypes") or name not in sys.modules:
+        raise VerificationError("VR-TOOLS unexpected dependency during capture")
+    return sys.modules[name]
 
 
 def _literal(node: ast.expr) -> _Literal:
@@ -197,7 +211,7 @@ def _source(
                 ):
                     raise Unsupported("unsupported_operation")
                 libraries[receiver.id] = module
-                op = member if module is np else "@" + member
+                op = ("" if module is np else "@") + operation_name(member)
                 operands = tuple(visit(a) for a in node.args)
             elif member in _REDUCTIONS:
                 op = "." + member
@@ -311,7 +325,12 @@ def _source(
     return (
         source,
         FunctionType(
-            codes[0], {"__builtins__": {}, "__name__": fn.__module__, **libraries}
+            codes[0],
+            {
+                "__builtins__": {"__import__": _loaded_dependency},
+                "__name__": fn.__module__,
+                **libraries,
+            },
         ),
         calls,
         outputs,

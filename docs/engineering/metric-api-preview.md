@@ -2,7 +2,19 @@
 
 December 17, 2026 · dev/metric-api-1217 · CPU
 
-**30 of 34 review findings closed.** Four items still have engineering work. Use the paired source checkouts for development. The production lock and release stay unchanged.
+**32 of 34 original review findings closed.** Two items still have engineering work. Use the paired source checkouts for development. The production lock and release stay unchanged.
+
+The follow-up checks include 1,978 comparisons, 13,846 exact fields and 64
+summaries. Publication and replay matched the exact reference. Timings below
+come from the initial preview. Separate review findings cover the lower-level
+diagnostic and HTTP APIs, where file identity remains visible.
+
+The full library generation check stops on ten module
+differences. The Lean inventory still contains the retired public module and
+omits nine Python modules. Synchronize the inventory, declarations, lifecycle
+examples and projections before shipping. The saved numerical evidence
+covers the checked BAMI expressions. It leaves Python API correspondence
+and distribution as separate release work.
 
 ## Write a metric
 
@@ -48,7 +60,7 @@ check = metrics.audit(ref)
 assert check.subject == ref and check.fields.decision == "passed"
 ```
 
-Each standalone evaluation issues a new occurrence. Named managed measurements also return a reference. Native results expose reason, operation and line when available. A native result carries no exact certificate. Missing verification, stale bindings and disagreement fail closed. Opaque options fail during reusable inspection. One-shot native evaluation remains available for valid unsupported calls.
+Each standalone evaluation issues a new occurrence. Scalar, stateful and named stage recordings return the same reference type. Native results expose reason, operation and line when available. A native result carries no exact certificate. Missing verification, stale bindings and disagreement fail closed. Opaque options fail during reusable inspection. One-shot native evaluation remains available for valid unsupported calls.
 
 The expression builder and NumPy, PyTorch and JAX adapters share aligned vector addition, subtraction, multiplication, division, powers and coordinate selection. The supported operations include dot products, sum, product, mean, population variance and count within the typed language. Each frontend retains its own accepted syntax. The checker enforces strict partial division. The domain excludes implicit broadcasting and arbitrary framework operations. The batch kernel specializes whole-group means, products and rational combinations with nonzero constant divisors. The checked BAMI path validates each output against Lean and the pinned reference. This preview adds no theorem for the entire Python batch implementation.
 
@@ -96,9 +108,9 @@ Fixed means the preview addresses the reported behavior. It conveys development 
 | 19 | P2 | Inspecting a plan prints source data and compiler internals | Fixed | The preview exposes field names, eligibility, frontend, reason, operation and line. Buffers and compiler internals stay behind private attributes. |
 | 20 | P2 | Independent workers launch serially for every callable evaluation | Fixed | The CPU worker processes launch concurrently with independent execution identities. |
 | 21 | P2 | A clean installation requires manual checker placement | Partial | The preview launcher builds both required executables. Missing checker support is visible at inspection and blocks execution. Standalone wheel distribution remains open. |
-| 22 | P2 | Three result layouts expose different representations | Partial | Standalone and named stage results share MetricResult. Training scalar history still uses RecordedMetric for ordered step and epoch reporting. |
+| 22 | P2 | Three result layouts expose different representations | Fixed | Each recording returns an ArtifactRef. metrics.load resolves a MetricResult. Verified catalog rows preserve position, epoch and step across repeated values. |
 | 23 | P2 | The standard recipe requires execution infrastructure as input | Fixed | The ordinary saved-fit path needs a fit and comparison key. The launcher supplies the checkout and checker builds. |
-| 24 | P2 | An application has to use private storage and projection machinery | Partial | VIPER owns selection, single-call issuance and checked batch evidence. The specialized BAMI publisher still manages the batch assignment, scope and registry transaction. |
+| 24 | P2 | An application has to use private storage and projection machinery | Fixed | VIPER issues the batch before dispatch and commits dependent results atomically. BAMI supplies study policy, independent verification and report content. |
 | 25 | P2 | Selection policy is supplied separately from its enforcement | Fixed | The BAMI producer checks the pinned panel and membership. Its audit independently compares every ordered subject, policy and exclusion. Generic diagnostic metadata alone carries no study-wide coverage claim. |
 | 26 | P2 | Multiple stores and lookup conventions obstruct reuse | Fixed | Standalone report directories now own a workspace marker. One ArtifactRef resolves in the selected workspace, including through storage.workflow. The CLI receipt stores its digest. |
 | 27 | P2 | A default or legacy signature can pick the wrong convention | Fixed | Direct binding uses the function signature. String lookup, mode arguments and injected context have been removed. |

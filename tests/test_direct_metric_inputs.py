@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from viper import metrics
+from viper import metrics as public_metrics
 from viper._metric_signature import ArraySignature
 from viper.authoring import _compile_metric
 from viper.config import MetricConfig
@@ -22,7 +23,6 @@ from viper.metrics import (
     load_metric_object,
     measure,
     metric,
-    recorded_value,
 )
 
 
@@ -42,6 +42,7 @@ def _sink(root: Path) -> MeasurementSink:
     )
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_direct_values_with_frozen_config(tmp_path: Path) -> None:
     """Bind one frozen keyword-only config independently of ordinary arguments."""
     path = tmp_path / "study.py"
@@ -63,9 +64,10 @@ def score(a: tuple[float, ...], b: list[float], offset: float = 0.0, *, config: 
     with pytest.raises(MetricError, match="config is frozen"):
         handle.record((2.0,), [3.0], config=Scale(factor=4))
     assert not sink.path.exists()
-    assert recorded_value(handle.record((2.0,), [3.0])) == 15.0
+    assert public_metrics.load(handle.record((2.0,), [3.0])).value == 15.0
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_configured_stateful_constructor(tmp_path: Path) -> None:
     """Provide only the declared config to an accumulator, exactly once."""
 
@@ -84,7 +86,7 @@ def test_configured_stateful_constructor(tmp_path: Path) -> None:
     handle = MetricHandle(Running, _sink(tmp_path), _MetricInputs(Scale(factor=2)))
     handle.update(2)
     handle.update(3)
-    assert recorded_value(handle.record()) == 10.0
+    assert public_metrics.load(handle.record()).value == 10.0
 
 
 def test_file_bindings_checked_before_entry(tmp_path: Path) -> None:

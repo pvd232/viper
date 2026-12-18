@@ -88,11 +88,16 @@ class PublicationTarget(ProtocolModel):
     @model_validator(mode="after")
     def require_attached_identity_configuration(self) -> PublicationTarget:
         """Require the GCP configuration needed by attached credentials."""
-        if self.gcp_service_account is not None and (
-            not self.google_project_id or not isinstance(self.repository, GcsRepository)
+        if self.gcp_service_account is None and self.google_project_id is None:
+            return self
+        if (
+            not (self.gcp_service_account or "").strip()
+            or not (self.google_project_id or "").strip()
+            or not isinstance(self.repository, GcsRepository)
         ):
             raise ValueError(
                 "attached GCP identity requires a GCS repository and project_id"
+                " plus a service account"
             )
         return self
 
@@ -282,4 +287,10 @@ class ViperCloud:
         return type(self)(self.root, repository, progress=self.progress)
 
 
-__all__ = ["PublicationTarget", "ViperCloud"]
+__all__ = [
+    "GcsRepository",
+    "HuggingFaceRepository",
+    "ViperCloudDestination",
+    "PublicationTarget",
+    "ViperCloud",
+]

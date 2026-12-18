@@ -23,13 +23,14 @@ from .._schema import RelPath
 from .._source import RunFetcher
 from .._verification.storage import snapshot_artifact_files
 from ..artifact_values import (
-    ArtifactObject,
     ArtifactPointer,
+    InputValue,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
     artifact_members,
     artifact_value,
+    readable,
 )
 from ..evidence import (
     VerificationError,
@@ -545,7 +546,7 @@ def bind_artifact(
     *,
     benchmark_result: BenchmarkFile | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> ArtifactObject:
+) -> InputValue:
     """Bind one immutable file or bundle to lazy, path-free access."""
     root, repository, members = bind_members(
         repository_root,
@@ -554,4 +555,4 @@ def bind_artifact(
         benchmark_result,
         trusted_source_repositories,
     )
-    return artifact_value(members, partial(_open_object, root, repository))
+    return readable(artifact_value(members, partial(_open_object, root, repository)))

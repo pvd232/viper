@@ -379,6 +379,8 @@ def main(argv: list[str] | None = None) -> int:
                 run.reproducibility,
                 backend_kind(effective_environment.compute),
             )
+            from .._metric_records import stage_results  # noqa: PLC0415
+
             if stage.file_access == "declared":
                 measurement_paths = tuple(
                     root / f"experiments/{run.experiment_id}/runs/{run.variant_id}/"
@@ -408,15 +410,14 @@ def main(argv: list[str] | None = None) -> int:
                     from .._metric_numpy import stage_service  # noqa: PLC0415
 
                     service = stage_service()
-                from .._metric_records import stage_results  # noqa: PLC0415
-
                 try:
                     with stage_results(root), service, observer:
                         function(context)
                 finally:
                     file_access = observer.receipt()
             else:
-                function(context)
+                with stage_results(root):
+                    function(context)
     except Exception as exc:
         return finish(f"{type(exc).__name__}: {exc}")
     else:

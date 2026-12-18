@@ -77,18 +77,16 @@ as `examples/cpu_quickstart.py`, commit the file, and run it.
 
 ### Define the metric and training stage
 
-VIPER calls the training function with a `StageContext`. It supplies the declared
-immutable input values through `context.inputs` and writable output sinks through `context.outputs`.
-Attaching a metric to the stage makes it available by its `metric_id` through
-`context.metrics`; calling `.record()` computes and saves a measurement.
-See [the context attributes](docs/how-to/stages.md#use-the-stage-context).
+VIPER passes a `StageContext` to the training function. Use
+`context.input_file("dataset")` to read the CSV and `context.outputs` to write
+the model and checkpoint. See [the stage context guide](docs/how-to/stages.md#use-the-stage-context).
 
-Every metric function must accept a `MetricContext` as its first argument.
-VIPER supplies it with the metric's settings and immutable file values. The training
-function supplies predictions and targets through `.record()`. This MSE
-calculation needs only those numbers, so `_context` marks the required context
-argument as unused. Metrics that read saved predictions use the file values in the context. The [metric guide](docs/how-to/metrics-and-benchmarks.md)
-shows both approaches, with complete training and saved-prediction examples.
+The metric takes predictions and targets directly. Use the function itself
+as the key in `context.metrics[mean_squared_error]`. After each weight update,
+`record()` saves the loss and returns a reference. During training and after
+the run, `metrics.load(ref).value` reads the same saved scalar without running
+the metric again. The [metric guide](docs/how-to/metrics-and-benchmarks.md)
+also covers metrics computed from saved predictions.
 
 ```python
 """Run one complete VIPER training plan on the local CPU."""
@@ -97,12 +95,12 @@ from __future__ import annotations
 
 import json
 
-from viper import execution
-from viper.artifact_values import FileObject
+from viper import execution, metrics
+from viper.artifact_values import Readable
 from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
-from viper.config import MetricConfig, TrainConfig
-from viper.metrics import MetricContext, measure, metric, min, recorded_value
+from viper.config import TrainConfig
+from viper.metrics import measure, metric, min
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
@@ -116,20 +114,19 @@ from viper.roles import DataRole
 from viper.stages import StageContext, train
 
 
-def load_json(path: FileObject) -> dict[str, float | int]:
+def load_json(path: Readable) -> dict[str, float | int]:
     """Load one model or checkpoint written by the training stage."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_state(path: FileObject) -> ResumeState:
+def load_state(path: Readable) -> ResumeState:
     """Load and validate the terminal training state."""
     with path.open() as stream:
         return load_resume_state(stream)
 
 
-@metric(metric_id="mean_squared_error", mode="stateless")
+@metric
 def mean_squared_error(
-    _context: MetricContext[MetricConfig],
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
@@ -156,15 +153,17 @@ def fit(context: StageContext[TrainConfig]) -> None:
     epoch = 0
     for epoch in range(1, 21):
         predictions = tuple(weight * x for x, _ in rows)
-        measurement = context.metrics["mean_squared_error"].record(
-            predictions, targets, epoch=epoch, step=epoch
-        )
-        loss = recorded_value(measurement)
         errors = tuple(
             prediction - target for prediction, target in zip(predictions, targets)
         )
         gradient = 2 * sum(error * x for error, (x, _) in zip(errors, rows)) / len(rows)
         weight -= 0.05 * gradient
+        # Record the loss of the same weights that the checkpoint will restore.
+        updated = tuple(weight * x for x, _ in rows)
+        ref = context.metrics[mean_squared_error].record(
+            updated, targets, epoch=epoch, step=epoch
+        )
+        loss = metrics.load(ref).value
 
     model = context.outputs["model"]
     model.parent.mkdir(parents=True, exist_ok=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from pydantic import (
@@ -53,6 +54,27 @@ class RunArtifactDraft(BaseModel):
     _validate_input_root = field_validator("path")(validate_stored_input_path)
 
 
+def _check_metric_bindings(
+    requested: tuple[MetricDraft[Any], ...],
+    available: tuple[MetricDraft[Any], ...],
+    message: str,
+) -> None:
+    """Check declarations before reducing callable selections to persisted IDs."""
+    by_id = {metric_definition(m.implementation).metric_id: m for m in available}
+    for metric in requested:
+        reference = by_id.get(metric_definition(metric.implementation).metric_id)
+        if (
+            reference is None
+            or metric.implementation is not reference.implementation
+            or type(metric.config) is not type(reference.config)
+            or json.dumps(metric.config.model_dump(mode="json"), sort_keys=True)
+            != json.dumps(reference.config.model_dump(mode="json"), sort_keys=True)
+            or metric.dependencies != reference.dependencies
+            or metric.comparator != reference.comparator
+        ):
+            raise ValueError(message)
+
+
 class BenchmarkDraft(BaseModel):
     """Fix the inputs and metrics used by one benchmark."""
 
@@ -72,6 +94,11 @@ class BenchmarkDraft(BaseModel):
 
     @model_validator(mode="after")
     def validate_metrics(self) -> BenchmarkDraft:
+        """Validate the initial draft as well as any later freeze."""
+        self.check_selections()
+        return self
+
+    def check_selections(self) -> None:
         """Require unique metrics and criteria selected from those metrics."""
         metric_ids = tuple(
             metric_definition(metric.implementation).metric_id
@@ -85,9 +112,11 @@ class BenchmarkDraft(BaseModel):
             raise ValueError("benchmark metric IDs must be unique")
         if len(set(criterion_ids)) != len(criterion_ids):
             raise ValueError("benchmark criterion metric IDs must be unique")
-        if not set(criterion_ids) <= set(metric_ids):
-            raise ValueError("benchmark criteria must select benchmark metrics")
-        return self
+        _check_metric_bindings(
+            tuple(criterion.metric for criterion in self.criteria),
+            self.metrics,
+            "benchmark criteria must select benchmark metrics with the same definition",
+        )
 
 
 class BenchmarkSpec(ProtocolModel):

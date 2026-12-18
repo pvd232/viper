@@ -11,10 +11,10 @@ from __future__ import annotations
 import hashlib
 import secrets
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from . import _subprocess as subprocess
 from ._cloud import canonical_json_bytes
@@ -44,8 +44,16 @@ from .outputs import OutputDraft
 from .references import ArtifactRef, FileIdentity
 from .repository import resolve_path
 
+if TYPE_CHECKING:
+    from . import ontology as o
+    from ._batch_publication import Publication, _Inputs, _Verifier
+    from ._metric_batch import _Values
+
 __all__ = [
     "diagnose",
+    "issue_batch",
+    "publish_batch",
+    "read_batch",
     "selections",
     "load",
     "project_tensor",
@@ -534,3 +542,44 @@ def project_tensor(
     ):
         raise ValueError("projection header or replay mismatch")
     return replay, wire
+
+
+def issue_batch(
+    root: Path, *, metric: o.Definition, arguments: _Inputs, workers: int
+) -> ArtifactRef:
+    """Commit the ordered metric arguments and worker identities before dispatch.
+
+    Supply one mapping of named data or existing references per occurrence.
+    Pass the returned execution digest to the independently checked workers.
+    """
+    from ._batch_publication import issue  # noqa: PLC0415
+
+    return issue(root, metric, arguments, workers)
+
+
+def publish_batch(
+    root: Path,
+    execution: ArtifactRef,
+    *,
+    values: Iterable[_Values],
+    checker: str,
+    verify: _Verifier,
+    reason: str,
+) -> AbstractContextManager[Publication]:
+    """Publish a trusted verifier's exact rows, scope and dependent findings atomically.
+
+    The trusted verify callback receives immutable rows of named fractions.
+    Return the checked scope as Data on success and raise on disagreement.
+    VIPER enforces ordered fields, occurrence ownership and binary64 encodings.
+    Save summaries, diagnostics and report views on the yielded publication.
+    """
+    from ._batch_publication import publish  # noqa: PLC0415
+
+    return publish(root, execution, values, checker, verify, reason)
+
+
+def read_batch(root: Path) -> AbstractContextManager[o.Records]:
+    """Open a consistent read-only snapshot for application-specific replay."""
+    from ._batch_publication import read  # noqa: PLC0415
+
+    return read(root)

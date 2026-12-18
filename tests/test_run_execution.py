@@ -67,6 +67,7 @@ from viper._workers.objects import reference_object
 from viper.artifact_values import (
     ArtifactPointer,
     FileObject,
+    Readable,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
 )
@@ -3406,7 +3407,7 @@ def test_verified_reuse_skips_stage_process(
         assert row.measurement == second_verified.reuse["train"].metrics[0].measurement
         assert row.run_id == first_verified.plan.run.run_id
         assert row.attempt_id == first_verified.attempts[-1].attempt_id
-        assert row.citation.selector == (0,)
+        assert row.citation.selector == () and row.position == 0
         catalog = Catalog(root)
         assert row.citation and isinstance(
             catalog.resolve(row.citation), o.MetricResult
@@ -4291,7 +4292,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     )
     for selected in (relative, produced.reference):
         artifact = artifact_access.artifact(selected, root=fresh)
-        assert isinstance(artifact, FileObject)
+        assert isinstance(artifact, Readable)
         with artifact.open() as stream:
             assert stream.read() == b"features"
     store = ArtifactStore(fresh)
@@ -4323,7 +4324,7 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         root=config_only,
         trusted_source_repositories=frozenset({REPOSITORY}),
     )
-    assert isinstance(artifact, FileObject)
+    assert isinstance(artifact, Readable)
     with artifact.open() as stream:
         assert stream.read() == b"features"
     # Commit the saved terminal and configuration, then perform a real clone.

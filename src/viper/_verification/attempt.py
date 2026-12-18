@@ -7,6 +7,8 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
+from .._measurement import citations
+from .._storage_registry import StorageRegistryError
 from ..artifact_values import (
     ResolvedSingleFileArtifact,
     StageArtifactRef,
@@ -33,13 +35,21 @@ from ..inputs import (
     ResolvedProducerInputRef,
 )
 from ..journal import JournalEntry, parse_journal_bytes
-from ..metrics import RecordedMetric, is_recomputed_metric, recorded_id
+from ..metrics import (
+    MetricSpec,
+    RecordedMetric,
+    is_recomputed_metric,
+    recorded_id,
+    stage_recording,
+)
+from ..ontology import PublicationError, Records
 from ..references import (
     PlanFile,
     ResolvedFileRef,
     StageResultRef,
     StageResultSnapshotRef,
     StoredFile,
+    is_local_file,
     mismatch,
     resolve_snapshot_file_ref,
     same_git_repository,
@@ -69,6 +79,7 @@ from ..stages import (
     StageInvocationReceipt,
     StageResult,
 )
+from ..storage import ArtifactStore, LocalStoreError, local_artifact_store
 from ..workspace import (
     captured_input_snapshot_path,
     stage_context_binding,
@@ -611,12 +622,46 @@ def interrupted_metric_stage(
     return failure.stage_id
 
 
+def _verify_measurement_stream(
+    stream: tuple[RecordedMetric, ...],
+    metric: MetricSpec,
+    location: StoredFile,
+    fetcher: StorageFetcher | None,
+) -> None:
+    """Authenticate each recorded occurrence in its original file order."""
+    if is_recomputed_metric(metric):
+        # Independent file computations have a separate production/replay receipt.
+        if len(stream) != 1 or stage_recording(stream[0]) is not None:
+            raise VerificationError("expected one independent metric measurement")
+        return
+    if stage_recording(stream[0]) is None:
+        raise VerificationError("missing stage metric receipt")
+    try:
+        # A cloud file has no local workspace address. Prefer the verifier's
+        # workspace even for local files when restoring a run elsewhere.
+        root = getattr(fetcher, "repository_root", None)
+        store = (
+            local_artifact_store(location)
+            if root is None and is_local_file(location)
+            else ArtifactStore(root)
+        )
+        with Records.transaction(store.registry) as records:
+            citations(stream, metric, records)
+    except VerificationError:
+        raise
+    except PublicationError as exc:
+        raise VerificationError(f"invalid stage metric occurrence: {exc}") from exc
+    except (StorageRegistryError, LocalStoreError, OSError, ValueError) as exc:
+        raise VerificationError("stage metric registry unavailable or invalid") from exc
+
+
 def verify_attempt_files(
     attempt: RunAttempt,
     run: RunPlan,
     stage_specs: Mapping[StageId, StageApplication],
     *,
     resolved_stages: Mapping[StageId, StageResult],
+    metric_specs: tuple[MetricSpec, ...],
     fetcher: StorageFetcher | None = None,
     measurement_references: list[ResolvedFileRef] | None = None,
 ) -> tuple[RecordedMetric, ...]:
@@ -629,6 +674,7 @@ def verify_attempt_files(
     ):
         permitted_log_stage_ids.add(planned_stage_ids[len(completed_stage_ids)])
     measurements: list[RecordedMetric] = []
+    metrics = {metric.metric_id: metric for metric in metric_specs}
     root = run_root(run)
     for reference in attempt.measurement_files:
         if not isinstance(reference.stored_at, StoredFile):
@@ -647,6 +693,7 @@ def verify_attempt_files(
         except UnicodeDecodeError as exc:
             raise VerificationError("measurement file is not valid UTF-8") from exc
 
+        stream: list[RecordedMetric] = []
         for line in lines:
             if not line.strip():
                 continue
@@ -670,13 +717,13 @@ def verify_attempt_files(
                     "measurement stage is absent from its containing attempt"
                 )
             stage_spec = stage_specs[measurement.producer.stage_id]
-            if recorded_id(measurement) not in stage_spec.metric_ids:
+            metric_id = recorded_id(measurement)
+            if metric_id not in stage_spec.metric_ids:
                 raise VerificationError(
                     "measurement metric is absent from its stage spec"
                 )
             expected_path = (
-                f"{measurement_root}/{measurement.producer.stage_id}."
-                f"{recorded_id(measurement)}.jsonl"
+                f"{measurement_root}/{measurement.producer.stage_id}.{metric_id}.jsonl"
             )
             if reference.stored_at.path != expected_path:
                 raise VerificationError(
@@ -690,11 +737,18 @@ def verify_attempt_files(
                 raise VerificationError(
                     "measurement timestamp falls outside its containing attempt"
                 )
-            measurements.append(measurement)
-            # A JSONL file may contain many rows. Retain each row's source
-            # while reading it, so cataloging never guesses file ownership.
-            if measurement_references is not None:
-                measurement_references.append(reference)
+            stream.append(measurement)
+
+        if not stream:
+            raise VerificationError("empty measurement file")
+        metric = metrics.get(recorded_id(stream[0]))
+        if metric is None:
+            raise VerificationError("measurement metric has no definition")
+        _verify_measurement_stream(tuple(stream), metric, reference.stored_at, fetcher)
+        measurements.extend(stream)
+        # Keep a source per row, only after authenticating the complete stream.
+        if measurement_references is not None:
+            measurement_references.extend([reference] * len(stream))
 
     if attempt.status == "succeeded":
         for stage_id in completed_stage_ids:

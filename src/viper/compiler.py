@@ -31,8 +31,16 @@ def mean_products(matrix, pairs):
     edges = {}
     uses = []
     for left, right in pairs:
-        if any(type(i) is not int for group in (left, right) for i in group):
-            raise ValueError("expected integer member positions")
+        for group in (left, right):
+            if (
+                type(group) is not tuple
+                or not group
+                or any(type(i) is not int for i in group)
+                or any(a >= b for a, b in zip(group, group[1:]))
+            ):
+                raise ValueError(
+                    "expected strictly increasing integer member positions"
+                )
         a = groups.setdefault(left, len(groups))
         b = groups.setdefault(right, len(groups))
         uses.append(edges.setdefault((min(a, b), max(a, b)), len(edges)))

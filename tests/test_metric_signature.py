@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from tests.test_entity_resolution import _fit, _source
 from viper import _subprocess as subprocess
+from viper import metrics as public_metrics
 from viper._entity_probe import Probe, ResolutionError
 from viper._entity_resolution import EntityWorker
 from viper._file_identity import identify_path
@@ -29,7 +30,6 @@ from viper.metrics import (
     bind_stage_metric,
     load_metric_object,
     measure,
-    recorded_value,
     validate_assignments,
     validate_metric_definition,
 )
@@ -267,6 +267,7 @@ def test_context_name_is_not_a_fallback(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("name", ["context", "ctx", "_context", "_ctx"])
+@pytest.mark.usefixtures("metric_workspace")
 def test_context_name_is_ordinary_operand(tmp_path: Path, name: str) -> None:
     """A parameter name alone cannot switch the calling convention."""
     # Array declarations can have arbitrary names. A context-shaped spelling
@@ -293,7 +294,7 @@ def test_context_name_is_ordinary_operand(tmp_path: Path, name: str) -> None:
     with pytest.raises(MetricError, match="signature"):
         handle.record()
     assert not path.exists()
-    assert recorded_value(handle.record(3.0)) == 3.0
+    assert public_metrics.load(handle.record(3.0)).value == 3.0
 
 
 @pytest.mark.parametrize(

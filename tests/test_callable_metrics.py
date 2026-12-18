@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from viper import metrics as public_metrics
 from viper._verification.plan import verify_metric_signature
 from viper.authoring import _compile_metric
 from viper.config import BuildConfig, MetricConfig
@@ -40,6 +41,7 @@ def _sink(root: Path, metric_id: str) -> MeasurementSink:
     "declaration", ["@metric", "@metric()", '@metric(metric_id="stable")']
 )
 @pytest.mark.parametrize("separate", [False, True])
+@pytest.mark.usefixtures("metric_workspace")
 def test_call_by_declaration(tmp_path: Path, declaration: str, separate: bool) -> None:
     """Honor the actual stage import and reject a copied name or a second import."""
     metric_source = f"""from viper.metrics import metric
@@ -97,11 +99,13 @@ def run(context):
     assert not sink.path.exists()
     stage(context)
     row = RecordedMetric.model_validate_json(sink.path.read_bytes())
-    assert row.fields[0][0] == spec.metric_id
+    assert public_metrics.recorded_id(row) == spec.metric_id
+    assert row.fields[0][0] == "value"
     assert row.producer.step == 4
     assert recorded_value(row) == 3.0
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_accumulator_identity(tmp_path: Path) -> None:
     """A class requests one accumulator and requires no lifecycle switch."""
 
@@ -123,7 +127,7 @@ def test_accumulator_identity(tmp_path: Path) -> None:
     context = StageContext(BuildConfig(), {}, {}, {RunningMean: handle}, {})
     context.metrics[RunningMean].update(1)
     context.metrics[RunningMean].update(5)
-    assert recorded_value(context.metrics[RunningMean].record()) == 3
+    assert public_metrics.load(context.metrics[RunningMean].record()).value == 3
     with pytest.raises(KeyError):
         context.metrics["running_mean"].record()
 
@@ -148,3 +152,112 @@ def test_reject_ambiguous_registry(tmp_path: Path) -> None:
         with pytest.raises(MetricError, match="metric key"):
             StageContext(BuildConfig(), {}, {}, {wrong: a}, {})
     assert not sink.path.exists()
+
+
+@pytest.mark.parametrize("member", ["update", "compute", "compute_code", "source"])
+@pytest.mark.usefixtures("metric_workspace")
+def test_stateful_declaration_pinned_at_entry(tmp_path: Path, member: str) -> None:
+    """Reject changed methods before executing an update or persisting a value."""
+    path = tmp_path / "state.py"
+    path.write_text("""from viper.metrics import metric, StatefulMetric
+
+@metric
+class Mean(StatefulMetric):
+    def update(self, value):
+        self.total = value
+
+    def compute(self):
+        return self.total
+""")
+    fn = load_metric_object(path, "Mean")
+    spec = _compile_metric(tmp_path, measure(fn))
+    verify_metric_signature(spec, path.read_bytes())
+    sink = _sink(tmp_path, "mean")
+    handle = bind_stage_metric(tmp_path, spec, sink, _MetricInputs(MetricConfig()))
+    handle.update(3)
+
+    def substituted(self, *args):
+        raise AssertionError("changed method executed")
+
+    if member == "source":
+        path.write_text(path.read_text() + "\n# changed\n")
+    elif member == "compute_code":
+        handle._implementation.compute.__code__ = substituted.__code__
+    else:
+        setattr(handle._implementation, member, substituted)
+
+    with pytest.raises(MetricError, match="changed after binding"):
+        if member == "update":
+            handle.update(4)
+        else:
+            handle.record()
+    assert not sink.path.exists()
+
+
+@pytest.mark.parametrize("stage", ["direct", "same_file", "import"])
+def test_stale_bytecode_cannot_replace_source(tmp_path: Path, stage: str) -> None:
+    """Same timestamp and source length must never authorize a cached program."""
+    import os  # noqa: PLC0415
+    import py_compile  # noqa: PLC0415
+
+    from viper._metric_records import stage_results  # noqa: PLC0415
+
+    path = tmp_path / "scores.py"
+    source = """from viper.metrics import metric
+from viper.config import BuildConfig
+from viper.stages import build
+
+@metric
+def score(x):
+    return x + 1
+
+@build(config=BuildConfig)
+def run(context):
+    context.metrics[score].record(1)
+"""
+    path.write_text(source)
+    timestamp = path.stat().st_mtime_ns
+    py_compile.compile(
+        str(path),
+        doraise=True,
+        invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+    )
+    path.write_text(source.replace("x + 1", "x + 9"))
+    os.utime(path, ns=(timestamp, timestamp))
+    raw = path.read_bytes()
+    fn = load_metric_object(path, "score")
+    assert fn(1) == 10
+    spec = _compile_metric(tmp_path, measure(fn))
+    function = None
+    if stage != "direct":
+        if stage == "import":
+            path = tmp_path / "stage.py"
+            path.write_text(
+                "from scores import score\nfrom viper.stages import build\n"
+                "from viper.config import BuildConfig\n"
+                "@build(config=BuildConfig)\n"
+                "def run(context):\n"
+                "    context.metrics[score].record(1)\n"
+            )
+            raw = path.read_bytes()
+        function = load_stage_callable(
+            path,
+            StageImplementationRef(
+                path=path.name,
+                symbol="run",
+                sha256=hashlib.sha256(raw).hexdigest(),
+                bytes=len(raw),
+            ),
+            import_root=tmp_path,
+        )
+    handle = bind_stage_metric(
+        tmp_path,
+        spec,
+        _sink(tmp_path, "score"),
+        _MetricInputs(MetricConfig()),
+        stage_function=function,
+    )
+    with stage_results(tmp_path):
+        handle.record(1)
+    row = RecordedMetric.model_validate_json((tmp_path / "measured.jsonl").read_bytes())
+    assert recorded_value(row) == 10

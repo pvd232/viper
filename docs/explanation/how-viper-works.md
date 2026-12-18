@@ -52,17 +52,17 @@ Attaching `mse` through `stage(metrics=(mse,))`, as shown below, makes a
 `fit()`. The function itself selects the handle.
 
 ```python
-from viper.metrics import recorded_value
+from viper import metrics
 
-measurement = context.metrics[mean_squared_error].record(
+ref = context.metrics[mean_squared_error].record(
     predictions, targets, epoch=epoch, step=epoch
 )
-loss = recorded_value(measurement)
+loss = metrics.load(ref).value
 ```
 
 `record()` calls `mean_squared_error` with the predictions and targets. It
-returns a `RecordedMetric` containing one named binary64 field. The producer
-records the epoch and step. See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for
+returns an `ArtifactRef` for this occurrence. The catalog retains its original
+position, epoch and step. See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for
 stateful metrics and recomputation from saved files.
 
 ## Declare a stage

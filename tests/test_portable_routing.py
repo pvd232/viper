@@ -42,6 +42,7 @@ def entropy(p):
     return -(p * torch.log(p)).sum()
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_log_and_control_flow_run(tmp_path: Path) -> None:
     """Observe actual inputs at function entry and preserve framework exceptions."""
     p = torch.tensor([0.25, 0.75])
@@ -60,11 +61,12 @@ def test_log_and_control_flow_run(tmp_path: Path) -> None:
         result = portable.evaluate(plan)
         assert len(calls) == 1 and calls[0] is p
         path = tmp_path / "entropy.jsonl"
-        row = MetricHandle(entropy, sink(path), _MetricInputs(MetricConfig())).record(p)
+        ref = MetricHandle(entropy, sink(path), _MetricInputs(MetricConfig())).record(p)
     finally:
         sys.setprofile(old)
     assert len(calls) == 2 and calls[1] is p
-    assert recorded_value(row) == result.value == expected
+    row = RecordedMetric.model_validate_json(path.read_bytes())
+    assert metrics.load(ref).value == recorded_value(row) == result.value == expected
     evidence = recorded_observation(row)
     assert evidence is not None
     assert evidence and RecordedMetric.model_validate_json(path.read_bytes()) == row
@@ -100,6 +102,7 @@ def test_log_and_control_flow_run(tmp_path: Path) -> None:
         assert live.value == float(x.sum())
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_double_invocation(tmp_path: Path) -> None:
     """Count updates and computes across scheduled repetitions, including effects."""
     events = []
@@ -123,7 +126,10 @@ def test_double_invocation(tmp_path: Path) -> None:
     handle = MetricHandle(Running, sink(path), context)
     for step in (1, 2, 3):
         handle.update(step)
-        obs = recorded_observation(handle.record(step=step))
+        ref = handle.record(step=step)
+        row = RecordedMetric.model_validate_json(path.read_bytes().splitlines()[-1])
+        assert metrics.load(ref).value == recorded_value(row)
+        obs = recorded_observation(row)
         assert obs is not None and obs.status == "native"
     assert events == [
         ("init",),
@@ -151,6 +157,7 @@ def test_double_invocation(tmp_path: Path) -> None:
         assert len(seen) == n and seen[-1] is x
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_partial_certification(tmp_path: Path, monkeypatch) -> None:
     """Keep all fields native and an independently verified typed request intact."""
 
@@ -190,7 +197,7 @@ def test_partial_certification(tmp_path: Path, monkeypatch) -> None:
         with pytest.raises(ValueError, match="verified numerical evidence"):
             saved.exact("z")
         record = RecordedMetric.model_validate_json(path.read_bytes())
-        assert metrics.named_record(record)[1] == ref
+        assert metrics.stage_recording(record).ref == ref
     project = Path(__file__).resolve().parents[1] / "lean"
     subprocess.run(["lake", "build", "verifyPortableOutput"], cwd=project, check=True)
     checker = project / ".lake/build/bin/verifyPortableOutput"
@@ -211,6 +218,7 @@ def test_partial_certification(tmp_path: Path, monkeypatch) -> None:
     assert record.measurement.trace.execution != record.verification.trace.execution
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_swallow_exception(tmp_path: Path) -> None:
     """Propagate the identical error object and publish nothing on invalid output."""
     seen = []

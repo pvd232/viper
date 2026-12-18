@@ -362,3 +362,12 @@ def publication_worker_start(monkeypatch: pytest.MonkeyPatch) -> Callable[..., N
         _offload, "start_publication_worker", lambda *args, **kwargs: None
     )
     return original
+
+
+@pytest.fixture
+def metric_workspace(tmp_path_factory: pytest.TempPathFactory) -> Generator[None]:
+    """Give direct handle tests the same publication scope as a stage worker."""
+    from viper._metric_records import stage_results  # noqa: PLC0415
+
+    with stage_results(tmp_path_factory.mktemp("stage-metrics")):
+        yield

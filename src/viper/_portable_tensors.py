@@ -9,7 +9,16 @@ from typing import Any
 
 import numpy as np
 
-from ._portable_numpy import Call, Event, Observed, Ref, Unsupported, same
+from ._portable_numpy import (
+    OPERATION_NAMES,
+    Call,
+    Event,
+    Observed,
+    Ref,
+    Unsupported,
+    operation_name,
+    same,
+)
 from .evidence import VerificationError
 
 Shapes = tuple[tuple[str, tuple[int, ...]], ...]
@@ -23,18 +32,6 @@ _OPS = {
     operator.pow: "power",
     operator.getitem: "index",
 }
-_NAMES = (
-    "sum",
-    "prod",
-    "mean",
-    "var",
-    "dot",
-    "square",
-    "add",
-    "subtract",
-    "multiply",
-    "divide",
-)
 _PINNED: dict[str, dict[str, Any]] = {}
 
 
@@ -82,7 +79,9 @@ def profile(framework: str) -> tuple[ModuleType, dict[str, Any], str, str]:
     else:
         raise Unsupported("unavailable_adapter")
     if framework not in _PINNED:
-        _PINNED[framework] = {k: vars(module)[k] for k in _NAMES if k in vars(module)}
+        _PINNED[framework] = {
+            k: vars(module)[k] for k in OPERATION_NAMES if k in vars(module)
+        }
     return module, _PINNED[framework], version, config
 
 
@@ -168,7 +167,10 @@ def _fx(
     inputs = []
     roots = None
     was_named = False
-    targets: dict[Any, str] = {**_OPS, **{v: "@" + k for k, v in functions.items()}}
+    targets: dict[Any, str] = {
+        **_OPS,
+        **{v: "@" + operation_name(k) for k, v in functions.items()},
+    }
     for node in traced.graph.nodes:
         if roots is not None:
             raise VerificationError("VR-TORCH trailing operation")

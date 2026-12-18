@@ -631,9 +631,23 @@ def _stage_decorator(
 
     def decorate(function: DecoratedStage) -> DecoratedStage:
         """Validate the callable interface and attach its immutable definition."""
-        parameters = tuple(inspect.signature(function).parameters.values())
-        if len(parameters) != 1:
-            raise TypeError("a stage callable must accept one StageContext argument")
+        if (
+            not inspect.isfunction(function)
+            or inspect.iscoroutinefunction(function)
+            or inspect.isgeneratorfunction(function)
+            or inspect.isasyncgenfunction(function)
+        ):
+            raise TypeError("a stage must be a synchronous function without yield")
+        parameters = tuple(
+            inspect.signature(function, follow_wrapped=False).parameters.values()
+        )
+        if len(parameters) != 1 or parameters[0].kind not in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        ):
+            raise TypeError(
+                "a stage callable must accept one StageContext argument positionally"
+            )
         setattr(function, "__viper_stage__", definition)
         return function
 

@@ -7,6 +7,7 @@ import sqlite3
 import struct
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
+from typing import Literal
 from uuid import uuid4
 
 from . import ontology as o
@@ -71,25 +72,26 @@ def _coordinates(records, stage):
 
 def validate_recording(records, row, detail):
     """Require the same registered owner, occurrence, coordinates and field order."""
-    metric_id, ref, obs = detail
+    from .metrics import recording_coordinates  # noqa: PLC0415
+
+    ref, obs = detail.ref, detail.observation
     metric = records.read(ref, o.MetricResult)
     app = records.read(metric.producer, o.Application)
-    producer = row.producer
-    coords = (
-        producer.run_id,
-        producer.attempt_id,
-        producer.stage_id,
-        metric_id,
-        producer.epoch,
-        producer.step,
+    coords = recording_coordinates(
+        row.producer, detail.metric_id, detail.position, detail.named
     )
     data = o.Data(
         format="viper/metric-recording/1",
         content=json.dumps(coords, separators=(",", ":")).encode(),
     )
-    if metric.fields != row.fields or app.arguments[-1] != (
-        "recording",
-        o.reference(data),
+    if (
+        metric.fields != row.fields
+        or len(app.arguments) != 2
+        or app.arguments[-1]
+        != (
+            "recording",
+            o.reference(data),
+        )
     ):
         raise o.PublicationError("different stage or recorded fields")
     if isinstance(obs, PortableObservation):
@@ -98,7 +100,8 @@ def validate_recording(records, row, detail):
     else:
         saved = records.read(app.arguments[0][1], o.Data)
         if (
-            saved.format != _NATIVE
+            app.arguments[0][0] != "observation"
+            or saved.format != _NATIVE
             or NativeObservation.model_validate_json(saved.content) != obs
         ):
             raise o.PublicationError("different native metric occurrence")
@@ -109,7 +112,7 @@ def _verdict(
     subject,
     evidence,
     observation,
-    decision="passed",
+    decision: Literal["passed", "failed", "inconclusive"] = "passed",
     reason="exact-expression-v2",
 ):
     scope = records.publish(
@@ -244,6 +247,11 @@ def _check(records, ref, metric, app, proof):
         != obs.checker.sha256
     ):
         raise VerificationError("invalid verification subject")
+    if any(
+        records.read(c, o.VerificationResult).fields.decision == "failed"
+        for c in checks[1:]
+    ):
+        raise VerificationError("contradictory metric replay")
     return call, obs
 
 
@@ -279,11 +287,6 @@ def load(ref: o.ArtifactRef) -> o.MetricResult:
         proof = records.lookup("authorization", ref.digest)
         if proof is not None:
             _, obs = _check(records, ref, metric, app, proof)
-            if any(
-                records.read(c, o.VerificationResult).fields.decision == "failed"
-                for c in records.checks(ref)[1:]
-            ):
-                raise VerificationError("contradictory metric replay")
             return _bind(metric, obs.exact)
         if tuple(k for k, _ in app.arguments) in (
             ("observation",),
@@ -319,19 +322,22 @@ def audit(ref: o.ArtifactRef) -> o.VerificationResult:
         metric = records.read(ref, o.MetricResult)
         proof = records.lookup("authorization", ref.digest)
         if proof is not None:
-            call, obs = _check(
+            checked_request = _check(
                 records,
                 ref,
                 metric,
                 records.read(metric.producer, o.Application),
                 proof,
             )
-        elif records.lookup("portable", ref.digest) is None:
-            raise VerificationError("this result has no replayable expression")
-    if proof is None:
+        else:
+            if records.lookup("portable", ref.digest) is None:
+                raise VerificationError("this result has no replayable expression")
+            checked_request = None
+    if checked_request is None:
         from ._portable_results import audit_metric  # noqa: PLC0415
 
         return audit_metric(ref)
+    call, obs = checked_request
     replay = call.model_copy(
         update={"owner": uuid4().hex, "starts": (uuid4().hex, uuid4().hex)}
     )

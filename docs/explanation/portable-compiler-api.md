@@ -42,12 +42,11 @@ Calling `restart_separation(a_r, b_r, a_s, b_s)` directly on tensors always uses
 Attach the measured metric to the existing stage with `metrics=(separation,)`. Inside that stage, the following call records a scalar. Here `groups` maps the four parameter names to the corresponding groups supplied by the dataset adapter.
 
 ```text
-from viper.metrics import recorded_observation, recorded_value
+from viper import metrics
 
-measurement = context.metrics[restart_separation].record(**groups)
-print(recorded_value(measurement))
-observation = recorded_observation(measurement)
-print(observation.status if observation else "legacy")
+ref = context.metrics[restart_separation].record(**groups)
+result = metrics.load(ref)
+print(result.value, result.status)
 ```
 
 Launch the configured study as usual.
@@ -147,15 +146,15 @@ the result and create a separately addressable check.
 The [publisher](../../src/viper/_metric_records.py) registers the ordered
 calculation before dispatch. A successful verification commits the result and
 verdict together. Each source occurrence stays tied to its producer and
-selector. A stage records a named measurement under its declared metric
-identifier and returns a reference. Its existing scalar recording interface
-also supports epoch and step. Stage publication commits after the declared
-file scope succeeds. The catalog authenticates each named occurrence in the
-source registry before indexing a copy of its value.
+selector. Every stage recording returns a whole result reference, including
+scalar and stateful measurements. The catalog keeps the original position,
+epoch and step. Run verification authenticates the ordered result references
+against the producing registry before catalog indexing. Moving only the
+measurement file leaves that registry behind.
 
 ### Which result owns the numbers?
 
-One call to a metric produces one `MetricResult`. A metric can return a single scalar or an ordered set of named scalars. Preserve the names and positions even if a framework sorts keys. A scalar objective selects one field explicitly. The existing scalar stage sink keeps its scalar contract.
+One call to a metric produces one `MetricResult`. A metric can return a single scalar or an ordered set of named scalars. Preserve the names and positions even if a framework sorts keys. A scalar objective selects one field explicitly.
 
 | Object | Responsibility | Restart example |
 |---|---|---|

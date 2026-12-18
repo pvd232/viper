@@ -131,7 +131,7 @@ class Readable(Protocol):
         """Read the verified contents."""
         ...
 
-    def read_text(self) -> str:
+    def read_text(self, encoding: str = "utf-8") -> str:
         """Read the verified contents as text."""
         ...
 
@@ -186,12 +186,16 @@ class _Reader:
         return self._file.read_text(encoding)
 
 
-def readable(value):
-    if isinstance(value, FileObject):
-        return _Reader(value)
+def _reader(value: Readable) -> Readable:
+    """Hide the managed file identity while preserving existing readers."""
+    return _Reader(value) if isinstance(value, FileObject) else value
+
+
+def readable(value: InputValue) -> InputValue:
+    """Expose the same read-only interface for single files and bundle members."""
     if isinstance(value, Mapping):
-        return MappingProxyType({k: readable(x) for k, x in value.items()})
-    return value
+        return MappingProxyType({k: _reader(x) for k, x in value.items()})
+    return _reader(value)
 
 
 class ReadInputs(Mapping):

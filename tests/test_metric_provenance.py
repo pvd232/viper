@@ -25,6 +25,7 @@ from tests.test_verification_acceptance import (
     yaml_bytes,
 )
 from viper import config
+from viper import metrics as public_metrics
 from viper._measurement import citations
 from viper.evidence import MetricVerificationReceipt, VerificationError
 from viper.journal import JournalEntry
@@ -33,7 +34,6 @@ from viper.metrics import (
     MetricHandle,
     _MetricInputs,
     invoke_metric,
-    recorded_value,
 )
 from viper.references import (
     LocalStageResultSnapshotRef,
@@ -278,6 +278,7 @@ def test_metric_receipt_rejects_worker_ownership_tampering() -> None:
         verify_run_result(invalid_run, policy=POLICY, fetcher=store.fetch)
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> None:
     """Pass one custom config instance through both metric invocation paths."""
 
@@ -300,7 +301,10 @@ def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> 
         metric_id="scaled",
     )
 
-    assert recorded_value(MetricHandle(scaled, sink, context).record(3.0)) == 6.0
+    assert (
+        public_metrics.load(MetricHandle(scaled, sink, context).record(3.0)).value
+        == 6.0
+    )
     assert invoke_metric(scaled, context, 4.0) == 8.0
     assert received == [selected_config, selected_config]
 

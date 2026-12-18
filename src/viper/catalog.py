@@ -60,7 +60,7 @@ from .knowledge import (
     SimilarityMatch,
     SimilarityQuery,
 )
-from .metrics import recorded_id
+from .metrics import recorded_id, stage_recording
 from .references import (
     BenchmarkFile,
     ResolvedFileRef,
@@ -147,6 +147,7 @@ class CatalogMeasurement(BaseModel):
     stage_id: StageId
     metric_id: MetricId
     value: FiniteFloat | dict[str, FiniteFloat]
+    position: int | None = Field(default=None, ge=0, strict=True)
     epoch: int | None = Field(default=None, ge=0)
     step: int | None = Field(default=None, ge=0)
     origin: MeasurementOrigin
@@ -435,7 +436,9 @@ def _measurement_rows(
         owners,
         root=root,
     ):
+        entry = stage_recording(measurement)
         yield CatalogMeasurement(
+            position=entry.position if entry else None,
             run=source.reference,
             measurement=reference,
             citation=citation,
@@ -1147,6 +1150,7 @@ class Catalog:
                 item.measured_at,
                 document_digest(item.measurement),
                 document_digest(item.run),
+                item.position if item.position is not None else -1,
                 item.citation.selector,
             ),
         )

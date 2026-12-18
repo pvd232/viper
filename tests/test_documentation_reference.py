@@ -155,6 +155,7 @@ def test_configuration_reference_constructs_a_cuda_environment(
 
 
 @pytest.mark.documentation(("docs/explanation/how-viper-works.md", "python", (0, 1, 2)))
+@pytest.mark.usefixtures("metric_workspace")
 def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> None:
     """Execute the metric declaration and recording fragment with a durable sink."""
     blocks = python_blocks((ROOT / "docs/explanation/how-viper-works.md").read_text())
@@ -197,7 +198,7 @@ def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> N
     exec(compile(blocks[2], "docs/explanation/how-viper-works.md", "exec"), namespace)
     assert namespace["loss"] == 2.5
     saved = json.loads(sink.path.read_text())
-    assert saved["fields"] == [["mean_squared_error", 0x4004000000000000]]
+    assert saved["fields"] == [["value", 0x4004000000000000]]
     assert (saved["producer"]["epoch"], saved["producer"]["step"]) == (7, 7)
     for predictions, targets in (((), ()), ((1.0,), (1.0, 2.0))):
         with pytest.raises(ValueError):

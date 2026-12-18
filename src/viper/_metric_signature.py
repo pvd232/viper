@@ -188,13 +188,15 @@ def _context_role(param: ast.arg) -> bool:
     ).split(".")[-1] in ("MetricContext", "_MetricInputs")
 
 
-def _metric_decorator(fn: ast.FunctionDef) -> bool:
+def _metric_decorator(fn: ast.FunctionDef | ast.ClassDef) -> bool:
     """Recognize a single bare or configured metric declaration."""
     if len(fn.decorator_list) != 1:
         return False
     target = fn.decorator_list[0]
     if isinstance(target, ast.Call):
-        if target.args or any(kw.arg is None for kw in target.keywords):
+        if target.args or any(
+            kw.arg not in ("metric_id", "joint") for kw in target.keywords
+        ):
             return False
         target = target.func
     return (
@@ -207,9 +209,21 @@ def _metric_decorator(fn: ast.FunctionDef) -> bool:
 
 def check_source(raw: bytes, implementation: CallableRef, signature: Signature) -> None:
     """Compare the stored declaration to pinned source without importing it."""
-    if signature == "stateful":
-        return
     tree = ast.parse(raw, filename=implementation.path)
+    if signature == "stateful":
+        matches = [
+            node
+            for node in tree.body
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == implementation.symbol
+        ]
+        if (
+            len(matches) != 1
+            or not isinstance(matches[0], ast.ClassDef)
+            or not _metric_decorator(matches[0])
+        ):
+            raise ValueError("stateful signature requires one decorated class")
+        return
     fn = _function(tree, implementation.symbol)
     args = fn.args
     params = [*args.posonlyargs, *args.args]

@@ -53,12 +53,12 @@ from __future__ import annotations
 
 import json
 
-from viper import execution
+from viper import execution, metrics
 from viper.artifact_values import Readable
 from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import TrainConfig
-from viper.metrics import measure, metric, min, recorded_value
+from viper.metrics import measure, metric, min
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
@@ -105,10 +105,10 @@ stage runs. The declaration in step 3 supplies the names used here:
 - `context.input_file("dataset")` is the immutable value of the declared CSV input.
 - `context.outputs["model"]` and `context.outputs["resume_state"]` are the
   destinations for the two output files.
-- `context.metrics[mean_squared_error]` is the handle for the attached
-  metric. Its `record()` method calls the metric with predictions and targets
-  and returns a `RecordedMetric` with its producer and one named binary64 field.
-  `recorded_value` decodes the mean squared error.
+- `context.metrics[mean_squared_error]` selects the metric by function.
+  After each weight update, `record()` saves the loss for the updated weights
+  and returns a reference. `metrics.load(ref).value` reads the same scalar
+  during training and after the run without recomputing it.
 - `context.numpy_generators` contains the initialized generators whose state
   the checkpoint saves for resuming training.
 
@@ -131,15 +131,17 @@ def fit(context: StageContext[TrainConfig]) -> None:
     epoch = 0
     for epoch in range(1, 21):
         predictions = tuple(weight * x for x, _ in rows)
-        measurement = context.metrics[mean_squared_error].record(
-            predictions, targets, epoch=epoch, step=epoch
-        )
-        loss = recorded_value(measurement)
         errors = tuple(
             prediction - target for prediction, target in zip(predictions, targets)
         )
         gradient = 2 * sum(error * x for error, (x, _) in zip(errors, rows)) / len(rows)
         weight -= 0.05 * gradient
+        # Record the loss of the same weights that the checkpoint will restore.
+        updated = tuple(weight * x for x, _ in rows)
+        ref = context.metrics[mean_squared_error].record(
+            updated, targets, epoch=epoch, step=epoch
+        )
+        loss = metrics.load(ref).value
 
     model = context.outputs["model"]
     model.parent.mkdir(parents=True, exist_ok=True)

@@ -22,6 +22,7 @@ from tests._documentation import ROOT, code_blocks, python_blocks
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _subprocess as subprocess
 from viper import api, execution
+from viper import metrics as public_metrics
 from viper._cloud import GcsRepository
 from viper._offload import load_operation
 from viper._source import RunFetcher
@@ -857,7 +858,8 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
     assert result_path.is_file()
     model = artifact_access.artifact(result_path)
     assert isinstance(model, Readable)
-    weight = json.loads(model.read_text())["weight"]
+    assert not hasattr(model, "identity")
+    weight = json.loads(model.read_text(encoding="utf-8"))["weight"]
     assert weight == pytest.approx(2, abs=1e-5)
     rows = (
         catalog(root=root)
@@ -869,7 +871,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
     assert len(rows) == 1
     selected = artifact_access.artifact(rows[0], root=root)
     assert isinstance(selected, Readable)
-    assert selected.identity == model.identity
+    assert not hasattr(selected, "identity")
     assert selected.read_text() == model.read_text()
     with workflow(root):
         attempt = _successful_attempt(root, result_path)
@@ -885,7 +887,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
         assert [item.producer.epoch for item in measurements] == list(range(1, 21))
         assert [item.producer.step for item in measurements] == list(range(1, 21))
         # For x=(1,2,3), y=2x, each update scales the residual by 8/15.
-        expected_losses = [(56 / 3) * (8 / 15) ** (2 * epoch) for epoch in range(20)]
+        expected_losses = [(56 / 3) * (8 / 15) ** (2 * epoch) for epoch in range(1, 21)]
         assert [recorded_value(item) for item in measurements] == pytest.approx(
             expected_losses, rel=1e-8, abs=1e-14
         )
@@ -914,7 +916,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
         )
         repeated_model = artifact_access.artifact(repeated_path)
         assert isinstance(repeated_model, Readable)
-        assert repeated_model.identity == model.identity
+        assert not hasattr(repeated_model, "identity")
         assert repeated_model.read_bytes() == model.read_bytes()
 
 
@@ -1372,6 +1374,7 @@ def test_read_source_discovers_from_nested_directory(
 @pytest.mark.documentation(
     ("docs/how-to/metrics-and-benchmarks.md", "python", (0, 1, 6, 7)),
 )
+@pytest.mark.usefixtures("metric_workspace")
 def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
     """Run the printed metric implementations through their recording handles."""
     blocks = python_blocks(Path("docs/how-to/metrics-and-benchmarks.md").read_text())
@@ -1403,9 +1406,9 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         numpy_generators={},
     )
     exec(compile(blocks[1], "documented_record_call", "exec"), namespace)
-    assert recorded_value(namespace["measurement"]) == 2.5
+    assert public_metrics.load(namespace["ref"]).value == 2.5
     saved = json.loads(path.read_text())
-    assert saved["fields"] == [["mean_squared_error", 0x4004000000000000]]
+    assert saved["fields"] == [["value", 0x4004000000000000]]
     assert (saved["producer"]["epoch"], saved["producer"]["step"]) == (1, 1)
     for predictions, targets in [((), ()), ((1.0,), (1.0, 2.0))]:
         with pytest.raises(ValueError):
@@ -1426,9 +1429,9 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         mae.record()
     mae.update(1.0, 2.0)
     mae.update(3.0, 5.0)
-    assert recorded_value(mae.record(step=2)) == 1.5
+    assert public_metrics.load(mae.record(step=2)).value == 1.5
     mae.update(5.0, 5.0)
-    assert recorded_value(mae.record(step=3)) == 1.0
+    assert public_metrics.load(mae.record(step=3)).value == 1.0
     assert len(mae_sink.path.read_text().splitlines()) == 2
 
     for order, expected in [(1, 7.0), (2, 5.0)]:

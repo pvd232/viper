@@ -204,7 +204,9 @@ class Group:
         key = id(self.file)
         verified = cache.get(key) if cache is not None else None
         if verified is None:
-            if type(self.file) is tuple:
+            if isinstance(self.file, tuple):
+                if type(self.file) is not tuple:
+                    raise _failure("VR-ENTRY: group rows require a frozen tuple")
                 digest = hashlib.sha256()
                 for row in self.file:
                     if type(row) is not bytes or len(row) != 4 * width:
@@ -407,7 +409,7 @@ def _names(code: types.CodeType) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _cell_guard(cell: types.CellType, seen: frozenset[int], reusable: bool) -> Any:
+def _cell_guard(cell: types.CellType, seen: set[int], reusable: bool) -> Any:
     """Leave empty closure cells for the original callable to diagnose."""
     try:
         value = cell.cell_contents
@@ -473,22 +475,22 @@ def _quantization(x: Any) -> Any:
     return (scheme, x.q_scale(), x.q_zero_point())
 
 
-def _guard_item(value: Any, seen: frozenset[int], reusable: bool) -> Any:
+def _guard_item(value: Any, seen: set[int], reusable: bool) -> Any:
     """A module in data has no static attribute path to revalidate."""
     if reusable and type(value) is types.ModuleType:
         raise _failure("VR-TOOLS: cannot revalidate module data")
     return _guard(value, seen, reusable=reusable)
 
 
-def _guard(
-    x: Any, seen: frozenset[int] = frozenset(), *, reusable: bool = False
-) -> Any:
-    """Snapshot mutable containers, executable identities and numerical payloads."""
-    if id(x) in seen:
-        return id(x)
-    seen = seen | {id(x)}
+def _guard(x: Any, seen: set[int] | None = None, *, reusable: bool = False) -> Any:
+    """Snapshot each reachable mutable object once, retaining every identity edge."""
     if type(x) in (int, str, bool, float, complex, bytes, type(None)):
         return (type(x).__name__, marshal.dumps(x))
+    if seen is None:
+        seen = set()
+    if id(x) in seen:
+        return id(x)
+    seen.add(id(x))
     if type(x) in (tuple, list):
         return (id(x), tuple(_guard_item(v, seen, reusable) for v in x))
     if type(x) is types.SimpleNamespace:
@@ -629,7 +631,7 @@ def _binding(fn: types.FunctionType, name: str) -> Any:
 
 
 def _module_members(
-    fn: types.FunctionType, seen: frozenset[int], reusable: bool
+    fn: types.FunctionType, seen: set[int], reusable: bool
 ) -> tuple[Any, ...]:
     """Snapshot referenced module members, including closure and nested aliases."""
     names = _names(fn.__code__)
@@ -695,6 +697,8 @@ def _limit(
     fn: types.FunctionType, source: str, line: int
 ) -> tuple[Reason, str | None, int | None] | None:
     """Locate the first explicit capability limit before missing optional evidence."""
+    from ._portable_numpy import OPERATION_NAMES  # noqa: PLC0415
+
     if not source:
         return "unavailable_source", None, None
     try:
@@ -753,18 +757,7 @@ def _limit(
                 return "unsupported_operation", op, where
             if isinstance(n.func, ast.Name) and not _library_function(fn, name):
                 return "unsupported_operation", op, where
-            if name not in (
-                "mean",
-                "dot",
-                "sum",
-                "prod",
-                "var",
-                "square",
-                "subtract",
-                "multiply",
-                "add",
-                "divide",
-            ):
+            if name not in OPERATION_NAMES:
                 return "unsupported_operation", op, where
             for kw in n.keywords:
                 if kw.arg in ("out", "where", "dtype", "mask") or (
@@ -822,6 +815,20 @@ def _check_option(x: Any, seen: frozenset[int] = frozenset()) -> None:
     raise _failure("VR-TOOLS: cannot revalidate an opaque option")
 
 
+def _operands(bound: inspect.BoundArguments) -> tuple[tuple[str, Any], ...]:
+    """Keep caller objects and their order, excluding temporary bind containers."""
+    items = []
+    for name, value in bound.arguments.items():
+        kind = bound.signature.parameters[name].kind
+        if kind is inspect.Parameter.VAR_POSITIONAL:
+            items.extend((f"*{name}[{i}]", arg) for i, arg in enumerate(value))
+        elif kind is inspect.Parameter.VAR_KEYWORD:
+            items.extend((f"**{name}[{key!r}]", arg) for key, arg in value.items())
+        else:
+            items.append((name, value))
+    return tuple(items)
+
+
 def prepare(
     fn: Callable[..., Any],
     args: tuple[Any, ...],
@@ -848,7 +855,7 @@ def prepare(
     args = tuple(x._group if type(x) is _Rows else x for x in args)
     kwargs = {k: x._group if type(x) is _Rows else x for k, x in kwargs.items()}
     bound = signature.bind(*args, **kwargs)
-    bindings = tuple(bound.arguments.items())
+    bindings = _operands(bound)
     groups = [(name, x) for name, x in bindings if type(x) is Group]
     reads: dict[int, tuple[bytes | None, str]] = {}
     snapshots = {name: x.snapshot(reads) for name, x in groups}
@@ -860,7 +867,7 @@ def prepare(
         # Include omitted positional and keyword-only defaults. Keep the
         # original bindings for source, route and calling convention.
         bound.apply_defaults()
-        for value in bound.arguments.values():
+        for _, value in _operands(bound):
             _check_option(_unwrap(value))
     frameworks = tuple(dict.fromkeys(f for x in values if (f := _framework(x))))
     frontend = "+".join(frameworks) or "Python"
@@ -918,7 +925,9 @@ def prepare(
         # Re-admission reconstructs the closed expression and checks library
         # member identities. Only a native plan can enter the original Python
         # body and therefore needs replayable internals of opaque helpers.
-        _guard(fn, reusable=reusable and expression is None),
+        _guard(fn, reusable=reusable)
+        if expression is None
+        else (id(fn), marshal.dumps(fn.__code__), id(vars(fn).get("__viper_metric__"))),
         source,
         file_digest,
         frontend,
@@ -1065,8 +1074,37 @@ def _row_values(
     return np.frombuffer(words, dtype="<f4").reshape(len(positions), width).copy()
 
 
-def selected_rows(rows, columns, selections, source):
+def _selected_value(value: np.ndarray, backend: str, shape: str) -> Any:
+    """Materialize a requested rank with the original binary32 representation."""
+    if shape != "matrix":
+        if len(value) != 1 or (shape == "scalar" and value.shape[1] != 1):
+            raise _failure("vectors need one row and scalars need one cell")
+        value = value[0] if shape == "vector" else value.reshape(())
+    if backend == "torch":
+        import torch  # noqa: PLC0415
+
+        return torch.from_numpy(value)
+    if backend == "jax":
+        import jax.numpy as jnp  # noqa: PLC0415
+
+        return jnp.asarray(value)
+    return value
+
+
+def selected_rows(
+    rows,
+    columns,
+    selections,
+    source,
+    *,
+    backend: Literal["numpy", "torch", "jax"] = "numpy",
+    shape: Literal["matrix", "vector", "scalar"] = "matrix",
+):
     """Construct the private backing value once for all selected roles."""
+    if type(backend) is not str or backend not in ("numpy", "torch", "jax"):
+        raise _failure("expected backend numpy, torch or jax")
+    if type(shape) is not str or shape not in ("matrix", "vector", "scalar"):
+        raise _failure("expected shape matrix, vector or scalar")
     if (
         type(columns) is not tuple
         or not columns
@@ -1096,7 +1134,9 @@ def selected_rows(rows, columns, selections, source):
                 rows,
                 columns,
                 positions,
-                _row_values(rows, positions, len(columns)),
+                _selected_value(
+                    _row_values(rows, positions, len(columns)), backend, shape
+                ),
                 origin=source,
             )
         )

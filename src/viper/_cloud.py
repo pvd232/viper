@@ -70,7 +70,12 @@ def restore_path(root: Path, destination: Path) -> Generator[tuple[Path, Path]]:
     temporary = Path(name)
     try:
         yield target, temporary
-        os.replace(temporary, target)
+        # A competing writer can create the destination during the download.
+        # Link within the same directory so publication fails atomically on collision.
+        try:
+            os.link(temporary, target)
+        except FileExistsError as exc:
+            raise ViperCloudError("restore destination already exists") from exc
     finally:
         temporary.unlink(missing_ok=True)
 

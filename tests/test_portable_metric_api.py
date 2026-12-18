@@ -21,6 +21,7 @@ from tests import test_portable_plan
 from tests.test_documentation_workflows import run_documented_script
 from tests.test_portable_numpy_frontend import _distance, _gap, _ratio, _restart
 from viper import _metric_numpy, metrics
+from viper import metrics as public_metrics
 from viper._file_identity import identify_path
 from viper._metric_call import Group, PortableObservation
 from viper._metric_signature import ArraySignature
@@ -159,7 +160,7 @@ def _stage_source() -> str:
         SOURCE
         + """
 from pathlib import Path
-from viper import execution
+from viper import execution, metrics
 from viper._metric_call import Group
 from viper.authoring import stage, plan, input
 from viper.config import BuildConfig
@@ -178,7 +179,7 @@ def measure_groups(context: StageContext[BuildConfig]) -> None:
     row=context.metrics[restart_separation].record(**groups,epoch=3,step=8)
     out=context.outputs["score"]
     out.parent.mkdir(parents=True,exist_ok=True)
-    out.write_text(str(recorded_value(row)))
+    out.write_text(str(metrics.load(row).value))
 
 selected=stage(measure_groups,stage_id="measure",file_access="declared",
     inputs=(input("groups",path="groups.bin",data_role=DataRole.TRAIN),),
@@ -229,6 +230,7 @@ def test_decorator_wraps_function() -> None:
         metric(metric_id="again")(original)
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_injected_context(tmp_path: Path) -> None:
     """Check exact arguments and reject ambiguous calls before any effects."""
     seen = []
@@ -240,8 +242,8 @@ def test_injected_context(tmp_path: Path) -> None:
     path = tmp_path / "out"
     handle = MetricHandle(once, sink(path), _MetricInputs(MetricConfig()))
     x = torch.tensor(3.0)
-    assert recorded_value(handle.record(x)) == 4.0
-    assert recorded_value(handle.record(x=x)) == 4.0
+    assert public_metrics.load(handle.record(x)).value == 4.0
+    assert public_metrics.load(handle.record(x=x)).value == 4.0
     assert len(seen) == 2 and all(arg is x for arg in seen)
 
     def requires_arg(c, x=3):
@@ -251,6 +253,7 @@ def test_injected_context(tmp_path: Path) -> None:
         MetricHandle(requires_arg, sink(path), _MetricInputs(MetricConfig())).record()
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_signature_substitution(tmp_path: Path) -> None:
     """Reject changed role order, calling convention and false source bindings."""
     _, spec = _registration(tmp_path)
@@ -280,6 +283,7 @@ def test_signature_substitution(tmp_path: Path) -> None:
     assert not path.exists()
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_standalone_and_managed_agree(tmp_path: Path) -> None:
     """Compare three real invocations and their ordered input references."""
     fn, spec = _registration(tmp_path)
@@ -292,7 +296,9 @@ def test_standalone_and_managed_agree(tmp_path: Path) -> None:
     stage = bind_stage_metric(
         tmp_path, spec, sink(tmp_path / "rows"), _MetricInputs(MetricConfig())
     )
-    row = stage.record(**groups, epoch=None, step=None)
+    ref = stage.record(**groups, epoch=None, step=None)
+    row = RecordedMetric.model_validate_json((tmp_path / "rows").read_bytes())
+    assert metrics.load(ref).value == recorded_value(row)
     assert direct.fields == compiled.fields == (("value", recorded_value(row)),)
     obs = recorded_observation(row)
     assert obs is not None
@@ -434,6 +440,7 @@ def test_unavailable_source_and_options() -> None:
         ((0, 1), (float("inf"), 1.0)),
     ],
 )
+@pytest.mark.usefixtures("metric_workspace")
 def test_unread_group_checked_before_native_entry(
     indices: tuple[int, int], data: tuple[float, float], tmp_path: Path
 ) -> None:
@@ -571,6 +578,7 @@ def test_transitive_module_rebinding() -> None:
     assert not calls
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_unannotated_array_record(tmp_path: Path) -> None:
     """A frozen ordinary declaration cannot receive an implicit context."""
     calls = []
@@ -595,7 +603,11 @@ def test_unannotated_array_record(tmp_path: Path) -> None:
         handle.record()
     assert not calls and not path.exists()
     x = torch.ones(1)
-    assert recorded_value(handle.record(x)) == 1.0 and len(calls) == 1 and calls[0] is x
+    assert (
+        public_metrics.load(handle.record(x)).value == 1.0
+        and len(calls) == 1
+        and calls[0] is x
+    )
 
 
 def test_tensor_subclass_cannot_reuse_an_opaque_binding() -> None:
@@ -921,6 +933,7 @@ def _numpy_groups():
     ]
 
 
+@pytest.mark.usefixtures("metric_workspace")
 def test_numpy_bound_execution(tmp_path: Path, checker: Path) -> None:
     """Compare a native tie, exact standalone fields and the reloaded stage value."""
     groups = _numpy_groups()
@@ -935,7 +948,9 @@ def test_numpy_bound_execution(tmp_path: Path, checker: Path) -> None:
     assert result.evidence.executions[0] != result.evidence.executions[1]
     path = tmp_path / "numpy"
     handle = MetricHandle(_gap, sink(path), _MetricInputs(MetricConfig()))
-    row = handle.record(*groups, epoch=2, step=7)
+    ref = handle.record(*groups, epoch=2, step=7)
+    row = RecordedMetric.model_validate_json(path.read_bytes())
+    assert metrics.load(ref).value == recorded_value(row)
     obs = recorded_observation(row)
     assert obs is not None
     assert obs.status == "certified" and recorded_value(row) == 0.5
@@ -946,7 +961,7 @@ def test_numpy_bound_execution(tmp_path: Path, checker: Path) -> None:
             raw["fields"][0][1] = 0
         else:
             receipt = json.loads(raw["producer"]["evidence"])
-            receipt[key] = value
+            receipt["observation"][key] = value
             raw["producer"]["evidence"] = json.dumps(receipt)
         with pytest.raises(ValidationError):
             RecordedMetric.model_validate_json(json.dumps(raw))

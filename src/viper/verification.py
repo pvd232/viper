@@ -1809,6 +1809,7 @@ def _verify_attempt_evidence(
         attempt,
         plan.run,
         plan.stages,
+        metric_specs=plan.experiment.metrics,
         resolved_stages=verified_stages,
         fetcher=fetcher,
         measurement_references=measurement_references,

@@ -13,10 +13,10 @@ from .metrics import (
     MetricSpec,
     RecordedMetric,
     is_recomputed_metric,
-    named_record,
     recorded_id,
     recorded_observation,
     recorded_value,
+    stage_recording,
 )
 from .references import ResolvedFileRef
 from .reuse import reuse_digest
@@ -37,17 +37,20 @@ def citations(
         raise o.PublicationError("expected one independent measurement")
     if metric is not None and metric.metric_id != recorded_id(first):
         raise o.PublicationError("different metric definition")
-    if named_record(first):
+    first_entry = stage_recording(first)
+    if first_entry:
         refs = []
-        for row in stream:
-            detail = named_record(row)
+        for position, row in enumerate(stream):
+            detail = stage_recording(row)
             if (
                 detail is None
-                or detail[0] != recorded_id(first)
+                or detail.position != position
+                or detail.named != first_entry.named
+                or detail.metric_id != recorded_id(first)
                 or tuple(k for k, _ in row.fields) != tuple(k for k, _ in first.fields)
             ):
-                raise o.PublicationError("inconsistent named metric stream")
-            ref = detail[1]
+                raise o.PublicationError("inconsistent stage metric stream")
+            ref = detail.ref
             if (
                 row.producer.run_id,
                 row.producer.attempt_id,
@@ -66,8 +69,8 @@ def citations(
         if len(set(refs)) != len(refs):
             raise o.PublicationError("repeated metric occurrence")
         return tuple(refs)
-    if any(named_record(row) is not None for row in stream):
-        raise o.PublicationError("mixed scalar and named recordings")
+    if any(stage_recording(row) is not None for row in stream):
+        raise o.PublicationError("mixed independent and stage recordings")
     kind = "metric" if independent else "history"
     producer = first.producer
     name = recorded_id(first)
@@ -120,6 +123,7 @@ def citations(
 
 def display(row: RecordedMetric) -> dict[str, Any]:
     """Project one indexed result into user-facing units and coordinates."""
+    entry = stage_recording(row)
     return {
         **row.producer.model_dump(mode="json", exclude={"evidence"}),
         "observation": recorded_observation(row),
@@ -127,7 +131,7 @@ def display(row: RecordedMetric) -> dict[str, Any]:
         "value": {
             k: struct.unpack(">d", w.to_bytes(8, "big"))[0] for k, w in row.fields
         }
-        if named_record(row)
+        if entry is not None and entry.named
         else recorded_value(row),
     }
 
@@ -146,7 +150,7 @@ def observations(
     for ref, rows in groupby(pairs, key=lambda row: row[1]):
         stream = tuple(row for row, _ in rows)
         spec = definitions.get(recorded_id(stream[0]))
-        if records is not None and named_record(stream[0]):
+        if records is not None and stage_recording(stream[0]):
             from .storage import ArtifactStore  # noqa: PLC0415
 
             # The catalog is a derived index. Authenticate an occurrence in

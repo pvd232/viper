@@ -244,6 +244,12 @@ the lifecycle. The function name supplies the default saved ID. Set
 `measure()` supplies configuration and optional recomputation dependencies.
 Pass the resulting draft to `stage(metrics=...)`. Inside the stage, use
 `context.metrics[loss].record(values)` with the decorated function `loss`.
+Each call returns an `ArtifactRef`. Use `result = metrics.load(ref)` and
+`result.value` for a scalar or `result["name"]` for a named field. Each
+accumulator update changes in-memory state. Calling `record()` publishes its
+current value. The catalog keeps the original zero-based position within
+each stage metric stream, including when the epoch and step repeat.
+
 A metric that needs settings accepts `config` as a keyword-only argument.
 Recomputed metrics accept the named files selected by their dependencies.
 See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for examples.
@@ -561,7 +567,10 @@ knowledge records. Journal parsing and encoding belong to publication.
 | `viper.artifact_values` | Immutable file values, resolved artifacts, and pointers |
 | `viper.roles` | Scientific data-use roles |
 | `viper.references` | Hash-bound references to separately stored values |
-| `viper.metrics` | Metric decorators, specifications, measurements, and receipts |
+| `viper.metrics` | Callable declarations, row selection, evaluation, result loading and audit |
+| `viper.compiler` | Typed array operations and exact expression plans |
+| `viper.diagnostics` | Diagnostic selection, batch publication and checked results |
+| `viper.visualization` | Saved report views and their diagnostic references |
 | `viper.benchmark` | Benchmark specifications, criteria, comparisons, and results |
 | `viper.http` | Requests, policies, implementations, retrievals, and HTTP context |
 | `viper.runtime` | Environments, startup controls, and observed runtime context |

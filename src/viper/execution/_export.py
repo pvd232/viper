@@ -74,6 +74,7 @@ class _RecordingFetcher:
 
     def __init__(self, delegate: RunFetcher) -> None:
         self.delegate = delegate
+        self.repository_root = delegate.repository_root
         self.payloads: dict[str, tuple[dict[str, Any], bytes]] = {}
         self.snapshots: dict[str, tuple[tuple[RelPath, str], ...]] = {}
 
