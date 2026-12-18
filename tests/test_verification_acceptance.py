@@ -8,10 +8,14 @@ public verifier against valid chains and deliberately broken relationships.
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 import unittest
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, cast
 from unittest import mock
 
@@ -35,9 +39,14 @@ from tests.fixtures import (
     startup_receipt,
     verification_policy,
 )
-from viper import config, keys, verification
+from viper import _metric_records, config, keys, metrics, ontology, verification
 from viper import config as current_config
-from viper._measurement import citations
+from viper._measurement import (
+    citations,
+    metric_evidence,
+    metric_evidence_path,
+    metric_snapshot,
+)
 from viper._verification import storage as verification_storage
 from viper._verification.attempt import (
     _verify_invocations,
@@ -267,6 +276,7 @@ class DocumentStore:
     def __init__(self) -> None:
         """Initialize an empty in-memory document store."""
         self.documents: dict[tuple[str, str, str, str, str], bytes] = {}
+        self.registry_store: ArtifactStore | None = None
 
     @staticmethod
     def key(location: StorageRef) -> tuple[str, str, str, str, str]:
@@ -300,7 +310,32 @@ class DocumentStore:
         """Store exact bytes at one immutable location."""
         self.documents[self.key(location)] = raw
 
-    def fetch(self, location: StorageRef) -> bytes:
+    @property
+    def fetch(self) -> DocumentStore:
+        """Expose both the file reader and the sealed metric evidence reader."""
+        return self
+
+    @contextmanager
+    def metric_records(
+        self, refs: tuple[ontology.ArtifactRef, ...], location: StoredFile
+    ) -> Iterator[ontology.Records]:
+        """Recover the exact ordered evidence beside this measurement stream."""
+        evidence = location.model_copy(
+            update={"path": metric_evidence_path(location.path)}
+        )
+        raw = self.fetch(evidence)
+        with closing(sqlite3.connect(":memory:")) as db:
+            records = metric_snapshot(db, raw)
+            if metric_evidence(records, refs) != raw:
+                raise ontology.PublicationError(
+                    "different metric evidence or publication order"
+                )
+            yield records
+            if self.registry_store is not None:
+                with self.registry_store.transaction(write=True) as destination:
+                    destination.retain(db)
+
+    def __call__(self, location: StorageRef) -> bytes:
         """Retrieve exact bytes from one immutable location."""
         return self.documents[self.key(location)]
 
@@ -411,6 +446,45 @@ def execution_context() -> ExecutionContext:
             ),
         ),
     )
+
+
+def publish_training_loss(
+    store: DocumentStore, run: RunPlan, root: str, commit: str, attempt: int, hour: int
+) -> ResolvedFileRef:
+    """Record a real training observation and seal its evidence in the attempt."""
+    path = f"{root}/attempts/{attempt}/measurements/train.training_loss.jsonl"
+    with TemporaryDirectory() as directory:
+        workspace = Path(directory)
+        (workspace / "viper.toml").touch()
+        sink = metrics.MeasurementSink(
+            workspace / "loss.jsonl",
+            run_id=run.run_id,
+            attempt_id=attempt,
+            stage_id="train",
+            metric_id="training_loss",
+        )
+        source = workspace / "loss.py"
+        source.write_bytes(metric_source("training_loss", "training"))
+        handle = metrics.MetricHandle(
+            metrics.load_metric_object(source, "compute"),
+            sink,
+            metrics._MetricInputs(config.MetricConfig()),
+        )
+        stamp = sink.stamp(None, None).model_copy(
+            update={"measured_at": datetime(2026, 8, 20, hour, 20, tzinfo=UTC)}
+        )
+        with (
+            _metric_records.stage_results(workspace),
+            mock.patch.object(sink, "stamp", return_value=stamp),
+        ):
+            ref = handle.log(0.25).ref
+            with _metric_records._records() as records:
+                evidence = metric_evidence(records, (ref,))
+        raw = sink.path.read_bytes()
+    location = hf_file(commit, path)
+    store.put(location, raw)
+    store.put(hf_file(commit, metric_evidence_path(path)), evidence)
+    return ResolvedFileRef(sha256=sha256(raw), bytes=len(raw), stored_at=location)
 
 
 def publish_metric_verification(
@@ -1205,7 +1279,9 @@ def publish_producer_run(
             attempt_id=1,
             commit=PRODUCER_RESULT_COMMIT,
         ),
-        measurement_files=(),
+        measurement_files=(
+            publish_training_loss(store, run, run_root, PRODUCER_RESULT_COMMIT, 1, 20),
+        ),
         log_files=(),
         failure=None,
     )
@@ -1757,7 +1833,10 @@ def build_complete_fixture(
             attempt_id=1,
             commit=MAIN_FILES_COMMIT,
         ),
-        measurement_files=(measurement_reference,),
+        measurement_files=(
+            measurement_reference,
+            publish_training_loss(store, run, run_root, MAIN_FILES_COMMIT, 1, 21),
+        ),
         metric_verification_files=(metric_verification_reference,),
         log_files=(),
         failure=None,
@@ -1985,6 +2064,7 @@ def build_benchmark_fixture(
                 bytes=len(measurement_raw),
                 stored_at=measurement_location,
             ),
+            publish_training_loss(store, run, run_root, "f" * 40, 2, 21),
         ),
         metric_verification_files=(metric_verification_reference,),
         log_files=(),
@@ -2963,7 +3043,8 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         )
 
         self.assertEqual(set(verified.resolved_stages), {"build", "train", "evaluate"})
-        self.assertEqual(len(verified.measurements), 1)
+        self.assertEqual(len(verified.measurements), 2)
+        self.assertEqual(recorded_value(verified.measurements[1]), 0.25)
         self.assertEqual(recorded_value(verified.measurements[0]), 0.91)
 
     def test_bundle_rejects_an_unrecorded_published_member(self) -> None:
@@ -3874,6 +3955,7 @@ def _policy_reused_evaluation(
         update={
             "resolved_stages": (*source_attempt.resolved_stages[:-1], target_stage),
             "invocations": source_attempt.invocations[:-1],
+            "measurement_files": source_attempt.measurement_files[1:],
             "metric_verification_files": (),
         }
     )
@@ -3955,19 +4037,9 @@ def test_benchmark_accepts_reused_evaluation_without_new_measurement() -> None:
         target_commit="8" * 40,
         attempt_commit="9" * 40,
     )
-    target_attempt = fetch_attempt(store, target.attempts[0]).model_copy(
-        update={"measurement_files": ()}
-    )
-    target_reference = publish_attempt(
-        store,
-        run_root_path=str(target.spec.stored_at.path).removesuffix("/spec.yaml"),
-        attempt=target_attempt,
-        commit="0" * 40,
-    )
-    target = target.model_copy(update={"attempts": (target_reference,)})
     verified = verify_run_result(target, policy=POLICY, fetcher=store.fetch)
     selected = verified.attempts[0]
-    assert not selected.measurement_files
+    assert selected.measurement_files == original.attempts[0].measurement_files[1:]
     assert not selected.metric_verification_files
     assert "evaluate" in verified.reuse
     raw = yaml_bytes(target)

@@ -629,23 +629,40 @@ def test_cleanup_removes_both_selected_hardlinks_after_ctime_changes(
     assert not case.cache_path.exists()
 
 
-def test_worker_runs_cleanup_after_verified_publication(cleanup_case, monkeypatch):
-    """Release in the worker using existing proof without new cloud operations."""
-    case = cleanup_case
-    monkeypatch.setattr(
-        ViperCloud,
-        "_create_provider",
-        lambda *args: pytest.fail("cleanup reopened cloud"),
-    )
+@pytest.fixture
+def worker_case(cleanup_case: _CleanupCase, monkeypatch: pytest.MonkeyPatch):
+    """Route resumed worker checks through the original in-memory repositories."""
+
+    def for_target(root, target):
+        provider = cleanup_case.providers[target.repository.bucket]
+        return ViperCloud(root, target.repository, provider=provider)
+
+    monkeypatch.setattr(ViperCloud, "for_target", staticmethod(for_target))
+    return cleanup_case
+
+
+def test_worker_preserves_local_bytes_after_remote_loss(worker_case):
+    """A saved publication may outlive every copy of its payload."""
+    case = worker_case
+    for provider in case.providers.values():
+        provider.uploads.clear()
+    worker.drain_once(case.root)
+    assert not load_operation(case.operation_path).cleaned
+    assert case.path.read_bytes() == case.cache_path.read_bytes() == case.raw
+
+
+def test_worker_runs_cleanup_after_verified_publication(worker_case):
+    """A live destination permits cleanup on resume."""
+    case = worker_case
     assert case.path.exists() and case.cache_path.exists()
     worker.drain_once(case.root)
     assert load_operation(case.operation_path).cleaned
     assert not case.path.exists() and not case.cache_path.exists()
 
 
-def test_worker_retries_after_last_reader_without_registry_changes(cleanup_case):
+def test_worker_retries_after_last_reader_without_registry_changes(worker_case):
     """A released reader hold makes deferred cleanup eligible in the same worker."""
-    case = cleanup_case
+    case = worker_case
     readers = WorkflowReaders(PayloadLocks(case.root))
     readers.hold(case.reference)
     seen = set()

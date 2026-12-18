@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import Field
 
 from .._cloud import (
+    MissingGcsPayload,
     PublicationSource,
     SnapshotCopy,
     SnapshotInventory,
@@ -117,11 +118,6 @@ def publish_exact_graph(
         fetcher.source_repository = repository
     except RootError:
         pass
-    completed = {
-        key
-        for key, copy in journal.progress.copies.items()
-        if copy.published is not None
-    }
     try:
         order = reader.discover_inventory(inventory)
         policy = VerificationPolicy(trusted_source_repositories=frozenset(trusted))
@@ -241,12 +237,9 @@ def publish_exact_graph(
     }:
         raise RunPromotionError("publication journal contains unexpected copies")
     # Exact copies preserve the already verified graph, including every edge.
-    # The journal has checked new destination bytes; recheck saved copies once.
+    # The journal checks both new and resumed copies before returning them.
     for reference in (*refs, *inventory.required_files.values()):
         _copied_file(reference, copies)
-    for copy in verified:
-        if document_digest(copy.source) in completed:
-            cloud.verify_copy(copy)
     for copy in verified:
         _register_verified_copy(store, copy)
     published = tuple(
@@ -292,7 +285,11 @@ def _copy_snapshot(
     if verify_only and (saved is None or saved.published is None):
         raise RunPromotionError("publication is incomplete")
     if saved is not None and saved.published is not None:
-        return journal.publish(inventory, {})
+        try:
+            return journal.publish(inventory, {})
+        except MissingGcsPayload:
+            if verify_only:
+                raise
     staging_root = (
         space.root / "staging" if space is not None else journal.path.parent / "staging"
     )

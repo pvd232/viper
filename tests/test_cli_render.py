@@ -72,7 +72,7 @@ def _backings(status: ArtifactStorageStatus, *locations) -> ArtifactStorageStatu
     )
 
 
-def test_status_shows_absolute_local_and_distinct_physical_gcs_locations(
+def test_status_shows_absolute_local_and_shared_physical_gcs_location(
     observed_status: ArtifactStorageStatus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Use the observing workspace and each backing's own physical object path."""
@@ -103,13 +103,9 @@ def test_status_shows_absolute_local_and_distinct_physical_gcs_locations(
     rendered = render_artifact_status(status, show_paths=True)
     assert f"Workspace: {status.workspace}" in rendered
     assert f"Local file (unchanged): {status.workspace}/cache/payload.bin" in rendered
+    digest = status.members[0].file.file.sha256
     assert (
-        f"gs://bucket/archive/viper/owner/workspace/{'a' * 64}/files/copies/shared.bin"
-        in rendered
-    )
-    assert (
-        f"gs://bucket/archive/viper/owner/workspace/{'b' * 64}/files/mirrors/same.bin"
-        in rendered
+        rendered.count(f"gs://bucket/archive/viper/owner/workspace/blobs/{digest}") == 1
     )
     assert "Recorded remote: gs://bucket 1/1" in rendered
     compact = render_artifact_status(status)
@@ -256,9 +252,8 @@ def test_status_preserves_literal_paths_and_dollar_signs(
     assert f"Artifact: {status.artifact.artifact_name}" in rendered
     assert f"Declared member: {path} " in rendered
     assert f"Local file (unchanged): {status.workspace / path}" in rendered
-    assert (
-        f"gs://bucket/archive/viper/owner/workspace/{'a' * 64}/files/{path}" in rendered
-    )
+    digest = status.members[0].file.file.sha256
+    assert f"gs://bucket/archive/viper/owner/workspace/blobs/{digest}" in rendered
     assert not any(
         line.startswith(("WORKSPACE =", "RUN_DIR =", "RUN_ID ="))
         for line in rendered.splitlines()
