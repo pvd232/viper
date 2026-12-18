@@ -5,7 +5,7 @@
 
 **Default workflow**
 
-Keep the ordinary VIPER workflow. The author writes a function with the usual library operations. During a managed measurement VIPER checks whether it can certify the complete calculation. If it recognizes the mathematics and authenticates its inputs, it supplies portable results automatically. If an otherwise valid function uses an unsupported operation, VIPER runs the original function and labels its result **native**.
+Keep the ordinary VIPER workflow. The author writes a function with the usual library operations. During a managed measurement VIPER checks whether it can certify the complete calculation. If it recognizes the mathematics and authenticates its inputs, it supplies certified results automatically. If an otherwise valid function uses an unsupported operation, VIPER runs the original function and labels its result **native**.
 
 The [array adapters](../engineering/numpy-capture.md) support restricted NumPy,
 PyTorch and JAX calls. The [CPU verification guide](../engineering/cpu-correspondence.md)
@@ -20,7 +20,7 @@ import torch
 from viper.metrics import measure, metric
 
 
-@metric(metric_id="restart_separation", mode="stateless")
+@metric
 def restart_separation(a_r, b_r, a_s, b_s):
     a = a_r.mean(dim=0)
     b = b_r.mean(dim=0)
@@ -44,7 +44,7 @@ Attach the measured metric to the existing stage with `metrics=(separation,)`. I
 ```text
 from viper.metrics import recorded_observation, recorded_value
 
-measurement = context.metrics["restart_separation"].record(**groups)
+measurement = context.metrics[restart_separation].record(**groups)
 print(recorded_value(measurement))
 observation = recorded_observation(measurement)
 print(observation.status if observation else "legacy")
@@ -64,7 +64,7 @@ These are excerpts from a study. Its stage owns `context`, and the application s
 
 **Where the inputs come from**
 
-For a saved fit the application identifies a program and restart. Its adapter returns a reference to the producing file, selection and feature labels. VIPER verifies the reference before use. A native call receives the selected arrays in the original framework. A portable call reads the same source bits through the checked projection. Equal numbers alone cannot identify a source. A live array with no retained source can still be measured natively. A claimed source that fails authentication is an error.
+For a saved fit the application identifies a program and restart. Its adapter returns a reference to the producing file, selection and feature labels. VIPER verifies the reference before use. A native call receives the selected arrays in the original framework. A certified call reads the same source bits through the checked projection. Equal numbers alone cannot identify a source. A live array with no retained source can still be measured natively. A claimed source that fails authentication is an error.
 
 ### Does VIPER run my code twice?
 
@@ -84,33 +84,34 @@ The distinction matters for side effects. Ordinary Python statements can run dur
 
 Calling a metric directly and then asking VIPER to record it requests two separate calculations. Pass the inputs to `record` once when a measurement is all you need. Recording can take time or synchronize a device. The contract gives no guarantee of asynchronous or zero-cost execution.
 
-### Which API does what?
+### Inspect, evaluate and read
 
-| Action | User interface | Contract |
-|---|---|---|
-| Declare and configure | `@metric(...)` and `measure(fn)` | Keep the existing syntax. No portability switch. |
-| Run a study | `execution.run(draft)` | Normal entry point. The same planner classifies each measurement. |
-| Inspect one calculation | `portable.compile(fn, **groups)` | Optional. Return a bound plan with its intended route, framework, reason and typed expression if available. Produce no measurement. |
-| Evaluate one calculation | `portable.evaluate(fn, **groups)` or `portable.evaluate(compiled)` | Optional. Use the same planner, execution and verification path. Return the result and its evidence reference. |
-| Call the original function | `fn(**tensors)` | Ordinary framework behavior. No VIPER measurement. |
+A metric defaults to its function name. An explicit metric ID keeps a published
+name stable across renames. A function is stateless. A StatefulMetric subclass
+owns accumulated state. Use the registered callable as the stage key. Supply
+data directly to the metric. A configured function can declare a keyword-only
+config parameter. Historical calling conventions stay with frozen definitions.
+
+Start in the active workspace. The BAMI adapter binds its original producer,
+programs, restarts and member positions. Inspection is optional. An eligible
+plan still needs the independent checks at execution.
 
 ```text
-# The two evaluation forms are alternatives.
-from viper import portable
+from viper import metrics
 
-compiled = portable.compile(restart_separation, **groups)
-print(compiled.route, compiled.reason)
-result = portable.evaluate(compiled)
-
-# A notebook can skip inspection and use this instead.
-result = portable.evaluate(restart_separation, **groups)
+groups = fit.restart_groups(programs=(13, 15), restarts=(5, 6))
+preview = metrics.compile(restart_separation, **groups)
+if not preview.eligible:
+    raise ValueError(preview.reason)
+result_id = metrics.evaluate(preview)
+result = metrics.load(result_id)
+print(result.status, result.value)
 ```
 
-The helpers accept a plain, stateless callable or the original decorated one. A compiled plan binds its inputs. Supplying replacements to a bound plan fails. A later evaluation rechecks the binding and receives a fresh execution identity. Raw live inputs selected for a native preview stay process-local. A saved native plan needs durable references or a new authorized binding. Inspection never supplies a certificate.
-
-**One planner**
-
-Both helpers share the managed planner and verification path. The [private execution code](../../src/viper/_portable_execution.py) runs the two calculations. The [workspace publisher](../../src/viper/_portable_run.py) records the verified metric for the owning run. Preserve the public expression, plan and independent verification tools. Individual measurements retain distinct authorizations. Submit a known collection through the existing diagnostic workload path for joint planning.
+A one-shot call accepts the same arguments directly. Reusable inspections
+require revalidatable options. Each evaluation checks the current bindings
+and receives its own owner. Bound inspections stay in one process. Native
+results retain the reason and have no certified exact fields.
 
 ### Retrieve a saved metric
 
@@ -119,11 +120,11 @@ The design excerpts above describe the managed and callable interfaces. These ex
 Use the result ID retained by the producing run. Several diagnostics can reuse that reference. Each report selects the diagnostic results to present.
 
 ```python
-from viper import portable
+from viper import diagnostics, metrics, visualization
 
-result = portable.load(result_id)
+result = metrics.load(result_id)
 address = result_id.select("separation")
-score = portable.value(address)
+score = result["separation"]
 ```
 
 VIPER authenticates the saved bytes against the trusted reference and checks the result's internal bindings. The original input and Lean checker can stay offline. A failed load raises an error. Only an explicit audit requests fresh numerical verification.
@@ -131,20 +132,26 @@ VIPER authenticates the saved bytes against the trusted reference and checks the
 ### Audit the original calculation
 
 ```python
-reproduced = portable.audit(result_id)
+reproduced = metrics.audit(result_id)
+assert reproduced.subject == result_id
 ```
 
-VIPER retrieves the pinned input and checker from the artifact store, reconstructs both workers' expected graphs and checks the ordered field values against the original formulas. Use a compatible runtime. The checker must match the trusted installation or an independently configured `VIPER_CHECKER_SHA256`.
+The standalone array path retains the admitted source values and the checked
+expression. An audit dispatches a new worker pair and checks the exact
+values and final binary64 encodings using the trusted verifier. Historical
+formula records use their original inputs and checker. Both paths preserve
+the result and create a separately addressable check.
 
 ### What VIPER retains
 
-The publisher registers an assignment before starting the workers. A completed measurement yields an `ArtifactRef`. Its digest identifies the producer and the complete ordered field payload. Use `result_id.select("gap")` to cite a field. `portable.load` reads the two-field result and `portable.evidence` authenticates its versioned physical record, including the plan, authorizations, worker traces and dependencies. Each successful `portable.audit` records a separate verdict against the original result. Historical stage outputs require their verified run pointer.
-
-A managed `ArtifactPointer` must identify the exact output listed in the successful attempt's `metric_verification_files` and the stage's artifacts. For standalone results, the native workspace inventory must independently list exactly the supplied `ResolvedFileRef` at the authorized output path. Managed reads require the producing run's pointer. Keep the workspace inventory and the run reference separate from editable result storage. W1-PB-07 will connect stage measurements and standalone evaluation to this publisher. Local retention lasts only as long as the artifact store keeps all three files.
-
-### Compatibility that the implementation must provide
-
-The [current stage worker](../../src/viper/metrics.py) supplies a context as the first argument. [Bound diagnostic roles](../../src/viper/_metric_signature.py) currently require one concrete entity type and a float return. A plain tensor signature needs a new, versioned calling convention. Use the existing frozen signature or explicit `MetricContext` annotation when available. Preserve existing unannotated context metrics under their recorded convention. For a new stateless declaration, bind the recorded arguments against the actual signature with and without an injected context. Choose the unique matching convention. When both could match, require disambiguation by an existing signature or annotation. Infer the ordinary array case without requiring annotations or an extra decorator flag. Keep existing context, stateful, entity and joint-key checks intact. Preserve reserved `epoch` and `step` recording arguments. Reject ambiguous or invalid declarations before changing how a function is called.
+The [publisher](../../src/viper/_metric_records.py) registers the ordered
+calculation before dispatch. A successful verification commits the result and
+verdict together. Each source occurrence stays tied to its producer and
+selector. A stage records a named measurement under its declared metric
+identifier and returns a reference. Its existing scalar recording interface
+also supports epoch and step. Stage publication commits after the declared
+file scope succeeds. The catalog authenticates each named occurrence in the
+source registry before indexing a copy of its value.
 
 ### Which result owns the numbers?
 
@@ -168,10 +175,10 @@ The [two-question regression](../../tests/test_portable_metric_reuse.py) exercis
 
 ### Save a diagnostic and a report
 
-Use `plan.measure(artifact=path, checker=checker)` to obtain a fresh standalone measurement ID. The example below uses an existing `separation` field. Each group supplies ordered pairs of `(subject, measurement)`. Add a third element for an exclusion reason. Use `(subject, None, reason)` for a failed measurement. Each exclusion applies only to its occurrence within that group.
+Use `metrics.evaluate(fn, **groups)` to obtain a fresh result reference. The example below uses an existing `separation` field. Each group supplies ordered pairs of `(subject, measurement)`. Add a third element for an exclusion reason. Use `(subject, None, reason)` for a failed measurement. Each exclusion applies only to its occurrence within that group.
 
 ```python
-diagnostic_id = portable.diagnose(
+diagnostic_id = diagnostics.diagnose(
     {"13/15": (("2/3", result_id),)},
     field="separation",
     metadata={
@@ -181,21 +188,23 @@ diagnostic_id = portable.diagnose(
         "interpretation": "A negative gap indicates a reversal.",
     },
 )
-field, metadata, groups = portable.selections(diagnostic_id)
-table_id = portable.report(
+field, metadata, groups = diagnostics.selections(diagnostic_id)
+table_id = visualization.report(
     title="Reversals", kind="table", field="reversal_fraction",
     diagnostics=(diagnostic_id,),
 )
-table = portable.load(table_id)
-rate = portable.exact(portable.project(table_id)[0][0])
-replayed = portable.audit(table_id)
+table = visualization.project(table_id)
+summary_ref = diagnostics.load(diagnostic_id).fields[0][1]
+rate = metrics.load(summary_ref).exact("reversal_fraction")
+diagnostics.selections(diagnostic_id, verify=True)
+replayed = visualization.project(table_id)
 ```
 
 The caller constructs the observations and exclusion reasons. The metadata describes those choices. Each group becomes a metric application binding the ordered subjects, selected fields and reasons. A group with only failed measurements retains the requested field explicitly. The original measurement owns its exact values, so repeated groups can recover classifications offline. Audit compares the registered exact values with the original evidence and replays both workers.
 
-`load` authenticates one artifact. A saved report is an `Application` with title, kind, field and ordered diagnostic references. Repeating the request returns the same reference. Only a renderer producing new artifacts needs an execution and result. Use `portable.selections(diagnostic_id, verify=True)` for a checked inventory of the original observations and exclusions. The first index in `project()` selects a diagnostic occurrence and the second selects a group. Repeated uses retain their original positions. `portable.exact` reads a rational value or `None` for an undefined statistic from the local catalog. Rendering belongs to the application. Use `audit` to follow every saved dependency, including excluded measurements, and replay the numerical checks. Each invocation checks shared inputs once. The caller supplies the authorized subject-to-ID map and the scientific grouping rule. The BAMI adapter independently compares that inventory against each saved selection.
+`load` authenticates one artifact. A saved report is an `Application` with title, kind, field and ordered diagnostic references. Repeating the request returns the same reference. Only a renderer producing new artifacts needs an execution and result. Use `diagnostics.selections(diagnostic_id, verify=True)` for a checked inventory of the original observations and exclusions. The first index in `project()` selects a diagnostic occurrence and the second selects a group. Repeated uses retain their original positions. `metrics.load(ref).exact` reads a rational value or `None` for an undefined statistic from the local catalog. Rendering belongs to the application. Use `audit` to follow every saved dependency, including excluded measurements, and replay the numerical checks. Each invocation checks shared inputs once. The caller supplies the authorized subject-to-ID map and the scientific grouping rule. The BAMI adapter independently compares that inventory against each saved selection.
 
-Use `portable.evidence(result_id).scalar(name)` for exact comparisons. Lean defines four selectable metric fields. A group with zero eligible measurements has `denominator=0`, `ties=0`, `mean=None` and `reversal_fraction=None`. Scalar access to either undefined ratio raises an error. When all attempted measurements failed, retain a reason for every missing input. VIPER pins the installed checker for that diagnostic.
+Use `metrics.load(result_id).exact(name)` for exact comparisons. Lean defines four selectable metric fields. A group with zero eligible measurements has `denominator=0`, `ties=0`, `mean=None` and `reversal_fraction=None`. Scalar access to either undefined ratio raises an error. When all attempted measurements failed, retain a reason for every missing input. VIPER pins the installed checker for that diagnostic.
 
 ### Keeping all seven fields
 
@@ -229,10 +238,11 @@ def restart_separation_fields(a_r, b_r, a_s, b_s):
     }
 ```
 
-The proposed standalone evaluator accepts the function and its bound inputs directly.
+The standalone evaluator accepts the function and its bound inputs directly.
 
 ```text
-result = portable.evaluate(restart_separation_fields, **groups)
+ref = metrics.evaluate(restart_separation_fields, **groups)
+result = metrics.load(ref)
 ```
 
 For single-column groups containing `[1, 1, 0]`, `[0]`, `[1]` and `[0]`, the four dot products are 2/3, 0, 0 and 0. The two averages are 1/3 and 0. The gap is 1/3. A direct PyTorch float32 call gave `0.3333333432674408`. Rounding the exact gap once to binary64 gives `0.3333333333333333`.
@@ -257,7 +267,7 @@ Sharing the four products avoids repeating them in the averages and gap. VIPER s
 ## 2. What happens when an operation lacks support?
 
 ```text
-@metric(metric_id="entropy", mode="stateless")
+@metric
 def entropy(p):
     return -(p * torch.log(p)).sum()
 ```
@@ -318,17 +328,17 @@ import numpy as np
 import jax.numpy as jnp
 
 
-@metric(metric_id="distance_torch", mode="stateless")
+@metric
 def distance_torch(x, y):
     return torch.sum((x - y) ** 2)
 
 
-@metric(metric_id="distance_numpy", mode="stateless")
+@metric
 def distance_numpy(x, y):
     return np.sum((x - y) ** 2)
 
 
-@metric(metric_id="distance_jax", mode="stateless")
+@metric
 def distance_jax(x, y):
     return jnp.sum((x - y) ** 2)
 ```
@@ -401,7 +411,7 @@ The table describes execution choices for the original seven constructors. A ker
 
 The backend accepts a typed request, authenticated binding references, ordered outputs, exact numerical semantics and legal plan proofs. It cannot infer meaning by calling the user's Python again. It must provide the actual plan, node-to-use mapping, ordered field proposals, source identities, executed device, certificates, retries and errors for independent checking.
 
-Build one graph per authorized worker before grouping calls. Then select legal transformations, batch compatible operations, fuse kernels, reuse buffers or recognize dense multiplication. Keep the original requests. Force each choice separately during tests. Both workers establish their own bindings and results. `portable.execute` verifies each answer and original use before publication. Ask for `portable.audit` to repeat that verification.
+Build one graph per authorized worker before grouping calls. Then select legal transformations, batch compatible operations, fuse kernels, reuse buffers or recognize dense multiplication. Keep the original requests. Force each choice separately during tests. Both workers establish their own bindings and results. The execution service verifies each answer and original use before publication. Ask for `metrics.audit` to repeat that verification.
 
 A score-only request may use one dot product after a proof. The seven-field metric needs all four dot products, both averages and the gap. Compute the gap from exact quantities. A test involving consecutive integers at the binary32 precision boundary illustrates the difference.
 
@@ -413,7 +423,7 @@ A score-only request may use one dot product after a proof. The seven-field metr
 
 To reproduce this example, use the vectors `a = [16777216, 1]`, `b = [16777216, 0]`, `c = [1, 1]` and `d = [0, 0]` as one-row groups. A direct call rounds both large products to the same number. The portable result retains the extra unit before dividing by two.
 
-Both direct calls and portable evaluation have a purpose. The direct call follows the library's arithmetic. A certified field uses VIPER's recorded numerical contract, with one final rounding to binary64. Never advertise arbitrary eager execution or an entire training run as bitwise portable.
+Both direct calls and certified evaluation have a purpose. The direct call follows the library's arithmetic. A certified field uses VIPER's recorded numerical contract, with one final rounding to binary64. Never advertise arbitrary eager execution or an entire training run as bitwise portable.
 
 ## 4. What survives a saved run
 

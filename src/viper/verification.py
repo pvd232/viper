@@ -78,6 +78,7 @@ from .inputs import (
 from .metrics import (
     RecordedMetric,
     is_recomputed_metric,
+    recorded_id,
 )
 from .outputs import OutputSpec
 from .references import (
@@ -637,15 +638,15 @@ def executed_reuse_metric_evidence(
         if (
             row.producer.attempt_id != attempt.attempt_id
             or row.producer.stage_id != stage_id
-            or row.fields[0][0] not in selected
+            or recorded_id(row) not in selected
         ):
             continue
         if (
             row.producer.run_id != source.plan.run.run_id
-            or reference != measurements.get(row.fields[0][0])
+            or reference != measurements.get(recorded_id(row))
         ):
             raise VerificationError("reuse receipt measurement differs")
-        found[row.fields[0][0]] = reference
+        found[recorded_id(row)] = reference
     evidence = []
     for metric_id in metric_ids:
         if metric_id not in found:

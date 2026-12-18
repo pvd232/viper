@@ -5,11 +5,11 @@ from typing import Any, cast
 
 import pytest
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import AX, call, pair, reject
 from viper import _portable_scheduling as sc
 from viper import _portable_sharing as cs
-from viper import portable as p
 
 _setup = _sharing_cases.sharing_environment
 

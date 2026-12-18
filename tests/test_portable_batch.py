@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests import _compiler as portable
 from tests.test_entity_resolution import ROOT, _fit, _source
 from viper import _subprocess as subprocess
-from viper import portable
 from viper._file_identity import identify_path
 from viper._portable_batch import Call, evaluate_batch, verify_batch
 from viper._portable_plan import _request, _run_checker

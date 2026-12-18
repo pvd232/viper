@@ -31,6 +31,7 @@ from .knowledge import (
     KnowledgeVector,
     knowledge,
 )
+from .metrics import recorded_id
 from .references import ResolvedFileRef, RunFile
 from .repository import read_source, resolve_execution_path, resolve_path
 from .runs import RunResult
@@ -305,7 +306,7 @@ def publish_completed_journal(
             selected = [
                 (reference, citation)
                 for measurement, reference, citation in occurrences
-                if measurement.fields[0][0] == passage.fields["metric"]
+                if recorded_id(measurement) == passage.fields["metric"]
                 and (
                     "stage" not in passage.fields
                     or measurement.producer.stage_id == passage.fields["stage"]

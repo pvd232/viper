@@ -41,12 +41,10 @@ and targets.
 
 ### 1. Define the metric and output loaders
 
-Every metric function must accept a `MetricContext` first. VIPER supplies it
-with the metric's settings and immutable file values; a metric that reads
-saved predictions opens those values. Here the training function passes predictions
-and targets through `.record()`, and MSE needs only those numbers. `_context`
-marks the required context argument as unused. The output loaders read the
-files the training function will write.
+The training function passes predictions and targets to `record()`. The
+metric accepts those values directly. VIPER infers from the function
+declaration that each call computes a fresh value. The output loaders
+read the files that the training function writes.
 
 ```python
 """Run one complete VIPER training plan on the local CPU."""
@@ -56,11 +54,11 @@ from __future__ import annotations
 import json
 
 from viper import execution
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable
 from viper.artifacts import artifact
 from viper.authoring import experiment, input, plan, replicate, stage, variant
-from viper.config import MetricConfig, TrainConfig
-from viper.metrics import MetricContext, measure, metric, min, recorded_value
+from viper.config import TrainConfig
+from viper.metrics import measure, metric, min, recorded_value
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
@@ -74,20 +72,19 @@ from viper.roles import DataRole
 from viper.stages import StageContext, train
 
 
-def load_json(path: FileObject) -> dict[str, float | int]:
+def load_json(path: Readable) -> dict[str, float | int]:
     """Load one model or checkpoint written by the training stage."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_state(path: FileObject) -> ResumeState:
+def load_state(path: Readable) -> ResumeState:
     """Load and validate the terminal training state."""
     with path.open() as stream:
         return load_resume_state(stream)
 
 
-@metric(metric_id="mean_squared_error", mode="stateless")
+@metric
 def mean_squared_error(
-    _context: MetricContext[MetricConfig],
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
 ) -> float:
@@ -108,9 +105,9 @@ stage runs. The declaration in step 3 supplies the names used here:
 - `context.input_file("dataset")` is the immutable value of the declared CSV input.
 - `context.outputs["model"]` and `context.outputs["resume_state"]` are the
   destinations for the two output files.
-- `context.metrics["mean_squared_error"]` is the handle for the attached
-  metric. Its `record()` method calls the metric with predictions and targets,
-  returns a `RecordedMetric` with its producer and one named binary64 field.
+- `context.metrics[mean_squared_error]` is the handle for the attached
+  metric. Its `record()` method calls the metric with predictions and targets
+  and returns a `RecordedMetric` with its producer and one named binary64 field.
   `recorded_value` decodes the mean squared error.
 - `context.numpy_generators` contains the initialized generators whose state
   the checkpoint saves for resuming training.
@@ -134,7 +131,7 @@ def fit(context: StageContext[TrainConfig]) -> None:
     epoch = 0
     for epoch in range(1, 21):
         predictions = tuple(weight * x for x, _ in rows)
-        measurement = context.metrics["mean_squared_error"].record(
+        measurement = context.metrics[mean_squared_error].record(
             predictions, targets, epoch=epoch, step=epoch
         )
         loss = recorded_value(measurement)

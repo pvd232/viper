@@ -7,9 +7,9 @@ from typing import Any
 
 import pytest
 
+from tests import _compiler as portable
 from tests.test_portable_expression import restart_separation
 from viper import _subprocess as subprocess
-from viper import portable
 from viper._portable_expression import EXPRESSION_VERSION
 
 LEAN = Path(__file__).resolve().parents[1] / "lean"

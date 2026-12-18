@@ -28,7 +28,7 @@ structure Trace where
 
 def numpy (c : Call) : Event :=
   let kind := if c.op.startsWith "." then "method" else if c.op == "index" then "index"
-    else if c.op ∈ ["mean", "sum", "var", "dot"] then "function" else "ufunc"
+    else if c.op ∈ ["mean", "sum", "prod", "var", "dot"] then "function" else "ufunc"
   ⟨kind, c, []⟩
 
 def fx (c : Call) : Event :=
@@ -87,10 +87,10 @@ def expand (env : Slots) (pc : Nat) (c : Call) : Option (List Event × List Nat)
     (c.op.drop 1).toString else c.op
   let x ← arg env (← c.args.head?)
   match op, c.args with
-  | "mean", _ | "sum", _ =>
+  | "mean", _ | "sum", _ | "prod", _ =>
     let n :: rest := shape | none
-    let sum := prim "reduce_sum" [x] rest [("axis", .integer 0)]
-    if op == "sum" then return ([sum], rest)
+    let sum := prim (if op == "prod" then "reduce_prod" else "reduce_sum") [x] rest [("axis", .integer 0)]
+    if op != "mean" then return ([sum], rest)
     return ([sum, prim "div" [.ref pc, ← floatArg n 1] rest], rest)
   | "dot", _ | "matmul", _ =>
     return ([prim "dot_general" (← c.args.mapM (arg env)) []

@@ -54,10 +54,12 @@ private def binary (op : String) (a b : Json) : Json :=
 
 private def reduce (op : String) (x : Json) : Json := node op [("source", x)]
 
-/-- A difference and its elementwise square may only feed a sum. -/
+/-- Vector intermediates use ordered scalar series. Preserve direct vector
+operands until we know whether dot or squared distance applies. -/
 private inductive Value where
   | scalar (term : Json)
   | vector (term : Json)
+  | series (term : Json)
   | matrix (term : Json)
   | difference (left right : Json)
   | squares (left right : Json)
@@ -129,12 +131,12 @@ def canonical (p : Program) (c : Call) : Option Call := do
   guard (!(c.op.startsWith "@") || p.framework != "NumPy")
   let op := if c.op.startsWith "." || c.op.startsWith "@" then
       (c.op.drop 1).toString else c.op
-  if c.op.startsWith "." then guard (op ∈ ["mean", "sum", "var"])
+  if c.op.startsWith "." then guard (op ∈ ["mean", "sum", "prod", "var"])
   let first :: rest := c.args | none
-  if op ∈ ["mean", "sum", "var"] then
+  if op ∈ ["mean", "sum", "prod", "var"] then
     let .ref i := first | none
     let explicit ← reductionOptions p.framework op rest c.options
-    if let some (_, [_, _]) := p.inputs[i]? then guard (explicit && op == "mean")
+    if let some (_, [_, _]) := p.inputs[i]? then guard (explicit && op != "var")
     return ⟨op, [first], []⟩
   guard c.options.isEmpty
   if op == "square" then
@@ -142,49 +144,71 @@ def canonical (p : Program) (c : Call) : Option Call := do
     return ⟨"power", [first, .integer 2], []⟩
   return ⟨if op == "matmul" then "dot" else op, c.args, []⟩
 
-private def reduction (op : String) (x : Value) : Option Value := do
-  match x with
-  | .matrix rows =>
-    guard (op == "mean")
-    return .vector (reduce "mean" rows)
-  | .vector row =>
-    let values := node "coordinates" [("vector", row)]
-    return .scalar (reduce (if op == "var" then "populationVariance" else op) values)
-  | .squares a b =>
-    guard (op = "sum")
-    return .scalar (binary "squaredDistance" a b)
+private def coordinates (v : Json) : Json := node "coordinates" [("vector", v)]
+
+private def localScalar (name : String) : Json :=
+  node "scalarInput" [("binding", toJson name)]
+
+private def pointwise (op : String) (a b : Json) : Json :=
+  node "zipWith" [("left", a), ("right", b),
+    ("body", binary op (localScalar "x") (localScalar "y"))]
+
+private def exponent (term : Json) (k : Int) : Json :=
+  node "power" [("base", term), ("exponent", toJson k)]
+
+private def powers (xs : Json) (k : Int) : Json :=
+  node "map" [("source", xs), ("body", exponent (localScalar "x") k)]
+
+/-- Each body binds only its own slots. Source parameters remain outside the body. -/
+private def elements : Value → Option Json
+  | .vector row => some (coordinates row)
+  | .series xs => some xs
+  | .difference a b => some (pointwise "sub" (coordinates a) (coordinates b))
+  | .squares a b => some (powers (pointwise "sub" (coordinates a) (coordinates b)) 2)
   | _ => none
 
+private def reduction (op : String) (x : Value) : Option Value := do
+  let tag := if op == "var" then "populationVariance" else if op == "prod" then "product" else op
+  if let .matrix rows := x then
+    guard (op ∈ ["mean", "sum", "prod"])
+    return .vector (reduce tag rows)
+  if let .squares a b := x then
+    if op == "sum" then return .scalar (binary "squaredDistance" a b)
+  return .scalar (reduce tag (← elements x))
+
 private def power (x : Value) (k : Int) : Option Value := do
-  match x with
-  | .scalar a => return .scalar (node "power" [("base", a), ("exponent", toJson k)])
-  | .difference a b =>
-    guard (k = 2)
-    return .squares a b
-  | _ => none
+  if let .scalar a := x then return .scalar (exponent a k)
+  if let .difference a b := x then
+    if k == 2 then return .squares a b
+  return .series (powers (← elements x) k)
+
+private def combine (op : String) (a b : Value) : Option Value := do
+  if let .vector l := a then
+    if let .vector r := b then
+      if op == "subtract" then return .difference l r
+      if op == "dot" then return .scalar (binary "dot" l r)
+  if op == "dot" then
+    return .scalar (reduce "sum" (pointwise "mul" (← elements a) (← elements b)))
+  let tag ← [("add","add"), ("subtract","sub"), ("multiply","mul"),
+    ("divide","div")].lookup op
+  if let .scalar l := a then
+    let .scalar r := b | none
+    return .scalar (binary tag l r)
+  return .series (pointwise tag (← elements a) (← elements b))
 
 private def step (p : Normal) (slots : Array Value) (c : Call) : Option Value := do
   let op := c.op
   let first :: rest := c.args | none
   let a ← resolve slots first
-  if op ∈ ["mean", "sum", "var"] then return ← reduction op a
+  if op ∈ ["mean", "sum", "prod", "var"] then return ← reduction op a
   match op, rest with
   | "index", [.integer (.ofNat i)] =>
-    let .vector v := a | none
     let name ← p.axis[i]?
-    return .scalar (node "coordinate" [("vector", v), ("name", toJson name)])
+    if let .vector v := a then
+      return .scalar (node "coordinate" [("vector", v), ("name", toJson name)])
+    return .scalar (node "index" [("source", ← elements a), ("index", toJson i)])
   | "power", [.integer k] => power a k
-  | _, [y] =>
-    match a, ← resolve slots y with
-    | .vector l, .vector r =>
-      if op == "subtract" then return .difference l r
-      guard (op == "dot")
-      return .scalar (binary "dot" l r)
-    | .scalar l, .scalar r =>
-      let tag ← [("add","add"), ("subtract","sub"), ("multiply","mul"),
-        ("divide","div")].lookup op
-      return .scalar (binary tag l r)
-    | _, _ => none
+  | _, [y] => combine op a (← resolve slots y)
   | _, _ => none
 
 /-- Keep operands in order. Each slot reference is a separate edge. -/

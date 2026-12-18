@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import sys
 from contextlib import contextmanager
 from fractions import Fraction
@@ -13,29 +14,29 @@ import pytest
 import torch
 from pydantic import ValidationError
 
+from tests import _compiler as portable
 from tests.test_portable_metric_api import sink
 from tests.test_portable_plan import THIRD, _example
 from tests.test_portable_source_validation import _vector
 from viper import _metric_numpy as runtime
-from viper import _portable_execution, diagnostics, portable
+from viper import _portable_execution, diagnostics, metrics
 from viper import _portable_radix as radix
 from viper import _subprocess as subprocess
 from viper._metric_call import PortableObservation
-from viper._metric_signature import select_call
 from viper.config import MetricConfig
 from viper.evidence import VerificationError
 from viper.metrics import (
-    MetricContext,
     MetricHandle,
     RecordedMetric,
     StatefulMetric,
+    _MetricInputs,
     metric,
     recorded_observation,
     recorded_value,
 )
 
 
-@metric(metric_id="entropy", mode="stateless")
+@metric(metric_id="entropy")
 def entropy(p):
     """Use the original PyTorch logarithm on positive probabilities."""
     return -(p * torch.log(p)).sum()
@@ -59,7 +60,7 @@ def test_log_and_control_flow_run(tmp_path: Path) -> None:
         result = portable.evaluate(plan)
         assert len(calls) == 1 and calls[0] is p
         path = tmp_path / "entropy.jsonl"
-        row = MetricHandle(entropy, sink(path), MetricContext(MetricConfig())).record(p)
+        row = MetricHandle(entropy, sink(path), _MetricInputs(MetricConfig())).record(p)
     finally:
         sys.setprofile(old)
     assert len(calls) == 2 and calls[1] is p
@@ -103,10 +104,10 @@ def test_double_invocation(tmp_path: Path) -> None:
     """Count updates and computes across scheduled repetitions, including effects."""
     events = []
 
-    @metric(metric_id="running", mode="stateful")
+    @metric(metric_id="running")
     class Running(StatefulMetric):
-        def __init__(self, context):
-            events.append(("init", context))
+        def __init__(self):
+            events.append(("init",))
             self.total = 0.0
 
         def update(self, value):
@@ -117,7 +118,7 @@ def test_double_invocation(tmp_path: Path) -> None:
             events.append(("compute", self.total))
             return self.total
 
-    context = MetricContext(MetricConfig())
+    context = _MetricInputs(MetricConfig())
     path = tmp_path / "rows"
     handle = MetricHandle(Running, sink(path), context)
     for step in (1, 2, 3):
@@ -125,7 +126,7 @@ def test_double_invocation(tmp_path: Path) -> None:
         obs = recorded_observation(handle.record(step=step))
         assert obs is not None and obs.status == "native"
     assert events == [
-        ("init", context),
+        ("init",),
         ("update", 1),
         ("compute", 1.0),
         ("update", 2),
@@ -150,7 +151,7 @@ def test_double_invocation(tmp_path: Path) -> None:
         assert len(seen) == n and seen[-1] is x
 
 
-def test_partial_certification(tmp_path: Path) -> None:
+def test_partial_certification(tmp_path: Path, monkeypatch) -> None:
     """Keep all fields native and an independently verified typed request intact."""
 
     def mixed(p):
@@ -176,10 +177,20 @@ def test_partial_certification(tmp_path: Path) -> None:
         type(result.evidence).model_validate(
             {**result.evidence.model_dump(), "status": "certified"}
         )
-    path = tmp_path / "scalar"
-    with pytest.raises(ValueError, match="VR-NATIVE"):
-        MetricHandle(mixed, sink(path), MetricContext(MetricConfig())).record(p)
-    assert not path.exists()
+
+    with monkeypatch.context() as isolated:
+        isolated.chdir(tmp_path)
+        (tmp_path / "viper.toml").touch()
+        path = tmp_path / "mixed"
+        ref = MetricHandle(mixed, sink(path), _MetricInputs(MetricConfig())).record(p)
+        saved = metrics.load(ref)
+        assert saved.status == "native" and saved.reason == result.evidence.reason
+        assert saved.operation == "torch.log" and saved.line == result.evidence.line
+        assert tuple((name, saved[name]) for name in ("z", "a")) == result.fields
+        with pytest.raises(ValueError, match="verified numerical evidence"):
+            saved.exact("z")
+        record = RecordedMetric.model_validate_json(path.read_bytes())
+        assert metrics.named_record(record)[1] == ref
     project = Path(__file__).resolve().parents[1] / "lean"
     subprocess.run(["lake", "build", "verifyPortableOutput"], cwd=project, check=True)
     checker = project / ".lake/build/bin/verifyPortableOutput"
@@ -210,7 +221,7 @@ def test_swallow_exception(tmp_path: Path) -> None:
         raise error
 
     path = tmp_path / "rows"
-    context = MetricContext(MetricConfig())
+    context = _MetricInputs(MetricConfig())
     with pytest.raises(RuntimeError) as caught:
         MetricHandle(broken, sink(path), context).record(torch.tensor(1.0))
     assert caught.value is error and len(seen) == 1 and not path.exists()
@@ -225,7 +236,7 @@ def test_swallow_exception(tmp_path: Path) -> None:
 
 
 def test_lean_entry_and_dispatch_correspondence() -> None:
-    """Replay the Python selector table and independently observed native decisions."""
+    """Check one direct Python binding and independently observed native decisions."""
     project = Path(__file__).resolve().parents[1] / "lean"
     subprocess.run(
         ["lake", "build", "Portable.Certification.Routing"], cwd=project, check=True
@@ -233,23 +244,37 @@ def test_lean_entry_and_dispatch_correspondence() -> None:
     program = [
         "import Portable.Certification.Routing",
         "open Portable.Certification.Interface Portable.Certification.Routing",
-        "def entry (k : Option Convention) (p i : Bool) : Entry :=",
-        "  let s := {exampleEntry.frozen with convention := k}",
-        "  {exampleEntry with frozen := s, actual := s, plain := p, injected := i}",
+        "def entry (a : Arguments) (ok : Bool) : Entry :=",
+        "  {exampleEntry with arguments := a, binds := ok}",
     ]
 
-    def option(name):
-        return f"(some .{name})" if name else "none"
+    def required(context, /, p, *, scale=1):
+        raise AssertionError("binding must not execute the callable")
 
-    for convention in (None, "array", "context"):
-        for plain in (False, True):
-            for injected in (False, True):
-                selected = select_call(plain, injected, convention)
-                program.append(
-                    f"#guard selectCall (entry {option(convention)} "
-                    f"{str(plain).lower()} {str(injected).lower()}) == "
-                    f"{option(selected)}"
-                )
+    signature = inspect.signature(required, follow_wrapped=False)
+    for args, kwargs, expected in (
+        ((3, 7), {}, True),
+        ((3,), {"p": 7, "scale": 2}, True),
+        ((3,), {"p": 7}, True),
+        ((7,), {}, False),
+        ((), {"p": 7}, False),
+        ((), {"context": 3, "p": 7}, False),
+        ((3, 7, 2), {}, False),
+        ((3, 7), {"p": 7}, False),
+    ):
+        try:
+            signature.bind(*args, **kwargs)
+        except TypeError:
+            binds = False
+        else:
+            binds = True
+        assert binds is expected
+        pairs = ",".join(f'("{name}",{value})' for name, value in kwargs.items())
+        selected = "(some .array)" if expected else "none"
+        program.append(
+            f"#guard selectCall (entry ⟨{list(args)},[{pairs}]⟩ "
+            f"{str(binds).lower()}) == {selected}"
+        )
     p = torch.tensor([0.25, 0.75])
 
     def live(p):

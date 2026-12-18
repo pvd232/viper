@@ -17,6 +17,7 @@ from pydantic import BaseModel, ValidationError, model_serializer
 from tests.fixtures import (
     artifact_loader_ref,
     config_type_ref,
+    metric_signature,
     metric_spec,
     stage_implementation_ref,
 )
@@ -546,9 +547,9 @@ class ConfigContractTests(unittest.TestCase):
 
     def test_metric_implementation_accepts_user_repository_path(self) -> None:
         """Bind a metric to any exact Python file in the user repository."""
-        source = b"def compute(context):\n    return 0.0\n"
+        source = b"def compute(predictions):\n    return 0.0\n"
         metric = MetricSpec(
-            signature="context",
+            signature=metric_signature("predictions"),
             config_type=config.type_ref(config.MetricConfig),
             metric_id="pearson_correlation",
             implementation=CallableRef(
@@ -575,7 +576,7 @@ class ConfigContractTests(unittest.TestCase):
         """Reject a metric path that does not identify a Python file."""
         with self.assertRaisesRegex(ValidationError, "Python file"):
             MetricSpec(
-                signature="context",
+                signature=metric_signature("predictions"),
                 config_type=config.type_ref(config.MetricConfig),
                 metric_id="pearson_correlation",
                 implementation=CallableRef(

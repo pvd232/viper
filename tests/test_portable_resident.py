@@ -8,6 +8,7 @@ from random import Random
 import numpy as np
 import pytest
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import AX, pair, repeated
 from tests.test_portable_bank import _open
@@ -16,7 +17,6 @@ from viper import _portable_bank as auth
 from viper import _portable_gram as gram
 from viper import _portable_resident as resident
 from viper import _portable_sharing as cs
-from viper import portable as p
 from viper._portable_plan import Formula
 from viper._portable_prepared import source_rows
 from viper.evidence import VerificationError

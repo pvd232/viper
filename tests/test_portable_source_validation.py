@@ -8,11 +8,11 @@ import numpy as np
 import pytest
 import torch
 
+from tests import _compiler as portable
 from tests.test_portable_metric_api import _numpy_groups
 from viper import _metric_numpy as runtime
 from viper import _portable_numpy as frontend
 from viper import _portable_tree as tree
-from viper import portable
 from viper._metric_call import PortableObservation
 from viper.evidence import VerificationError
 

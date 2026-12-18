@@ -192,7 +192,7 @@ def verify_records(
         if state.accepted == decision:
             return
     try:
-        if plan.policy == "portable_cosine":
+        if plan.policy == "checked_cosine":
             # Portable.reuse_iff permits reuse only after the full binding,
             # plan digest, executable and both score words match this decision.
             _certify_cosine(plan, raw, pairs, probe)

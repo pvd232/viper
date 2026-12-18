@@ -10,9 +10,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests import _compiler as portable
 from tests.test_entity_resolution import ROOT, _fit, _source
 from tests.test_portable_expression import restart_separation
-from viper import _portable_execution, diagnostics, portable
+from viper import _portable_execution, diagnostics
 from viper import _subprocess as subprocess
 from viper._file_identity import identify_path
 from viper.evidence import VerificationError

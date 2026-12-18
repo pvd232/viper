@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from tests import _compiler as portable
 from tests import test_portable_plan as examples
-from viper import _portable_execution, _portable_run, diagnostics, portable
+from viper import _portable_execution, _portable_run, diagnostics
 from viper.evidence import VerificationError
 from viper.references import ResolvedFileRef
 from viper.storage import ArtifactStore

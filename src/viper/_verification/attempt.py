@@ -33,7 +33,7 @@ from ..inputs import (
     ResolvedProducerInputRef,
 )
 from ..journal import JournalEntry, parse_journal_bytes
-from ..metrics import RecordedMetric, is_recomputed_metric
+from ..metrics import RecordedMetric, is_recomputed_metric, recorded_id
 from ..references import (
     PlanFile,
     ResolvedFileRef,
@@ -670,13 +670,13 @@ def verify_attempt_files(
                     "measurement stage is absent from its containing attempt"
                 )
             stage_spec = stage_specs[measurement.producer.stage_id]
-            if measurement.fields[0][0] not in stage_spec.metric_ids:
+            if recorded_id(measurement) not in stage_spec.metric_ids:
                 raise VerificationError(
                     "measurement metric is absent from its stage spec"
                 )
             expected_path = (
                 f"{measurement_root}/{measurement.producer.stage_id}."
-                f"{measurement.fields[0][0]}.jsonl"
+                f"{recorded_id(measurement)}.jsonl"
             )
             if reference.stored_at.path != expected_path:
                 raise VerificationError(
@@ -711,7 +711,7 @@ def verify_attempt_files(
                     measurement
                     for measurement in measurements
                     if measurement.producer.stage_id == stage_id
-                    and measurement.fields[0][0] == metric_id
+                    and recorded_id(measurement) == metric_id
                 ]
                 if len(matches) != 1:
                     raise VerificationError(
@@ -747,7 +747,7 @@ def verify_measurement_stage_times(
         resolved_stage = resolved_stages.get(measurement.producer.stage_id)
         if resolved_stage is None:
             raise VerificationError("measurement stage has no resolved stage result")
-        metric = metrics[measurement.fields[0][0]]
+        metric = metrics[recorded_id(measurement)]
         if (
             not is_recomputed_metric(metric)
             and measurement.producer.measured_at > resolved_stage.completed_at

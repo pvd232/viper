@@ -6,6 +6,7 @@ from typing import Any, cast
 
 import pytest
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import (
     AX,
@@ -18,7 +19,6 @@ from tests._sharing_cases import (
     repeated,
 )
 from viper import _portable_sharing as cs
-from viper import portable as p
 from viper._portable_projection import project
 from viper._portable_sharing import Request, discover, evaluate, expand
 from viper._portable_types import Rational

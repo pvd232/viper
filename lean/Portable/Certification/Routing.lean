@@ -11,8 +11,7 @@ inductive Reason where
 
 structure Call where
   callable : Nat
-  arguments : List Nat
-  options : List (String × Nat)
+  arguments : Arguments
   framework : String
   lifecycle : Convention
   limits : List (Reason × String)
@@ -98,14 +97,14 @@ theorem rejection_iff (c : Call) : classify c = .reject ↔ c.valid = false := b
   cases hv : c.valid <;> cases hl : c.limits <;> cases hb : c.bound <;>
     simp [classify, hv, hl, hb]
 
-def entropy : Call := ⟨1,[2],[],"PyTorch",.array,[(.unsupported_operation,"torch.log")],false,true⟩
+def entropy : Call := ⟨1,⟨[2],[]⟩,"PyTorch",.array,[(.unsupported_operation,"torch.log")],false,true⟩
 
 theorem routing_boundaries :
     classify entropy = .native .unsupported_operation "torch.log" ∧
     classify { entropy with valid := false } = .reject ∧
     classify { entropy with limits := [] } = .native .unbound_inputs "" ∧
     classify { entropy with limits := [], bound := true } = .portable := by decide
-def failing : Runtime := fun s c => (s+1, ⟨.error "native failure", [], c.arguments⟩)
+def failing : Runtime := fun s c => (s+1, ⟨.error "native failure", [], c.arguments.positional⟩)
 
 theorem repeated_failure :
     let other := { entropy with limits := [], bound := true }

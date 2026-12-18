@@ -5,7 +5,7 @@ guard bytes. The decision below never executes a callable while inspecting it. -
 namespace Portable.Certification.Interface
 
 inductive Convention where
-  | array | context | stateful | entity
+  | array | stateful | entity
   deriving DecidableEq, Repr
 
 structure Signature where
@@ -13,19 +13,23 @@ structure Signature where
   parameters : List String
   config : String
   implementation : String
-  convention : Option Convention
+  convention : Convention
+  deriving DecidableEq, Repr
+
+/-- Positional and keyword arguments in the caller's original order. -/
+structure Arguments where
+  positional : List Nat
+  keywords : List (String × Nat)
   deriving DecidableEq, Repr
 
 structure Entry where
   frozen : Signature
   actual : Signature
   declaration : Bool
-  plain : Bool
-  injected : Bool
+  binds : Bool -- The supplied arguments bind to the declared signature.
   accumulated : Bool
   joint : Bool
-  arguments : List Nat
-  context : Nat
+  arguments : Arguments
   epoch : Option Nat
   step : Option Nat
   deriving Repr
@@ -33,32 +37,23 @@ structure Entry where
 def selectCall (e : Entry) : Option Convention :=
   if !e.declaration || e.actual != e.frozen then none else
   match e.frozen.convention with
-  | some .array => if e.plain then some .array else none
-  | some .context => if e.injected then some .context else none
-  | some .entity => if e.plain && e.joint then some .entity else none
-  | some .stateful => if e.accumulated && e.arguments.isEmpty then some .stateful else none
-  | none => match e.plain, e.injected with
-    | true, false => some .array
-    | false, true => some .context
-    | _, _ => none
+  | .array => if e.binds then some .array else none
+  | .entity => if e.binds && e.joint then some .entity else none
+  | .stateful =>
+    if e.accumulated && e.arguments == ⟨[],[]⟩ then some .stateful else none
 
 def Valid (e : Entry) (k : Convention) : Prop :=
-  e.declaration = true ∧ e.actual = e.frozen ∧
+  e.declaration = true ∧ e.actual = e.frozen ∧ e.frozen.convention = k ∧
   match k with
-  | .array => e.plain = true ∧ (e.frozen.convention = some .array ∨
-      (e.frozen.convention = none ∧ e.injected = false))
-  | .context => e.injected = true ∧ (e.frozen.convention = some .context ∨
-      (e.frozen.convention = none ∧ e.plain = false))
-  | .entity => e.frozen.convention = some .entity ∧ e.plain = true ∧ e.joint = true
-  | .stateful => e.frozen.convention = some .stateful ∧ e.accumulated = true ∧ e.arguments = []
+  | .array => e.binds = true
+  | .entity => e.binds = true ∧ e.joint = true
+  | .stateful => e.accumulated = true ∧ e.arguments = ⟨[],[]⟩
 
 theorem select_iff (e : Entry) (k : Convention) :
     selectCall e = some k ↔ Valid e k := by
   by_cases h : e.actual = e.frozen
   · cases hd : e.declaration <;> simp [selectCall, Valid, h, hd]
-    cases hc : e.frozen.convention with
-    | none => cases k <;> cases hp : e.plain <;> cases hi : e.injected <;> simp
-    | some c => cases c <;> cases k <;> simp <;> split <;> simp_all
+    cases hc : e.frozen.convention <;> cases k <;> simp <;> split <;> simp_all
   · simp [selectCall, Valid, h]
 
 structure Outcome where
@@ -67,18 +62,18 @@ structure Outcome where
   gradients : List Nat
   effects : List Nat
 
-def decorate (f : List Nat → Outcome) (_metadata : String) := f
+def decorate (f : Arguments → Outcome) (_metadata : String) := f
 
-def record (e : Entry) (f : List Nat → Outcome) :=
+def record (e : Entry) (f : Arguments → Outcome) :=
   (selectCall e).map fun k =>
-    (k, e.epoch, e.step, f (if k = .context then e.context :: e.arguments else e.arguments))
+    (k, e.epoch, e.step, f e.arguments)
 
-theorem ordinary_entry_preserved (e : Entry) (f : List Nat → Outcome)
-    (metadata : String) (args : List Nat) :
+theorem ordinary_entry_preserved (e : Entry) (f : Arguments → Outcome)
+    (metadata : String) (args : Arguments) :
     decorate f metadata = f ∧ decorate f metadata args = f args ∧
     (∀ k, selectCall e = some k ↔ Valid e k) ∧
     (∀ k, Valid e k → record e (decorate f metadata) =
-      some (k, e.epoch, e.step, f (if k = .context then e.context :: e.arguments else e.arguments))) ∧
+      some (k, e.epoch, e.step, f e.arguments)) ∧
     (record e f = none ↔ ¬ ∃ k, Valid e k) := by
   refine ⟨rfl, rfl, select_iff e, ?_, ?_⟩
   · intro k hk
@@ -130,15 +125,16 @@ theorem standalone_matches_managed (planner : List String → Option Plan)
     simp [evaluate, inspectPlan, hs, hp]
 
 def exampleEntry : Entry :=
-  let s : Signature := ⟨1, ["p"], "{}", "entropy", none⟩
-  ⟨s,s,true,true,false,false,false,[7],9,some 1,some 2⟩
+  let s : Signature := ⟨1, ["p"], "{}", "entropy", .array⟩
+  ⟨s,s,true,true,false,false,⟨[7],[]⟩,some 1,some 2⟩
 
 theorem boundaries :
     selectCall exampleEntry = some .array ∧
-    selectCall { exampleEntry with injected := true } = none ∧
+    selectCall { exampleEntry with arguments := ⟨[],[("p",7)]⟩ } = some .array ∧
     selectCall { exampleEntry with declaration := false } = none ∧
-    selectCall { exampleEntry with plain := false, injected := true } = some .context := by
+    selectCall { exampleEntry with binds := false } = none := by
   decide
+
 def examplePlan : Plan := ⟨"entropy", ["p"], "PyTorch", .native "unsupported_operation" "torch.log"⟩
 
 theorem invocation_witnesses :
@@ -150,10 +146,10 @@ theorem invocation_witnesses :
     evaluate run 2 p (some {examplePlan with source := "changed"}) false = none ∧
     evaluate run 2 none none false = none := by exact ⟨rfl,rfl,rfl,rfl,rfl⟩
 
-theorem legacy_witnesses :
-    let state := {exampleEntry.frozen with convention := some .stateful}
-    let entity := {exampleEntry.frozen with convention := some .entity}
-    selectCall {exampleEntry with frozen := state, actual := state, arguments := [], accumulated := true} = some .stateful ∧
+theorem lifecycle_witnesses :
+    let state := {exampleEntry.frozen with convention := .stateful}
+    let entity := {exampleEntry.frozen with convention := .entity}
+    selectCall {exampleEntry with frozen := state, actual := state, arguments := ⟨[],[]⟩, accumulated := true} = some .stateful ∧
     selectCall {exampleEntry with frozen := state, actual := state, accumulated := true} = none ∧
     selectCall {exampleEntry with frozen := entity, actual := entity, joint := true} = some .entity ∧
     selectCall {exampleEntry with frozen := entity, actual := entity} = none ∧

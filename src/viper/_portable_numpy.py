@@ -21,9 +21,11 @@ from typing import Any, Literal, NamedTuple
 import numpy as np
 from numpy.lib.mixins import NDArrayOperatorsMixin
 
+from . import _array_algebra as algebra
+from . import _plan_formulas as formulas
 from . import _portable_expression as expr
+from . import _portable_plan as plans
 from . import _portable_tree as tree
-from . import portable
 from ._entity_resolution import EntitySource, selected_rows
 from ._file_identity import open_file
 from ._portable_types import Axis, Rational
@@ -90,7 +92,7 @@ class Capture:
     observed: Observed
 
 
-_REDUCTIONS = ("mean", "sum", "var")
+_REDUCTIONS = ("mean", "sum", "prod", "var")
 _BINARY: dict[type[ast.operator], str] = {
     ast.Add: "add",
     ast.Sub: "subtract",
@@ -378,6 +380,10 @@ class _Array(NDArrayOperatorsMixin):
         """Retain ndarray.sum arguments without filling in defaults."""
         return self._dispatch("method", ".sum", (self, *args), options)
 
+    def prod(self, *args: Any, **options: Any) -> _Array:
+        """Retain an explicit product along its original axis."""
+        return self._dispatch("method", ".prod", (self, *args), options)
+
     def var(self, *args: Any, **options: Any) -> _Array:
         """Retain ndarray.var arguments without filling in defaults."""
         return self._dispatch("method", ".var", (self, *args), options)
@@ -393,25 +399,9 @@ def _constant(value: _Literal) -> tree.Constant:
     )
 
 
-class _Difference(NamedTuple):
-    """Keep both vectors until a supported squared-distance reduction."""
-
-    left: tree.Node
-    right: tree.Node
-
-
-class _Squares(NamedTuple):
-    """Require a sum before exposing a scalar squared distance."""
-
-    difference: _Difference
-
-
-_Value = tree.Node | _Difference | _Squares
-
-
 def _lower(
-    call: Call, values: list[tuple[int, _Value]], axis: Axis
-) -> tuple[int, _Value]:
+    call: Call, values: list[tuple[int, tree.Node]], axis: Axis
+) -> tuple[int, tree.Node]:
     """Type one occurrence and lower its exact mathematical interpretation."""
     name = call.op.removeprefix(".")
     args = call.args
@@ -433,52 +423,39 @@ def _lower(
         dim = options.pop("axis", None)
         if options or (dim is not None and (type(dim) is not int or dim != 0)):
             raise Unsupported("unsupported_option")
-        if rank == 2 and dim == 0 and name == "mean" and isinstance(x, tree.Select):
-            return 1, tree.Reduce(op="mean", source=x)
-        if rank != 1:
-            raise Unsupported("unsupported_shape")
-        if isinstance(x, _Squares) and name == "sum":
-            a, b = x.difference
-            return 0, tree.Binary(op="squaredDistance", left=a, right=b)
-        if isinstance(x, (_Difference, _Squares)):
-            raise Unsupported("unsupported_operation")
-        return 0, tree.Reduce(
-            op="populationVariance"
+        operation: algebra.Reduction = (
+            "populationVariance"
             if name == "var"
+            else "product"
+            if name == "prod"
             else "mean"
             if name == "mean"
-            else "sum",
-            source=tree.Coordinates(vector=x),
+            else "sum"
         )
+        if rank == 2 and dim == 0 and name != "var" and isinstance(x, tree.Select):
+            return 1, tree.Reduce(op=operation, source=x)
+        if rank != 1:
+            raise Unsupported("unsupported_shape")
+        return 0, algebra.reduce(operation, x)
     if options or len(args) != (1 if name == "square" else 2):
         raise Unsupported("unsupported_option")
     left, right = args[0], (2 if name == "square" else args[1])
     a_rank, a = values[left.slot] if isinstance(left, Ref) else (0, _constant(left))
     if name == "index":
-        if (
-            a_rank != 1
-            or isinstance(a, (_Difference, _Squares))
-            or type(right) is not int
-            or not 0 <= right < len(axis)
-        ):
+        if a_rank != 1 or type(right) is not int or not 0 <= right < len(axis):
             raise Unsupported("unsupported_shape")
-        return 0, tree.Coordinate(vector=a, name=axis[right])
-    if name in ("power", "square") and type(right) is int:
-        if isinstance(a, _Difference) and right == 2:
-            return 1, _Squares(a)
-        if a_rank == 0 and not isinstance(a, (_Difference, _Squares)):
-            return 0, tree.Power(base=a, exponent=right)
-        raise Unsupported("unsupported_operation")
+        return 0, algebra.project(a, right, axis[right])
+    if name in ("power", "square"):
+        if type(right) is not int or a_rank not in (0, 1):
+            raise Unsupported("unsupported_operation")
+        if a_rank == 1:
+            return 1, algebra.power(a, right)
+        return 0, tree.Power(base=a, exponent=right)
     b_rank, b = values[right.slot] if isinstance(right, Ref) else (0, _constant(right))
-    if isinstance(a, (_Difference, _Squares)) or isinstance(b, (_Difference, _Squares)):
-        raise Unsupported("unsupported_operation")
-    if a_rank == b_rank == 1:
-        if name in ("dot", "matmul"):
-            return 0, tree.Binary(op="dot", left=a, right=b)
-        if name == "subtract":
-            return 1, _Difference(a, b)
-    if a_rank != 0 or b_rank != 0:
+    if a_rank != b_rank or a_rank not in (0, 1):
         raise Unsupported("unsupported_shape")
+    if a_rank == 1 and name in ("dot", "matmul"):
+        return 0, algebra.dot(a, b)
     ops: dict[str, Literal["add", "sub", "mul", "div"]] = {
         "add": "add",
         "subtract": "sub",
@@ -487,6 +464,8 @@ def _lower(
     }
     if name not in ops:
         raise Unsupported("unsupported_operation")
+    if a_rank == 1:
+        return 1, algebra.pair(ops[name], a, b)
     return 0, tree.Binary(op=ops[name], left=a, right=b)
 
 
@@ -521,7 +500,7 @@ def capture(
     if framework != "NumPy":
         module, functions, version, specialization = tensors.profile(framework)
     source, body, expected, outputs, named = _source(fn, names, module, functions)
-    values: list[tuple[int, _Value]] = []
+    values: list[tuple[int, tree.Node]] = []
     shapes = []
     selections = dict(positions or {})
     for name, a in arrays.items():
@@ -556,7 +535,7 @@ def capture(
     fields: list[tuple[str, tree.Node]] = []
     for label, ref in outputs:
         rank, node = values[ref.slot]
-        if rank != 0 or isinstance(node, (_Difference, _Squares)):
+        if rank != 0:
             raise Unsupported("unsupported_shape")
         fields.append((label, node))
 
@@ -618,13 +597,13 @@ def _check_numpy(
 def _vector(node: tree.Node, axis: Axis) -> expr.VectorExpr:
     """Project a vector leaf or a row mean into the existing dot optimizer."""
     if isinstance(node, tree.VectorInput):
-        return portable.input(node.binding, node.axis)
+        return formulas.input(node.binding, node.axis)
     if (
         isinstance(node, tree.Reduce)
         and node.op == "mean"
         and isinstance(node.source, tree.Select)
     ):
-        return portable.mean(node.source.binding, axis, node.source.positions)
+        return formulas.mean(node.source.binding, axis, node.source.positions)
     raise ValueError("requires the general v2 evaluator")
 
 
@@ -635,14 +614,14 @@ def _formula(node: tree.Node, axis: Axis) -> expr.ScalarExpr:
         if node.op in ("dot", "squaredDistance"):
             x, y = _vector(a, axis), _vector(b, axis)
             if node.op == "dot":
-                return portable.dot(x, y)
-            delta = portable.vsub(x, y)
-            return portable.dot(delta, delta)
+                return formulas.dot(x, y)
+            delta = formulas.vsub(x, y)
+            return formulas.dot(delta, delta)
         if node.op in ("add", "sub"):
-            combine = portable.add if node.op == "add" else portable.sub
+            combine = formulas.add if node.op == "add" else formulas.sub
             return combine(_formula(a, axis), _formula(b, axis))
         if node.op == "mul" and isinstance(a, tree.Constant):
-            return portable.scale(a.value, _formula(b, axis))
+            return formulas.scale(a.value, _formula(b, axis))
         if node.op in ("mul", "div") and isinstance(b, tree.Constant):
             factor = b.value
             if node.op == "div":
@@ -650,7 +629,7 @@ def _formula(node: tree.Node, axis: Axis) -> expr.ScalarExpr:
                     raise VerificationError("VR-NUMPY division by zero")
                 q = Fraction(factor.denominator, factor.numerator)
                 factor = Rational(numerator=q.numerator, denominator=q.denominator)
-            return portable.scale(factor, _formula(a, axis))
+            return formulas.scale(factor, _formula(a, axis))
     raise ValueError("requires the general v2 evaluator")
 
 
@@ -662,7 +641,7 @@ def plan(
     inventory: FileIdentity,
     checker: FileIdentity,
     keys: Mapping[str, int | tuple[int, ...]],
-) -> tuple[Capture, portable.Plan]:
+) -> tuple[Capture, plans.Plan]:
     """Resolve authorized rows in call order and use the existing multi-root planner."""
     groups = {k: (v,) if isinstance(v, int) else v for k, v in keys.items()}
     if any(
@@ -688,6 +667,6 @@ def plan(
             arrays[name] = array[0]
     trace = capture(fn, arrays, axis=axis, positions=positions)
     fields = {k: _formula(node, axis) for k, node in trace.fields}
-    return trace, portable.plan(
+    return trace, plans.plan(
         source=source, inventory=inventory, checker=checker, fields=fields, keys=keys
     )

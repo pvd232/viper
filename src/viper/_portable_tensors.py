@@ -25,6 +25,7 @@ _OPS = {
 }
 _NAMES = (
     "sum",
+    "prod",
     "mean",
     "var",
     "dot",
@@ -293,8 +294,8 @@ def _check_jaxpr(
         op = call.op.lstrip("@.")
         args: list[Any] = [refs[x.slot] if isinstance(x, Ref) else x for x in call.args]
         a = args[0]
-        if op in ("sum", "mean"):
-            out, p = consume("reduce_sum", a)
+        if op in ("sum", "mean", "prod"):
+            out, p = consume("reduce_prod" if op == "prod" else "reduce_sum", a)
             _require(
                 p.get("axes") == (0,)
                 and p.get("out_sharding") is None
@@ -341,7 +342,7 @@ def _check_jaxpr(
                 *args,
             )
             _require(
-                not p
+                (not p or (op == "multiply" and p == {"out_dtype": None}))
                 and out.aval.shape
                 == next(x.aval.shape for x in args if hasattr(x, "aval"))
             )
@@ -389,7 +390,7 @@ def _physical(
         params = eq.params
         opts: dict[str, int] = {}
         args = eq.invars
-        if name == "reduce_sum":
+        if name in ("reduce_sum", "reduce_prod"):
             opts = {"axis": params["axes"][0]}
         elif name == "dot_general":
             (left, right), (a, b) = params["dimension_numbers"]

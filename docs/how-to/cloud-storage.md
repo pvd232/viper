@@ -299,8 +299,8 @@ change after restoration; serialized references remain unchanged.
 For a saved YAML path, the accessor discovers its containing workspace.
 For a reference or catalog row, it discovers the current workspace; pass
 `root=root` to select another workspace. A single file returns a
-`FileObject` with its byte count and SHA-256. A bundle returns a read-only
-mapping of relative names to file objects. Opening a file restores missing
+`Readable` with scoped access to its verified bytes. A bundle returns a
+read-only mapping from relative names to individual `Readable` values. Opening a file restores missing
 bytes from verified cloud backing and protects the seekable read-only stream.
 The stream context owns the read scope. With `storage.offload = true`, successful
 exit queues eligible local copies for removal. Verified backing, retention and

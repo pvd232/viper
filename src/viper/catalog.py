@@ -12,7 +12,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Generic, Literal, TypeVar
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    TypeAdapter,
+)
 
 from . import ontology as o
 from ._discovery import terminal_records
@@ -53,6 +60,7 @@ from .knowledge import (
     SimilarityMatch,
     SimilarityQuery,
 )
+from .metrics import recorded_id
 from .references import (
     BenchmarkFile,
     ResolvedFileRef,
@@ -138,7 +146,7 @@ class CatalogMeasurement(BaseModel):
     attempt_id: int = Field(strict=True, ge=1)
     stage_id: StageId
     metric_id: MetricId
-    value: float = Field(allow_inf_nan=False)
+    value: FiniteFloat | dict[str, FiniteFloat]
     epoch: int | None = Field(default=None, ge=0)
     step: int | None = Field(default=None, ge=0)
     origin: MeasurementOrigin
@@ -150,7 +158,13 @@ class CatalogMeasurement(BaseModel):
     def model_post_init(self, context: object) -> None:
         """Reject a numeric reading detached from a portable result."""
         if isinstance(self.observation, PortableObservation):
-            self.observation.check_scalar(self.value)
+            if isinstance(self.value, dict):
+                if tuple((name, x.hex()) for name, x in self.value.items()) != tuple(
+                    (k, float(q).hex()) for k, q in self.observation.exact
+                ):
+                    raise ValueError("changed named metric values")
+            else:
+                self.observation.check_scalar(self.value)
 
 
 class CatalogBenchmark(BaseModel):
@@ -410,7 +424,7 @@ def _artifact_rows(
 
 
 def _measurement_rows(
-    source: CatalogRunSource, owners: o.Records
+    source: CatalogRunSource, owners: o.Records, root: Path | None = None
 ) -> Iterator[CatalogMeasurement]:
     """Number verified JSONL records in file order before querying the catalog."""
     verified = source.verified
@@ -419,6 +433,7 @@ def _measurement_rows(
         verified.measurement_references,
         verified.plan.experiment.metrics,
         owners,
+        root=root,
     ):
         yield CatalogMeasurement(
             run=source.reference,
@@ -594,6 +609,7 @@ def _write_run_source(
     source: CatalogRunSource,
     *,
     preserve_reuse_sources: bool = False,
+    root: Path | None = None,
 ) -> bool:
     """Index a verified run, its files, measurements, and reusable stages."""
     key = _record_source(
@@ -630,7 +646,7 @@ def _write_run_source(
                 "INSERT INTO files VALUES (?, ?, ?)",
                 (key, str(artifact.artifact_name), item.file.sha256),
             )
-    for measurement in _measurement_rows(source, records):
+    for measurement in _measurement_rows(source, records, root):
         connection.execute(
             "INSERT INTO measurements VALUES (?, ?)",
             (key, measurement.model_dump_json()),
@@ -727,7 +743,7 @@ def _write_benchmark_source(
     records = o.Records(connection)
     specs = {m.metric_id: m for m in verified.run.plan.experiment.metrics}
     for row in verified.confirmation_measurements:
-        spec = specs.get(row.fields[0][0])
+        spec = specs.get(recorded_id(row))
         if spec is not None and spec.dependencies:
             citations((row,), spec, records)
     benchmark = CatalogBenchmark(
@@ -936,7 +952,9 @@ class Catalog:
         Invalid references and unsupported schemas raise ``ValueError``.
         """
         with _catalog_writer(self.path) as connection:
-            _write_run_source(connection, source, preserve_reuse_sources=True)
+            _write_run_source(
+                connection, source, preserve_reuse_sources=True, root=self.root
+            )
 
     def register_benchmark(
         self, reference: BenchmarkFile, verified: VerifiedBenchmarkResult
@@ -949,6 +967,7 @@ class Catalog:
                     connection,
                     CatalogRunSource.from_verified(candidate, verified.run),
                     preserve_reuse_sources=True,
+                    root=self.root,
                 )
             _write_benchmark_source(connection, reference, verified, incremental=True)
 
@@ -997,7 +1016,7 @@ class Catalog:
             for table in tables:
                 connection.execute(f"DELETE FROM {table}")
             for source in runs:
-                if _write_run_source(connection, source):
+                if _write_run_source(connection, source, root=self.root):
                     accepted += 1
                 else:
                     rejected += 1
@@ -1105,8 +1124,16 @@ class Catalog:
                 if document_digest(item.run) in runs
                 and (not query.stage_ids or item.stage_id in query.stage_ids)
                 and (not query.metric_ids or item.metric_id in query.metric_ids)
-                and (query.minimum is None or item.value >= query.minimum)
-                and (query.maximum is None or item.value <= query.maximum)
+                and (
+                    query.minimum is None
+                    or isinstance(item.value, float)
+                    and item.value >= query.minimum
+                )
+                and (
+                    query.maximum is None
+                    or isinstance(item.value, float)
+                    and item.value <= query.maximum
+                )
                 and (not query.origins or item.origin in query.origins)
             ),
             key=lambda item: (

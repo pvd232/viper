@@ -8,6 +8,7 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import AX, pair, repeated
 from tests.test_portable_bank import _open
@@ -15,7 +16,6 @@ from tests.test_portable_gram import _bank
 from viper import _portable_energy as energy
 from viper import _portable_resident as resident
 from viper import _portable_sharing as cs
-from viper import portable as p
 from viper._portable_plan import Formula
 from viper.evidence import VerificationError
 

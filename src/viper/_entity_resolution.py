@@ -22,7 +22,7 @@ from ._entity_probe import Probe, ResolutionError, envelope, label, u32
 from ._file_identity import identify_path
 from ._modules import load_module, verify_artifact_loader_bytes
 from ._schema import ProtocolModel
-from .artifact_values import FileObject
+from .artifact_values import FileObject, readable
 from .ids import OutputName, RunId, StageId
 from .outputs import EntitySpec, OutputSpec
 from .references import FileIdentity
@@ -240,7 +240,7 @@ def _admit(
         identify_path(resolve_path(root, dep.path, operation="read"), expected=dep)
     with load_module(path, root=root) as (module, _):
         bank = getattr(module, loader.symbol)(
-            FileObject(file.identity, lambda: BytesIO(raw))
+            readable(FileObject(file.identity, lambda: BytesIO(raw)))
         )
         if type(bank) is not getattr(module, spec.bank_type):
             raise ResolutionError("wrong bank type")

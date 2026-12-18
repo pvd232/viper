@@ -25,7 +25,7 @@ from pydantic import Field, model_validator
 
 from ._portable_types import ExactFields, FieldBits
 from ._schema import SHA256, ProtocolModel
-from .artifact_values import FileObject
+from .artifact_values import FileObject, _Reader
 from .references import FileIdentity
 
 if TYPE_CHECKING:
@@ -40,6 +40,7 @@ Reason = Literal[
     "unsupported_effect",
     "mixed_frameworks",
     "unavailable_adapter",
+    "unavailable_checker",
     "unavailable_source",
     "unbound_inputs",
 ]
@@ -74,6 +75,23 @@ class NativeObservation(ProtocolModel):
         return self
 
 
+class WorkerTrace(ProtocolModel):
+    """Keep original operand positions and measured work for one CPU strategy."""
+
+    job: SHA256
+    mode: Literal["shared", "reference"]
+    nodes: tuple[tuple[str, tuple[int, ...]], ...]
+    occurrences: tuple[tuple[tuple[int, ...], int], ...]
+    visits: tuple[int, ...]
+
+    @model_validator(mode="after")
+    def validate_counts(self) -> WorkerTrace:
+        """Each compiled slot needs a count, including unused map bodies."""
+        if len(self.nodes) != len(self.visits) or any(x < 0 for x in self.visits):
+            raise ValueError("invalid worker visit counts")
+        return self
+
+
 class Arithmetic(ProtocolModel):
     """Retain the numerical scope of a checked expression and both executions."""
 
@@ -94,6 +112,9 @@ class Arithmetic(ProtocolModel):
     numpy_version: str
     checker: FileIdentity
     executions: tuple[str, str]
+    traces: tuple[WorkerTrace, WorkerTrace] | None = Field(
+        default=None, exclude_if=lambda x: x is None
+    )
     exact: ExactFields
     words: FieldBits
 
@@ -116,6 +137,13 @@ class PortableObservation(Arithmetic):
         if (
             not all(self.executions)
             or len(set(self.executions)) != 2
+            or (
+                self.traces is not None
+                and (
+                    tuple(t.mode for t in self.traces) != ("shared", "reference")
+                    or self.traces[0].job == self.traces[1].job
+                )
+            )
             or len(set(self.fields)) != len(self.fields)
             or tuple(k for k, _ in self.exact) != self.fields
             or tuple(
@@ -141,36 +169,73 @@ Observation = NativeObservation | PortableObservation
 class Group:
     """Bind unique rows in source order to a little-endian binary32 file."""
 
-    file: FileObject
+    file: FileObject | tuple[bytes, ...]
     columns: tuple[str, ...]
     rows: tuple[int, ...]
     value: Any = field(repr=False, compare=False)
+
+    origin: str | None = None
+
+    def __post_init__(self):
+        if isinstance(self.file, _Reader):
+            object.__setattr__(self, "file", self.file._file)
 
     def check(self) -> str:
         """Reject a false identity, invalid selection or changed framework value."""
         return self.snapshot()[0]
 
-    def snapshot(self) -> tuple[str, np.ndarray]:
-        """Read selected words from the authenticated source."""
-        raw = self.file.read_bytes()
+    def snapshot(
+        self, cache: dict[int, tuple[bytes | None, str]] | None = None
+    ) -> tuple[str, np.ndarray]:
+        """Read selected words from an immutable table or a verified source stream."""
         if type(self.columns) is not tuple or type(self.rows) is not tuple:
             raise _failure("VR-ENTRY: group labels and rows must be frozen")
         width = len(self.columns)
         if (
-            FileIdentity.from_bytes(raw) != self.file.identity
-            or not width
+            not width
             or any(type(c) is not str or not c for c in self.columns)
             or len(set(self.columns)) != width
             or not self.rows
-            or len(raw) % (4 * width)
-            or any(
-                type(i) is not int or not 0 <= i < len(raw) // (4 * width)
-                for i in self.rows
-            )
-            or any(a >= b for a, b in zip(self.rows, self.rows[1:]))
         ):
             raise _failure("VR-ENTRY: invalid group source or selection")
-        selected = np.frombuffer(raw, dtype="<f4").reshape(-1, width)[list(self.rows)]
+
+        # Revalidate each physical source once per phase. A table from a fit
+        # retains the original row buffers. Only requested rows are copied.
+        key = id(self.file)
+        verified = cache.get(key) if cache is not None else None
+        if verified is None:
+            if type(self.file) is tuple:
+                digest = hashlib.sha256()
+                for row in self.file:
+                    if type(row) is not bytes or len(row) != 4 * width:
+                        raise _failure("VR-ENTRY: invalid float32 row")
+                    digest.update(row)
+                verified = (None, digest.hexdigest())
+            else:
+                raw = self.file.read_bytes()
+                if FileIdentity.from_bytes(raw) != self.file.identity:
+                    raise _failure("VR-ENTRY: invalid group source or selection")
+                verified = (raw, self.file.identity.sha256)
+            if cache is not None:
+                cache[key] = verified
+        raw, sha256 = verified
+        if isinstance(self.file, tuple):
+            length = len(self.file)
+        else:
+            if raw is None or len(raw) % (4 * width):
+                raise _failure("VR-ENTRY: invalid group source or selection")
+            length = len(raw) // (4 * width)
+        if any(type(i) is not int or not 0 <= i < length for i in self.rows) or any(
+            a >= b for a, b in zip(self.rows, self.rows[1:])
+        ):
+            raise _failure("VR-ENTRY: invalid group source or selection")
+        if isinstance(self.file, tuple):
+            selected = _row_values(self.file, self.rows, width)
+        else:
+            assert raw is not None
+            selected = np.frombuffer(raw, dtype="<f4").reshape(-1, width)[
+                list(self.rows)
+            ]
         if not np.isfinite(selected).all():
             raise _failure("VR-ENTRY: nonfinite source coordinate")
         value = _array(self.value)
@@ -185,7 +250,54 @@ class Group:
             or value.tobytes() != selected.tobytes()
         ):
             raise _failure("VR-ENTRY: group value differs from source")
-        return repr((self.file.identity.sha256, self.columns, self.rows)), selected
+        binding = (sha256, self.columns, self.rows)
+        if self.origin is not None:
+            return repr((self.origin, *binding)), selected
+        return repr(binding), selected
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Rows:
+    """Keep the authenticated file and its derived arrays inside the adapter."""
+
+    _group: Group = field(repr=False)
+
+    def __repr__(self) -> str:
+        return f"Selected rows({len(self._group.rows)} × {len(self._group.columns)})"
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Preview:
+    """Expose only the public capability decision for a bound invocation."""
+
+    _plan: BoundPlan = field(repr=False)
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        return self._plan.fields
+
+    @property
+    def eligible(self) -> bool:
+        return self._plan.eligible
+
+    @property
+    def frontend(self) -> str:
+        return self._plan.frontend
+
+    @property
+    def reason(self) -> Reason | None:
+        return self._plan.reason
+
+    @property
+    def operation(self) -> str | None:
+        return self._plan.operation
+
+    @property
+    def line(self) -> int | None:
+        return self._plan.line
+
+    def __repr__(self) -> str:
+        return repr(self._plan)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -197,12 +309,32 @@ class BoundPlan:
     reason: Reason | None
     operation: str | None
     line: int | None
-    expression: Admission | None
-    sources: tuple[str, ...]
-    digest: str
+    expression: Admission | None = field(repr=False)
+    sources: tuple[str, ...] = field(repr=False)
+    digest: str = field(repr=False)
     _fn: Callable[..., Any] = field(repr=False)
     _args: tuple[Any, ...] = field(repr=False)
     _kwargs: tuple[tuple[str, Any], ...] = field(repr=False)
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        """Show only the statically available names."""
+        return (
+            tuple(name for name, _ in self.expression.request.fields)
+            if self.expression
+            else ()
+        )
+
+    @property
+    def eligible(self) -> bool:
+        """An eligible call still needs successful independent verification."""
+        return self.expression is not None
+
+    def __repr__(self) -> str:
+        return (
+            f"Metric preview({self.frontend}, fields={self.fields!r}, "
+            f"eligible={self.eligible}, reason={self.reason!r})"
+        )
 
     def __reduce__(self) -> Any:
         """Forbid treating a live preview as a durable authorization."""
@@ -215,12 +347,13 @@ class Result:
 
     fields: tuple[tuple[str, float], ...]
     evidence: Observation
+    named: bool = False
 
     @property
     def value(self) -> float:
         """Return a scalar only for a scalar request."""
         if len(self.fields) != 1:
-            raise ValueError("select a diagnostic field")
+            raise ValueError("select one named metric field")
         return self.fields[0][1]
 
     @property
@@ -624,6 +757,7 @@ def _limit(
                 "mean",
                 "dot",
                 "sum",
+                "prod",
                 "var",
                 "square",
                 "subtract",
@@ -711,10 +845,13 @@ def prepare(
     )
     layout.__kwdefaults__ = fn.__kwdefaults__
     signature = inspect.signature(layout, follow_wrapped=False)
+    args = tuple(x._group if type(x) is _Rows else x for x in args)
+    kwargs = {k: x._group if type(x) is _Rows else x for k, x in kwargs.items()}
     bound = signature.bind(*args, **kwargs)
     bindings = tuple(bound.arguments.items())
     groups = [(name, x) for name, x in bindings if type(x) is Group]
-    snapshots = {name: x.snapshot() for name, x in groups}
+    reads: dict[int, tuple[bytes | None, str]] = {}
+    snapshots = {name: x.snapshot(reads) for name, x in groups}
     sources = tuple(f"{name}={data[0]}" for name, data in snapshots.items())
     if groups and any(x.columns != groups[0][1].columns for _, x in groups):
         raise _failure("VR-ENTRY: group feature order differs")
@@ -746,13 +883,24 @@ def prepare(
     ):
         from . import _metric_numpy  # noqa: PLC0415
 
-        decision = _metric_numpy.admit(fn, dict(groups), snapshots, sources, frontend)
+        try:
+            decision = _metric_numpy.admit(
+                fn, dict(groups), snapshots, sources, frontend
+            )
+        except _metric_numpy.CheckerUnavailable:
+            if not reusable:
+                raise
+            decision = "unavailable_checker"
         if isinstance(decision, _metric_numpy.Admission):
             expression = decision
         elif type(decision) is str and decision in get_args(Reason):
             limit = (decision, fn.__name__, line)
         else:
             raise _failure("VR-STOP invalid compiler admission")
+    if limit is None and groups and len(groups) < len(bindings):
+        extras = [(name, x) for name, x in bindings if type(x) is not Group]
+        if all(_framework(x) is None for _, x in extras):
+            limit = ("unsupported_option", extras[0][0], line)
     if limit is None and expression is None:
         limit = (
             "unavailable_adapter"
@@ -808,9 +956,15 @@ def _scalar(x: Any) -> float:
 
 
 def execute_bound(
-    plan: BoundPlan, *, scalar: bool = False, reusable: bool = False
-) -> Result:
+    plan: BoundPlan,
+    *,
+    scalar: bool = False,
+    reusable: bool = False,
+    publish: Callable[[BoundPlan, str], Any] | None = None,
+) -> Any:
     """Recheck guards and enter the original callable once, without retry."""
+    if plan.reason == "unavailable_checker":
+        raise _failure("VR-STOP exact CPU checker missing at inspection")
     if len(dict(plan._kwargs)) != len(plan._kwargs):
         raise _failure("VR-TOOLS: duplicate bound arguments")
     try:
@@ -830,6 +984,8 @@ def execute_bound(
         raise _failure("VR-TOOLS: stale compilation or changed binding")
     owner = uuid.uuid4().hex
     if current.expression is not None:
+        if publish is not None:
+            return publish(current, owner)
         from ._metric_numpy import execute  # noqa: PLC0415
 
         if scalar and current.expression.trace.named:
@@ -858,7 +1014,7 @@ def execute_bound(
         plan=plan.digest,
         sources=plan.sources,
     )
-    return Result(fields, evidence)
+    return Result(fields, evidence, named=isinstance(raw, dict))
 
 
 def _failure(message: str) -> ValueError:
@@ -868,20 +1024,80 @@ def _failure(message: str) -> ValueError:
     return VerificationError(message)
 
 
-def legacy_observation(
+def stateful_observation(
     fn: Callable[..., Any], args: tuple[Any, ...]
 ) -> NativeObservation:
-    """Identify a context or accumulated-state invocation without inspecting state."""
+    """Identify an accumulated-state invocation without inspecting state."""
     frameworks = tuple(dict.fromkeys(f for x in args if (f := _framework(x))))
     return NativeObservation(
         route="native",
         status="native",
         framework="+".join(frameworks) or "Python",
         reason="unsupported_effect",
-        operation="legacy lifecycle",
+        operation="stateful lifecycle",
         line=None,
         owner=uuid.uuid4().hex,
         plan=hashlib.sha256(marshal.dumps(fn.__code__)).hexdigest(),
         sources=(),
         fields=("value",),
     )
+
+
+def inspect_metric(fn: Any) -> None:
+    """Accept ordinary stateless callables and preserve entity-only restrictions."""
+    from .metrics import MetricDefinition  # noqa: PLC0415
+
+    if type(fn) is not types.FunctionType:
+        raise TypeError("VR-TOOLS: expected an ordinary stateless function")
+    definition = vars(fn).get("__viper_metric__")
+    if definition is not None and (
+        type(definition) is not MetricDefinition
+        or definition.mode != "stateless"
+        or definition.joint is not None
+    ):
+        raise TypeError("VR-TOOLS: entity roles require diagnostic bindings")
+
+
+def _row_values(
+    rows: tuple[bytes, ...], positions: tuple[int, ...], width: int
+) -> np.ndarray:
+    words = b"".join(rows[i] for i in positions)
+    return np.frombuffer(words, dtype="<f4").reshape(len(positions), width).copy()
+
+
+def selected_rows(rows, columns, selections, source):
+    """Construct the private backing value once for all selected roles."""
+    if (
+        type(columns) is not tuple
+        or not columns
+        or any(type(name) is not str or not name for name in columns)
+        or len(set(columns)) != len(columns)
+        or type(source) is not str
+        or not source
+        or not selections
+        or type(rows) is not tuple
+    ):
+        raise _failure("expected immutable source rows and named selections")
+    if any(type(row) is not bytes or len(row) != 4 * len(columns) for row in rows):
+        raise _failure("invalid float32 row")
+    result = {}
+    for role, positions in selections.items():
+        positions = tuple(positions)
+        if (
+            type(role) is not str
+            or not role
+            or not positions
+            or any(type(i) is not int or not 0 <= i < len(rows) for i in positions)
+            or any(i >= j for i, j in zip(positions, positions[1:]))
+        ):
+            raise _failure("invalid row position")
+        result[role] = _Rows(
+            Group(
+                rows,
+                columns,
+                positions,
+                _row_values(rows, positions, len(columns)),
+                origin=source,
+            )
+        )
+    return result

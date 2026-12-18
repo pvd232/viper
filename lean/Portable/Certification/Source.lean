@@ -55,6 +55,16 @@ private def powerOf (x : Rat) (k : Int) : Option Rat := do
   let y := x ^ k.natAbs
   return if k < 0 then 1 / y else y
 
+private def aggregate (op : String) (xs : List Rat) : Option Rat := do
+  match op with
+  | "mean" => avg xs
+  | "sum" => return xs.sum
+  | "prod" => return xs.prod
+  | "var" =>
+    let center ← avg xs
+    avg (xs.map fun q => (q - center)^2)
+  | _ => none
+
 private def operation (width : Nat) (env : Array ArrayValue) (c : Call) :
     Option ArrayValue := do
   let get := takeArg env
@@ -73,22 +83,17 @@ private def operation (width : Nat) (env : Array ArrayValue) (c : Call) :
       guard (a.length = b.length)
       match op with
       | "dot" => return .scalar (a.zipWith (· * ·) b).sum
-      | "subtract" => return .vector (a.zipWith (· - ·) b)
-      | _ => none
+      | _ => return .vector (← (a.zip b).mapM fun (x,y) => scalarOp op x y)
     | .scalar a, .scalar b => return .scalar (← scalarOp op a b)
     | _, _ => none
   | op, [x] =>
-    match op, ← get x with
-    | "mean", .matrix rows =>
-      guard (!rows.isEmpty)
+    match ← get x with
+    | .matrix rows =>
+      guard (!rows.isEmpty && op != "var")
       return .vector (← (List.range width).mapM fun i => do
-        avg (← rows.mapM fun row => row[i]?))
-    | "mean", .vector xs => return .scalar (← avg xs)
-    | "sum", .vector xs => return .scalar xs.sum
-    | "var", .vector xs =>
-      let center ← avg xs
-      return .scalar (← avg (xs.map fun q => (q - center)^2))
-    | _, _ => none
+        aggregate op (← rows.mapM fun row => row[i]?))
+    | .vector xs => return .scalar (← aggregate op xs)
+    | _ => none
   | _, _ => none
 
 /-- No dead-code elimination or fusion. A failed slot invalidates the call. -/

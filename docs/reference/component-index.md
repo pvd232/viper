@@ -250,7 +250,7 @@ Start with `diagnostics.py` to run an existing function on a saved file.
 Start with `portable.py` to describe a formula such as squared distance
 using operations that Lean can evaluate.
 
-For an ordinary stateless function, [compile and evaluate](../../src/viper/portable.py)
+For an ordinary stateless function, [compile and evaluate](../../src/viper/metrics.py)
 use the same [binding and invocation code](../../src/viper/_metric_call.py)
 as [stage recording](../../src/viper/metrics.py). A preview is process-local.
 Evaluation rechecks the callable, supplied arguments and selected rows.
@@ -284,7 +284,7 @@ that the runtime observer saw every event.
 | [_diagnostic_session.py](../../src/viper/_diagnostic_session.py) | Keep two workers alive between calls. Check that each repetition has fresh IDs and compare incoming replies byte by byte. |
 | [_verification/diagnostic.py](../../src/viper/_verification/diagnostic.py) | Read the file’s ID column again to find the expected rows. Compare both workers’ records before saving and on reload. |
 | [_occurrence.py](../../src/viper/_occurrence.py) | Describe the Python record for one call using the fields generated from Lean. |
-| [portable.py](../../src/viper/portable.py) | Inspect and evaluate ordinary functions or build explicit formulas for the verified evaluator. |
+| [metrics.py](../../src/viper/metrics.py) | Inspect and evaluate ordinary functions or build explicit formulas for the verified evaluator. |
 | [_metric_numpy.py](../../src/viper/_metric_numpy.py) | Check array calls against the captured source and two isolated CPU executions. |
 | [_portable_independent.py](../../src/viper/_portable_independent.py) | Bound original graph nodes once per audit and refine ambiguous dependencies. |
 | [_portable_rational_graph.py](../../src/viper/_portable_rational_graph.py) | Evaluate scoped v2 expressions with explicit uses and visits. |

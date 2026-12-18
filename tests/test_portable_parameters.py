@@ -4,8 +4,8 @@ from fractions import Fraction
 
 import pytest
 
+from tests import _compiler as p
 from viper import _portable_sharing as cs
-from viper import portable as p
 from viper._portable_expression import Scale
 from viper._portable_plan import Formula
 from viper.evidence import VerificationError

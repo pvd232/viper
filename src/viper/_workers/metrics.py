@@ -8,17 +8,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 
+from .._config.validation import config_type_path, instantiate_config
 from .._metric_signature import MetricSignature
 from .._source import RunFetcher
 from .._storage_locks import PayloadLocks, WorkflowReaders
 from ..artifact_values import ArtifactObject
+from ..config import MetricConfig
 from ..evidence import MetricExecutionReceipt
 from ..execution._metric import MetricWorkerContext
 from ..metrics import (
-    MetricContext,
+    _MetricInputs,
+    _validated_metric,
+    invoke_metric,
     is_recomputed_metric,
-    load_metric,
-    validate_metric_definition,
 )
 from ..reuse import ReuseFileIdentity, ReuseInputIdentity
 from ..runtime import (
@@ -68,7 +70,9 @@ def main(argv: list[str] | None = None) -> int:
             context.metric.dependencies
         ):
             raise ValueError("metric dependency bindings differ from MetricSpec")
-        validate_metric_definition(root, context.metric)
+        callable_metric = _validated_metric(root, context.metric)
+        if isinstance(callable_metric, type):
+            raise ValueError("recomputed metric requires a function")
         if not is_recomputed_metric(context.metric):
             raise ValueError("dedicated metric worker requires a recomputed metric")
 
@@ -83,10 +87,14 @@ def main(argv: list[str] | None = None) -> int:
         execution_context = observe_execution(
             effective_environment, context.run.reproducibility
         )
-        callable_metric = load_metric(
-            root / context.metric.implementation.path,
-            context.metric.implementation.symbol,
+        config = instantiate_config(
+            config_type_path(root, context.metric.config_type),
+            context.metric.config_type,
+            context.metric.config,
+            MetricConfig,
         )
+        if not isinstance(config, MetricConfig):
+            raise ValueError("expected a metric config")
         fetcher = RunFetcher(
             root,
             ArtifactStore(root, context.reader_store, targets=context.targets),
@@ -126,14 +134,13 @@ def main(argv: list[str] | None = None) -> int:
                 reproducibility=context.run.reproducibility,
                 backend=backend_kind(effective_environment.compute),
             )
-            value = float(
-                callable_metric(
-                    MetricContext(
-                        inputs=MappingProxyType(inputs),
-                        artifacts=MappingProxyType(artifacts),
-                        config=context.metric.config,
-                    )
-                )
+            value = invoke_metric(
+                callable_metric,
+                _MetricInputs(
+                    inputs=MappingProxyType(inputs),
+                    artifacts=MappingProxyType(artifacts),
+                    config=config,
+                ),
             )
         completed_at = datetime.now(UTC)
         receipt = MetricExecutionReceipt(

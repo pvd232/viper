@@ -55,7 +55,7 @@ def decode(file):
         return Bank(tuple(a["genes"].tolist()), a["keys"], a["rows"])
 
 entries=[]
-@metric(metric_id="probe",mode="stateless",joint="distinct_keys")
+@metric(metric_id="probe",joint="distinct_keys")
 def score(left: Center,right: Center)->float:
     entries.append((left,right))
     if not left.weights.any() or not right.weights.any():
@@ -90,6 +90,7 @@ def make_job(root: Path, *, zero: bool = False, fixture: str = FIXTURE) -> Job:
             data_role=DataRole.TRAIN,
             loader=decoder,
             entity=EntitySpec(
+                profile="control-fit/v1",
                 value_type="Center",
                 bank_type="Bank",
                 shared_field="genes",

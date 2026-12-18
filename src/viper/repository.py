@@ -422,24 +422,22 @@ class DiagnosticConfig(ViperDiagnosticConfig):
         f"src/{package}/artifact_loaders/bytes_file.py": (
             '''"""Load one file artifact as exact bytes."""
 
-from viper.artifact_values import ArtifactObject, FileObject
+from viper.artifact_values import Readable
 
 
-def load(value: ArtifactObject) -> bytes:
+def load(value: Readable) -> bytes:
     """Read the bytes of a single-file artifact."""
-    if isinstance(value, FileObject):
-        return value.read_bytes()
-    raise TypeError("expected a single file")
+    return value.read_bytes()
 '''
         ),
         f"src/{package}/artifact_loaders/resume_state.py": (
             '''"""Reconstruct the example terminal training state."""
 
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable
 from viper.resume import ResumeState, load_resume_state
 
 
-def load(path: FileObject) -> ResumeState:
+def load(path: Readable) -> ResumeState:
     """Reconstruct the saved optimizer, RNG, and loader state from exact bytes."""
     with path.open() as stream:
         return load_resume_state(stream)
@@ -454,14 +452,14 @@ import json
 
 from {package}.artifact_loaders.bytes_file import load
 
-from viper.config import MetricConfig
-from viper.metrics import MetricContext, metric
+from viper.artifact_values import Readable
+from viper.metrics import metric
 
 
-@metric(metric_id="rmse", mode="stateless")
-def rmse(context: MetricContext[MetricConfig]) -> float:
+@metric
+def rmse(predictions: Readable) -> float:
     """Return root mean squared error for saved prediction-target pairs."""
-    pairs = json.loads(load(context.artifacts["predictions"]))["pairs"]
+    pairs = json.loads(load(predictions))["pairs"]
     return (sum((pred - target) ** 2 for pred, target in pairs) / len(pairs)) ** 0.5
 ''',
         "experiments/README.md": """# Experiments
@@ -849,8 +847,7 @@ import json
 from {package}.artifact_loaders.bytes_file import load
 from {package}.config import TrainConfig
 
-from viper.config import MetricConfig
-from viper.metrics import MetricContext, metric
+from viper.metrics import metric
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
     DataLoaderConfiguration,
@@ -861,8 +858,8 @@ from viper.resume import (
 from viper.stages import StageContext, train
 
 
-@metric(metric_id="training_loss", mode="stateless")
-def training_loss(context: MetricContext[MetricConfig], values: list[float]) -> float:
+@metric
+def training_loss(values: list[float]) -> float:
     """Return the mean squared training error."""
     return sum(values) / len(values)
 
@@ -879,7 +876,7 @@ def train(context: StageContext[TrainConfig]) -> None:
             sum(w * x for w, x in zip(weights, row, strict=True)) - target
             for row, target in zip(matrix, targets, strict=True)
         ]
-        context.metrics["training_loss"].record(
+        context.metrics[training_loss].record(
             [e * e for e in errors], epoch=epoch, step=epoch
         )
         weights = [

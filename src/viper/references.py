@@ -398,7 +398,6 @@ __all__ = [
     "CloudFileRef",
     "CloudStageResultSnapshotRef",
     "Document",
-    "FileIdentity",
     "GcsStageResultSnapshotRef",
     "GitFileRef",
     "GitSource",

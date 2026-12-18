@@ -20,9 +20,9 @@ validated `BuildConfig` as `context.config`.
 | Attribute | Value supplied to the stage |
 | --- | --- |
 | `config` | Validated settings from `stage(config=...)`, using the config class named in the decorator. |
-| `inputs` | Read-only mapping from declared input names to `FileObject` values or mappings of bundle-member names to file objects. A source-and-config stage receives an empty mapping. |
+| `inputs` | Read-only mapping from declared input names to `Readable` values or mappings of bundle-member names to `Readable` values. A source-and-config stage receives an empty mapping. |
 | `outputs` | Mapping from the names in the stage's output declaration to destination `Path` objects. VIPER creates the parent directories; your function writes the files. |
-| `metrics` | Mapping from each attached stage-recorded metric's `metric_id` to a `MetricHandle`. Call its `record()` method to compute and save a measurement. Metrics configured for recomputation run separately. |
+| `metrics` | Select a handle by its attached function or class. For example, `context.metrics[loss].record(values)` saves a measurement. Metrics configured for recomputation run separately. |
 | `numpy_generators` | Mapping from generator names in the run's reproducibility settings to initialized NumPy generators. Use these generators for random sampling and checkpoint their state when saving training progress. |
 | `jax_keys` | Mapping from declared JAX key names to initialized typed PRNG keys. Copy or split keys in the stage and checkpoint the next unused keys. |
 
@@ -79,8 +79,8 @@ the ordinary stage execution path.
 See Python's [`sys.addaudithook()` documentation](https://docs.python.org/3/library/sys.html#sys.addaudithook)
 and [audit-event table](https://docs.python.org/3/library/audit_events.html).
 
-Metric functions receive a separate `MetricContext`, described in
-[metrics and benchmarks](metrics-and-benchmarks.md#use-the-metric-context).
+Metric functions receive the values supplied to `record()` or the files
+selected for [recomputation](metrics-and-benchmarks.md#recompute-a-stateless-metric).
 
 ## Choose a stage kind
 
@@ -230,7 +230,7 @@ The returned stage connects the model to its metric:
 | `training.outputs["model"]` in `inputs` | Supplies the training stage's model to `predict`. |
 | `predictions` in the output mapping | Names the file where `predict` writes `[prediction, target]` pairs. |
 | `metrics=(rmse,)` | Attaches RMSE to this evaluation stage. |
-| `name="predictions"` in `MetricDependency` | Selects this stage's output for the metric's `context.artifacts`. |
+| `name="predictions"` in `MetricDependency` | Binds this output to the metric’s `predictions` parameter. |
 
 The variant contains both stages. Each has a `stage_id`; output names such as
 `model` and `predictions` belong to their stage. The run identifies the execution
@@ -244,10 +244,10 @@ import json
 from examples.workflow_functions import load_text
 from viper.authoring import StageDraft, input, stage
 from viper.benchmark import RunArtifactDraft
-from viper.config import EvalConfig, MetricConfig
+from viper.artifact_values import Readable
+from viper.config import EvalConfig
 from viper.metrics import (
     FloatComparator,
-    MetricContext,
     MetricDependency,
     measure,
     metric,
@@ -271,10 +271,10 @@ def predict(context: StageContext[EvalConfig]) -> None:
     destination.write_text(json.dumps(pairs), encoding="utf-8")
 
 
-@metric(metric_id="root_mean_squared_error", mode="stateless")
-def root_mean_squared_error(context: MetricContext[MetricConfig]) -> float:
+@metric
+def root_mean_squared_error(predictions: Readable) -> float:
     """Read predict's saved [prediction, target] pairs and return their RMSE."""
-    pairs = json.loads(load_text(context.artifacts["predictions"]))
+    pairs = json.loads(load_text(predictions))
     if not pairs:
         raise ValueError("root_mean_squared_error requires at least one prediction")
     squared_errors = [(prediction - target) ** 2 for prediction, target in pairs]

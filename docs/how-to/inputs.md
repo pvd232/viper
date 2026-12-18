@@ -60,7 +60,7 @@ training = stage(
 )
 ```
 
-Inside `fit()`, `context.inputs["dataset"]` is a read-only `FileObject` for the
+Inside `fit()`, `context.inputs["dataset"]` is a read-only `Readable` for the
 captured CSV. Read the bytes with `read_bytes()`, decode text with `read_text()`,
 or use `open()` for a scoped binary stream. The authoring name and context
 lookup must match.

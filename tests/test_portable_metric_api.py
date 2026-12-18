@@ -16,10 +16,11 @@ import pytest
 import torch
 from pydantic import ValidationError
 
+from tests import _compiler as portable
 from tests import test_portable_plan
 from tests.test_documentation_workflows import run_documented_script
 from tests.test_portable_numpy_frontend import _distance, _gap, _ratio, _restart
-from viper import _metric_numpy, portable
+from viper import _metric_numpy, metrics
 from viper._file_identity import identify_path
 from viper._metric_call import Group, PortableObservation
 from viper._metric_signature import ArraySignature
@@ -30,11 +31,11 @@ from viper.config import BuildConfig, MetricConfig
 from viper.evidence import VerificationError
 from viper.metrics import (
     MeasurementSink,
-    MetricContext,
     MetricError,
     MetricHandle,
     MetricSpec,
     RecordedMetric,
+    _MetricInputs,
     bind_stage_metric,
     load_metric_object,
     measure,
@@ -48,7 +49,7 @@ from viper.stages import StageContext
 checker = test_portable_plan.checker
 
 
-@metric(metric_id="restart_separation", mode="stateless")
+@metric(metric_id="restart_separation")
 def restart_separation(a_r, b_r, a_s, b_s):
     """Use the four documented products and the framework's own reductions."""
     a = a_r.mean(dim=0)
@@ -116,17 +117,21 @@ def test_ordinary_stage_and_direct_calls(tmp_path: Path, workspace: bool) -> Non
         restart_separation(args[0], args[1], args[2], torch.zeros((1, 3)))
     _, spec = _registration(tmp_path, _stage_source())
     file = tmp_path / "measurements.jsonl"
-    handle = bind_stage_metric(
-        tmp_path, spec, sink(file), MetricContext(MetricConfig())
-    )
     stage_fn = load_metric_object(tmp_path / "restart.py", "measure_groups")
+    handle = bind_stage_metric(
+        tmp_path,
+        spec,
+        sink(file),
+        _MetricInputs(MetricConfig()),
+        stage_function=stage_fn,
+    )
     out = tmp_path / "score.txt"
     stage_fn(
         StageContext(
             config=BuildConfig(),
             inputs={"groups": _groups()["a_r"].file},
             outputs={"score": out},
-            metrics={"restart_separation": handle},
+            metrics={stage_fn.__globals__["restart_separation"]: handle},
             numpy_generators={},
         )
     )
@@ -170,7 +175,7 @@ def measure_groups(context: StageContext[BuildConfig]) -> None:
     data=torch.frombuffer(bytearray(file.read_bytes()),dtype=torch.float32).reshape(4,1)
     groups={name:Group(file,("x",),(i,),data[i:i+1])
             for i,name in enumerate(("a_r","b_r","a_s","b_s"))}
-    row=context.metrics["restart_separation"].record(**groups,epoch=3,step=8)
+    row=context.metrics[restart_separation].record(**groups,epoch=3,step=8)
     out=context.outputs["score"]
     out.parent.mkdir(parents=True,exist_ok=True)
     out.write_text(str(recorded_value(row)))
@@ -216,12 +221,12 @@ def test_decorator_wraps_function() -> None:
         return x
 
     code = original.__code__
-    decorated = metric(metric_id="identity", mode="stateless")(original)
+    decorated = metric(metric_id="identity")(original)
     assert decorated is original and decorated.__code__ is code
     x = torch.tensor(2.0, requires_grad=True)
     assert decorated(x) is x
     with pytest.raises(MetricError, match="duplicate"):
-        metric(metric_id="again", mode="stateless")(original)
+        metric(metric_id="again")(original)
 
 
 def test_injected_context(tmp_path: Path) -> None:
@@ -233,23 +238,17 @@ def test_injected_context(tmp_path: Path) -> None:
         return x + y
 
     path = tmp_path / "out"
-    handle = MetricHandle(once, sink(path), MetricContext(MetricConfig()))
-    with pytest.raises(MetricError, match="VR-ENTRY"):
-        handle.record(torch.tensor(3.0))
-    assert seen == [] and not path.exists()
+    handle = MetricHandle(once, sink(path), _MetricInputs(MetricConfig()))
     x = torch.tensor(3.0)
-    assert recorded_value(handle.record(x=x)) == 4.0 and seen[0] is x
+    assert recorded_value(handle.record(x)) == 4.0
+    assert recorded_value(handle.record(x=x)) == 4.0
+    assert len(seen) == 2 and all(arg is x for arg in seen)
 
-    def legacy(c: MetricContext, x=3):
-        assert isinstance(c, MetricContext)
-        return x
+    def requires_arg(c, x=3):
+        raise AssertionError("missing argument must fail before entry")
 
-    assert (
-        recorded_value(
-            MetricHandle(legacy, sink(path), MetricContext(MetricConfig())).record()
-        )
-        == 3
-    )
+    with pytest.raises(MetricError, match="VR-ENTRY"):
+        MetricHandle(requires_arg, sink(path), _MetricInputs(MetricConfig())).record()
 
 
 def test_signature_substitution(tmp_path: Path) -> None:
@@ -266,9 +265,9 @@ def test_signature_substitution(tmp_path: Path) -> None:
         with pytest.raises(VerificationError, match="signature"):
             verify_metric_signature(bad, raw)
         with pytest.raises(MetricError, match="VR-ENTRY"):
-            bind_stage_metric(tmp_path, bad, sink(path), MetricContext(MetricConfig()))
+            bind_stage_metric(tmp_path, bad, sink(path), _MetricInputs(MetricConfig()))
     handle = bind_stage_metric(
-        tmp_path, spec, sink(path), MetricContext(MetricConfig())
+        tmp_path, spec, sink(path), _MetricInputs(MetricConfig())
     )
     groups = _groups()
     groups["a_r"] = replace(groups["a_r"], rows=(1,))
@@ -291,7 +290,7 @@ def test_standalone_and_managed_agree(tmp_path: Path) -> None:
     direct = portable.evaluate(fn, **groups)
     compiled = portable.evaluate(preview)
     stage = bind_stage_metric(
-        tmp_path, spec, sink(tmp_path / "rows"), MetricContext(MetricConfig())
+        tmp_path, spec, sink(tmp_path / "rows"), _MetricInputs(MetricConfig())
     )
     row = stage.record(**groups, epoch=None, step=None)
     assert direct.fields == compiled.fields == (("value", recorded_value(row)),)
@@ -452,7 +451,7 @@ def test_unread_group_checked_before_native_entry(
     with pytest.raises(VerificationError, match="VR-ENTRY"):
         portable.evaluate(ignored, x=x, y=y)
     path = tmp_path / "observations"
-    handle = MetricHandle(ignored, sink(path), MetricContext(MetricConfig()))
+    handle = MetricHandle(ignored, sink(path), _MetricInputs(MetricConfig()))
     with pytest.raises(VerificationError, match="VR-ENTRY"):
         handle.record(x=x, y=y)
     assert not events and not path.exists()
@@ -590,7 +589,7 @@ def test_unannotated_array_record(tmp_path: Path) -> None:
     )
     path = tmp_path / "out"
     handle = MetricHandle(
-        constant, sink(path), MetricContext(MetricConfig()), declaration
+        constant, sink(path), _MetricInputs(MetricConfig()), declaration
     )
     with pytest.raises(MetricError, match="VR-ENTRY"):
         handle.record()
@@ -612,10 +611,9 @@ def test_tensor_subclass_cannot_reuse_an_opaque_binding() -> None:
         return x.sum()
 
     x = torch.ones(2).as_subclass(Derived)
-    plan = portable.compile(total, x=x)
-    x.add_(1)
     with pytest.raises(VerificationError, match="VR-TOOLS"):
-        portable.evaluate(plan)
+        metrics.compile(total, x=x)
+    x.add_(1)
     assert not calls
     assert portable.evaluate(total, x=x).value == 4.0
     assert calls == [1]
@@ -682,10 +680,9 @@ def test_object_array_has_no_reusable_byte_snapshot() -> None:
 
     x = np.empty(1, dtype=object)
     x[0] = [2.0]
-    plan = portable.compile(score, x=x)
-    x[0][0] = 7.0
     with pytest.raises(VerificationError, match="VR-TOOLS"):
-        portable.evaluate(plan)
+        metrics.compile(score, x=x)
+    x[0][0] = 7.0
     assert calls == []
     assert portable.evaluate(score, x=x).value == 7.0
     assert calls == [1]
@@ -716,17 +713,15 @@ def test_option_snapshot_before_entry() -> None:
         return x.value
 
     opaque = Options()
-    plan = portable.compile(read, x=opaque)
-    opaque.value = 3.0
     with pytest.raises(VerificationError, match="VR-TOOLS"):
-        portable.evaluate(plan)
+        metrics.compile(read, x=opaque)
+    opaque.value = 3.0
     assert calls == [1]
     assert portable.evaluate(read, x=opaque).value == 3.0
     assert calls == [1, 2]
-    plan = portable.compile(read, x=Options)
-    Options.value = 4.0
     with pytest.raises(VerificationError, match="VR-TOOLS"):
-        portable.evaluate(plan)
+        metrics.compile(read, x=Options)
+    Options.value = 4.0
     assert calls == [1, 2]
     assert portable.evaluate(read, x=Options).value == 4.0
     assert calls == [1, 2, 2]
@@ -744,10 +739,9 @@ def test_explicit_module_option_before_entry(nested: bool) -> None:
         return arg[0].scale if nested else arg.scale
 
     value = [options] if nested else options
-    plan = portable.compile(score, arg=value)
-    vars(options)["scale"] = 3.0
     with pytest.raises(VerificationError, match="VR-TOOLS"):
-        portable.evaluate(plan)
+        metrics.compile(score, arg=value)
+    vars(options)["scale"] = 3.0
     assert calls == []
     assert portable.evaluate(score, arg=value).value == 3.0
     assert calls == [1]
@@ -782,10 +776,9 @@ def test_indirect_module_options(kind: str) -> None:
         "helper": helper,
         "captured": captured,
     }[kind]
-    plan = portable.compile(score, x=1.0)
-    vars(module)["scale"] = 3.0
     with pytest.raises(VerificationError, match="VR-TOOLS"):
-        portable.evaluate(plan)
+        metrics.compile(score, x=1.0)
+    vars(module)["scale"] = 3.0
     assert calls == []
     assert portable.evaluate(score, x=1.0).value == 3.0
     assert calls == [1]
@@ -808,10 +801,9 @@ def test_module_receiver_in_container(via_default: bool) -> None:
         calls.append(1)
         return x * len(tuple(readers[0]()))
 
-    plan = portable.compile(score, x=1.0)
-    vars(module)["scale"] = 3.0
     with pytest.raises(VerificationError, match="VR-TOOLS"):
-        portable.evaluate(plan)
+        metrics.compile(score, x=1.0)
+    vars(module)["scale"] = 3.0
     assert calls == []
     assert portable.evaluate(score, x=1.0).value == len(dir(module))
     assert calls == [1]
@@ -942,7 +934,7 @@ def test_numpy_bound_execution(tmp_path: Path, checker: Path) -> None:
     assert result.evidence.checker == identify_path(checker)[0]
     assert result.evidence.executions[0] != result.evidence.executions[1]
     path = tmp_path / "numpy"
-    handle = MetricHandle(_gap, sink(path), MetricContext(MetricConfig()))
+    handle = MetricHandle(_gap, sink(path), _MetricInputs(MetricConfig()))
     row = handle.record(*groups, epoch=2, step=7)
     obs = recorded_observation(row)
     assert obs is not None
@@ -971,7 +963,7 @@ def test_numpy_execution_run(tmp_path: Path, checker: Path, framework: str) -> N
 import numpy as np
 from viper.metrics import metric
 
-@metric(metric_id="restart_separation",mode="stateless")
+@metric(metric_id="restart_separation")
 def restart_separation(a_r,b_r,a_s,b_s):
     a,b=a_r.mean(axis=0),b_r.mean(axis=0)
     c,d=a_s.mean(axis=0),b_s.mean(axis=0)

@@ -29,6 +29,7 @@ from ..metrics import (
     ResolvedMetricDependency,
     compare_metric_values,
     is_recomputed_metric,
+    recorded_id,
     recorded_value,
 )
 from ..references import ResolvedFileRef, StoredFile
@@ -230,7 +231,7 @@ def verify_recomputed_metrics(
                 measurement
                 for measurement in measurements
                 if measurement.producer.stage_id == stage_id
-                and measurement.fields[0][0] == metric_id
+                and recorded_id(measurement) == metric_id
             )
             receipt = receipts.get((stage_id, metric_id))
             if phase_stopped and (recorded or receipt is not None):

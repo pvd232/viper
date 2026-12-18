@@ -1,4 +1,4 @@
-"""Freeze entity, ordinary array, context and stateful calling conventions."""
+"""Freeze entity, ordinary array and stateful calling conventions."""
 
 from __future__ import annotations
 
@@ -77,7 +77,48 @@ class ArraySignature(ProtocolModel):
         return self
 
 
-Signature = Literal["context", "stateful"] | MetricSignature | ArraySignature
+Signature = Literal["stateful"] | MetricSignature | ArraySignature
+
+
+def _array_annotation(node: ast.expr | None) -> bool:
+    """Read generic array annotations without running annotation code."""
+    if node is None:
+        return True
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            node = ast.parse(node.value, mode="eval").body
+        except SyntaxError:
+            return False
+    if isinstance(node, ast.Subscript):
+        node = node.value
+    name = (
+        node.id
+        if isinstance(node, ast.Name)
+        else node.attr
+        if isinstance(node, ast.Attribute)
+        else None
+    )
+    return name in (
+        "Tensor",
+        "ndarray",
+        "NDArray",
+        "Array",
+        "Readable",
+        "InputValue",
+        "float",
+        "list",
+        "tuple",
+        "Sequence",
+    )
+
+
+def _direct_parameters(args: ast.arguments) -> bool:
+    """Treat a declared keyword-only config separately from metric operands."""
+    return all(
+        _array_annotation(p.annotation) for p in (*args.posonlyargs, *args.args)
+    ) and all(
+        p.arg == "config" or _array_annotation(p.annotation) for p in args.kwonlyargs
+    )
 
 
 def _array_shape(fn: ast.FunctionDef) -> ArraySignature:
@@ -89,12 +130,7 @@ def _array_shape(fn: ast.FunctionDef) -> ArraySignature:
         or args.vararg
         or args.kwarg
         or any(p.arg in ("epoch", "step") for p in params)
-        or any(
-            p.annotation is not None
-            and ast.unparse(p.annotation).strip("'\"").split(".")[-1]
-            not in ("Tensor", "ndarray", "Array")
-            for p in params
-        )
+        or not _direct_parameters(args)
         or any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
     ):
         raise ValueError("invalid array signature")
@@ -147,9 +183,25 @@ def _context_role(param: ast.arg) -> bool:
         annotation = ast.parse(annotation.value, mode="eval").body
     if isinstance(annotation, ast.Subscript):
         annotation = annotation.value
+    return isinstance(annotation, (ast.Name, ast.Attribute)) and ast.unparse(
+        annotation
+    ).split(".")[-1] in ("MetricContext", "_MetricInputs")
+
+
+def _metric_decorator(fn: ast.FunctionDef) -> bool:
+    """Recognize a single bare or configured metric declaration."""
+    if len(fn.decorator_list) != 1:
+        return False
+    target = fn.decorator_list[0]
+    if isinstance(target, ast.Call):
+        if target.args or any(kw.arg is None for kw in target.keywords):
+            return False
+        target = target.func
     return (
-        isinstance(annotation, (ast.Name, ast.Attribute))
-        and ast.unparse(annotation).split(".")[-1] == "MetricContext"
+        isinstance(target, ast.Name)
+        and target.id == "metric"
+        or isinstance(target, ast.Attribute)
+        and target.attr == "metric"
     )
 
 
@@ -172,29 +224,15 @@ def check_source(raw: bytes, implementation: CallableRef, signature: Signature) 
         if (
             policies
             or (params and _context_role(params[0]))
-            or len(fn.decorator_list) != 1
-            or not isinstance(fn.decorator_list[0], ast.Call)
-            or ast.unparse(fn.decorator_list[0].func).split(".")[-1] != "metric"
+            or not _metric_decorator(fn)
             or _array_shape(fn) != signature
         ):
             raise ValueError("VR-ENTRY: signature differs from array declaration")
         return
-    if signature == "context":
-        if policies or not params or not _context_role(params[0]):
-            raise ValueError(
-                "signature cannot substitute the context calling convention"
-            )
-        return
-    if len(fn.decorator_list) != 1 or not isinstance(fn.decorator_list[0], ast.Call):
-        raise ValueError("signature excludes wrapped functions")
-    decorator = fn.decorator_list[0]
-    if not (
-        isinstance(decorator.func, (ast.Name, ast.Attribute))
-        and ast.unparse(decorator.func).split(".")[-1] == "metric"
-    ):
+    if not isinstance(signature, MetricSignature):
+        raise ValueError("VR-ENTRY: unsupported metric signature")
+    if not _metric_decorator(fn):
         raise ValueError("signature requires the metric decorator")
-    if any(kw.arg is None for kw in decorator.keywords):
-        raise ValueError("signature requires explicit decorator fields")
     declared = "allow_aliases"
     if policies:
         if len(policies) != 1 or not isinstance(policies[0], ast.Constant):
@@ -257,14 +295,8 @@ def derive(
         fn_args = _function(ast.parse(raw), implementation.symbol).args
         params = [*fn_args.posonlyargs, *fn_args.args]
         if params and _context_role(params[0]):
-            return "context"
-        all_params = [*params, *fn_args.kwonlyargs]
-        if all(
-            p.annotation is None
-            or ast.unparse(p.annotation).strip("'\"").split(".")[-1]
-            in ("Tensor", "ndarray", "Array")
-            for p in all_params
-        ):
+            raise ValueError("metric signature requires direct inputs")
+        if _direct_parameters(fn_args):
             shape = _array_shape(_function(ast.parse(raw), implementation.symbol))
             if (
                 code.co_name != implementation.symbol
@@ -370,16 +402,3 @@ def check_assignments(
         json.dumps(requests, ensure_ascii=False, separators=(",", ":")).encode(),
         "signature",
     )
-
-
-def select_call(
-    plain: bool, injected: bool, convention: Literal["array", "context"] | None
-) -> Literal["array", "context"] | None:
-    """Choose one matching call shape, respecting a previously fixed convention."""
-    if convention == "context":
-        return "context" if injected else None
-    if convention == "array":
-        return "array" if plain else None
-    if plain == injected:
-        return None
-    return "array" if plain else "context"

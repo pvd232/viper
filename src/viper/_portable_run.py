@@ -533,7 +533,13 @@ def summary_evidence(
     for _, source, *reason in members:
         if source is None:
             continue
-        _, fields = _operands(records, source)
+        from . import _metric_records  # noqa: PLC0415
+
+        observed = _metric_records.expression(records, source)
+        if observed is None:
+            _, fields = _operands(records, source)
+        else:
+            fields = observed.exact
         values = dict(fields)
         if field not in values:
             raise VerificationError("unknown metric field")

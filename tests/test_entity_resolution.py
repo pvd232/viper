@@ -90,6 +90,7 @@ def _fit(
 def _source(file: FileObject, *, mutable: bool = False) -> er.EntitySource:
     """Freeze the test loader and columns for one producing occurrence."""
     entity = EntitySpec(
+        profile="control-fit/v1",
         bank_type="_Bank",
         value_type="_Value",
         key_field="keys",

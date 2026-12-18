@@ -1,5 +1,13 @@
 # Portable metric compiler
 
+> **December 17 developer preview amendment to VR-ENTRY.** The current authoring
+> API uses direct function parameters and callable stage keys. VIPER infers
+> lifecycle from a function or a StatefulMetric subclass. Explicit mode, string
+> lookup and injected metric context are rejected. This supersedes the legacy
+> context clause below for this preview. Existing acceptance evidence describes
+> the revision that produced it. The new entry path has its own test results.
+
+
 ## 1. Status
 
 The owner approved compiler revision `e5bc4457`. [Commit evidence](../evidence/portable-compiler/owner-acceptance/README.md) records the original PB-01 acceptance and the owner’s override for PB-02 through PB-04. Work resumes at PB-05.

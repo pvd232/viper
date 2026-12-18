@@ -27,7 +27,7 @@ producer and the registry binding.
   verified output or measurement and pass it to `catalog().resolve(citation)`.
   Historical imports retain the verified assignment and its occurrence.
   Worker-start evidence is available only when recorded.
-- For a [portable metric](../../src/viper/portable.py), `Plan.measure`
+- For a [portable metric](../../src/viper/metrics.py), `Plan.measure`
   returns the whole result reference. Use `portable.load(ref)` for its
   registered result and `portable.value(ref.select(name))` for a finite
   scalar. `portable.evidence(ref)` checks the backing document and producer.

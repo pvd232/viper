@@ -44,7 +44,7 @@ def _plan(
     with patch.object(fixture, "_fit", return_value=fit):
         job = fixture.make_job(root, fixture=code)
     plan = d.DiagnosticPlan.model_validate(
-        {**job.plan.model_dump(), "calls": calls, "policy": "portable_cosine"}
+        {**job.plan.model_dump(), "calls": calls, "policy": "checked_cosine"}
     )
     return plan, {
         "root": root,
@@ -65,7 +65,7 @@ def test_requires_pair_and_zero_norm(tmp_path: Path) -> None:
                 call["request"] = call["request"][:1]
         else:
             data["domain"] = "finite"
-        with pytest.raises(ValueError, match="portable cosine requires"):
+        with pytest.raises(ValueError, match="checked cosine requires"):
             d.DiagnosticPlan.model_validate(data)
         d.DiagnosticPlan.model_validate({**data, "policy": "bitwise"})
 

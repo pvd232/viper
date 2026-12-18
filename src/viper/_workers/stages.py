@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,9 +23,10 @@ from ..config import MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
 from ..experiments import ExperimentSpec
 from ..metrics import (
+    DecoratedMetric,
     MeasurementSink,
-    MetricContext,
     MetricHandle,
+    _MetricInputs,
     bind_stage_metric,
     is_recomputed_metric,
 )
@@ -143,14 +144,15 @@ def _stage_metric_handles(
     binding: StageContextBinding,
     inputs: Mapping[str, ArtifactObject],
     artifact_paths: Mapping[str, Path],
-) -> dict[str, MetricHandle]:
+    function: Callable[..., None],
+) -> dict[DecoratedMetric, MetricHandle]:
     """Bind every stage-recorded metric to frozen config and stage paths."""
     if not stage.metric_ids:
         return {}
 
     metrics = {metric.metric_id: metric for metric in experiment.metrics}
     outputs = LiveOutputObjects(artifact_paths)
-    handles: dict[str, MetricHandle] = {}
+    handles: dict[DecoratedMetric, MetricHandle] = {}
     for metric_id in stage.metric_ids:
         spec = metrics.get(metric_id)
         if spec is None:
@@ -169,7 +171,7 @@ def _stage_metric_handles(
             / f"attempts/{binding.attempt_id}/measurements"
             / f"{binding.stage_id}.{metric_id}.jsonl"
         )
-        handles[metric_id] = bind_stage_metric(
+        handle = bind_stage_metric(
             root,
             spec,
             MeasurementSink(
@@ -179,10 +181,14 @@ def _stage_metric_handles(
                 stage_id=binding.stage_id,
                 metric_id=metric_id,
             ),
-            MetricContext(
+            _MetricInputs(
                 inputs=inputs, artifacts=outputs, config=cast(MetricConfig, values)
             ),
+            stage_function=function,
         )
+        if handle._implementation in handles:
+            raise ValueError("startup.plan: duplicate metric declaration")
+        handles[handle._implementation] = handle
     return handles
 
 
@@ -346,7 +352,14 @@ def main(argv: list[str] | None = None) -> int:
             outputs=MappingProxyType(output_paths),
             metrics=MappingProxyType(
                 _stage_metric_handles(
-                    root, run, experiment, stage, binding, input_objects, output_paths
+                    root,
+                    run,
+                    experiment,
+                    stage,
+                    binding,
+                    input_objects,
+                    output_paths,
+                    function,
                 )
             ),
             numpy_generators=MappingProxyType(initialization.numpy_generators),
@@ -388,14 +401,17 @@ def main(argv: list[str] | None = None) -> int:
                 service = nullcontext()
                 if any(
                     m.metric_id in binding.metric_ids
+                    and not is_recomputed_metric(m)
                     and isinstance(m.signature, ArraySignature)
                     for m in experiment.metrics
                 ):
                     from .._metric_numpy import stage_service  # noqa: PLC0415
 
                     service = stage_service()
+                from .._metric_records import stage_results  # noqa: PLC0415
+
                 try:
-                    with service, observer:
+                    with stage_results(root), service, observer:
                         function(context)
                 finally:
                     file_access = observer.receipt()

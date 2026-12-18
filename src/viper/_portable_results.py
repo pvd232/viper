@@ -206,6 +206,21 @@ class _Session:
         self.verify = verify
         self.binaries: dict[ResolvedFileRef, Path] = {}
         self.results: dict[o.ArtifactRef, MetricEvidence] = {}
+        self.expressions = {}
+        self.local_checker = None
+
+    def expression(self, ref):
+        from . import _metric_records  # noqa: PLC0415
+
+        if ref not in self.expressions:
+            with _catalog() as records:
+                saved = _metric_records.expression(records, ref)
+            if saved is not None and self.verify:
+                check = _metric_records.audit(ref)
+                if check.fields.decision != "passed":
+                    raise VerificationError("unsuccessful source verification")
+            self.expressions[ref] = saved
+        return self.expressions[ref]
 
     def binary(self, checker: ResolvedFileRef) -> Path:
         """Recover each trusted executable once during this call."""
@@ -248,6 +263,15 @@ class _Session:
         rows = []
         for _, ref, *reason in members:
             if ref is not None:
+                expr = self.expression(ref)
+                if expr is not None:
+                    if (
+                        not run._matches(expr.checker, checker)
+                        or field not in expr.fields
+                    ):
+                        raise VerificationError("different checker or metric field")
+                    rows.append((not reason, dict(expr.exact)[field]))
+                    continue
                 saved = self.read(ref)
                 if not run._matches(saved.checker, checker):
                     raise VerificationError("different measurement checker")
@@ -275,8 +299,8 @@ def diagnose(
     )
     with ExitStack() as stack:
         session = _Session(stack, verify=False)
-        if first is None:
-            # A fully failed group has no measurement from which to recover a checker.
+        if first is None or session.expression(first) is not None:
+            # Standalone calls retain the checker identity with the request.
             data = run.installed_checker().read_bytes()
             identity = FileIdentity.from_bytes(data)
             run._trusted_checker(identity)
@@ -330,8 +354,13 @@ def _replay(cache: Summaries) -> None:
 
 def selections(ref: o.ArtifactRef, *, verify: bool = False) -> Selections:
     """Read the field, descriptive metadata and ordered groups of observations."""
+    from . import _metric_batch  # noqa: PLC0415
+
     cache: Summaries = {}
     with _catalog() as records:
+        batch = _metric_batch.selections(records, ref, verify=verify)
+        if batch is not None:
+            return batch
         _, plans = _diagnostic(records, ref, cache)
     if verify:
         _replay(cache)
@@ -370,3 +399,16 @@ def audit(result_id: o.ArtifactRef) -> Subject:
     else:
         _replay(cache)
     return result
+
+
+def audit_metric(ref: o.ArtifactRef) -> o.VerificationResult:
+    """Identify the check produced by this exact replay."""
+    saved = run.evidence(ref)
+    with ExitStack() as stack:
+        _Session(stack, verify=True).check(saved)
+    identifier = run.retain_check(ref, saved)
+    with _catalog() as records:
+        check = records.read(identifier, o.VerificationResult)
+        return check.model_copy(
+            update={"_subject": ref, "_payload": (check.producer, check.fields)}
+        )

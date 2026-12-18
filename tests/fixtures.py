@@ -23,6 +23,7 @@ from viper._cloud import (
     ViperCloudDestination,
     ViperCloudProvider,
 )
+from viper._metric_signature import ArraySignature
 from viper.artifact_values import ResolvedSingleFileArtifact, StageArtifactRef
 from viper.authoring import _spec_path
 from viper.benchmark import BenchmarkSpec
@@ -116,12 +117,25 @@ def python_environment() -> PythonEnvironmentSpec:
     return observe_python_environment()
 
 
+def metric_signature(*names: str, keyword_only: tuple[str, ...] = ()) -> ArraySignature:
+    """Freeze one ordinary, unannotated test function with required parameters."""
+    return ArraySignature(
+        version="metric/array/v1",
+        names=(*names, *keyword_only),
+        positional_only=0,
+        keyword_only=keyword_only,
+        optional=(),
+        annotated=False,
+    )
+
+
 def metric_source(metric_id: str, kind: MetricKind) -> bytes:
-    """Build one decorated metric implementation matched by ``metric_spec``."""
+    """Build one decorated metric implementation matched by metric_spec."""
+    parameter = "predictions" if kind == "evaluation" else "values"
     return (
-        "from viper.metrics import MetricContext, metric\n\n"
-        f'@metric(metric_id="{metric_id}", mode="stateless")\n'
-        "def compute(context: MetricContext):\n"
+        "from viper.metrics import metric\n\n"
+        f'@metric(metric_id="{metric_id}")\n'
+        f"def compute({parameter}):\n"
         "    return 0.91\n"
     ).encode()
 
@@ -341,7 +355,7 @@ def metric_spec(
     )
     if kind == "evaluation":
         return MetricSpec(
-            signature="context",
+            signature=metric_signature("predictions"),
             config_type=config.type_ref(config.MetricConfig),
             metric_id=metric_id,
             implementation=implementation,
@@ -357,7 +371,7 @@ def metric_spec(
             comparator=FloatComparator(),
         )
     return MetricSpec(
-        signature="context",
+        signature=metric_signature("values"),
         config_type=config.type_ref(config.MetricConfig),
         metric_id=metric_id,
         implementation=implementation,

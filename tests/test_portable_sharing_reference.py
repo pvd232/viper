@@ -12,11 +12,11 @@ from typing import cast
 
 import numpy as np
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import CHECKER, LABELS, SCOPE, call, pair, reject, repeated
 from viper import _portable_sharing as sharing
 from viper import _subprocess as subprocess
-from viper import portable as p
 from viper._portable_batch import evaluate_batch, verify_batch
 from viper._portable_projection import BoundPin, Selection, project
 from viper._portable_sharing import Op, Request, compute, discover, evaluate, expand

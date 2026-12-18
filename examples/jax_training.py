@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import viper.artifacts as artifact_access
 from viper import execution
-from viper.artifact_values import FileObject, StageArtifactRef
+from viper.artifact_values import Readable, StageArtifactRef
 from viper.authoring import (
     StageDraft,
     experiment,
@@ -26,8 +26,8 @@ from viper.authoring import (
     stage,
     variant,
 )
-from viper.config import MetricConfig, TrainConfig
-from viper.metrics import MetricContext, measure, metric, min
+from viper.config import TrainConfig
+from viper.metrics import measure, metric, min
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.references import GitFileRef
@@ -85,12 +85,12 @@ class TrainingState:
     step: jax.Array
 
 
-def load_model(value: Path | FileObject) -> Model:
+def load_model(value: Path | Readable) -> Model:
     """Validate one prediction parameter from its JSON artifact."""
     return Model.model_validate_json(value.read_bytes())
 
 
-def load_checkpoint(value: Path | FileObject) -> ResumeState:
+def load_checkpoint(value: Path | Readable) -> ResumeState:
     """Validate optimizer, sampler, and shared JAX key state."""
     state = ResumeState.model_validate_json(value.read_bytes())
     saved = Checkpoint.model_validate(state.optimizer_state)
@@ -102,8 +102,8 @@ def load_checkpoint(value: Path | FileObject) -> ResumeState:
 
 
 def restore_state(
-    model_path: Path | FileObject,
-    checkpoint_path: Path | FileObject,
+    model_path: Path | Readable,
+    checkpoint_path: Path | Readable,
     jax_keys: Mapping[str, jax.Array],
     numpy_generators: Mapping[str, np.random.Generator] | None = None,
 ) -> TrainingState:
@@ -171,8 +171,8 @@ def update(state: TrainingState, x: jax.Array, y: jax.Array) -> TrainingState:
     )
 
 
-@metric(metric_id="jax_mse", mode="stateless")
-def mean_squared_error(_context: MetricContext[MetricConfig], value: float) -> float:
+@metric(metric_id="jax_mse")
+def mean_squared_error(value: float) -> float:
     """Record the training stage's full-dataset squared error."""
     return value
 
@@ -202,7 +202,7 @@ def fit(context: StageContext[JaxTrainConfig]) -> None:
         )
     for _ in range(context.config.steps):
         state = update(state, x, y)
-    context.metrics["jax_mse"].record(
+    context.metrics[mean_squared_error].record(
         float(squared_error(state.weight, x, y)), step=int(state.step)
     )
     save_state(

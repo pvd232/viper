@@ -6,13 +6,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests import _compiler as portable
 from tests import test_portable_plan
 from tests.test_entity_resolution import _fit, _source
 from viper import _portable_columns as columns
 from viper import _portable_execution as execution
 from viper import _portable_numpy as frontend
 from viper import _portable_tree as tree
-from viper import diagnostics, portable
+from viper import diagnostics
 from viper._file_identity import identify_path
 from viper.evidence import VerificationError
 from viper.references import FileIdentity

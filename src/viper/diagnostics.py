@@ -8,6 +8,7 @@ parent operations that need them.
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 import sys
 from collections.abc import Callable, Iterator
@@ -44,6 +45,10 @@ from .references import ArtifactRef, FileIdentity
 from .repository import resolve_path
 
 __all__ = [
+    "diagnose",
+    "selections",
+    "load",
+    "project_tensor",
     "DiagnosticPlan",
     "DiagnosticRecord",
     "ArtifactRef",
@@ -95,6 +100,13 @@ def new_origin(stage: str) -> Origin:
     )
 
 
+def _identity(pin):
+    if isinstance(pin, FileIdentity):
+        return pin
+    size, sha256 = pin
+    return FileIdentity(bytes=size, sha256=sha256)
+
+
 def source(
     root: Path,
     *,
@@ -104,7 +116,7 @@ def source(
     stage: str,
     output: str,
     declaration: OutputDraft,
-    identity: FileIdentity,
+    identity: FileIdentity | tuple[int, str],
 ) -> EntitySource:
     """Attach an approved interpretation to an independently recovered artifact."""
     from .authoring import _freeze_output  # noqa: PLC0415
@@ -116,7 +128,7 @@ def source(
         attempt=attempt,
         stage=stage,
         output=output,
-        identity=identity,
+        identity=_identity(identity),
         declaration=_freeze_output(root, run_root, stage, output, declaration),
     )
 
@@ -125,10 +137,10 @@ def plan(
     root: Path,
     *,
     producer: EntitySource,
-    inventory: FileIdentity,
+    inventory: FileIdentity | tuple[int, str],
     metric: MetricDraft[Any],
     calls: tuple[Invocation, ...],
-    checker: FileIdentity,
+    checker: FileIdentity | tuple[int, str],
     policy: Policy = "bitwise",
     domain: Literal["finite", "zero_norm"] = "finite",
 ) -> DiagnosticPlan:
@@ -137,9 +149,9 @@ def plan(
 
     return DiagnosticPlan(
         source=producer,
-        inventory=inventory,
+        inventory=_identity(inventory),
         metric=_compile_metric(root.resolve(), metric),
-        checker=checker,
+        checker=_identity(checker),
         runtime=Runtime.current(),
         policy=policy,
         domain=domain,
@@ -472,3 +484,53 @@ def _read_record(store: Path, reference: DiagnosticReceipt) -> DiagnosticRecord:
         return DiagnosticRecord.model_validate_json(data)
     except ValueError as exc:
         raise VerificationError("invalid invocation evidence or outcome") from exc
+
+
+def diagnose(groups, *, field, metadata=None):
+    """Summarize verified metric references with explicit membership and exclusions."""
+    from ._portable_results import diagnose as summarize  # noqa: PLC0415
+
+    return summarize(groups, field=field, metadata=metadata)
+
+
+def selections(ref, *, verify=False):
+    """Recover the original ordered diagnostic selections."""
+    from ._portable_results import selections as resolve  # noqa: PLC0415
+
+    return resolve(ref, verify=verify)
+
+
+def load(ref):
+    """Resolve a stored diagnostic with its original producing definition."""
+    from ._metric_records import read_references  # noqa: PLC0415
+
+    return read_references(ref, "diagnostic")
+
+
+def project_tensor(
+    source, artifact, *, inventory, checker, checker_sha256, selections, **options
+):
+    """Verify the independently admitted tensor coordinates in the requested order."""
+    from . import _portable_projection as projection  # noqa: PLC0415
+
+    bound = projection.Pin.from_producer(
+        source,
+        FileIdentity.from_bytes(inventory),
+        checker=checker,
+        expected_checker=FileIdentity(
+            bytes=checker.stat().st_size, sha256=checker_sha256
+        ),
+        **options,
+    )
+    selected = tuple(projection.Selection.tensor(r, label) for r, label in selections)
+    initial = projection.project(bound, artifact, selected)
+    wire = canonical_json_bytes(initial)
+    replay = projection.verify_projection(bound, artifact, selected, wire)
+    if (
+        initial != replay
+        or replay.selection != selected
+        or replay.identity
+        != hashlib.sha256(canonical_json_bytes(bound.pin)).hexdigest()
+    ):
+        raise ValueError("projection header or replay mismatch")
+    return replay, wire

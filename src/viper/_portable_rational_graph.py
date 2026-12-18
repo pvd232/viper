@@ -256,12 +256,26 @@ def compute_bound(
     constants: dict[str, Fraction],
     mode: Mode,
 ) -> tuple[Fraction, Graph]:
-    """Compile a tree over resolved groups and scalar bindings."""
+    """Keep the original single-root occurrence addresses used in replay."""
+    answers, graph = compute_fields((expression,), axis, groups, constants, mode)
+    return answers[0], graph
+
+
+def layout(
+    expressions_in: tuple[tree.Node, ...], mode: Mode
+) -> tuple[
+    tuple[int, ...],
+    list[tree.Node],
+    list[tuple[Path, int]],
+    list[tuple[str, tuple[int, ...]]],
+]:
+    """Compile one ordered forest and keep each original occurrence address."""
+    if not expressions_in:
+        raise VerificationError("VR-V2 empty field list")
     occurrences: list[tuple[Path, int]] = []
     nodes: list[tuple[str, tuple[int, ...]]] = []
     expressions: list[tree.Node] = []
     seen: dict[tree.Node, int] = {}
-    visits: list[tuple[Path, int]] = []
 
     def compile_node(node: tree.Node, path: Path) -> int:
         # Visit children even on a hit. Every original operand has an address.
@@ -278,8 +292,30 @@ def compute_bound(
         occurrences.append((path, slot))
         return slot
 
+    roots = tuple(
+        compile_node(node, () if len(expressions_in) == 1 else (index,))
+        for index, node in enumerate(expressions_in)
+    )
+    return roots, expressions, occurrences, nodes
+
+
+def compute_fields(
+    expressions_in: tuple[tree.Node, ...],
+    axis: Axis,
+    groups: dict[str, _Group],
+    constants: dict[str, Fraction],
+    mode: Mode,
+) -> tuple[tuple[Fraction, ...], Graph]:
+    """Share identical roots and subexpressions within one ordered request."""
+    roots, expressions, occurrences, nodes = layout(expressions_in, mode)
+    visits: list[tuple[Path, int]] = []
+
+    # Only roots share the same environment. Map and zip bodies bind fresh
+    # variables at every position and always own an independent cache.
+    shared: dict[int, _Value] = {}
+
     def run(root: int, env: dict[str, _Item], scope: Path) -> _Value:
-        cache: dict[int, _Value] = {}
+        cache: dict[int, _Value] = shared if not scope and mode == "shared" else {}
 
         def get(slot: int) -> _Value:
             if slot not in cache:
@@ -346,9 +382,8 @@ def compute_bound(
 
         return get(root)
 
-    root = compile_node(expression, ())
-    answer = _scalar(run(root, {}, ()))
-    return answer, Graph(
+    answers = tuple(_scalar(run(root, {}, ())) for root in roots)
+    return answers, Graph(
         mode=mode,
         occurrences=tuple(occurrences),
         nodes=tuple(nodes),

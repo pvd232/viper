@@ -28,7 +28,7 @@ from pathlib import Path
 
 from pydantic import Field
 
-from viper.artifact_values import ArtifactObject, FileObject
+from viper.artifact_values import InputValue, Readable
 from viper.authoring import input, stage
 from viper.config import BuildConfig
 from viper.outputs import output
@@ -39,8 +39,8 @@ class RowLimit(BuildConfig):
     rows: int = Field(default=2, ge=1)
 
 
-def load_text(value: ArtifactObject) -> str:
-    if isinstance(value, FileObject):
+def load_text(value: InputValue) -> str:
+    if isinstance(value, Readable):
         return value.read_text(encoding="utf-8")
     raise TypeError("expected a single-file artifact")
 

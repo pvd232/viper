@@ -37,6 +37,7 @@ from tests.fixtures import (
     http_policy,
     http_request,
     hub_handler,
+    metric_signature,
     python_environment,
     reproducibility,
     resume_state,
@@ -669,18 +670,18 @@ def test_train_stage_captures_local_external_input(
         {"epochs": 1, "batch_size": 1, "learning_rate": 0.1}
     )
     metric_source = (
-        b"from viper.metrics import MetricContext, metric\n\n"
-        b'@metric(metric_id="parameter_bytes", '
-        b'mode="stateless")\n'
-        b"def compute(context: MetricContext):\n"
-        b"    return float(len(context.artifacts['model'].read_bytes()) + "
-        b"len(context.inputs['prior'].read_bytes()))\n"
+        b"from viper.metrics import metric\n\n"
+        b"@metric\n"
+        b"def parameter_bytes(model, prior, *, config):\n"
+        b"    assert config.unit == 'bytes'\n"
+        b"    return float(len(model.read_bytes()) + len(prior.read_bytes()))\n"
     )
     stateful_metric_source = (
         b"from viper.metrics import StatefulMetric, metric\n\n"
-        b'@metric(metric_id="epoch_mean", mode="stateful")\n'
+        b"@metric\n"
         b"class EpochMean(StatefulMetric):\n"
-        b"    def __init__(self, _context):\n"
+        b"    def __init__(self, *, config):\n"
+        b"        assert config.window == 2\n"
         b"        self.values = []\n"
         b"    def update(self, value):\n"
         b"        self.values.append(float(value))\n"
@@ -688,16 +689,16 @@ def test_train_stage_captures_local_external_input(
         b"        return sum(self.values) / len(self.values)\n"
     )
     parameter_bytes = MetricSpec(
-        signature="context",
+        signature=metric_signature("model", "prior", keyword_only=("config",)),
         config_type=config.type_ref(config.MetricConfig),
         metric_id="parameter_bytes",
         implementation=CallableRef(
             path="project/metrics/parameter_bytes.py",
-            symbol="compute",
+            symbol="parameter_bytes",
             sha256=hashlib.sha256(metric_source).hexdigest(),
             bytes=len(metric_source),
         ),
-        config=config.MetricConfig(),
+        config=config.MetricConfig.model_validate({"unit": "bytes"}),
         mode="stateless",
         dependencies=(
             MetricDependency(
@@ -719,7 +720,7 @@ def test_train_stage_captures_local_external_input(
             sha256=hashlib.sha256(stateful_metric_source).hexdigest(),
             bytes=len(stateful_metric_source),
         ),
-        config=config.MetricConfig(),
+        config=config.MetricConfig.model_validate({"window": 2}),
         mode="stateful",
     )
     experiment = ExperimentSpec(
@@ -757,6 +758,7 @@ def test_train_stage_captures_local_external_input(
         ),
         "jobs/train.py": (
             b"from project.config.train import TinyTrainConfig\n"
+            b"from project.metrics.epoch_mean import EpochMean\n"
             b"from viper.stages import train\n\n"
             b"@train(config=TinyTrainConfig)\n"
             b"def train(context):\n"
@@ -769,7 +771,7 @@ def test_train_stage_captures_local_external_input(
             b"    )\n"
             b"    context.outputs['model'].write_bytes(b'parameters')\n"
             b"    context.outputs['resume_state'].write_bytes(b'resume')\n"
-            b"    live_metric = context.metrics['epoch_mean']\n"
+            b"    live_metric = context.metrics[EpochMean]\n"
             b"    live_metric.update(1.0)\n"
             b"    live_metric.update(3.0)\n"
             b"    live_metric.record(epoch=0, step=1)\n"
@@ -816,6 +818,13 @@ def test_train_stage_captures_local_external_input(
             symbol="train",
             sha256=hashlib.sha256(source_files["jobs/train.py"]).hexdigest(),
             bytes=len(source_files["jobs/train.py"]),
+            dependencies=(
+                SnapshotFileRef(
+                    path=epoch_mean.implementation.path,
+                    sha256=epoch_mean.implementation.sha256,
+                    bytes=epoch_mean.implementation.bytes,
+                ),
+            ),
         ),
         config_type=ConfigTypeRef(
             owner="workspace",
@@ -1523,8 +1532,10 @@ def _freeze_retry_plan(
         "    target = context.outputs['embedding']\n"
         "    value = context.inputs['features']\n"
         "    assert not hasattr(value, 'path')\n"
+        "    from hashlib import sha256\n"
+        "    assert not hasattr(value, 'identity')\n"
         "    Path('encode_features_input_sha256.txt').write_text(\n"
-        "        value.identity.sha256, encoding='utf-8'\n"
+        "        sha256(value.read_bytes()).hexdigest(), encoding='utf-8'\n"
         "    )\n"
         "    record_path('encode_embedding_output_path.txt', target)\n"
         "    target.parent.mkdir(parents=True, exist_ok=True)\n"
@@ -1715,14 +1726,17 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
     source.write_text(
         "from pathlib import Path\n"
         "from viper import config\n"
-        "from viper.metrics import MetricContext, metric\n"
+        "from hashlib import sha256\n"
+        "from viper.artifact_values import Readable\n"
+        "from viper.metrics import metric\n"
         "from viper.stages import StageContext, train\n\n"
-        "@metric(metric_id='model_bytes', mode='stateless')\n"
-        "def model_bytes(context: MetricContext):\n"
-        "    value = context.artifacts['model']\n"
+        "@metric\n"
+        "def model_bytes(model: Readable):\n"
+        "    value = model\n"
+        "    assert not hasattr(value, 'identity')\n"
         "    assert not hasattr(value, 'path')\n"
         "    Path('metric_model_artifact_sha256.txt').write_text(\n"
-        "        value.identity.sha256,\n"
+        "        sha256(value.read_bytes()).hexdigest(),\n"
         "        encoding='utf-8',\n"
         "    )\n"
         "    return float(len(value.read_bytes()))\n\n"
@@ -3197,10 +3211,10 @@ def test_verified_reuse_skips_stage_process(
     source.write_text(
         "from pathlib import Path\n"
         "from viper import config\n"
-        "from viper.metrics import MetricContext, metric\n"
+        "from viper.metrics import metric\n"
         "from viper.stages import StageContext, train\n\n"
-        "@metric(metric_id='loss', mode='stateless')\n"
-        "def loss(context: MetricContext, values):\n"
+        "@metric\n"
+        "def loss(values):\n"
         "    return sum(values) / len(values)\n\n"
         "@train(config=config.TrainConfig)\n"
         "def train_model(context: StageContext[config.TrainConfig]):\n"
@@ -3211,7 +3225,7 @@ def test_verified_reuse_skips_stage_process(
         "    model.parent.mkdir(parents=True, exist_ok=True)\n"
         "    model.write_bytes(context.inputs['dataset'].read_bytes())\n"
         "    context.outputs['resume_state'].write_bytes(b'state')\n"
-        "    context.metrics['loss'].record([1.0], epoch=0, step=1)\n\n"
+        "    context.metrics[loss].record([1.0], epoch=0, step=1)\n\n"
         "def load(path):\n"
         "    return path.read_bytes()\n\n"
         "def load_state(path):\n"

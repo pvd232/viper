@@ -6,13 +6,13 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import AX, ROWS, SCOPE, call
 from tests.test_portable_planning import _contrast
 from viper import _portable_prepared as fast
 from viper import _portable_sharing as cs
 from viper import _portable_wide as wide
-from viper import portable as p
 from viper.evidence import VerificationError
 
 _setup = _sharing_cases.sharing_environment

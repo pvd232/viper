@@ -5,11 +5,11 @@ from dataclasses import replace
 import pytest
 import torch
 
+from tests import _compiler as portable
 from tests.test_portable_source_validation import _vector
 from viper import _metric_numpy as runtime
 from viper import _portable_numpy as frontend
 from viper import _portable_tree as tree
-from viper import portable
 from viper._portable_types import Rational
 from viper.evidence import VerificationError
 

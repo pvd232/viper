@@ -1,42 +1,36 @@
 # Array metrics on the exact CPU path
 
 VIPER recognizes the supported subset of ordinary NumPy, PyTorch and JAX functions in
-[portable.compile and portable.evaluate](../../src/viper/portable.py)
+[metrics.compile and metrics.evaluate](../../src/viper/metrics.py)
 and [managed metric recording](../../src/viper/metrics.py). A normal Python
 call continues to use its original library. A managed call requires each operand to come from
-a checked `portable.Group`. Live arrays without file references remain native.
+a checked source selection. Live arrays without a source use their native library.
 
 ## Example
 
-The file below contains two rows of little-endian binary32 values. Each group
-binds an ordered feature axis, the original row numbers and the framework value.
-Use a matrix for a group, a vector for one row, or a scalar for a single cell on a one-column axis. The file must match
-its declared identity. Save the example in a Python source file and build the
-checker in the [Lean project](../../lean/lakefile.toml) with
-`lake build verifyPortableOutput` before evaluation.
+Run this file in a VIPER workspace with the exact CPU checker installed.
+A BAMI fit already supplies the four selected inputs. This small adapter
+demonstrates the same boundary using two groups of rows.
 
 ```python
-from io import BytesIO
-
+from viper import metrics
 import numpy as np
-from viper import portable
-from viper.artifact_values import FileObject
-from viper.references import FileIdentity
 
 
-def distance(x, y):
-    return np.sum((x - y) ** 2)
+def score(x, y):
+    return x.mean(axis=0) @ y.mean(axis=0)
 
 
 rows = np.array([[2, 5], [5, 2]], dtype="<f4")
-raw = rows.tobytes()
-source = FileObject(FileIdentity.from_bytes(raw), lambda: BytesIO(raw))
-x = portable.Group(source, ("p", "q"), (0,), rows[0])
-y = portable.Group(source, ("p", "q"), (1,), rows[1])
-plan = portable.compile(distance, x=x, y=y)
-assert plan.route == "portable"
-result = portable.evaluate(plan)
-assert result.value == 18 and result.status == "certified"
+groups = metrics.select_rows(
+    tuple(row.tobytes() for row in rows),
+    columns=("p", "q"), selections={"x": (0,), "y": (1,)}, source="example",
+)
+plan = metrics.compile(score, **groups)
+assert plan.eligible
+ref = metrics.evaluate(plan)
+result = metrics.load(ref)
+assert result.value == 20 and result.status == "certified"
 ```
 
 The [invocation code](../../src/viper/_metric_call.py) binds parameters in

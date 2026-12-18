@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, BinaryIO, Literal, TypeVar
+from typing import Annotated, BinaryIO, Literal, Protocol, TypeVar, runtime_checkable
 
 from pydantic import (
     Field,
@@ -119,6 +119,23 @@ def artifact_members(
     return {member.relative_path: member.file for member in artifact.members}
 
 
+@runtime_checkable
+class Readable(Protocol):
+    """A declared file supports scoped streaming and convenient whole-file reads."""
+
+    def open(self) -> AbstractContextManager[BinaryIO]:
+        """Open a scoped stream for reading."""
+        ...
+
+    def read_bytes(self) -> bytes:
+        """Read the verified contents."""
+        ...
+
+    def read_text(self) -> str:
+        """Read the verified contents as text."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
 class FileObject:
     """Expose an immutable file value through a scoped, read-only stream.
@@ -150,6 +167,47 @@ ObservedPath = tuple[Path, FileObservation]
 
 
 ArtifactObject = FileObject | Mapping[RelPath, FileObject]
+InputValue = Readable | Mapping[RelPath, Readable]
+
+
+@dataclass(frozen=True, slots=True)
+class _Reader:
+    """Restrict stage and loader access to the managed read operations."""
+
+    _file: FileObject = field(repr=False)
+
+    def open(self) -> AbstractContextManager[BinaryIO]:
+        return self._file.open()
+
+    def read_bytes(self) -> bytes:
+        return self._file.read_bytes()
+
+    def read_text(self, encoding: str = "utf-8") -> str:
+        return self._file.read_text(encoding)
+
+
+def readable(value):
+    if isinstance(value, FileObject):
+        return _Reader(value)
+    if isinstance(value, Mapping):
+        return MappingProxyType({k: readable(x) for k, x in value.items()})
+    return value
+
+
+class ReadInputs(Mapping):
+    """Preserve lazy access to live outputs, including incomplete stages."""
+
+    def __init__(self, inputs):
+        self._values = inputs
+
+    def __getitem__(self, name):
+        return readable(self._values[name])
+
+    def __iter__(self):
+        return iter(self._values)
+
+    def __len__(self):
+        return len(self._values)
 
 
 _File = TypeVar("_File", bound=FileIdentity)
@@ -176,9 +234,9 @@ def artifact_value(
 
 
 __all__ = [
-    "ArtifactObject",
+    "Readable",
+    "InputValue",
     "ArtifactPointer",
-    "FileObject",
     "ResolvedArtifact",
     "ResolvedBundleArtifact",
     "ResolvedSingleFileArtifact",

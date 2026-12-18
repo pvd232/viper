@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests import _compiler as portable
 from tests import test_portable_metric_reuse as examples
 from tests._documentation import ROOT, python_blocks
 from tests.test_portable_plan import _example
@@ -19,7 +20,6 @@ from viper import (
     _portable_results,
     _portable_run,
     ontology,
-    portable,
 )
 from viper._portable_summary import unbind
 from viper.evidence import VerificationError
@@ -412,7 +412,8 @@ def test_saved_workflow_in_guide(tmp_path: Path, checker: Path, monkeypatch):
     for snippet in python_blocks(document.read_text()):
         exec(compile(snippet, str(document), "exec"), namespace)
     assert namespace["score"] == 1 / 3
-    assert namespace["reproduced"] == namespace["result"]
+    assert namespace["reproduced"].subject == result_id
+    assert namespace["reproduced"].fields.decision == "passed"
     assert namespace["replayed"] == namespace["table"]
     assert namespace["rate"] == 0
 

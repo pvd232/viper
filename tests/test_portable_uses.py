@@ -5,6 +5,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import (
     AX,
@@ -18,7 +19,6 @@ from tests._sharing_cases import (
     reject,
     repeated,
 )
-from viper import portable as p
 from viper._portable_batch import evaluate_batch
 from viper._portable_sharing import Request, Source, discover, evaluate, expand
 

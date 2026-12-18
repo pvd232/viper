@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from tests import _compiler as portable
 from tests import test_portable_plan as examples
 from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
-from viper import _portable_run, diagnostics, portable
+from viper import _portable_run, diagnostics
 from viper._graph import RunGraphReader
 from viper._source import RunFetcher
 from viper._verification import metrics

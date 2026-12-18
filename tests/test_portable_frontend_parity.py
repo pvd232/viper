@@ -12,11 +12,11 @@ import pytest
 import torch
 from pydantic import ValidationError
 
+from tests import _compiler as portable
 from tests import test_portable_jax_frontend as jx
 from tests import test_portable_torch_frontend as fx
 from tests.test_portable_metric_api import _numpy_groups
 from tests.test_portable_numpy_frontend import NAMES, _reference, _restart
-from viper import portable
 from viper._metric_call import PortableObservation
 from viper.artifact_values import FileObject
 from viper.evidence import VerificationError

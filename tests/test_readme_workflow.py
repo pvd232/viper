@@ -26,7 +26,7 @@ from viper._cloud import GcsRepository
 from viper._offload import load_operation
 from viper._source import RunFetcher
 from viper._workers.objects import LiveOutputObjects
-from viper.artifact_values import ArtifactPointer, FileObject, StageArtifactRef
+from viper.artifact_values import ArtifactPointer, Readable, StageArtifactRef
 from viper.authoring import (
     InputBinding,
     RunArtifactDraft,
@@ -46,9 +46,9 @@ from viper.inputs import StoredInputRef
 from viper.journals import JournalSettings
 from viper.metrics import (
     MeasurementSink,
-    MetricContext,
     MetricHandle,
     RecordedMetric,
+    _MetricInputs,
     recorded_value,
 )
 from viper.references import (
@@ -766,7 +766,7 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     assert promotion["promoted"].stored_at.snapshot.kind == "gcs"
     assert promotion["stream"].closed
     promoted_model = artifact_access.artifact(promotion["promoted"])
-    assert isinstance(promoted_model, FileObject)
+    assert isinstance(promoted_model, Readable)
     assert json.loads(promoted_model.read_text())["weight"] == pytest.approx(
         2, abs=1e-5
     )
@@ -856,7 +856,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
     result_path = root / result_line.removeprefix("result: ")
     assert result_path.is_file()
     model = artifact_access.artifact(result_path)
-    assert isinstance(model, FileObject)
+    assert isinstance(model, Readable)
     weight = json.loads(model.read_text())["weight"]
     assert weight == pytest.approx(2, abs=1e-5)
     rows = (
@@ -868,7 +868,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
     )
     assert len(rows) == 1
     selected = artifact_access.artifact(rows[0], root=root)
-    assert isinstance(selected, FileObject)
+    assert isinstance(selected, Readable)
     assert selected.identity == model.identity
     assert selected.read_text() == model.read_text()
     with workflow(root):
@@ -913,7 +913,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
             if line.startswith("result: ")
         )
         repeated_model = artifact_access.artifact(repeated_path)
-        assert isinstance(repeated_model, FileObject)
+        assert isinstance(repeated_model, Readable)
         assert repeated_model.identity == model.identity
         assert repeated_model.read_bytes() == model.read_bytes()
 
@@ -1025,11 +1025,8 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
         )
     )
     assert json.loads(predictions.read_text()) == [[2.0, 3.0], [6.0, 7.0]]
-    metric_context = MetricContext(
-        config=namespace["MetricConfig"](),
-        artifacts=LiveOutputObjects({"predictions": predictions}),
-    )
-    assert namespace["rmse"].implementation(metric_context) == 1.0
+    outputs = LiveOutputObjects({"predictions": predictions})
+    assert namespace["rmse"].implementation(outputs["predictions"]) == 1.0
 
     # The metric guide must consume the evaluation output without relying on
     # imports or objects from another snippet.
@@ -1041,10 +1038,10 @@ def test_documented_evaluation_writes_predictions_and_computes_rmse(
         block for block in metric_blocks if "def root_mean_squared_error(" in block
     )
     exec(rmse_block, metric_namespace)
-    assert metric_namespace["rmse"].implementation(metric_context) == 1.0
+    assert metric_namespace["rmse"].implementation(outputs["predictions"]) == 1.0
     predictions.write_text("[]")
     with pytest.raises(ValueError, match="at least one prediction"):
-        metric_namespace["rmse"].implementation(metric_context)
+        metric_namespace["rmse"].implementation(outputs["predictions"])
 
 
 @pytest.mark.documentation(("docs/how-to/stages.md", "python", (1, 2, 4)))
@@ -1396,13 +1393,13 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         metric_id="mean_squared_error",
     )
     mse = MetricHandle(
-        namespace["mean_squared_error"], sink, MetricContext(config=config)
+        namespace["mean_squared_error"], sink, _MetricInputs(config=config)
     )
     namespace["context"] = StageContext(
         config=config,
         inputs={},
         outputs={},
-        metrics={"mean_squared_error": mse},
+        metrics={namespace["mean_squared_error"]: mse},
         numpy_generators={},
     )
     exec(compile(blocks[1], "documented_record_call", "exec"), namespace)
@@ -1423,7 +1420,7 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
         metric_id="mean_absolute_error",
     )
     mae = MetricHandle(
-        namespace["MeanAbsoluteError"], mae_sink, MetricContext(config=config)
+        namespace["MeanAbsoluteError"], mae_sink, _MetricInputs(config=config)
     )
     with pytest.raises(ValueError, match="at least one observation"):
         mae.record()
@@ -1435,9 +1432,12 @@ def test_documented_metrics_compute_and_persist_values(tmp_path: Path) -> None:
     assert len(mae_sink.path.read_text().splitlines()) == 2
 
     for order, expected in [(1, 7.0), (2, 5.0)]:
-        context = MetricContext(config=namespace["DistanceConfig"](order=order))
-        assert namespace["vector_distance"](context, (0.0, 0.0), (3.0, 4.0)) == expected
+        settings = namespace["DistanceConfig"](order=order)
+        assert (
+            namespace["vector_distance"]((0.0, 0.0), (3.0, 4.0), config=settings)
+            == expected
+        )
         with pytest.raises(ValueError):
-            namespace["vector_distance"](context, (0.0,), (3.0, 4.0))
+            namespace["vector_distance"]((0.0,), (3.0, 4.0), config=settings)
     with pytest.raises(ValueError):
         namespace["DistanceConfig"](order=0)

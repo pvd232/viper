@@ -6,6 +6,7 @@ from typing import cast
 import numpy as np
 import pytest
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import CHECKER, call, pair, repeated
 from tests.test_portable_gram import _bank
@@ -13,7 +14,6 @@ from tests.test_portable_projection import USES, _fixture
 from viper import _portable_bank as bank
 from viper import _portable_gram as gram
 from viper import _portable_sharing as cs
-from viper import portable as p
 from viper._portable_plan import Formula
 from viper._portable_projection import BoundPin, Selection, project
 from viper.evidence import VerificationError

@@ -16,14 +16,14 @@ import torch
 from tests._documentation import ROOT, python_blocks
 from viper import _subprocess as subprocess
 from viper.api import OPERATIONS
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable
 from viper.artifacts import artifact
-from viper.config import MetricConfig, TrainConfig
+from viper.config import TrainConfig
 from viper.metrics import (
     MeasurementSink,
-    MetricContext,
     MetricDraft,
     MetricHandle,
+    _MetricInputs,
     measure,
     metric,
     metric_definition,
@@ -99,7 +99,7 @@ def test_api_reference_authors_and_executes_a_run(
     result_path = root / lines[-1]
     assert result_path.is_file()
     model = artifact(result_path, root=root)
-    assert isinstance(model, FileObject)
+    assert isinstance(model, Readable)
     assert json.loads(model.read_text())["weight"] == pytest.approx(2, abs=1e-5)
 
 
@@ -162,8 +162,6 @@ def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> N
         "__name__": "__main__",
         "metric": metric,
         "measure": measure,
-        "MetricContext": MetricContext,
-        "MetricConfig": MetricConfig,
     }
     for index in (0, 1):
         exec(
@@ -182,14 +180,14 @@ def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> N
         metric_id=metric_id,
     )
     handle = MetricHandle(
-        declared.implementation, sink, MetricContext(config=declared.config)
+        declared.implementation, sink, _MetricInputs(config=declared.config)
     )
     namespace.update(
         context=StageContext(
             config=TrainConfig(),
             inputs={},
             outputs={},
-            metrics={metric_id: handle},
+            metrics={declared.implementation: handle},
             numpy_generators={},
         ),
         predictions=(1.0, 3.0),
@@ -215,14 +213,10 @@ def test_explanation_declarations_execute_and_open_the_estimator(
 ) -> None:
     """Run the printed declarations with the tutorial's named stage definitions."""
     blocks = python_blocks((ROOT / "docs/explanation/how-viper-works.md").read_text())
-    prerequisites = (
-        "from examples.cpu_quickstart import fit, load_json, load_state\n"
-        "from viper.authoring import experiment, input, replicate, stage, variant\n"
-        "from viper.config import MetricConfig\n"
-        "from viper.metrics import MetricContext, measure, metric, min\n"
-        "from viper.outputs import output\n"
-    )
-    program = prerequisites + "\n\n".join(blocks[index] for index in (0, 1, 3, 4, 5))
+    # Define fit and the metric in the same module so both use the same callable.
+    tutorial = python_blocks((ROOT / "docs/tutorials/getting-started.md").read_text())
+    assert tutorial[0].endswith(blocks[0])
+    program = "\n\n".join((tutorial[0], tutorial[1], blocks[1], *blocks[3:6]))
     root = _workspace(tmp_path, program)
     completed = _execute_program(root)
     lines = completed.stdout.strip().splitlines()
@@ -233,7 +227,7 @@ def test_explanation_declarations_execute_and_open_the_estimator(
     result_line = next(line for line in lines if line.startswith("result: "))
     result_path = root / result_line.removeprefix("result: ")
     selected = artifact(result_path, root=root)
-    assert isinstance(selected, FileObject)
+    assert isinstance(selected, Readable)
     assert json.loads(selected.read_text()) == model_value
 
 

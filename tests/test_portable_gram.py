@@ -7,12 +7,12 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import SCOPE, call, pair, repeated
 from viper import _portable_energy as energy
 from viper import _portable_gram as gram
 from viper import _portable_sharing as cs
-from viper import portable as p
 from viper.evidence import VerificationError
 
 _setup = _sharing_cases.sharing_environment

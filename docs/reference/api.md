@@ -171,7 +171,7 @@ match that cell; omitted cells and duplicate variant IDs are rejected.
 | `Plan` | A frozen graph of planned applications and requirements. | `RunPlan` |
 | `Resolved` | An identity or observation obtained during execution or retrieval. | `ResolvedFileRef` |
 | `Ref` | A reference to another object or file. | `GitFileRef` |
-| `Context` | Values and paths supplied to a running function. | `StageContext`, `MetricContext` |
+| `Context` | Values and paths supplied to a running function. | `StageContext` |
 | `Receipt` | A stored record of an operation. | `StageInvocationReceipt` |
 | `Result` | The outcome of an operation. Execution wrappers also expose local paths. | `RunResult`, `RunExecutionResult` |
 
@@ -237,18 +237,22 @@ Input-root verification establishes provenance origin.
 
 ## Metrics and benchmarks
 
-`measure()` defaults to `MetricConfig()`; supply a custom instance when the
-calculation has settings.
+Apply `@metric` to a function or a `StatefulMetric` subclass. VIPER infers
+the lifecycle. The function name supplies the default saved ID. Set
+`@metric(metric_id="stable_id")` when a rename should preserve that ID.
 
-`metric()` declares a `stateful` or `stateless` metric. `measure()` supplies its config
-values and optional recomputation dependencies. `min()` and `max()` select an objective
-direction. `benchmark()`, `at_least()`, and `at_most()` declare independent benchmark
-confirmation and criteria.
+`measure()` supplies configuration and optional recomputation dependencies.
+Pass the resulting draft to `stage(metrics=...)`. Inside the stage, use
+`context.metrics[loss].record(values)` with the decorated function `loss`.
+A metric that needs settings accepts `config` as a keyword-only argument.
+Recomputed metrics accept the named files selected by their dependencies.
+See [metrics and benchmarks](../how-to/metrics-and-benchmarks.md) for examples.
 
-Version 2 of [MetricSpec](../../src/viper/metrics.py) requires a signature.
-Existing context functions and stateful classes retain their distinct calling
-conventions. Plans require an explicit signature. VIPER rejects earlier records
-that omit it.
+`min()` and `max()` select an objective direction. `benchmark()`, `at_least()`
+and `at_most()` declare independent benchmark confirmation and criteria.
+
+Version 2 of [MetricSpec](../../src/viper/metrics.py) records the signature.
+VIPER rejects earlier records that omit it.
 
 ### Compare programs from one saved file
 
@@ -275,11 +279,11 @@ Two programs can have identical weights and still satisfy `distinct_keys`.
 | `joint="distinct_keys"` | All IDs must differ. | `(13, 9)` passes and `(13, 13)` fails. |
 | `joint="increasing_keys"` | Each ID must exceed the previous one. | `(9, 13)` passes and `(13, 9)` fails even though row 0 precedes row 5. |
 
-### Verified diagnostic calls
+### Verified diagnostic calls for adapter authors
 
 Use [`viper.diagnostics`](../../src/viper/diagnostics.py) for metrics
-that take rows of one saved file. The ordinary metric worker expects a
-context argument and rejects this signature.
+that take entities from a saved file. The diagnostic planner binds the chosen
+row keys to the declared roles and checks the joint rule before execution.
 
 Import `diagnostics` from `viper` and `Invocation` from `viper.diagnostics`.
 Keep a read-only local copy of the model output. The [cosine test](../../tests/test_portable_cosine.py) and
@@ -417,13 +421,13 @@ length zero. Both workers must report that reason.
 | Policy | What VIPER requires after checking the arguments |
 |---|---|
 | `bitwise` (default) | The two finite 64-bit answers match bit for bit, including the sign of zero. |
-| `portable_cosine` | Lean checks both scores against the cosine of the original vectors or confirms that a vector has length zero. |
+| `checked_cosine` | Lean checks both scores against the cosine of the original vectors or confirms that a vector has length zero. |
 | `absolute` | The absolute value of the exact difference between the two answers is at most 10⁻¹². |
 | `attribution` | VIPER checks that both outcomes belong to the requested call and permits different values. |
 
 ### Portable cosine
 
-Choose `policy="portable_cosine"` and `domain="zero_norm"` for a two-argument
+Choose `policy="checked_cosine"` and `domain="zero_norm"` for a two-argument
 control-fit metric. Both workers must report the nearest 64-bit floating-point value to
 the exact cosine. At a tie, choose the value whose last bit is zero. Report
 exact zero as +0.0. For an input of length zero, raise `diagnostics.ZeroNorm`.

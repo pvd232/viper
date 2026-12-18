@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, TypeVar, cast
+from uuid import uuid4
 
 from pydantic import BaseModel
 
@@ -25,6 +26,7 @@ from ._ontology import (
     Execution,
     History,
     MetricResult,
+    Purpose,
     ReferenceResult,
     Result,
     Verdict,
@@ -211,6 +213,17 @@ class Records:
         with registry._transaction(write=write) as connection:
             yield cls(connection, initialize=write)
 
+    def retain(self, pending: sqlite3.Connection) -> None:
+        """Publish a completed stage after checking for collisions."""
+        source = Records(pending)
+        keys: dict[str, list[tuple[str, str, int]]] = {}
+        for relation, owner, position, digest in pending.execute(
+            "SELECT relation,owner,position,digest FROM bindings"
+        ):
+            keys.setdefault(digest, []).append((relation, owner, position))
+        for (digest,) in pending.execute("SELECT digest FROM records"):
+            self._register(source._owner(digest), *keys.get(digest, ()))
+
     def lookup(
         self, relation: str, owner: str, position: int = 0
     ) -> ArtifactRef | None:
@@ -380,6 +393,30 @@ class Records:
         elif not isinstance(record, Data):
             raise PublicationError("use the owning publication operation")
         return self._register(record)
+
+    def begin_call(
+        self,
+        purpose: Purpose,
+        implementation: str,
+        args: tuple[tuple[str, ArtifactRef], ...],
+        fields: tuple[str, ...],
+        owner: str | None = None,
+        starts: tuple[str, ...] | None = None,
+    ) -> ArtifactRef:
+        """Issue a single application and retain its distinct execution position."""
+        definition = self.publish(
+            Definition(
+                purpose=purpose,
+                implementation=implementation,
+                inputs=tuple(k for k, _ in args),
+                outputs=fields,
+            )
+        )
+        app = Application(definition=definition, arguments=args)
+        scope = uuid4().hex if owner is None else owner
+        assignment = self.issue(Assignment(scope=scope, calls=(app,)))
+        processes = (uuid4().hex,) if starts is None else starts
+        return self.start(Execution(assignment=assignment, starts=processes)).select(0)
 
     def issue(self, request: Assignment) -> ArtifactRef:
         """Authorize a fixed sequence and reject attempts to rebind its scope."""

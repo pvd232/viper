@@ -410,7 +410,7 @@ run_cmd do
     ``Portable.Certification.Routing.event_count,
     ``Portable.Certification.Routing.routing_boundaries,
     ``Portable.Certification.Interface.invocation_witnesses,
-    ``Portable.Certification.Interface.legacy_witnesses,
+    ``Portable.Certification.Interface.lifecycle_witnesses,
     ``Portable.Certification.Routing.event_order,
     ``Portable.Certification.Routing.rejection_iff,
     ``Portable.Certification.Routing.portable_iff,
@@ -1377,11 +1377,11 @@ private def entryStatement : Lean.Expr → Lean.Expr
 open Lean Elab Command Portable.Certification.Interface in
 run_cmd do
   let target := ``Portable.Certification.Interface.ordinary_entry_preserved
-  let expected ← `(∀ (e : Entry) (f : List Nat → Outcome) (metadata : String) (args : List Nat),
+  let expected ← `(∀ (e : Entry) (f : Arguments → Outcome) (metadata : String) (args : Arguments),
       decorate f metadata = f ∧ decorate f metadata args = f args ∧
       (∀ k, selectCall e = some k ↔ Valid e k) ∧
       (∀ k, Valid e k → record e (decorate f metadata) =
-        some (k, e.epoch, e.step, f (if k = .context then e.context :: e.arguments else e.arguments))) ∧
+        some (k, e.epoch, e.step, f e.arguments)) ∧
       (record e f = none ↔ ¬ ∃ k, Valid e k))
   liftTermElabM do
     let ty ← Term.elabType expected

@@ -10,6 +10,7 @@ import struct
 import sys
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -27,7 +28,14 @@ from . import _subprocess as subprocess
 from . import diagnostics
 from ._cloud import canonical_json_bytes
 from ._file_identity import identify_path
-from ._metric_call import Arithmetic, Group, PortableObservation, Reason, Result
+from ._metric_call import (
+    Arithmetic,
+    Group,
+    PortableObservation,
+    Reason,
+    Result,
+    WorkerTrace,
+)
 from ._portable_projection import Member, Projection, Selection
 from ._portable_run import installed_checker
 from ._portable_sharing import units
@@ -57,6 +65,10 @@ class Admission:
     trace: numpy.Capture
     request: _Request
     fingerprint: str
+
+
+class CheckerUnavailable(VerificationError):
+    """A recognized expression requires an installed CPU verifier."""
 
 
 def admit(
@@ -103,7 +115,7 @@ def admit(
     active = _service.get()
     pin = active[0] if active else _checker_pin()
     if pin is None:
-        raise VerificationError("VR-STOP exact CPU checker missing")
+        raise CheckerUnavailable("VR-STOP exact CPU checker missing")
     request = _Request(
         names=tuple(groups),
         scalars=tuple(k for k, a in arrays.items() if not a.ndim),
@@ -144,7 +156,7 @@ class _Job(ProtocolModel):
 class _Reply(ProtocolModel):
     """Bind the ordered exact values to one particular worker request."""
 
-    job: SHA256
+    trace: WorkerTrace
     exact: ExactFields
 
 
@@ -158,36 +170,59 @@ def run_worker(raw: bytes) -> bytes:
         (member,) = groups.pop(key)
         (bits,) = member.words
         constants[key] = Fraction(units(bits), 1 << 149)
-    exact = tuple(
-        (
-            k,
-            graph.compute_bound(node, request.inputs.axis, groups, constants, job.mode)[
-                0
-            ],
-        )
-        for k, node in request.fields
+    names, roots = zip(*request.fields, strict=True)
+    answers, schedule = graph.compute_fields(
+        roots, request.inputs.axis, groups, constants, job.mode
     )
-    return canonical_json_bytes(
-        _Reply(job=hashlib.sha256(raw).hexdigest(), exact=exact)
+    exact = tuple(zip(names, answers, strict=True))
+    visits = [0] * len(schedule.nodes)
+    for _, slot in schedule.visits:
+        visits[slot] += 1
+    trace = WorkerTrace(
+        job=hashlib.sha256(raw).hexdigest(),
+        mode=schedule.mode,
+        nodes=schedule.nodes,
+        occurrences=schedule.occurrences,
+        visits=tuple(visits),
     )
+    return canonical_json_bytes(_Reply(trace=trace, exact=exact))
 
 
-def _dispatch(job: _Job) -> ExactFields:
+def _dispatch(job: _Job) -> _Reply:
     raw = diagnostics._worker_bytes(job, "--numpy-metric")
     reply = _Reply.model_validate_json(raw)
+    roots, _, occurrences, nodes = graph.layout(
+        tuple(n for _, n in job.request.fields), job.mode
+    )
     if (
-        reply.job != hashlib.sha256(canonical_json_bytes(job)).hexdigest()
+        reply.trace.job != hashlib.sha256(canonical_json_bytes(job)).hexdigest()
+        or reply.trace.mode != job.mode
+        or reply.trace.nodes != tuple(nodes)
+        or reply.trace.occurrences != tuple(occurrences)
+        or any(reply.trace.visits[slot] != 1 for slot in roots)
         or canonical_json_bytes(reply) != raw
     ):
         raise VerificationError("VR-STOP worker response differs from its invocation")
-    return reply.exact
+    return reply
 
 
-def _uses(node: tree.Node) -> Iterator[str]:
+def _uses(node: tree.Node, local: frozenset[str] = frozenset()) -> Iterator[str]:
+    """Walk the same lexical scope as the V2 decoder, in first-use order."""
     if isinstance(node, (tree.Select, tree.VectorInput, tree.ScalarInput)):
-        yield node.binding
+        if node.binding not in local:
+            yield node.binding
+        return
+    if isinstance(node, tree.Map):
+        yield from _uses(node.source, local)
+        yield from _uses(node.body, local | {"x"})
+        return
+    if isinstance(node, tree.ZipWith):
+        yield from _uses(node.left, local)
+        yield from _uses(node.right, local)
+        yield from _uses(node.body, local | {"x", "y"})
+        return
     for child in graph.expression_children(node):
-        yield from _uses(child)
+        yield from _uses(child, local)
 
 
 def _verify(name: str, value: Fraction, answer: _Answer) -> int:
@@ -294,6 +329,8 @@ def _validate_source(
 class _Call(ProtocolModel):
     """Bind expressions and request identities from one declared stage."""
 
+    starts: tuple[str, str] | None = None
+
     request: _Request
     program: str
     owner: str
@@ -360,7 +397,15 @@ def execute(
     admission: Admission, plan: str, sources: tuple[str, ...], owner: str
 ) -> Result:
     """Verify a whole call before exposing any scalar or named field."""
-    call = _Call(
+    call = replay_call(admission, plan, sources, owner)
+    return execute_call(call)
+
+
+def replay_call(
+    admission: Admission, plan: str, sources: tuple[str, ...], owner: str
+) -> _Call:
+    """Retain the original operation and selected source words for audit."""
+    return _Call(
         request=admission.request,
         program=_program(admission.trace),
         owner=owner,
@@ -371,6 +416,11 @@ def execute(
         framework=admission.trace.framework,
         frontend_version=admission.trace.frontend_version,
     )
+
+
+def execute_call(call: _Call) -> Result:
+    """Execute one prepared call in this worker or the declared stage service."""
+    owner, plan, sources = call.owner, call.plan, call.sources
     active = _service.get()
     if active is None:
         evidence = _calculate(call)
@@ -403,18 +453,24 @@ def _calculate(call: _Call) -> PortableObservation:
     request = call.request
     checked = _validate_source(call.program, call.framework, request)
     plan, owner, sources = call.plan, call.owner, call.sources
-    ids = (uuid.uuid4().hex, uuid.uuid4().hex)
+    ids = call.starts or (uuid.uuid4().hex, uuid.uuid4().hex)
 
-    def run(mode: Literal["shared", "reference"], execution: str) -> ExactFields:
+    def run(mode: Literal["shared", "reference"], execution: str) -> _Reply:
         return _dispatch(
             _Job(
                 owner=owner, plan=plan, execution=execution, mode=mode, request=request
             )
         )
 
-    exact = run("shared", ids[0])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        measured = pool.submit(run, "shared", ids[0])
+        verified = pool.submit(run, "reference", ids[1])
+        shared, separate = measured.result(), verified.result()
+    if not isinstance(shared, _Reply) or not isinstance(separate, _Reply):
+        raise VerificationError("VR-STOP invalid worker reply")
+    exact, reference = shared.exact, separate.exact
     fields = tuple(k for k, _ in request.fields)
-    if exact != run("reference", ids[1]) or tuple(k for k, _ in exact) != fields:
+    if exact != reference or tuple(k for k, _ in exact) != fields:
         raise VerificationError("VR-STOP worker outputs disagree")
     words = tuple(
         (name, _verify(name, q, answer))
@@ -435,6 +491,7 @@ def _calculate(call: _Call) -> PortableObservation:
         numpy_version=call.numpy_version,
         checker=request.checker,
         executions=ids,
+        traces=(shared.trace, separate.trace),
         exact=exact,
         words=words,
     )

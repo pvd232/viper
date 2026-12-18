@@ -23,12 +23,13 @@ from viper.evidence import VerificationError
 from viper.experiments import ExperimentSpec
 from viper.metrics import (
     MeasurementSink,
-    MetricContext,
     MetricError,
     MetricSpec,
+    _MetricInputs,
     bind_stage_metric,
     load_metric_object,
     measure,
+    recorded_value,
     validate_assignments,
     validate_metric_definition,
 )
@@ -42,7 +43,7 @@ from viper.metrics import metric
 class GeneProgram:
     pass
 
-@metric(metric_id="similarity", mode="stateless"{option})
+@metric(metric_id="similarity"{option})
 def cosine_similarity({params}) -> {result}:
     raise AssertionError("eligibility must precede entry")
 """
@@ -126,9 +127,7 @@ def test_reject_incomplete_signature(tmp_path: Path, params: str, result: str) -
         lambda s: s.replace("raise AssertionError", "yield AssertionError"),
         lambda s: s + "\ncosine_similarity.__signature__ = None\n",
         lambda s: s + "\ncosine_similarity.__wrapped__ = str\n",
-        lambda s: s.replace(
-            "@metric", '@metric(metric_id="similarity", mode="stateless")\n@metric'
-        ),
+        lambda s: s.replace("@metric", '@metric(metric_id="similarity")\n@metric'),
         lambda s: s.replace(" -> float", ""),
     ],
 )
@@ -169,8 +168,8 @@ def test_signature_is_mandatory(tmp_path: Path) -> None:
     data.pop("signature")
     with pytest.raises(ValidationError, match="signature"):
         MetricSpec.model_validate(data)
-    with pytest.raises(VerificationError, match="signature"):
-        verify_metric_signature(spec.model_copy(update={"signature": "context"}), raw)
+    with pytest.raises(ValidationError, match="signature"):
+        MetricSpec.model_validate({**spec.model_dump(), "signature": "context"})
     with pytest.raises(VerificationError, match="signature"):
         verify_metric_signature(spec, raw, raw + b"# substituted")
 
@@ -263,23 +262,25 @@ def test_context_name_is_not_a_fallback(tmp_path: Path) -> None:
     """Use the declared entity type even if a positional role is named context."""
     _, spec, raw = _declare(tmp_path, "context: GeneProgram")
     assert isinstance(spec.signature, MetricSignature)
-    with pytest.raises(VerificationError, match="signature"):
-        verify_metric_signature(spec.model_copy(update={"signature": "context"}), raw)
+    assert spec.signature.names == ("context",)
+    verify_metric_signature(spec, raw, raw)
 
 
 @pytest.mark.parametrize("name", ["context", "ctx", "_context", "_ctx"])
-def test_context_requires_declared_type(tmp_path: Path, name: str) -> None:
+def test_context_name_is_ordinary_operand(tmp_path: Path, name: str) -> None:
     """A parameter name alone cannot switch the calling convention."""
     # Array declarations can have arbitrary names. A context-shaped spelling
     # gives no authority to inject a value into an ordinary call.
-    _, ordinary, source = _declare(tmp_path, name)
+    _, ordinary, source = _declare(
+        tmp_path,
+        name,
+        change=lambda src: src.replace(
+            'raise AssertionError("eligibility must precede entry")', f"return {name}"
+        ),
+    )
     assert isinstance(ordinary.signature, ArraySignature)
     assert ordinary.signature.names == (name,) and not ordinary.signature.annotated
     verify_metric_signature(ordinary, source)
-    with pytest.raises(VerificationError, match="signature"):
-        verify_metric_signature(
-            ordinary.model_copy(update={"signature": "context"}), source
-        )
     path = tmp_path / "rows"
     sink = MeasurementSink(
         path,
@@ -288,36 +289,25 @@ def test_context_requires_declared_type(tmp_path: Path, name: str) -> None:
         stage_id="sample",
         metric_id=ordinary.metric_id,
     )
-    handle = bind_stage_metric(tmp_path, ordinary, sink, MetricContext(MetricConfig()))
+    handle = bind_stage_metric(tmp_path, ordinary, sink, _MetricInputs(MetricConfig()))
     with pytest.raises(MetricError, match="signature"):
         handle.record()
     assert not path.exists()
-    _, spec, raw = _declare(
-        tmp_path,
-        "inputs: MetricContext",
-        change=lambda src: src.replace(
-            "from viper.metrics import metric",
-            "from viper.metrics import MetricContext, metric",
-        ),
-    )
-    assert spec.signature == "context"
-    verify_metric_signature(spec, raw)
-    with pytest.raises(VerificationError, match="signature"):
-        verify_metric_signature(
-            spec, raw.replace(b"inputs: MetricContext", name.encode())
-        )
+    assert recorded_value(handle.record(3.0)) == 3.0
+
+
+@pytest.mark.parametrize(
+    "annotation", ["MetricContext", "MetricContext[Settings]", "_MetricInputs"]
+)
+def test_reject_context_parameter(tmp_path: Path, annotation: str) -> None:
+    """Reject the removed convention even with postponed annotations."""
+    with pytest.raises(MetricError, match="signature"):
+        _declare(tmp_path, f"inputs: {annotation}")
 
 
 def test_reject_legacy_context(tmp_path: Path) -> None:
     """An old plan cannot acquire an inferred calling convention."""
-    _, spec, _ = _declare(
-        tmp_path,
-        "context: MetricContext",
-        change=lambda src: src.replace(
-            "from viper.metrics import metric",
-            "from viper.metrics import MetricContext, metric",
-        ),
-    )
+    _, spec, _ = _declare(tmp_path)
     legacy = spec.model_dump()
     legacy.pop("signature")
     legacy["schema_version"] = 1

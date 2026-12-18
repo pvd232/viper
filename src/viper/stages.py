@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Generic, Literal, TypeVar, cast
@@ -29,8 +29,8 @@ from ._schema import (
     validate_python_file_path,
 )
 from .artifact_values import (
-    ArtifactObject,
-    FileObject,
+    Readable,
+    ReadInputs,
     ResolvedArtifact,
     ResolvedSingleFileArtifact,
     StageArtifactRef,
@@ -61,7 +61,13 @@ from .inputs import (
     ResolvedInputRef,
     StoredInputRef,
 )
-from .metrics import MetricHandle, MetricObjectiveSpec
+from .metrics import (
+    DecoratedMetric,
+    MetricError,
+    MetricHandle,
+    MetricObjectiveSpec,
+    metric_definition,
+)
 from .outputs import OutputDraft, OutputSpec
 from .randomness import JaxKey
 from .references import CallableRef, ResolvedFileRef, SnapshotFileRef, mismatch
@@ -78,6 +84,37 @@ ConfigT = TypeVar("ConfigT", bound=Config)
 StageFileAccessMode = Literal["unrestricted", "declared"]
 
 
+class _StageMetrics(Mapping[DecoratedMetric, MetricHandle]):
+    """Key live handles by declaration identity while keeping stored IDs stable."""
+
+    def __init__(self, bindings: Mapping[Any, MetricHandle]) -> None:
+        self._handles: dict[int, MetricHandle] = {}
+        registered: set[str] = set()
+        for key, handle in bindings.items():
+            fn = handle._implementation
+            identifier = metric_definition(fn).metric_id
+            if identifier in registered:
+                raise MetricError("duplicate stage metric identity")
+            if key is not fn:
+                raise MetricError("stage metric key differs from its declaration")
+            if handle._sink.metric_id != identifier:
+                raise MetricError("stage metric sink differs from its declaration")
+            registered.add(identifier)
+            self._handles[id(fn)] = handle
+
+    def __getitem__(self, key: DecoratedMetric) -> MetricHandle:
+        handle = self._handles.get(id(key))
+        if handle is None or key is not handle._implementation:
+            raise KeyError("expected the registered metric function or class")
+        return handle
+
+    def __iter__(self) -> Iterator[DecoratedMetric]:
+        return (handle._implementation for handle in self._handles.values())
+
+    def __len__(self) -> int:
+        return len(self._handles)
+
+
 @dataclass(frozen=True, slots=True)
 class StageContext(Generic[ConfigT]):
     """Give a running stage access to its declared inputs and outputs.
@@ -87,23 +124,28 @@ class StageContext(Generic[ConfigT]):
     """
 
     config: ConfigT
-    inputs: Mapping[InputName, ArtifactObject]
+    inputs: Mapping[InputName, Readable | Mapping[RelPath, Readable]]
     outputs: Mapping[OutputName, Path]
-    metrics: Mapping[MetricId, MetricHandle]
+    metrics: Mapping[DecoratedMetric, MetricHandle]
     numpy_generators: Mapping[HumanId, np.random.Generator]
     jax_keys: Mapping[HumanId, JaxKey] = field(default_factory=dict)
 
-    def input_file(self, name: InputName) -> FileObject:
+    def __post_init__(self) -> None:
+        """Expose callable metric keys and read-only stage inputs."""
+        object.__setattr__(self, "metrics", _StageMetrics(self.metrics))
+        object.__setattr__(self, "inputs", ReadInputs(self.inputs))
+
+    def input_file(self, name: InputName) -> Readable:
         """Return the declared single-file input, rejecting directory inputs."""
         value = self.inputs[name]
-        if not isinstance(value, FileObject):
+        if isinstance(value, Mapping):
             raise TypeError(f"input {name!r} is a directory, not a file")
         return value
 
-    def input_dir(self, name: InputName) -> Mapping[RelPath, FileObject]:
+    def input_dir(self, name: InputName) -> Mapping[RelPath, Readable]:
         """Return the declared directory's immutable relative-member mapping."""
         value = self.inputs[name]
-        if isinstance(value, FileObject):
+        if not isinstance(value, Mapping):
             raise TypeError(f"input {name!r} is a file, not a directory")
         return value
 

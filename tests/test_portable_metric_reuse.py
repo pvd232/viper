@@ -5,9 +5,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests import _compiler as portable
 from tests import test_portable_plan as examples
 from tests.test_entity_resolution import _fit, _source
-from viper import _portable_execution, diagnostics, portable
+from viper import _portable_execution, diagnostics
 from viper._file_identity import identify_path
 from viper.references import FileIdentity
 from viper.storage import ArtifactStore

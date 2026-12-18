@@ -10,8 +10,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests import _compiler as p
 from viper import _subprocess as subprocess
-from viper import portable as p
 from viper._portable_batch import ProjectedCall
 from viper._portable_plan import Formula
 from viper._portable_projection import BoundPin, Pin, Selection, project

@@ -5,11 +5,11 @@ from fractions import Fraction
 
 import pytest
 
+from tests import _compiler as p
 from tests import _sharing_cases
 from tests._sharing_cases import AX, SCOPE, call
 from viper import _portable_scheduling as sc
 from viper import _portable_sharing as sharing
-from viper import portable as p
 from viper._portable_planning import Prices, choose, discover_factors, lower, operands
 from viper.evidence import VerificationError
 

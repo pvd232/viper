@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from tests import _compiler as portable
 from tests._documentation import ROOT, python_blocks
-from viper import portable
 from viper._portable_expression import (
     EXPRESSION_VERSION,
     Binary,
@@ -51,11 +51,28 @@ def test_portable_vector_builders() -> None:
     namespace: dict[str, object] = {}
     exec(compile(program, str(document), "exec"), namespace)
 
+    assert json.loads(namespace["formula"]) == {
+        "version": 2,
+        "expression": {
+            "op": "squaredDistance",
+            "left": {
+                "op": "mean",
+                "source": {"op": "select", "binding": "A", "positions": [4, 9, 12]},
+            },
+            "right": {"op": "vectorInput", "axis": list(AXIS), "binding": "b"},
+        },
+    }
+
+
+def test_frozen_v1_builders() -> None:
+    """Keep the same distance readable through the historical V1 adapter."""
     mean = Mean(collection_name="A", axis=AXIS, expected_positions=(4, 9, 12))
     delta = VectorSub(left=mean, right=Input(role="b", axis=AXIS))
     expected = Dot(left=delta, right=delta)
-    actual = namespace["distance_squared"]
-    assert isinstance(actual, Dot)
+    difference = portable.vsub(
+        portable.mean("A", AXIS, (4, 9, 12)), portable.input("b", AXIS)
+    )
+    actual = portable.dot(difference, difference)
     assert actual == expected
     assert SCALAR.validate_json(SCALAR.dump_json(actual)) == expected
 

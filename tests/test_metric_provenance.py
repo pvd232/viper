@@ -30,8 +30,8 @@ from viper.evidence import MetricVerificationReceipt, VerificationError
 from viper.journal import JournalEntry
 from viper.metrics import (
     MeasurementSink,
-    MetricContext,
     MetricHandle,
+    _MetricInputs,
     invoke_metric,
     recorded_value,
 )
@@ -286,12 +286,12 @@ def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> 
 
     received: list[Scale] = []
 
-    def scaled(context: MetricContext[Scale], value: float) -> float:
-        received.append(context.config)
-        return value * context.config.factor
+    def scaled(value: float, *, config: Scale) -> float:
+        received.append(config)
+        return value * config.factor
 
     selected_config = Scale(factor=2.0)
-    context = MetricContext(config=selected_config)
+    context = _MetricInputs(config=selected_config)
     sink = MeasurementSink(
         tmp_path / "scaled.jsonl",
         run_id="01JABCDEFGHJKMNPQRSTVWXYZ0",

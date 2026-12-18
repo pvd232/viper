@@ -5,10 +5,9 @@ from datetime import UTC, datetime
 
 from examples.cpu_quickstart import fit, load_json, load_state, mse
 from viper import execution
-from viper.artifact_values import FileObject
+from viper.artifact_values import Readable
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.catalog import MeasurementQuery, RunQuery, catalog
-from viper.config import MetricConfig
 from viper.knowledge import (
     AssertionQuery,
     DiagnosticSignature,
@@ -21,7 +20,6 @@ from viper.knowledge import (
 )
 from viper.metrics import (
     FloatComparator,
-    MetricContext,
     MetricDependency,
     measure,
     metric,
@@ -32,13 +30,11 @@ from viper.repository import resolve_root
 from viper.roles import DataRole
 
 
-@metric(metric_id="slope_error", mode="stateless")
-def slope_error(context: MetricContext[MetricConfig]) -> float:
+@metric
+def slope_error(model: Readable) -> float:
     """Compare the saved model's slope with the simulated data's true slope."""
-    artifact = context.artifacts["model"]
-    assert isinstance(artifact, FileObject)
-    model = json.loads(artifact.read_text(encoding="utf-8"))
-    return abs(model["weight"] - 2.0)
+    fitted = json.loads(model.read_text(encoding="utf-8"))
+    return abs(fitted["weight"] - 2.0)
 
 
 slope = measure(

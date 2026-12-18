@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Iterator
 from itertools import groupby
+from pathlib import Path
 from typing import Any
 
 from . import ontology as o
@@ -11,6 +13,8 @@ from .metrics import (
     MetricSpec,
     RecordedMetric,
     is_recomputed_metric,
+    named_record,
+    recorded_id,
     recorded_observation,
     recorded_value,
 )
@@ -31,11 +35,42 @@ def citations(
     independent = metric is not None and is_recomputed_metric(metric)
     if independent and len(stream) != 1:
         raise o.PublicationError("expected one independent measurement")
-    if metric is not None and metric.metric_id != first.fields[0][0]:
+    if metric is not None and metric.metric_id != recorded_id(first):
         raise o.PublicationError("different metric definition")
+    if named_record(first):
+        refs = []
+        for row in stream:
+            detail = named_record(row)
+            if (
+                detail is None
+                or detail[0] != recorded_id(first)
+                or tuple(k for k, _ in row.fields) != tuple(k for k, _ in first.fields)
+            ):
+                raise o.PublicationError("inconsistent named metric stream")
+            ref = detail[1]
+            if (
+                row.producer.run_id,
+                row.producer.attempt_id,
+                row.producer.stage_id,
+            ) != (
+                first.producer.run_id,
+                first.producer.attempt_id,
+                first.producer.stage_id,
+            ):
+                raise o.PublicationError("mixed history scope")
+            if records is not None:
+                from ._metric_records import validate_recording  # noqa: PLC0415
+
+                validate_recording(records, row, detail)
+            refs.append(ref)
+        if len(set(refs)) != len(refs):
+            raise o.PublicationError("repeated metric occurrence")
+        return tuple(refs)
+    if any(named_record(row) is not None for row in stream):
+        raise o.PublicationError("mixed scalar and named recordings")
     kind = "metric" if independent else "history"
     producer = first.producer
-    name = first.fields[0][0]
+    name = recorded_id(first)
     scope = f"{kind}/{producer.run_id}/{producer.attempt_id}/{producer.stage_id}/{name}"
     declaration = o.Definition(
         purpose="metric",
@@ -53,12 +88,12 @@ def citations(
             row.producer.run_id,
             row.producer.attempt_id,
             row.producer.stage_id,
-            row.fields[0][0],
+            recorded_id(row),
         ) != (
             first.producer.run_id,
             first.producer.attempt_id,
             first.producer.stage_id,
-            first.fields[0][0],
+            recorded_id(first),
         ):
             raise o.PublicationError("mixed history scope")
         context = register(
@@ -88,8 +123,12 @@ def display(row: RecordedMetric) -> dict[str, Any]:
     return {
         **row.producer.model_dump(mode="json", exclude={"evidence"}),
         "observation": recorded_observation(row),
-        "metric_id": row.fields[0][0],
-        "value": recorded_value(row),
+        "metric_id": recorded_id(row),
+        "value": {
+            k: struct.unpack(">d", w.to_bytes(8, "big"))[0] for k, w in row.fields
+        }
+        if named_record(row)
+        else recorded_value(row),
     }
 
 
@@ -98,12 +137,29 @@ def observations(
     references: tuple[ResolvedFileRef, ...],
     metrics: tuple[MetricSpec, ...],
     records: o.Records | None = None,
+    *,
+    root: Path | None = None,
 ) -> Iterator[tuple[RecordedMetric, ResolvedFileRef, o.ArtifactRef]]:
     """Enumerate contiguous native files and preserve their original positions."""
     definitions = {metric.metric_id: metric for metric in metrics}
     pairs = zip(measurements, references, strict=True)
     for ref, rows in groupby(pairs, key=lambda row: row[1]):
         stream = tuple(row for row, _ in rows)
-        refs = citations(stream, definitions.get(stream[0].fields[0][0]), records)
+        spec = definitions.get(recorded_id(stream[0]))
+        if records is not None and named_record(stream[0]):
+            from .storage import ArtifactStore  # noqa: PLC0415
+
+            # The catalog is a derived index. Authenticate an occurrence in
+            # the producing registry before copying its immutable value.
+            with o.Records.transaction(ArtifactStore(root).registry) as source:
+                refs = citations(stream, spec, source)
+                for citation in refs:
+                    if (
+                        records._register(source.read(citation, o.MetricResult))
+                        != citation
+                    ):
+                        raise o.PublicationError("different indexed result")
+        else:
+            refs = citations(stream, spec, records)
         for row, citation in zip(stream, refs, strict=True):
             yield row, ref, citation

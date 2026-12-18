@@ -10,9 +10,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tests import _compiler as portable
 from tests.test_entity_resolution import ROOT, _source
 from viper import _subprocess as subprocess
-from viper import portable
 from viper._cloud import canonical_json_bytes
 from viper._file_identity import identify_path
 from viper._portable_batch import ProjectedCall, evaluate_batch, verify_batch

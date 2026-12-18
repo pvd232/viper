@@ -26,7 +26,7 @@ from .ids import HumanId, RunId, StageId
 from .metrics import MetricSpec
 from .references import FileIdentity
 
-Policy = Literal["bitwise", "absolute", "attribution", "portable_cosine"]
+Policy = Literal["bitwise", "absolute", "attribution", "checked_cosine"]
 Purpose = Literal["measurement", "verification"]
 Positive = Annotated[int, Field(strict=True, gt=0)]
 Token = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
@@ -119,10 +119,10 @@ class DiagnosticPlan(ProtocolModel):
             or entity is None
         ):
             raise ValueError("diagnostic requires a typed signature and source")
-        if self.policy == "portable_cosine" and (
+        if self.policy == "checked_cosine" and (
             self.domain != "zero_norm" or len(signature.names) != 2
         ):
-            raise ValueError("portable cosine requires two inputs and zero_norm")
+            raise ValueError("checked cosine requires two inputs and zero_norm")
         ref = signature.value_type
         if (ref.path, ref.sha256, ref.bytes, ref.symbol) != (
             loader.path,

@@ -12,16 +12,17 @@ two coordinates, `x` followed by `y`. The row numbers identify the three
 points in `A` that you want to average.
 
 ```python
-from viper import portable
+from viper import compiler
 
 columns = ("x", "y")
-a = portable.mean("A", columns, (4, 9, 12))
-b = portable.input("b", columns)
-delta = portable.vsub(a, b)
-distance_squared = portable.dot(delta, delta)
+a = compiler.rows("A", columns, (4, 9, 12)).mean(axis=0)
+b = compiler.input("b", columns)
+delta = a - b
+distance_squared = (delta ** 2).sum()
+formula = distance_squared.to_bytes()
 ```
 
-The [Python test](../../tests/test_portable_expression.py) checks the
+The [Python test](../../tests/test_array_primitives.py) checks the
 formula that these calls build. To work out its value, try these inputs.
 
 | Source | `x` | `y` |
@@ -31,18 +32,32 @@ formula that these calls build. To work out its value, try these inputs.
 | Row 12 of `A` | 6 | 8 |
 | Point `b` | 1 | 2 |
 
-1. `mean` records which rows to average. Their average position is
+1. The selection records which rows to average. Their average position is
    `(4, 6)` because $(2+4+6)/3=4$ and $(4+6+8)/3=6$.
 2. `input` names a point the caller will supply separately. Here `b` is
    `(1, 2)`.
-3. `vsub` subtracts the corresponding coordinates, giving `(3, 4)`.
-4. `dot` multiplies corresponding coordinates and sums the products.
-   Giving it the difference twice computes $3^2+4^2=25$.
+3. Subtraction pairs the coordinates in order, giving `(3, 4)`.
+4. The sum of the squared entries gives $3^2+4^2=25$.
 
-After the Python block runs, `distance_squared` holds a description of
-those steps. The [builder functions](../../src/viper/portable.py) have
-only seen the names and row numbers. An evaluator needs the actual
-coordinates to return 25.
+The [builders](../../src/viper/_array_formula.py) emit a V2 formula for
+advanced callers. Its bytes describe a scalar expression. They contain no
+data or verification result. For ordinary metrics, write the arithmetic in
+a Python function and pass it to `metrics.evaluate`. The NumPy, PyTorch
+and JAX frontends use the [same lowering rules](../../src/viper/_array_algebra.py).
+
+| Operands | Supported arithmetic |
+| --- | --- |
+| Scalars or aligned vectors of the same shape | `+`, `-`, `*`, `/`, signed integer powers |
+| Aligned vectors | Dot product with `@`, coordinate access by a nonnegative index |
+| One vector | `sum()`, `prod()`, `mean()` and population variance |
+| Selected rows | `sum(axis=0)`, `prod(axis=0)` and `mean(axis=0)` |
+
+Use `compiler.scalar(name)` for a scalar input and `compiler.literal(value)`
+for an integer or `fractions.Fraction`. Vector `count()` is available in
+explicit formulas. The array frontends require an explicit population
+correction for PyTorch variance. They reject implicit broadcasting and
+mismatched coordinate order. Every coordinate of a division must be
+defined, even when the formula later selects just one coordinate.
 
 ## Why both points need the same column order
 
@@ -50,6 +65,12 @@ The name `axis` in the code means the ordered column names, here
 `("x", "y")`. If `b` lists `y` first, subtraction would pair the mean
 of the x coordinates with the y coordinate of `b`. Python rejects the
 formula before it sees a single number.
+
+## Reading historical V1 evidence
+
+The remaining V1 examples document how older plans and their generated
+classes are checked. Their wire tags and internal constructors remain
+stable for replay. The current compiler builds V2 expressions.
 
 Here is how [Lean defines a dot product](../../lean/Portable/Expression.lean).
 
@@ -175,17 +196,10 @@ The [integration test](../../tests/test_portable_plan.py) averages rows
 order. IDs 13 and 15 have equal weights. Swapping the IDs leaves the mean
 unchanged. The first row still contains 13. Requesting 15 there fails.
 
-1. Pass the approved producer from `diagnostics.source`, its inventory
-   identity and the identity of the Lean executable to `portable.plan`.
-   Supply named scalar formulas in `fields`. The `keys` mapping gives one
-   ID for a vector and a tuple of IDs for a mean, in the requested row order.
-2. Save `plan.to_bytes()`. Retain `FileIdentity.from_bytes(data)` with the
-   owner of the run, separately from the report and the saved plan.
-3. Use `portable.Plan.restore(data, expected=identity)` to check the saved
-   bytes against the identity the owner retained.
-4. Call `portable.verify(plan, report, artifact=path, checker=binary)` with
-   the JSON report as bytes. VIPER checks the file and executable, reads
-   the IDs and weights from the file, and asks Lean to verify the answers.
+The internal plan builder binds the producer, inventory, selected rows
+and Lean executable to the formula. The owner keeps the plan identity
+independently of both the report and serialized plan. Restoration checks
+that identity before passing the original file and answers to Lean.
 
 The caller establishes which inventory belongs to the producer and keeps
 the plan identity safe. Verification uses a single NPZ file with one set
@@ -194,10 +208,8 @@ rows.
 
 ## How two workers produce one checked record
 
-Create an owner with `diagnostics.new_origin("restart")`. Call
-`portable.execute(plan, artifact=path, checker=binary, origin=owner, store=store)`.
-Keep the returned reference with the owner, separate from the observations.
-It identifies the plan, both executions and the exact bytes of the record.
+The historical executor records the plan, both runs and the exact bytes
+of the record. Its owner keeps the reference separate from observations.
 
 1. VIPER reserves the run, attempt and stage. It starts two fresh processes
    with different execution IDs. Each receives the plan and file locations.
@@ -211,13 +223,9 @@ It identifies the plan, both executions and the exact bytes of the record.
    last check catches it. A failed attempt consumes its ID and publishes
    no checked result.
 
-Call `portable.audit(ref)` with the registered metric result to repeat
-verification. `portable.evidence(ref)` checks its stored document and producer.
-Use the same checker build that the plan identifies.
-
-For a field named `distance`, select `ref.select("distance")` and pass it to
-`portable.value`. The name selects the result inside its immutable owner.
-The plan retains the ordered input rows needed to reproduce that value.
+Replaying a saved result checks the stored document and producer. A field
+name selects the value inside its immutable owner. The plan retains the
+ordered input rows needed to reproduce that value.
 
 ## Naming and types
 

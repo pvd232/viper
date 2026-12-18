@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import torch
 
+from tests import _compiler as portable
 from tests import test_portable_jax_frontend as jax_cases
 from tests import test_portable_torch_frontend as torch_cases
 from tests.test_portable_metric_api import _numpy_groups
@@ -15,7 +16,6 @@ from tests.test_portable_numpy_frontend import _restart
 from tests.test_portable_source_validation import _vector
 from viper import _metric_numpy as runtime
 from viper import _portable_numpy as frontend
-from viper import portable
 from viper.evidence import VerificationError
 
 

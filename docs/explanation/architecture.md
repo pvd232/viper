@@ -228,7 +228,7 @@ For an ordinary [Python metric](../../src/viper/metrics.py), VIPER can
 compare measurements. To check the arithmetic independently, Lean needs a
 definition of the formula. The cosine checker has one built in.
 
-The [portable expression library](../../src/viper/portable.py) lets a
+The [portable expression library](../../src/viper/metrics.py) lets a
 caller describe a formula by combining operations. For example, squared
 distance subtracts two vectors and takes the dot product of the difference
 with itself. [Lean defines each operation](../../lean/Portable/Expression.lean).

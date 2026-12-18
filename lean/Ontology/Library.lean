@@ -2653,7 +2653,7 @@ private def m_ontology : Module :=
 private def m_outputs : Module :=
   ⟨"outputs.py", [
     ⟨"EntitySpec", .signature, ["ProtocolModel"], [
-      ⟨"profile", .constraints, (.specialize "Literal" [(.name "'control-fit/v1'")]), (some "'control-fit/v1'")⟩,
+      ⟨"profile", .constraints, (.specialize "Literal" [(.name "'control-fit/v1'")]), none⟩,
       ⟨"bank_type", .constraints, (.name "Symbol"), none⟩,
       ⟨"value_type", .constraints, (.name "Symbol"), none⟩,
       ⟨"key_field", .constraints, (.name "Symbol"), none⟩,

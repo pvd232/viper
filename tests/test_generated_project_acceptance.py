@@ -261,8 +261,8 @@ from viper import execution
 from viper.artifacts import artifact_path
 from viper.artifact_values import StageArtifactRef
 from viper.authoring import experiment, plan, replicate, stage, variant
-from viper.config import TrainConfig, MetricConfig
-from viper.metrics import metric, measure, min, MetricContext
+from viper.config import TrainConfig
+from viper.metrics import metric, measure, min
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.resume import ResumeState
@@ -284,8 +284,8 @@ def load_model(path):
 def load_checkpoint(path):
     return ResumeState.model_validate_json(path.read_bytes())
 
-@metric(metric_id="loss", mode="stateless")
-def loss(context: MetricContext[MetricConfig], value: float) -> float:
+@metric
+def loss(value: float) -> float:
     return value
 
 @train(config=Settings)
@@ -308,7 +308,7 @@ def fit(context: StageContext[Settings]) -> None:
         momentum = 0.9 * momentum + gradient
         weight -= (0.01 + 0.001 * (random.random() + np.random.random())) * momentum
         position += 1
-    context.metrics["loss"].record(float(np.sum(weight ** 2)), step=position)
+    context.metrics[loss].record(float(np.sum(weight ** 2)), step=position)
     context.outputs["model"].write_text(json.dumps(weight.tolist()))
     saved = ResumeState(
         optimizer_state={"momentum": momentum.tolist()},
