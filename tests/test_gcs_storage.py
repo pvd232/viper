@@ -1033,3 +1033,10 @@ def test_worker_rechecks_saved_gcs_copy(
     result = _finalize(path, operation, [])
     assert result is not None and not result.published
     assert result.error and "payload is missing" in result.error
+
+    # A retry must repair the missing object even though the job is complete.
+    retry = result.model_copy(update={"ready_at": 0.0})
+    _offload.save_operation(path, retry)
+    repaired = _finalize(path, retry, [])
+    assert repaired is not None and repaired.published
+    assert fake.value.objects[key][0] == b"weights"

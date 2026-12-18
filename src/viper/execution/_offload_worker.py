@@ -330,7 +330,21 @@ def _finalize(
             )
             for copy in selected:
                 if isinstance(copy.published, GcsStageResultSnapshotRef):
-                    cloud.verify_copy(copy)
+                    try:
+                        cloud.verify_copy(copy)
+                    except MissingGcsPayload:
+                        # A completed job stays complete across finalization retries.
+                        # Reuse its locked publication path to restore lost bytes.
+                        if not operation.attempts:
+                            raise
+                        inventory = SnapshotInventory(
+                            source=copy.source, source_files=copy.source_files
+                        )
+                        if (
+                            _publish_snapshot(path, operation, inventory, target)
+                            != copy
+                        ):
+                            raise ValueError("repaired copy differs from saved proof")
             register_discovery(
                 cloud,
                 target.destination,
@@ -360,7 +374,7 @@ def _finalize(
 
 
 def _cleanup_published(
-    path: Path, operation: Operation, seen: set[tuple[str, int, int]]
+    path: Path, operation: Operation, seen: set[tuple[str, int, int]], *, resumed: bool
 ) -> float | None:
     """Retry reader holds; reconsider saved denials after policy or binding changes."""
     if operation.cleaned or operation.status != "succeeded":
@@ -374,6 +388,20 @@ def _cleanup_published(
     )
     if state in seen:
         return
+    if resumed and operation.locations and operation.targets:
+        # A deferred cleanup may run long after finalization verified GCS.
+        copies = completed_copies(path, operation)
+        for target in operation.targets:
+            selected = [
+                copy
+                for copy in copies
+                if isinstance(copy.published, GcsStageResultSnapshotRef)
+                and copy_matches_target(copy, target)
+            ]
+            if selected:
+                cloud = ViperCloud.for_target(operation.root, target)
+                for copy in selected:
+                    cloud.verify_copy(copy)
     complete = cleanup_operation(operation.root, operation)
     if complete is None:
         return time.time() + 1
@@ -398,7 +426,7 @@ def drain_once(
     if cleanup_seen is None:
         cleanup_seen = set()
     finalize_candidates: list[tuple[Path, Operation]] = []
-    cleanup_candidates: list[tuple[Path, Operation]] = []
+    cleanup_candidates: list[tuple[Path, Operation, bool]] = []
     pending: dict[str, list[SnapshotInventory]] = {}
     next_wake: float | None = None
     directory = resolve_path(root, ".viper/publications", operation="write")
@@ -413,7 +441,7 @@ def drain_once(
         try:
             operation = load_operation(path)
             if operation.published:
-                cleanup_candidates.append((path, operation))
+                cleanup_candidates.append((path, operation, True))
                 continue
             operation = _recover(path)
             registry = StorageRegistry(root, operation.store)
@@ -458,15 +486,17 @@ def drain_once(
                 continue
             operation = finalized
             if operation.published:
-                cleanup_candidates.append((path, operation))
+                cleanup_candidates.append((path, operation, False))
             elif operation.attempts < _ATTEMPTS:
                 due = max(time.time() + 0.1, operation.ready_at)
                 next_wake = due if next_wake is None else min(due, next_wake)
         except Exception:
             traceback.print_exc()
-    for path, operation in cleanup_candidates:
+    for path, operation, resumed in cleanup_candidates:
         try:
-            retry_at = _cleanup_published(path, operation, cleanup_seen)
+            retry_at = _cleanup_published(
+                path, operation, cleanup_seen, resumed=resumed
+            )
             if retry_at is not None:
                 next_wake = retry_at if next_wake is None else min(retry_at, next_wake)
         except Exception:
