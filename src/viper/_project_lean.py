@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ._metric_signature import project_is_stub
+from ._metric_signature import project_is_stub, project_parameters
 from .specifications import LeanDefinition
 
 _VERSION = "4.37.0"
@@ -36,10 +36,14 @@ _ROOTS = (
     "Nat.brecOn Nat.below Nat.casesOn Nat.rec Unit.unit instOfNatNat Unit Nat "
     "OfNat.ofNat Nat.succ HMul.hMul instMulNat instHAdd PProd HAdd.hAdd "
     "instAddNat instHMul Eq.refl Eq Nat.add Nat.mul Nat.sub Nat.div Nat.mod "
-    "instSubNat instHSub Nat.beq Nat.ble Nat.pred Nat.pow"
+    "instSubNat instHSub Nat.beq Nat.ble Nat.pred Nat.pow "
+    "Int Int.ofNat Int.negSucc Int.instAdd Int.instMul Int.instSub Int.instNegInt "
+    "Neg.neg instOfNat Zero.ofOfNat0 Int.natAbs Int.toNat List List.nil List.cons "
+    "List.foldl List.length List.map List.zipWith List.sum List.casesOn "
+    "List.brecOn List.below List.rec"
 ).split()
 _LIMIT = 32 * 1024 * 1024
-_MAX_NAT = 2**53 - 1
+_MAX_INT = 2**53 - 1
 
 
 def _sha(data: bytes) -> str:
@@ -69,7 +73,7 @@ class ProjectPlan:
 
     spec: LeanDefinition
     identity: str
-    parameter: str
+    parameters: tuple[tuple[str, str], ...]
     python_sha256: str | None
     eligible = False
     reason = "unverified_lean"
@@ -79,31 +83,51 @@ class ProjectPlan:
         """Pin source and execution policy separately from the stage occurrence."""
         if spec.fingerprint() != spec.sha256:
             raise ValueError("project Lean source differs from its pin")
-        if fn.__code__.co_argcount != 1:
-            raise ValueError("expected one natural argument")
-        argument = fn.__code__.co_varnames[0]
         source = textwrap.dedent(inspect.getsource(fn))
         declaration = ast.parse(source).body[0]
         if not isinstance(declaration, ast.FunctionDef):
             raise ValueError("expected a project Lean function")
+        parameters = project_parameters(declaration)
         digest = None if project_is_stub(declaration) else _sha(source.encode())
-        identity = _identity(spec, argument, digest)
-        return cls(spec, identity, argument, digest)
+        identity = _identity(spec, parameters, digest)
+        return cls(spec, identity, parameters, digest)
 
-    def argument(self, *args: Any, **kwargs: Any) -> int:
-        """Validate the exact domain before inspecting or dispatching a call."""
-        if len(args) == 1 and not kwargs:
-            value = args[0]
-        elif not args and tuple(kwargs) == (self.parameter,):
-            value = kwargs[self.parameter]
-        else:
-            raise ValueError("expected one natural argument")
-        if type(value) is not int or not 0 <= value <= _MAX_NAT:
-            raise ValueError("expected an exact nonnegative integer within 53 bits")
-        return value
+    def argument(self, *args: Any, **kwargs: Any) -> bytes:
+        """Bind in declaration order and encode scalars as singleton rows."""
+        if len(args) + len(kwargs) != len(self.parameters):
+            raise ValueError("unexpected Lean arguments")
+        worker = _active.get().get(self.identity)
+        rows = []
+        count = 0
+        for index, (name, kind) in enumerate(self.parameters):
+            if index < len(args):
+                value = args[index]
+            elif name in kwargs:
+                value = kwargs[name]
+            else:
+                raise ValueError("unexpected Lean arguments")
+            if kind == "int":
+                row = (value,)
+            else:
+                if type(value) is not (list if kind == "list[int]" else tuple):
+                    raise ValueError("expected the declared integer vector type")
+                row = value
+            count += len(row)
+            if count > 65536:
+                raise ValueError("Lean input exceeds 65536 integers")
+            # Take one snapshot, then validate and serialize those same values.
+            frozen = tuple(row)
+            natural = worker is not None and worker.domains[index].startswith("nat")
+            for x in frozen:
+                if type(x) is not int or abs(x) > _MAX_INT:
+                    raise ValueError("expected an exact integer within 53 bits")
+                if natural and x < 0:
+                    raise ValueError("expected a nonnegative Lean natural")
+            rows.append(frozen)
+        return json.dumps(rows, separators=(",", ":")).encode()
 
     def evaluate(self, *args: Any, **kwargs: Any) -> tuple[int, tuple[str, ...]]:
-        """Dispatch a scalar to the fixed evaluator without invoking Python."""
+        """Dispatch validated inputs without invoking project Python."""
         value = self.argument(*args, **kwargs)
         worker = _active.get().get(self.identity)
         if worker is None:
@@ -113,14 +137,18 @@ class ProjectPlan:
             self.spec.sha256,
             worker.challenge,
             worker.solution,
-            _sha(str(value).encode()),
+            _sha(value),
             _sha(str(result).encode()),
         )
 
 
-def _identity(spec: LeanDefinition, parameter: str, python_sha256: str | None) -> str:
+def _identity(
+    spec: LeanDefinition,
+    parameters: tuple[tuple[str, str], ...],
+    python_sha256: str | None,
+) -> str:
     """Keep direct calls and checks of distinct Python implementations separate."""
-    fields = [spec.sha256, _policy(), parameter]
+    fields = [spec.sha256, _policy(), parameters]
     if python_sha256 is not None:
         fields.extend(("python-fallback", python_sha256))
     return _sha(json.dumps(fields).encode())
@@ -310,6 +338,7 @@ class _Worker:
     child: subprocess.Popen[bytes]
     challenge: str
     solution: str
+    domains: tuple[str, ...] = ()
     failed: bool = False
 
     def read(self) -> bytes:
@@ -328,15 +357,23 @@ class _Worker:
                 return bytes(line)
         return b""
 
-    def call(self, value: int) -> int:
+    def call(self, value: bytes) -> int:
         if self.failed or self.child.stdin is None:
             raise ValueError("Lean evaluator closed")
         self.failed = True
         key = uuid.uuid4().hex.encode()
-        self.child.stdin.write(key + b" " + str(value).encode() + b"\n")
-        self.child.stdin.flush()
-        match = re.fullmatch(key + rb" (0|[1-9][0-9]{0,15})\n", self.read())
-        if not match or int(match[1]) > _MAX_NAT:
+        # Vector requests can exceed pipe capacity. Bound each write and the
+        # total time spent waiting for the worker to consume this request.
+        pending = memoryview(key + b" " + value + b"\n")
+        deadline = time.monotonic() + 90
+        fd = self.child.stdin.fileno()
+        while pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([], [fd], [], remaining)[1]:
+                raise ValueError("Lean evaluator unavailable")
+            pending = pending[os.write(fd, pending[: select.PIPE_BUF]) :]
+        match = re.fullmatch(key + rb" (0|-?[1-9][0-9]{0,15})\n", self.read())
+        if not match or abs(int(match[1])) > _MAX_INT:
             raise ValueError("invalid or inexact Lean result")
         self.failed = False
         return int(match[1])
@@ -347,7 +384,7 @@ def _start(plan: ProjectPlan) -> Iterator[_Worker]:
     spec = plan.spec
     sources = spec.snapshot()
     if spec.digest(sources) != spec.sha256 or plan.identity != _identity(
-        spec, plan.parameter, plan.python_sha256
+        spec, plan.parameters, plan.python_sha256
     ):
         raise ValueError("Lean source or evaluator policy changed")
     if sys.platform != "linux" or not Path(_BWRAP).is_file():
@@ -403,8 +440,16 @@ def _start(plan: ProjectPlan) -> Iterator[_Worker]:
         ) as child:
             worker = _Worker(child, _sha(challenge), _sha(solution))
             try:
-                if worker.read() != b"ready\n":
+                ready = re.fullmatch(
+                    rb"ready ((?:nat|int)s?(?:,(?:nat|int)s?){0,15})\n", worker.read()
+                )
+                if not ready:
                     raise ValueError("Lean replay or compilation failed")
+                worker.domains = tuple(ready[1].decode().split(","))
+                if tuple(d.endswith("s") for d in worker.domains) != tuple(
+                    kind != "int" for _, kind in plan.parameters
+                ):
+                    raise ValueError("Python and Lean parameter shapes disagree")
                 yield worker
             finally:
                 if child.poll() is None:

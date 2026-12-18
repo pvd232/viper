@@ -14,22 +14,56 @@ set_option maxHeartbeats 8000000
 private def readExport (path : String) : IO LeanExport.ExportedEnv :=
   IO.FS.withFile path .read fun handle => LeanExport.parseStream (.ofHandle handle)
 
-private def serve (fn : Nat → Nat) : IO Unit := do
+-- Derive one adapter from the replayed type. The only dynamic expression
+-- applied to an input is the named, kernel-checked definition.
+private def adapter (entry : Name) (ty : Expr) : MetaM (Array String × Expr) := do
+  Meta.withLocalDeclD `inputs (mkConst ``ViperInputs) fun inputs => do
+    let mut args := #[]
+    let mut body := mkConst entry
+    let mut result := ty
+    while let .forallE _ dom rest .default := result do
+      if args.size ≥ 16 || rest.hasLooseBVars then throwError "invalid Lean parameters"
+      let (tag, decoder) ←
+        if dom == mkConst ``Nat then pure ("nat", ``viperNat)
+        else if dom == mkConst ``Int then pure ("int", ``viperInt)
+        else if dom == mkApp (mkConst ``List [.zero]) (mkConst ``Nat) then
+          pure ("nats", ``viperNats)
+        else if dom == mkApp (mkConst ``List [.zero]) (mkConst ``Int) then
+          pure ("ints", ``viperInts)
+        else throwError "unsupported Lean argument"
+      body := mkApp body (mkApp2 (mkConst decoder) inputs (mkNatLit args.size))
+      args := args.push tag
+      result := rest
+    if args.isEmpty then throwError "expected a function"
+    if result == mkConst ``Nat then
+      body := mkApp (mkConst ``Int.ofNat) body
+    else unless result == mkConst ``Int do throwError "unsupported Lean result"
+    return (args, ← Meta.mkLambdaFVars #[inputs] body)
+
+private def serve (types : Array String) (fn : ViperInputs → Int) : IO Unit := do
   let input ← IO.getStdin
   let output ← IO.getStdout
-  output.putStrLn "ready"
+  output.putStrLn ("ready " ++ String.intercalate "," types.toList)
   output.flush
   repeat
     let line ← input.getLine
     if line.isEmpty then break
     let [key, text] := line.trimAscii.toString.splitOn " " | throw (IO.userError "bad request")
-    let some n := text.toNat? | throw (IO.userError "bad natural")
-    let value := fn n
-    if value > 9007199254740991 then throw (IO.userError "outside exact integer range")
+    let .ok rows := Json.parse text >>= fromJson? (α := ViperInputs)
+      | throw (IO.userError "invalid integer rows")
+    unless rows.size == types.size do throw (IO.userError "invalid arity")
+    let mut count := 0
+    for row in rows, tag in types do
+      count := count + row.length
+      if count > 65536 || (!tag.endsWith "s" && row.length != 1) ||
+          row.any (fun x => x.natAbs > 9007199254740991 || (tag.startsWith "nat" && x < 0)) then
+        throw (IO.userError "invalid input domain")
+    let value := fn rows
+    if value.natAbs > 9007199254740991 then throw (IO.userError "outside exact integer range")
     output.putStrLn s!"{key} {value}"
     output.flush
 
-private unsafe def prepare : MetaM (Nat → Nat) := do
+private unsafe def prepare : MetaM (Array String × (ViperInputs → Int)) := do
   let entry := (← IO.FS.readFile "entry").toName
   let src ← readExport "Solution.ndjson"
   let trusted ← readExport "Init.ndjson"
@@ -54,16 +88,17 @@ private unsafe def prepare : MetaM (Nat → Nat) := do
   let checked ← base.toKernelEnv.replay additions
   setEnv (Environment.ofKernelEnv checked)
   let some (.defnInfo d) := checked.find? entry | throwError "expected a definition"
-  unless d.levelParams.isEmpty && d.type == (← mkArrow (mkConst ``Nat) (mkConst ``Nat)) do
-    throwError "expected Nat → Nat"
+  unless d.levelParams.isEmpty do throwError "unexpected universe parameters"
+  let (types, expr) ← adapter entry d.type
   for n in src.constOrder do
     if let some ci := additions[n]? then
       unless checked.find? n == some ci do throwError "replay mismatch"
       if ci.isDefinition then Lean.compileDecls #[n]
-  -- evalExpr requires a matching host type. Both the kernel declaration and
-  -- the compiler's expected type are checked before this conversion.
-  let fn ← Lean.Meta.evalExpr (Nat → Nat) d.type (mkConst entry)
-  return fn
+  -- Check the complete application against one fixed host type before evaluation.
+  let expected ← mkArrow (mkConst ``ViperInputs) (mkConst ``Int)
+  Meta.check expr
+  unless ← Meta.isDefEq (← Meta.inferType expr) expected do throwError "invalid adapter"
+  return (types, ← Meta.evalExpr (ViperInputs → Int) expected expr)
 
 unsafe def main : IO Unit := do
   initSearchPath (← findSysroot)
@@ -74,4 +109,4 @@ unsafe def main : IO Unit := do
                              maxHeartbeats := 8000000000}
   let (fn, state, _) ← prepare.toIO ctx {env := env.setMainModule `EntryPoint}
   if state.messages.hasErrors then throw (IO.userError "compilation failed")
-  serve fn
+  serve fn.1 fn.2

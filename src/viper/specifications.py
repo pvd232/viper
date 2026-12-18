@@ -93,7 +93,7 @@ def _fingerprint(
 
 @dataclass(frozen=True)
 class LeanDefinition:
-    """Declare a pinned Nat → Nat definition and its recurrence obligations.
+    """Declare a pinned integer-valued Lean definition and its proof obligations.
 
     The root contains Challenge.lean and Solution.lean. Only VIPER's managed
     stage evaluator can execute this binding. Use an ellipsis for direct Lean
@@ -137,7 +137,7 @@ class LeanDefinition:
         return self.digest(self.snapshot())
 
     def digest(self, sources: tuple[bytes, bytes]) -> str:
-        """Bind the exact captured bytes and argument encoding."""
+        """Keep the original source pin stable. The plan binds the argument types."""
         material = [
             "viper/lean-nat/1",
             self.definition,

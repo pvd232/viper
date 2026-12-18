@@ -323,8 +323,8 @@ def metric(
 ) -> Decorated | Callable[[Decorated], Decorated]:
     """Declare a Python metric, optionally binding a mathematical specification.
 
-    A project LeanDefinition on a Python function checks unsupported natural
-    number calls against Lean. An ellipsis body delegates directly to Lean.
+    A project LeanDefinition on a Python function checks unsupported integer
+    scalar and vector calls against Lean. An ellipsis body delegates directly to Lean.
     Rational specifications can require selected fields from prior results.
     """
     if specification is not None and joint is not None:

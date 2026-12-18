@@ -304,9 +304,23 @@ VIPER rejects earlier records that omit it.
 
 ### Evaluate a project Lean definition
 
-Use [LeanDefinition](../../src/viper/specifications.py) for a single
-`Nat → Nat` computation in a stage. The [factorial example](../../tests/test_project_lean.py)
-includes the Lean source, signature, diagnostic and reload checks.
+Use [LeanDefinition](../../src/viper/specifications.py) for an integer-valued
+function in a stage. The [working examples](../../tests/test_project_lean.py)
+cover factorial, a recursive list sum and a weighted sum with a signed bias.
+
+| Python annotation | Lean argument | Accepted values |
+|---|---|---|
+| `int` | `Nat` or `Int` | One integer |
+| `list[int]` | `List Nat` or `List Int` | A list of integers |
+| `tuple[int, ...]` | `List Nat` or `List Int` | A tuple of integers |
+
+Declare 1 to 16 required positional-or-keyword arguments and return one
+`int` corresponding to `Nat` or `Int`. VIPER matches each argument in declaration
+order against the replayed Lean type before opening the stage. For example,
+`def score(xs: list[int], weights: tuple[int, ...], bias: int) -> int: ...`
+can bind to `List Int → List Nat → Int → Int`. Each weight must be nonnegative.
+Vector order, length and empty vectors are preserved. The supplied definition
+determines how to handle vectors of different lengths.
 
 1. Put a reviewed `Challenge.lean` and a self-contained `Solution.lean` in
    one workspace directory. In the challenge, declare the definition hole and
@@ -339,8 +353,10 @@ are eligible. Each stage reuses a dedicated worker per plan. Planning reads
 the pinned files without running Lean. Stage startup performs admission
 even when the first request will require certification.
 
-The public range is 0 through 2⁵³ − 1 for both input and output. VIPER
-rejects other values, unsupported types, failed checks and unavailable
+Every input element and the result must have absolute value below 2⁵³.
+`Nat` also requires a nonnegative value. A request holds at most 65,536
+integers across all arguments. VIPER rejects booleans, floats, nested lists,
+changes to input values during comparison, failed checks and unavailable
 isolation. The [worker](../../src/viper/_lean_metric/Run.lean) receives only
 the validated declarations and trusted runtime. Project elaboration may run
 code inside the build sandbox. Trust the challenge author, VIPER, the local

@@ -196,22 +196,51 @@ def _array_annotation(node: ast.expr | None) -> bool:
     )
 
 
+def project_parameters(fn: ast.FunctionDef) -> tuple[tuple[str, str], ...]:
+    """Read the integer ABI without evaluating any project annotations."""
+    args = fn.args
+    if (
+        args.posonlyargs
+        or args.kwonlyargs
+        or args.vararg
+        or args.kwarg
+        or args.defaults
+        or not 1 <= len(args.args) <= 16
+        or _annotation(fn.returns) != "int"
+    ):
+        raise ValueError(
+            "expected 1 to 16 required integer inputs and an integer result"
+        )
+    params = []
+    for arg in args.args:
+        node = arg.annotation
+        if isinstance(node, ast.Constant) and type(node.value) is str:
+            try:
+                node = ast.parse(node.value, mode="eval").body
+            except SyntaxError as exc:
+                raise ValueError("invalid integer annotation") from exc
+        spelling = ast.unparse(node) if node is not None else ""
+        if spelling not in ("int", "list[int]", "tuple[int, ...]"):
+            raise ValueError("expected int, list[int] or tuple[int, ...]")
+        params.append((arg.arg, spelling))
+    return tuple(params)
+
+
 def _direct_parameters(
     fn: ast.FunctionDef, specification: SpecificationBinding | None = None
 ) -> bool:
-    """Allow the same unary integer signature with or without a Lean binding."""
+    """Use the same integer signatures with and without a Lean binding."""
     args = fn.args
-    project = specification is not None and specification.kind == "project-lean"
-    if project or specification is None:
-        match args.args:
-            case [ast.arg(annotation=ast.Name(id="int") | ast.Constant(value="int"))]:
-                return (
-                    not args.posonlyargs
-                    and not args.kwonlyargs
-                    and _annotation(fn.returns) == "int"
-                )
-        if project:
-            return False
+    if specification is not None and specification.kind == "project-lean":
+        project_parameters(fn)
+        return True
+    if specification is None:
+        try:
+            project_parameters(fn)
+        except ValueError:
+            pass
+        else:
+            return True
     if specification is not None and specification.kind == "rational":
         return all(
             p.annotation is None or _annotation(p.annotation) in ("Fraction", "int")

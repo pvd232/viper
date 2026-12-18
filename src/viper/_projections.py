@@ -208,8 +208,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._portable_types.Expression': ('definition', ()),  # noqa: E501
     'viper._portable_wide.Dot': ('implementation', (('behavior', 'span'), ('behavior', 'left'), ('behavior', 'right'), ('behavior', 'direct'))),  # noqa: E501
     'viper._progress.Reporter': ('implementation', ()),  # noqa: E501
-    'viper._project_lean.ProjectPlan': ('definition', (('definition', 'spec'), ('definition', 'identity'), ('arguments', 'parameter'), ('evidence', 'python_sha256'))),  # noqa: E501
-    'viper._project_lean._Worker': ('implementation', (('context', 'child'), ('evidence', 'challenge'), ('evidence', 'solution'), ('context', 'failed'))),  # noqa: E501
+    'viper._project_lean.ProjectPlan': ('definition', (('definition', 'spec'), ('definition', 'identity'), ('arguments', 'parameters'), ('evidence', 'python_sha256'))),  # noqa: E501
+    'viper._project_lean._Worker': ('implementation', (('context', 'child'), ('evidence', 'challenge'), ('evidence', 'solution'), ('context', 'domains'), ('context', 'failed'))),  # noqa: E501
     'viper._rate_compiler.RatePlan': ('definition', (('behavior', 'fn'), ('definition', 'spec'), ('constraints', 'contract'), ('definition', 'identity'), ('evidence', 'checker'), ('arguments', 'columns'))),  # noqa: E501
     'viper._rational_spec.RationalPlan': ('definition', (('behavior', 'fn'), ('definition', 'spec'), ('definition', 'packet'), ('evidence', 'proof'), ('definition', 'identity'), ('evidence', 'checker'), ('source', 'source_digest'), ('constraints', 'bindings'), ('constraints', 'same_result'), ('arguments', 'arguments'))),  # noqa: E501
     'viper._registered.RegisteredPlan': ('definition', (('definition', 'spec'), ('definition', 'identity'), ('evidence', 'checker'), ('source', 'source'))),  # noqa: E501

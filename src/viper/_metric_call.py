@@ -1113,6 +1113,8 @@ def project_result(
     raw, sources = project.evaluate(*args, **kwargs)
     if implementation is not None:
         actual = implementation(*args, **kwargs)
+        if hashlib.sha256(project.argument(*args, **kwargs)).hexdigest() != sources[-2]:
+            raise metrics.MetricError("Python changed project Lean inputs")
         if type(actual) is not int or actual != raw:
             raise metrics.MetricError("Python result disagrees with project Lean")
     return native_output(

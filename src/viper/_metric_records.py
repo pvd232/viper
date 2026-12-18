@@ -520,8 +520,8 @@ def _native_observation(records, ref, metric, app):
         value = struct.unpack(">d", metric.fields[0][1].to_bytes(8, "big"))[0]
         if (
             not value.is_integer()
-            or not 0 <= value < 2**53
-            or metric.fields[0][1] >> 63
+            or abs(value) >= 2**53
+            or metric.fields[0][1] == 1 << 63
             or hashlib.sha256(str(int(value)).encode()).hexdigest() != obs.sources[-1]
         ):
             raise VerificationError("recorded value differs from Lean output")

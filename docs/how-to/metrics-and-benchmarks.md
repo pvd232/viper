@@ -26,8 +26,8 @@ unsupported call, VIPER records the native result and the reason. Use
 
 Add `@metric(specification=...)` to bind a particular mathematical definition.
 For a project [Lean definition](../reference/api.md#evaluate-a-project-lean-definition)
-over natural numbers, a Python body requests a comparison on each unsupported
-call. An ellipsis delegates the calculation directly to Lean. The
+over integer scalars and vectors, a Python body requests a comparison on each
+unsupported call. An ellipsis delegates the calculation directly to Lean. The
 [publication workflow](../reference/api.md#verify-a-measurement-and-its-document)
 requires a supported specification and a verified stage result.
 

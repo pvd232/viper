@@ -540,7 +540,7 @@ private def m__metric_signature : Module :=
       ⟨"annotated", .value, (.name "bool"), (some "Field(strict=True)")⟩,
       ⟨"specification", .definition, (.either (.name "SpecificationBinding") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩
     ], ["check_layout"]⟩
-  ], ["registered_reference", "registered_implementation", "registered_signature", "_array_annotation", "_direct_parameters", "project_is_stub", "_array_shape", "_annotation", "_function", "_context_role", "_metric_decorator", "check_source", "derive", "check_assignments"]⟩
+  ], ["registered_reference", "registered_implementation", "registered_signature", "_array_annotation", "project_parameters", "_direct_parameters", "project_is_stub", "_array_shape", "_annotation", "_function", "_context_role", "_metric_decorator", "check_source", "derive", "check_assignments"]⟩
 
 private def m__modules : Module :=
   ⟨"_modules.py", [
@@ -1390,13 +1390,14 @@ private def m__project_lean : Module :=
     ⟨"ProjectPlan", .definition, [], [
       ⟨"spec", .definition, (.name "LeanDefinition"), none⟩,
       ⟨"identity", .definition, (.name "str"), none⟩,
-      ⟨"parameter", .arguments, (.name "str"), none⟩,
+      ⟨"parameters", .arguments, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "str")]), (.name "...")]), none⟩,
       ⟨"python_sha256", .evidence, (.either (.name "str") (.name "None")), none⟩
     ], ["bind", "argument", "evaluate"]⟩,
     ⟨"_Worker", .implementation, [], [
       ⟨"child", .context, (.specialize "subprocess.Popen" [(.name "bytes")]), none⟩,
       ⟨"challenge", .evidence, (.name "str"), none⟩,
       ⟨"solution", .evidence, (.name "str"), none⟩,
+      ⟨"domains", .context, (.specialize "tuple" [(.name "str"), (.name "...")]), (some "()")⟩,
       ⟨"failed", .context, (.name "bool"), (some "False")⟩
     ], ["read", "call"]⟩
   ], ["_sha", "_policy", "_identity", "_limited", "_sandbox", "_run", "_export", "_compare", "_start", "project_service"]⟩
