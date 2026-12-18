@@ -477,6 +477,12 @@ def build_parser() -> ArgumentParser:
     ):
         command = paper_commands.add_parser(action, help=description)
         add_root(command)
+        if action == "build":
+            command.add_argument(
+                "--logo",
+                action="store_true",
+                help="add the VIPER coil to the last page",
+            )
         command.add_argument(
             "bindings",
             nargs="?",

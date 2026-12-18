@@ -426,9 +426,18 @@ VIPER replays the cited computations, creates the macros and checks that TeX
 read the generated file. A successful build publishes `metrics.tex`,
 `main.pdf` and `main.viper.json` beside the source. Reserve these paths for VIPER.
 
+New builds require Poppler's `pdfinfo` and embed the VIPER version and a
+SHA-256 digest of the ordered result bindings in the PDF information dictionary.
+Use `paper.build(logo=True)` or `viper paper build --logo` to add a 16 mm high
+vector coil (`#DC2912`) to the last page. Reserve 12 mm margins and space for the logo at
+the bottom right. The logo is decorative and off by default. The receipt
+covers the complete PDF in either mode.
+
 Run `viper paper verify` to replay the claims and compare the current local
 sources, generated commands and PDF with the receipt. Both commands execute
-the trusted bindings script. Keep the receipt in independently trusted
+the trusted bindings script. Verification checks the embedded digest against
+the replayed bindings for version 2 receipts. Version 1 receipts retain their
+original checks. Keep the receipt in independently trusted
 version history. The recorder establishes that TeX opened the file. Authors
 remain responsible for macro placement, captions and interpretation.
 

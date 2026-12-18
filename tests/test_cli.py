@@ -736,10 +736,16 @@ def test_local_paper_commands(
         "paper = Paper('main.tex')\n"
     )
     monkeypatch.chdir(folder)
-    monkeypatch.setattr(Paper, "build", lambda self: folder / "built.pdf")
+    monkeypatch.setattr(
+        Paper,
+        "build",
+        lambda self, *, logo: folder / ("logo.pdf" if logo else "built.pdf"),
+    )
     monkeypatch.setattr(Paper, "verify", lambda self: folder / "verified.pdf")
     assert main(["paper", "build"]) == 0
     assert capsys.readouterr().out.strip() == str(folder / "built.pdf")
+    assert main(["paper", "build", "--logo"]) == 0
+    assert capsys.readouterr().out.strip() == str(folder / "logo.pdf")
     assert main(["--json", "paper", "verify", str(bindings)]) == 0
     output = capsys.readouterr()
     assert "local diagnostic" in output.err

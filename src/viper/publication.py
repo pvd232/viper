@@ -541,9 +541,9 @@ class Paper:
             )
         return "".join(commands).encode("ascii"), bindings
 
-    def build(self) -> Path:
-        """Verify the bound results, generate the commands and compile the PDF."""
-        return _paper_build.build(self._source, *self._render())
+    def build(self, *, logo: bool = False) -> Path:
+        """Replay claims and compile the PDF with an optional last-page coil."""
+        return _paper_build.build(self._source, *self._render(), logo=logo)
 
     def verify(self) -> Path:
         """Replay the bindings and check the existing paper against its receipt."""

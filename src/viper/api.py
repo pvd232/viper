@@ -1366,7 +1366,11 @@ def export_run(
 
 
 def _paper(
-    operation: Literal["build_paper", "verify_paper"], bindings: Path, root: Path | None
+    operation: Literal["build_paper", "verify_paper"],
+    bindings: Path,
+    root: Path | None,
+    *,
+    logo: bool = False,
 ) -> Path:
     """Execute a trusted local bindings script in the selected storage scope."""
     with _errors(operation, bindings=bindings):
@@ -1390,16 +1394,21 @@ def _paper(
                     "invalid_document",
                     "bindings must define paper as a Paper",
                 )
-            return paper.build() if operation == "build_paper" else paper.verify()
+            return (
+                paper.build(logo=logo) if operation == "build_paper" else paper.verify()
+            )
 
 
 @_operation("build_paper", "excluded")
 def build_paper(
-    *, bindings: Path = Path("paper/bindings.py"), root: Path | None = None
+    *,
+    bindings: Path = Path("paper/bindings.py"),
+    root: Path | None = None,
+    logo: bool = False,
 ) -> BuildPaperSuccess:
     """Run trusted local Python bindings and build the paper PDF."""
     return BuildPaperSuccess(
-        operation="build_paper", result=_paper("build_paper", bindings, root)
+        operation="build_paper", result=_paper("build_paper", bindings, root, logo=logo)
     )
 
 

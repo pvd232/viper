@@ -129,7 +129,7 @@ include = ["viper*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.pyi"]
-viper = ["py.typed", "_portable_energy.c", "_portable_radix.c", "_portable_moments.cu", "_packed_words.c"]
+viper = ["py.typed", "_viper_coil.pdf", "_portable_energy.c", "_portable_radix.c", "_portable_moments.cu", "_packed_words.c"]
 
 [tool.pyrefly]
 project-includes = ["setup.py", "src/viper", "tests", "tools"]

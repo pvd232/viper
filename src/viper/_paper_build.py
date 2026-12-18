@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
+from importlib.metadata import version
 from pathlib import Path
 
 from . import _subprocess as subprocess
@@ -80,12 +81,62 @@ def _inputs(source: Path) -> dict[str, str]:
     return inputs
 
 
+def _evidence(bindings: list[dict[str, str]]) -> str:
+    """Commit to the ordered replayed claims, including field and format."""
+    return _digest(json.dumps(bindings, sort_keys=True, separators=(",", ":")).encode())
+
+
+def _prepare(root: Path, digest: str, logo: bool) -> None:
+    """Inject PDF information and optional artwork only in the build directory."""
+    hook = root / "viper-paper.tex"
+    coil = root / "viper-coil.pdf"
+    if hook.exists() or (logo and coil.exists()):
+        raise VerificationError("paper input conflicts with VIPER build assets")
+    release = version("viper-provenance")
+    code = rf"\pdfinfo{{/ViperVersion({release})/ViperEvidenceSHA256({digest})}}"
+    if logo:
+        coil.write_bytes(Path(__file__).with_name("_viper_coil.pdf").read_bytes())
+        code += r"""
+\AddToHook{shipout/lastpage}{%
+  \pdfximage height 16mm {viper-coil.pdf}%
+  \hbox to \dimexpr\paperwidth-\pdfhorigin\relax{\hfill
+    \lower\dimexpr\paperheight-\pdfvorigin-12mm\relax\hbox{\pdfrefximage\pdflastximage}%
+    \kern12mm}%
+}
+"""
+    hook.write_text(code, encoding="ascii")
+
+
+def _check_metadata(pdf: bytes, digest: str) -> str:
+    """Read the document information dictionary from the exact bytes being hashed."""
+    try:
+        result = subprocess.run(
+            ["pdfinfo", "-custom", "-"], input=pdf, capture_output=True
+        )
+    except FileNotFoundError as exc:
+        raise VerificationError("paper metadata requires Poppler's pdfinfo") from exc
+    if result.returncode:
+        raise VerificationError("cannot read paper metadata")
+    fields = {}
+    for line in result.stdout.decode(errors="replace").splitlines():
+        key, _, value = line.partition(":")
+        if key in ("ViperEvidenceSHA256", "ViperVersion"):
+            if key in fields:
+                raise VerificationError("duplicate VIPER metadata")
+            fields[key] = value.strip()
+    if fields.get("ViperEvidenceSHA256") != digest or not fields.get("ViperVersion"):
+        raise VerificationError("PDF metadata differs from replayed bindings")
+    return fields["ViperVersion"]
+
+
 def _receipt(
     source: Path,
     inputs: dict[str, str],
     macros: bytes,
     bindings: list[dict[str, str]],
     pdf: bytes,
+    *,
+    legacy: bool = False,
 ) -> bytes:
     """Bind replayed identities to the exact rendered files."""
     if not pdf.startswith(b"%PDF-") or not macros or not bindings:
@@ -98,6 +149,13 @@ def _receipt(
         "metrics_sha256": _digest(macros),
         "pdf_sha256": _digest(pdf),
     }
+    if not legacy:
+        digest = _evidence(bindings)
+        record.update(
+            version=2,
+            evidence_sha256=digest,
+            viper_version=_check_metadata(pdf, digest),
+        )
     return (json.dumps(record, sort_keys=True, indent=2) + "\n").encode()
 
 
@@ -113,7 +171,9 @@ def _publish(path: Path, data: bytes) -> None:
             pending.unlink(missing_ok=True)
 
 
-def build(source: Path, macros: bytes, bindings: list[dict[str, str]]) -> Path:
+def build(
+    source: Path, macros: bytes, bindings: list[dict[str, str]], *, logo: bool = False
+) -> Path:
     """Publish a fresh PDF and write the receipt last as the commit marker."""
     metrics, pdf, receipt = _paths(source)
     inputs = _inputs(source)
@@ -127,10 +187,13 @@ def build(source: Path, macros: bytes, bindings: list[dict[str, str]]) -> Path:
             (root / name).write_bytes(data)
         generated = root / metrics.name
         generated.write_bytes(macros)
+        _prepare(root, _evidence(bindings), logo)
         result = subprocess.run(
             [
                 "latexmk",
                 "-norc",
+                f"-jobname={source.stem}",
+                r"-usepretex=\input{viper-paper.tex}",
                 "-pdf",
                 "-recorder",
                 "-interaction=nonstopmode",
@@ -187,7 +250,15 @@ def verify(source: Path, macros: bytes, bindings: list[dict[str, str]]) -> Path:
         raise VerificationError("paper outputs or receipt missing")
     if metrics.read_bytes() != macros:
         raise VerificationError("metrics.tex differs from replayed bindings")
-    expected = _receipt(source, _inputs(source), macros, bindings, pdf.read_bytes())
-    if receipt.read_bytes() != expected:
+    saved = receipt.read_bytes()
+    try:
+        record = json.loads(saved)
+    except ValueError as exc:
+        raise VerificationError("invalid paper receipt") from exc
+    legacy = isinstance(record, dict) and record.get("version") == 1
+    expected = _receipt(
+        source, _inputs(source), macros, bindings, pdf.read_bytes(), legacy=legacy
+    )
+    if saved != expected:
         raise VerificationError("paper, bindings or PDF differ from the receipt")
     return pdf

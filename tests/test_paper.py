@@ -9,7 +9,7 @@ import pytest
 
 from tests.test_documentation_workflows import run_documented_script
 from tests.test_metric_stage_public import _CLUSTER_STAGE
-from viper import _paper_build, metrics, publication
+from viper import _paper_build, _subprocess, metrics, publication
 from viper.evidence import VerificationError
 from viper.ontology import ArtifactRef
 
@@ -35,8 +35,8 @@ def test_binding_validation_and_rounding() -> None:
 
 
 @pytest.mark.skipif(
-    not shutil.which("latexmk") or not shutil.which("pdflatex"),
-    reason="requires latexmk and pdflatex",
+    not all(shutil.which(tool) for tool in ("latexmk", "pdflatex", "pdfinfo")),
+    reason="requires latexmk, pdflatex and pdfinfo",
 )
 def test_paper_receipt_and_failed_build(tmp_path: Path) -> None:
     """Require recorded TeX input and reject drift in each published file."""
@@ -89,3 +89,63 @@ assert not Path("metrics.tex").exists()
 """,
         files={"samples.json": '{"points":[[0],[1],[4],[5]],"centers":[[0],[5]]}'},
     )
+
+
+@pytest.mark.skipif(
+    not all(
+        shutil.which(tool) for tool in ("latexmk", "pdflatex", "pdfinfo", "pdftoppm")
+    ),
+    reason="requires TeX and Poppler",
+)
+def test_last_page_logo_and_evidence(tmp_path: Path) -> None:
+    """Check the rendered coil and the same binding digest in both modes."""
+    source = tmp_path / "article.tex"
+    source.write_text(
+        r"\documentclass{article}\input{metrics.tex}"
+        r"\begin{document}\Score\newpage\Score\end{document}"
+    )
+    commands = rb"\newcommand{\Score}{7}"
+    bindings = [{"name": "Score", "value": "7"}]
+    receipt = source.with_suffix(".viper.json")
+
+    def red_bounds(page: int) -> tuple[int, int, int] | None:
+        # At 127 dpi, five pixels measure one millimetre.
+        raster = _subprocess.run(
+            [
+                "pdftoppm",
+                "-r",
+                "127",
+                "-f",
+                str(page),
+                "-singlefile",
+                pdf,
+            ],
+            check=True,
+            capture_output=True,
+        )
+        magic, size, limit, pixels = raster.stdout.split(b"\n", 3)
+        assert (magic, limit) == (b"P6", b"255")
+        width, height = map(int, size.split())
+        red = [
+            divmod(i, width)
+            for i, green in enumerate(pixels[1::3])
+            if green < 100 and pixels[i * 3] > 200
+        ]
+        if not red:
+            return None
+        assert bytes.fromhex("dc2912") in pixels
+        rows, cols = zip(*red, strict=True)
+        return max(rows) - min(rows) + 1, width - max(cols) - 1, height - max(rows) - 1
+
+    pdf = _paper_build.build(source, commands, bindings)
+    original = json.loads(receipt.read_bytes())
+    assert red_bounds(1) is None and red_bounds(2) is None
+    _paper_build.build(source, commands, bindings, logo=True)
+    branded = json.loads(receipt.read_bytes())
+    assert original["evidence_sha256"] == branded["evidence_sha256"]
+    assert original["pdf_sha256"] != branded["pdf_sha256"]
+    assert red_bounds(1) is None
+    assert red_bounds(2) == pytest.approx((80, 60, 60), abs=2)
+    assert _paper_build.verify(source, commands, bindings) == pdf
+    with pytest.raises(VerificationError, match="metadata"):
+        _paper_build.verify(source, commands, [{"name": "Score", "value": "8"}])
