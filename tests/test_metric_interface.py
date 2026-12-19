@@ -25,18 +25,18 @@ from viper.metrics import (
     load_metric,
     max,
     measure,
-    observation,
+    metric,
     validate_metric_definition,
 )
 
 
-@observation
+@metric
 def mean_value(values: list[float]) -> float:
     """Return the arithmetic mean of the supplied observations."""
     return sum(values) / len(values)
 
 
-@observation
+@metric
 class RunningMean(StatefulMetric):
     """Accumulate a scalar mean across training updates."""
 
@@ -73,16 +73,28 @@ def test_metric_dependency_uses_data_role_in_schema_and_serialization() -> None:
 @pytest.mark.parametrize(
     "declaration", ["@metric", "@metric()", "@metric(specification=None)"]
 )
-def test_metric_requires_a_specification(tmp_path: Path, declaration: str) -> None:
-    """A missing Lean specification cannot silently create an observation."""
+def test_metric_accepts_optional_specification(
+    tmp_path: Path, declaration: str
+) -> None:
+    """All unpinned forms declare the same native metric."""
     source = tmp_path / "unspecified.py"
     source.write_text(
         "from viper.metrics import metric\n"
         f"{declaration}\n"
         "def score(x):\n    return x\n"
     )
-    with pytest.raises(TypeError):
-        load_metric(source, "score")
+    score = load_metric(source, "score")
+    assert metrics.metric_definition(score).specification is None
+    assert score(2.0) == 2.0
+
+
+def test_metric_unifies_declaration_without_alias() -> None:
+    """Only one decorator is exported; bindings require a rational specification."""
+    assert not hasattr(metrics, "observation")
+    with pytest.raises(TypeError, match="rational receiving specification"):
+        metric(requires={"x": (mean_value, "value")})
+    with pytest.raises(TypeError, match="rational receiving specification"):
+        metric(same_result=("x", "y"))
 
 
 def test_decorators_define_stateless_and_stateful_metrics() -> None:
@@ -98,7 +110,7 @@ def test_decorators_define_stateless_and_stateful_metrics() -> None:
 def test_metric_modes_reject_the_wrong_implementation_shape() -> None:
     """Require every stateful implementation to derive from StatefulMetric."""
     with pytest.raises(MetricError, match="StatefulMetric"):
-        observation(type("InvalidClass", (), {}))
+        metric(type("InvalidClass", (), {}))
 
 
 @pytest.mark.parametrize(
@@ -185,7 +197,7 @@ def test_reject_explicit_mode_in_pinned_source(tmp_path: Path, mode: str) -> Non
     """Pinning a source file cannot restore an obsolete decorator option."""
     spec = metric_spec("accuracy", "evaluation")
     source = metric_source("accuracy", "evaluation").replace(
-        b"@observation(", f'@observation(mode="{mode}", '.encode()
+        b"@metric(", f'@metric(mode="{mode}", '.encode()
     )
     path = tmp_path / spec.implementation.path
     path.parent.mkdir(parents=True)
@@ -238,7 +250,7 @@ def test_metric_comparator_applies_declared_tolerance() -> None:
 def test_metric_drafts_freeze_through_public_constructors() -> None:
     """Build metric, objective, and criterion drafts from one decorated callable."""
 
-    @observation
+    @metric
     def accuracy(predictions, *, config: config.MetricConfig) -> float:
         return float(predictions.read_text()) * float(config.model_dump()["value"])
 
@@ -336,7 +348,7 @@ def test_registered_method_identity(
         return x
 
     with pytest.raises(ValueError, match="reserved"):
-        observation(metric_id="k_means")(custom)
+        metric(metric_id="k_means")(custom)
     with pytest.raises(ValueError, match="reserved"):
         metrics.metric(
             specification=metrics.RationalSpec(

@@ -17,10 +17,10 @@ Each input is a matrix of selected rows. The columns represent the same features
 
 ```text
 import torch
-from viper.metrics import measure, observation
+from viper.metrics import measure, metric
 
 
-@observation
+@metric
 def restart_separation(a_r, b_r, a_s, b_s):
     a = a_r.mean(dim=0)
     b = b_r.mean(dim=0)
@@ -163,7 +163,7 @@ One call to a metric produces one `Result`. A metric can return a single scalar 
 
 | Object | Responsibility | Restart example |
 |---|---|---|
-| Metric function | Define the calculation and output order in the function. Use `@observation` and `measure(fn)` for a managed study. | Four products, two averages and their difference. |
+| Metric function | Define the calculation and output order in the function. Use `@metric` and `measure(fn)` for a managed study. | Four products, two averages and their difference. |
 | `Result` | Bind one application to its inputs, ordered values and evidence. | One comparison of programs 13 and 9 across restarts r and s. |
 | `diagnose` | Partition observations by their group and reduce the eligible exact values. | How often do the programs exchange identities across restarts? |
 | `ReferenceResult` | Keep ordered summary references. Each summary resolves its selection and exact statistics. | Which comparisons reversed, with references to the mean separation and reversal fraction. |
@@ -270,7 +270,7 @@ Sharing the four products avoids repeating them in the averages and gap. VIPER s
 ## 2. What happens when an operation lacks support?
 
 ```text
-@observation
+@metric
 def entropy(p):
     return -(p * torch.log(p)).sum()
 ```
@@ -331,17 +331,17 @@ import numpy as np
 import jax.numpy as jnp
 
 
-@observation
+@metric
 def distance_torch(x, y):
     return torch.sum((x - y) ** 2)
 
 
-@observation
+@metric
 def distance_numpy(x, y):
     return np.sum((x - y) ** 2)
 
 
-@observation
+@metric
 def distance_jax(x, y):
     return jnp.sum((x - y) ** 2)
 ```

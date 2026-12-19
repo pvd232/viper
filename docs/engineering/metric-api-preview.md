@@ -31,7 +31,7 @@ directly to a later stage.
 ```python
 from viper import metrics
 
-@metrics.observation
+@metrics.metric
 def pair_score(x, y):
     a, b = x.mean(axis=0), y.mean(axis=0)
     return {"dot": a @ b, "distance2": ((a - b) ** 2).sum()}

@@ -670,15 +670,15 @@ def test_train_stage_captures_local_external_input(
         {"epochs": 1, "batch_size": 1, "learning_rate": 0.1}
     )
     metric_source = (
-        b"from viper.metrics import observation\n\n"
-        b"@observation\n"
+        b"from viper.metrics import metric\n\n"
+        b"@metric\n"
         b"def parameter_bytes(model, prior, *, config):\n"
         b"    assert config.unit == 'bytes'\n"
         b"    return float(len(model.read_bytes()) + len(prior.read_bytes()))\n"
     )
     stateful_metric_source = (
-        b"from viper.metrics import StatefulMetric, observation\n\n"
-        b"@observation\n"
+        b"from viper.metrics import StatefulMetric, metric\n\n"
+        b"@metric\n"
         b"class EpochMean(StatefulMetric):\n"
         b"    def __init__(self, *, config):\n"
         b"        assert config.window == 2\n"
@@ -1725,9 +1725,9 @@ def test_cloud_recomputed_metric_reads_immutable_artifact(
         "from viper import config\n"
         "from hashlib import sha256\n"
         "from viper.artifact_values import Readable\n"
-        "from viper.metrics import observation\n"
+        "from viper.metrics import metric\n"
         "from viper.stages import StageContext, train\n\n"
-        "@observation\n"
+        "@metric\n"
         "def model_bytes(model: Readable):\n"
         "    value = model\n"
         "    assert not hasattr(value, 'identity')\n"
@@ -3289,9 +3289,9 @@ def test_verified_reuse_skips_stage_process(
     source.write_text(
         "from pathlib import Path\n"
         "from viper import config\n"
-        "from viper.metrics import observation\n"
+        "from viper.metrics import metric\n"
         "from viper.stages import StageContext, train\n\n"
-        "@observation\n"
+        "@metric\n"
         "def loss(values):\n"
         "    return sum(values) / len(values)\n\n"
         "@train(config=config.TrainConfig)\n"

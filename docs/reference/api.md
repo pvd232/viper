@@ -250,9 +250,9 @@ Input-root verification establishes provenance origin.
 
 ## Metrics and benchmarks
 
-Apply `@observation` to a function or a `StatefulMetric` subclass. VIPER infers
+Apply `@metric` to a function or a `StatefulMetric` subclass. VIPER infers
 the lifecycle. The function name supplies the default saved ID. Set
-`@observation(metric_id="stable_id")` when a rename should preserve that ID.
+`@metric(metric_id="stable_id")` when a rename should preserve that ID.
 
 `measure()` supplies configuration and optional recomputation dependencies.
 Pass the resulting draft to `stage(computations=...)`. Inside the stage, select
@@ -301,7 +301,7 @@ Use `@metric(specification=...)` to bind a calculation to a Lean definition.
 Standalone calls support exploration. Publication requires the exact occurrence
 in a successful stage. Declare each direct measurement you intend to use and
 evaluate it at least once. An evaluation stage requires exactly one per declaration.
-An ordinary `@observation` can track training history without a publication claim.
+A bare `@metric` can track training history without a publication claim.
 Start from a trusted project and a local Lean 4.37 toolchain. The preview
 wheel includes the checker and its compiled definitions. For a source checkout,
 run `lake build verifyPortableOutput` in VIPER's `lean` directory.
@@ -516,7 +516,7 @@ floating-point result type.
 The [signature checker](../../lean/MetricSignature.lean) checks program IDs.
 Two programs can have identical weights and still satisfy `distinct_keys`.
 
-| Argument to `observation()` | Rule for `(left, right)` | Example |
+| Argument to `metric()` | Rule for `(left, right)` | Example |
 | --- | --- | --- |
 | `joint="allow_aliases"` (default for these inputs) | An ID can appear twice. | `(13, 13)` passes. |
 | `joint="distinct_keys"` | All IDs must differ. | `(13, 9)` passes and `(13, 13)` fails. |

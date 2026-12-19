@@ -37,12 +37,12 @@ ROOT = Path(__file__).resolve().parents[1]
 PAIR = (("left", 13), ("right", 15))
 PARAMS = "left: GeneProgram, right: GeneProgram"
 SOURCE = """from __future__ import annotations
-from viper.metrics import observation
+from viper.metrics import metric
 
 class GeneProgram:
     pass
 
-@observation(metric_id="similarity"{option})
+@metric(metric_id="similarity"{option})
 def cosine_similarity({params}) -> {result}:
     raise AssertionError("eligibility must precede entry")
 """
@@ -126,9 +126,7 @@ def test_reject_incomplete_signature(tmp_path: Path, params: str, result: str) -
         lambda s: s.replace("raise AssertionError", "yield AssertionError"),
         lambda s: s + "\ncosine_similarity.__signature__ = None\n",
         lambda s: s + "\ncosine_similarity.__wrapped__ = str\n",
-        lambda s: s.replace(
-            "@observation", '@observation(metric_id="similarity")\n@observation'
-        ),
+        lambda s: s.replace("@metric", '@metric(metric_id="similarity")\n@metric'),
         lambda s: s.replace(" -> float", ""),
     ],
 )

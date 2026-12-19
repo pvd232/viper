@@ -64,8 +64,8 @@ from viper.metrics import (
     FloatComparator,
     MetricDependency,
     measure,
+    metric,
     min,
-    observation,
 )
 from viper.outputs import output
 from viper.preflight import preflight_plan
@@ -237,7 +237,7 @@ def test_http_draft_preserves_callable_identity() -> None:
 def test_python_stage_drafts_replace_yaml_authoring() -> None:
     """Keep a decorated callable and artifact handle in one Python stage draft."""
 
-    @observation
+    @metric
     def training_loss(values) -> float:
         """Return one stable loss for the authoring boundary."""
         return 1.0
@@ -283,7 +283,7 @@ def test_python_stage_drafts_replace_yaml_authoring() -> None:
 def _immutable_plan() -> tuple[RunPlanDraft, dict[str, VariantDraft]]:
     """Build one small plan and retain its caller-owned variant mapping."""
 
-    @observation
+    @metric
     def training_loss(values) -> float:
         return 1.0
 
@@ -485,13 +485,13 @@ def test_workspace_source_freeze_preserves_exact_reference_fields(
     source.write_text(
         "from viper import config\n"
         "from viper.stages import build\n"
-        "from viper.metrics import observation\n"
+        "from viper.metrics import metric\n"
         "from viper.http import http\n"
         "class Build(config.BuildConfig):\n    count: int = 2\n"
         "class Metric(config.MetricConfig):\n    label: str = 'é'\n"
         "class Http(config.HttpConfig):\n    retries: int = 3\n"
         "@build(config=Build)\ndef compute(context):\n    pass\n"
-        "@observation\n"
+        "@metric\n"
         "def value(*, config: Metric):\n    return 1.0\n"
         "@http(id='fetch', config=Http)\ndef fetch(context):\n    pass\n"
         "def load(path):\n    return path.read_bytes()\n",
@@ -597,9 +597,9 @@ def _compiled_plan(
     source.parent.mkdir()
     source.write_text(
         "from viper import config\n"
-        "from viper.metrics import observation\n"
+        "from viper.metrics import metric\n"
         "from viper.stages import StageContext, train\n\n"
-        "@observation\n"
+        "@metric\n"
         "def training_loss(values):\n"
         "    return 1.0\n\n"
         "@train(config=config.TrainConfig)\n"
@@ -1016,7 +1016,7 @@ def test_freeze_rejects_commit_outside_checkout_history(tmp_path: Path) -> None:
 def test_benchmark_draft_is_frozen_with_the_run_plan() -> None:
     """Copy benchmark inputs, metrics, and optional criteria into the draft."""
 
-    @observation
+    @metric
     def accuracy(predictions) -> float:
         return 0.95
 
@@ -1177,7 +1177,7 @@ def test_benchmark_compilation_uses_the_evaluation_test_input(tmp_path: Path) ->
     assert compiled[0].benchmark_id == "holdout"
     assert "benchmarks/holdout/spec.yaml" in compiled[1]
 
-    @observation(metric_id="training_loss")
+    @metric(metric_id="training_loss")
     def substitute(values):
         return 0.0
 

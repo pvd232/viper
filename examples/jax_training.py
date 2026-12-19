@@ -27,7 +27,7 @@ from viper.authoring import (
     variant,
 )
 from viper.config import TrainConfig
-from viper.metrics import measure, min, observation
+from viper.metrics import measure, metric, min
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng, restore_main_process_rng
 from viper.references import GitFileRef
@@ -151,7 +151,7 @@ def save_state(
     checkpoint_path.write_text(saved.model_dump_json() + "\n", encoding="utf-8")
 
 
-@observation(metric_id="jax_mse")
+@metric(metric_id="jax_mse")
 def training_mse(weight: jax.Array, x: jax.Array, y: jax.Array) -> jax.Array:
     """Compute mean squared prediction error for the selected observations."""
     return jnp.mean(jnp.square(weight * x - y))

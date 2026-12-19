@@ -34,7 +34,7 @@ from viper.roles import DataRole
 FIXTURE = """from dataclasses import dataclass
 import numpy as np
 from viper.diagnostics import ZeroNorm
-from viper.metrics import observation
+from viper.metrics import metric
 
 @dataclass(frozen=True,slots=True,init=False)
 class Center:
@@ -58,7 +58,7 @@ def decode(file):
         return Bank(tuple(a["genes"].tolist()), a["keys"], a["rows"])
 
 entries=[]
-@observation(metric_id="probe",joint="distinct_keys")
+@metric(metric_id="probe",joint="distinct_keys")
 def score(left: Center,right: Center)->float:
     entries.append((left,right))
     if not left.weights.any() or not right.weights.any():

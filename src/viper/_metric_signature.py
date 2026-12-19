@@ -295,31 +295,34 @@ def _metric_decorator(
         if target.args or len(set(keys)) != len(keys):
             return False
         allowed = (
-            {"metric_id", "joint"}
+            {"metric_id", "joint", "specification"}
             if specification is None
             else {"metric_id", "specification"}
         )
         if specification is not None and specification.kind == "rational":
             allowed.update(("requires", "same_result"))
-        if not set(keys) <= allowed or ("specification" in keys) != (
-            specification is not None
-        ):
+        if not set(keys) <= allowed:
             return False
-        if specification is not None:
+        if "specification" in keys:
             binding = target.keywords[keys.index("specification")].value
-            while isinstance(binding, ast.Attribute):
-                binding = binding.value
-            if not isinstance(binding, ast.Name):
-                return False
+            if specification is None:
+                if not isinstance(binding, ast.Constant) or binding.value is not None:
+                    return False
+            else:
+                while isinstance(binding, ast.Attribute):
+                    binding = binding.value
+                if not isinstance(binding, ast.Name):
+                    return False
+        elif specification is not None:
+            return False
         target = target.func
     elif specification is not None:
         return False
-    decorator = "metric" if specification is not None else "observation"
     return (
         isinstance(target, ast.Name)
-        and target.id == decorator
+        and target.id == "metric"
         or isinstance(target, ast.Attribute)
-        and target.attr == decorator
+        and target.attr == "metric"
     )
 
 

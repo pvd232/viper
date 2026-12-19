@@ -133,8 +133,8 @@ def metric_source(metric_id: str, kind: MetricKind) -> bytes:
     """Build one decorated metric implementation matched by metric_spec."""
     parameter = "predictions" if kind == "evaluation" else "values"
     return (
-        "from viper.metrics import observation\n\n"
-        f'@observation(metric_id="{metric_id}")\n'
+        "from viper.metrics import metric\n\n"
+        f'@metric(metric_id="{metric_id}")\n'
         f"def compute({parameter}):\n"
         "    return 0.91\n"
     ).encode()

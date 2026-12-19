@@ -164,13 +164,13 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
             b"import time\n\n"
             + (b"" if blocking else b"import torch\n")
             + b"from viper import config\n"
-            b"from viper.metrics import observation\n"
+            b"from viper.metrics import metric\n"
             b"from viper.stages import train\n\n"
             b"def load_bytes(path):\n"
             b"    return path.read_bytes()\n\n"
             b"def load_resume_state(path):\n"
             + f"    return {resume_state().model_dump(mode='python')!r}\n\n".encode()
-            + b"@observation\n"
+            + b"@metric\n"
             b"def signal_objective(value):\n"
             b"    return value\n\n"
             b"@train(config=config.TrainConfig)\n"

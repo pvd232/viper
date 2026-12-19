@@ -24,8 +24,8 @@ from viper.metrics import (
     MetricHandle,
     _MetricInputs,
     measure,
+    metric,
     metric_definition,
-    observation,
 )
 from viper.runtime import CUDAComputeSpec, LocalEnvSpec
 from viper.stages import StageContext
@@ -160,7 +160,7 @@ def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> N
     blocks = python_blocks((ROOT / "docs/explanation/how-viper-works.md").read_text())
     namespace: dict[str, Any] = {
         "__name__": "__main__",
-        "observation": observation,
+        "metric": metric,
         "measure": measure,
     }
     for index in (0, 1):

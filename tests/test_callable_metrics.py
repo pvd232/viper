@@ -24,8 +24,8 @@ from viper.metrics import (
     bind_stage_metric,
     load_metric_object,
     measure,
+    metric,
     metric_definition,
-    observation,
     recorded_value,
 )
 from viper.stages import StageContext, StageImplementationRef, load_stage_callable
@@ -43,13 +43,18 @@ def _sink(root: Path, metric_id: str) -> MeasurementSink:
 
 @pytest.mark.parametrize(
     "declaration",
-    ["@observation", "@observation()", '@observation(metric_id="stable")'],
+    [
+        "@metric",
+        "@metric()",
+        "@metric(specification=None)",
+        '@metric(metric_id="stable")',
+    ],
 )
 @pytest.mark.parametrize("separate", [False, True])
 @pytest.mark.usefixtures("metric_workspace")
 def test_call_by_declaration(tmp_path: Path, declaration: str, separate: bool) -> None:
     """Honor the actual stage import and reject a copied name or a second import."""
-    metric_source = f"""from viper.metrics import observation
+    metric_source = f"""from viper.metrics import metric
 
 {declaration}
 def score(x):
@@ -114,7 +119,7 @@ def run(context):
 def test_accumulator_identity(tmp_path: Path) -> None:
     """A class requests one accumulator and requires no lifecycle switch."""
 
-    @observation
+    @metric
     class RunningMean(StatefulMetric):
         def __init__(self):
             self.samples = []
@@ -140,11 +145,11 @@ def test_accumulator_identity(tmp_path: Path) -> None:
 def test_reject_ambiguous_registry(tmp_path: Path) -> None:
     """One stored identifier can only bind one implementation in a stage."""
 
-    @observation(metric_id="score")
+    @metric(metric_id="score")
     def left(x):
         return x
 
-    @observation(metric_id="score")
+    @metric(metric_id="score")
     def right(x):
         return -x
 
@@ -164,9 +169,9 @@ def test_reject_ambiguous_registry(tmp_path: Path) -> None:
 def test_stateful_declaration_pinned_at_entry(tmp_path: Path, member: str) -> None:
     """Reject changed methods before executing an update or persisting a value."""
     path = tmp_path / "state.py"
-    path.write_text("""from viper.metrics import observation, StatefulMetric
+    path.write_text("""from viper.metrics import metric, StatefulMetric
 
-@observation
+@metric
 class Mean(StatefulMetric):
     def update(self, value):
         self.total = value
@@ -205,11 +210,11 @@ class Mean(StatefulMetric):
 def test_stale_bytecode_cannot_replace_source(tmp_path: Path, stage: str) -> None:
     """Same timestamp and source length must never authorize a cached program."""
     path = tmp_path / "scores.py"
-    source = """from viper.metrics import observation
+    source = """from viper.metrics import metric
 from viper.config import BuildConfig
 from viper.stages import build
 
-@observation
+@metric
 def score(x):
     return x + 1
 

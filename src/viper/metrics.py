@@ -292,40 +292,44 @@ Decorated = TypeVar("Decorated", bound=Callable[..., Any] | type[Any])
 
 
 @overload
-def observation(implementation: Decorated, /) -> Decorated: ...
+def metric(
+    implementation: Decorated,
+    /,
+    *,
+    specification: BooleanRates | RationalSpec | _methods.Computation | None = None,
+    metric_id: MetricId | None = None,
+    joint: JointRule | None = None,
+    requires: Mapping[str, tuple[Callable[..., Any], str]] | None = None,
+    same_result: tuple[str, ...] = (),
+) -> Decorated: ...
 
 
 @overload
-def observation(
+def metric(
     *,
+    specification: BooleanRates | RationalSpec | _methods.Computation | None = None,
     metric_id: MetricId | None = None,
     joint: JointRule | None = None,
+    requires: Mapping[str, tuple[Callable[..., Any], str]] | None = None,
+    same_result: tuple[str, ...] = (),
 ) -> Callable[[Decorated], Decorated]: ...
 
 
-def observation(
+def metric(
     implementation: Decorated | None = None,
     /,
     *,
+    specification: BooleanRates | RationalSpec | _methods.Computation | None = None,
     metric_id: MetricId | None = None,
     joint: JointRule | None = None,
-) -> Decorated | Callable[[Decorated], Decorated]:
-    """Declare a measurement without a publication specification."""
-    decorate = _declare(metric_id=metric_id, joint=joint, specification=None)
-    return decorate if implementation is None else decorate(implementation)
-
-
-def metric(
-    *,
-    specification: BooleanRates | RationalSpec | _methods.Computation,
-    metric_id: MetricId | None = None,
     requires: Mapping[str, tuple[Callable[..., Any], str]] | None = None,
     same_result: tuple[str, ...] = (),
-) -> Callable[[Decorated], Decorated]:
-    """Pin a Lean computation and the sources of its required rational inputs.
+) -> Decorated | Callable[[Decorated], Decorated]:
+    """Declare a measurement and optionally pin its Lean computation.
 
-    Map argument names to (producer, field). List arguments in same_result
-    when they must cite the very same occurrence of that producer.
+    Use a specification for a Lean-backed calculation. Map argument names to
+    (producer, field) and list arguments in same_result when they must cite the
+    very same occurrence of that producer.
     """
     if (requires is not None or same_result) and type(
         specification
@@ -333,7 +337,11 @@ def metric(
         raise TypeError("source requirements need a rational receiving specification")
     if type(same_result) is not tuple:
         raise TypeError("same_result must be a tuple of input names")
-    if isinstance(specification, RationalSpec):
+    if specification is not None and joint is not None:
+        raise TypeError("joint rules require a metric without a Lean specification")
+    if specification is None:
+        decorate = _declare(metric_id=metric_id, joint=joint, specification=None)
+    elif isinstance(specification, RationalSpec):
         declared = {} if requires is None else dict(requires)
         if not declared.keys() <= set(specification.inputs):
             raise ValueError("required source refers to an unknown argument")
@@ -356,21 +364,27 @@ def metric(
         if same_result and len({declared[k][0] for k in same_result}) != 1:
             raise ValueError("same_result requires a single producer")
         _methods.check_name(specification.definition)
-        return _declare(
+        decorate = _declare(
             metric_id=metric_id,
             joint=None,
             specification=specification,
             requires=tuple(bindings),
             same_result=tuple(n for n in specification.inputs if n in same_result),
         )
-    if _methods.registered(specification):
+    elif _methods.registered(specification):
         if specification is not mean_squared_error:
             raise TypeError("custom implementations require a supported Lean compiler")
-        return _declare(metric_id=metric_id, joint=None, specification=specification)
-    if type(specification) not in (BooleanRates, RationalSpec):
-        raise TypeError("metric requires a Lean specification")
-    _methods.check_name(cast(BooleanRates | RationalSpec, specification).definition)
-    return _declare(metric_id=metric_id, joint=None, specification=specification)
+        decorate = _declare(
+            metric_id=metric_id, joint=None, specification=specification
+        )
+    else:
+        if type(specification) not in (BooleanRates, RationalSpec):
+            raise TypeError("invalid Lean specification")
+        _methods.check_name(cast(BooleanRates | RationalSpec, specification).definition)
+        decorate = _declare(
+            metric_id=metric_id, joint=None, specification=specification
+        )
+    return decorate if implementation is None else decorate(implementation)
 
 
 def _declare(

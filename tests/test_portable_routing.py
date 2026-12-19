@@ -30,13 +30,13 @@ from viper.metrics import (
     RecordedMetric,
     StatefulMetric,
     _MetricInputs,
-    observation,
+    metric,
     recorded_observation,
     recorded_value,
 )
 
 
-@observation(metric_id="entropy")
+@metric(metric_id="entropy")
 def entropy(p):
     """Use the original PyTorch logarithm on positive probabilities."""
     return -(p * torch.log(p)).sum()
@@ -112,7 +112,7 @@ def test_double_invocation(tmp_path: Path) -> None:
     """Count updates and computes across scheduled repetitions, including effects."""
     events: list[tuple[str] | tuple[str, float]] = []
 
-    @observation(metric_id="running")
+    @metric(metric_id="running")
     class Running(StatefulMetric):
         def __init__(self):
             events.append(("init",))

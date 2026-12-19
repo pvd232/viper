@@ -251,7 +251,7 @@ from viper.metrics import (
     MetricDependency,
     measure,
     min,
-    observation,
+    metric,
 )
 from viper.outputs import output
 from viper.stages import StageContext, eval
@@ -271,7 +271,7 @@ def predict(context: StageContext[EvalConfig]) -> None:
     destination.write_text(json.dumps(pairs), encoding="utf-8")
 
 
-@observation
+@metric
 def root_mean_squared_error(predictions: Readable) -> float:
     """Read predict's saved [prediction, target] pairs and return their RMSE."""
     pairs = json.loads(load_text(predictions))

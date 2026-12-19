@@ -39,7 +39,7 @@ from viper.metrics import (
     bind_stage_metric,
     load_metric_object,
     measure,
-    observation,
+    metric,
     recorded_observation,
     recorded_value,
 )
@@ -49,7 +49,7 @@ from viper.stages import StageContext
 checker = test_portable_plan.checker
 
 
-@observation(metric_id="restart_separation")
+@metric(metric_id="restart_separation")
 def restart_separation(a_r, b_r, a_s, b_s):
     """Use the four documented products and the framework's own reductions."""
     a = a_r.mean(dim=0)
@@ -61,7 +61,7 @@ def restart_separation(a_r, b_r, a_s, b_s):
     return (same - swapped) / 2
 
 
-SOURCE = "import torch\nfrom viper.metrics import observation\n" + inspect.getsource(
+SOURCE = "import torch\nfrom viper.metrics import metric\n" + inspect.getsource(
     restart_separation
 )
 NAMES = ("a_r", "b_r", "a_s", "b_s")
@@ -224,12 +224,12 @@ def test_decorator_wraps_function() -> None:
         return x
 
     code = original.__code__
-    decorated = observation(metric_id="identity")(original)
+    decorated = metric(metric_id="identity")(original)
     assert decorated is original and decorated.__code__ is code
     x = torch.tensor(2.0, requires_grad=True)
     assert decorated(x) is x
     with pytest.raises(MetricError, match="duplicate"):
-        observation(metric_id="again")(original)
+        metric(metric_id="again")(original)
 
 
 @pytest.mark.usefixtures("metric_workspace")
@@ -977,9 +977,9 @@ def test_numpy_execution_run(tmp_path: Path, checker: Path, framework: str) -> N
             SOURCE,
             """
 import numpy as np
-from viper.metrics import observation
+from viper.metrics import metric
 
-@observation(metric_id="restart_separation")
+@metric(metric_id="restart_separation")
 def restart_separation(a_r,b_r,a_s,b_s):
     a,b=a_r.mean(axis=0),b_r.mean(axis=0)
     c,d=a_s.mean(axis=0),b_s.mean(axis=0)

@@ -22,15 +22,15 @@ from viper.metrics import (
     FloatComparator,
     MetricDependency,
     measure,
+    metric,
     min,
-    observation,
 )
 from viper.outputs import output
 from viper.repository import resolve_root
 from viper.roles import DataRole
 
 
-@observation
+@metric
 def slope_error(model: Readable) -> float:
     """Compare the saved model's slope with the simulated data's true slope."""
     fitted = json.loads(model.read_text(encoding="utf-8"))

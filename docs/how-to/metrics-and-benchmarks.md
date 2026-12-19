@@ -17,10 +17,10 @@ Choose the operation that matches where your value comes from.
 
 Use `@metric(specification=...)` for a Lean-backed calculation. The
 [publication workflow](../reference/api.md) uses a result from a successful
-stage. For training history or calculations without a publication specification,
-use `@observation`. Each declared direct measurement must produce a result.
+stage. For training history or calculations without a Lean specification,
+use the bare `@metric`. Each declared direct measurement must produce a result.
 
-Use `@observation` on a function to compute a value from its arguments. For a
+Use `@metric` on a function to compute a value from its arguments. For a
 calculation that accumulates observations, decorate a `StatefulMetric` subclass.
 VIPER infers the lifecycle from the declaration. The function name supplies
 the default ID in saved results. An explicit `metric_id` keeps that ID stable
@@ -44,10 +44,10 @@ The training function passes predictions and targets to `evaluate()`.
 The same metric function accepts those two arguments in an ordinary Python call.
 
 ```python
-from viper.metrics import measure, min, max, observation
+from viper.metrics import measure, min, max, metric
 
 
-@observation
+@metric
 def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
@@ -123,11 +123,11 @@ from viper.metrics import (
     FloatComparator,
     MetricDependency,
     measure,
-    observation,
+    metric,
 )
 
 
-@observation
+@metric
 def root_mean_squared_error(predictions: Readable) -> float:
     """Read predict's saved [prediction, target] pairs and return their RMSE."""
     pairs = json.loads(predictions.read_text(encoding="utf-8"))
@@ -255,10 +255,10 @@ dependencies and comparators apply only to stateless metrics.
 
 ```python
 from viper.config import MetricConfig
-from viper.metrics import StatefulMetric, measure, observation
+from viper.metrics import StatefulMetric, measure, metric
 
 
-@observation(metric_id="mean_absolute_error")
+@metric(metric_id="mean_absolute_error")
 class MeanAbsoluteError(StatefulMetric[MetricConfig]):
     def __init__(self) -> None:
         self.total = 0.0
@@ -293,7 +293,7 @@ coordinate differences and `order=2` computes Euclidean distance.
 from typing import Literal
 
 from viper.config import MetricConfig
-from viper.metrics import measure, observation
+from viper.metrics import measure, metric
 
 
 class DistanceConfig(MetricConfig):
@@ -302,7 +302,7 @@ class DistanceConfig(MetricConfig):
     order: Literal[1, 2] = 2
 
 
-@observation
+@metric
 def vector_distance(
     left: tuple[float, ...],
     right: tuple[float, ...],

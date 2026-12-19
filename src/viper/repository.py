@@ -490,10 +490,10 @@ import json
 from {package}.artifact_loaders.bytes_file import load
 
 from viper.artifact_values import Readable
-from viper.metrics import observation
+from viper.metrics import metric
 
 
-@observation
+@metric
 def rmse(predictions: Readable) -> float:
     """Return root mean squared error for saved prediction-target pairs."""
     pairs = json.loads(load(predictions))["pairs"]
@@ -877,7 +877,7 @@ import json
 from {package}.artifact_loaders.bytes_file import load
 from {package}.config import TrainConfig
 
-from viper.metrics import observation
+from viper.metrics import metric
 from viper.randomness import capture_main_process_rng
 from viper.resume import (
     DataLoaderConfiguration,
@@ -888,7 +888,7 @@ from viper.resume import (
 from viper.stages import StageContext, train
 
 
-@observation
+@metric
 def training_loss(values: list[float]) -> float:
     """Return the mean squared training error."""
     return sum(values) / len(values)

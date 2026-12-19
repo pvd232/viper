@@ -24,7 +24,7 @@ A metric accepts the values its calculation needs. The training stage
 passes predictions and targets to `evaluate()`.
 
 ```python
-@observation
+@metric
 def training_mse(
     predictions: tuple[float, ...],
     targets: tuple[float, ...],
