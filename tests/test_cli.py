@@ -165,7 +165,7 @@ class CommandLineTests(unittest.TestCase):
         output = StringIO()
 
         with redirect_stdout(output):
-            status = main(["validate-stage", str(path)])
+            status = main(["validate", "stage", str(path)])
 
         self.assertEqual(status, 0)
         self.assertEqual(json.loads(output.getvalue())["stage_kind"], "download")
@@ -240,7 +240,8 @@ class CommandLineTests(unittest.TestCase):
                 "-m",
                 "viper.cli",
                 "--json",
-                "execute-benchmark",
+                "benchmark",
+                "execute",
                 "missing/resolved.yaml",
             ],
             check=False,
@@ -335,18 +336,18 @@ class CommandLineTests(unittest.TestCase):
         (["preflight", "spec.yaml"], False),
         (["run", "spec.yaml"], False),
         (["stage", "spec.yaml"], False),
-        (["freeze-stage-plan", "spec.yaml"], False),
+        (["stage", "freeze", "spec.yaml"], False),
         (["retry", "spec.yaml"], False),
-        (["run-many", "spec.yaml"], False),
-        (["execute-benchmark", "run.yaml"], False),
-        (["export-run", "run.yaml", "--output", "bundle"], True),
-        (["catalog-refresh", "run.yaml"], True),
+        (["run", "many", "spec.yaml"], False),
+        (["benchmark", "execute", "run.yaml"], False),
+        (["run", "export", "run.yaml", "--output", "bundle"], True),
+        (["catalog", "refresh", "run.yaml"], True),
         (["knowledge", "journal", "run.yaml"], True),
-        (["compare-runs", "left.yaml", "right.yaml"], True),
-        (["verify-run", "run.yaml"], True),
-        (["verify-benchmark", "benchmark.yaml"], True),
-        (["verify-pointer", "pointer.yaml"], True),
-        (["lineage", "run.yaml"], True),
+        (["run", "compare", "left.yaml", "right.yaml"], True),
+        (["verify", "run", "run.yaml"], True),
+        (["verify", "benchmark", "benchmark.yaml"], True),
+        (["verify", "pointer", "pointer.yaml"], True),
+        (["catalog", "trace", "run.yaml"], True),
     ),
 )
 def test_source_approval_options_preserve_required_and_optional_fields(
@@ -357,9 +358,7 @@ def test_source_approval_options_preserve_required_and_optional_fields(
     approvals = ["https://example.test/a", "https://example.test/b"]
     parser = build_parser()
     operation, payload = _operation_and_payload(
-        parser.parse_args(
-            [*argv, "--trust-source", approvals[0], "--trust-source", approvals[1]]
-        )
+        parser.parse_args([*argv, "--trust", approvals[0], "--trust", approvals[1]])
     )
     model = REQUEST_REGISTRY[operation]
     assert model.validate_python(payload)["trusted_source_repositories"] == frozenset(
@@ -381,7 +380,8 @@ def test_stage_authoring_cli_preserves_named_input_selections() -> None:
     operation, payload = _operation_and_payload(
         parser.parse_args(
             [
-                "freeze-stage-plan",
+                "stage",
+                "freeze",
                 "stage.yaml",
                 "--input",
                 "model",
@@ -408,14 +408,15 @@ def test_stage_authoring_cli_preserves_named_input_selections() -> None:
         ("prior", Path("resolved.yaml"), "train", "model"),
     ]
     with pytest.raises(CliParseError):
-        parser.parse_args(["freeze-stage-plan", "stage.yaml", "--input", "model"])
+        parser.parse_args(["stage", "freeze", "stage.yaml", "--input", "model"])
 
 
 def test_artifact_filter_flags_share_the_typed_query() -> None:
     """Combine repeatable simple filters with distinct advanced query fields."""
     parsed = build_parser().parse_args(
         [
-            "search-artifacts",
+            "catalog",
+            "artifacts",
             "--artifact",
             "atlas",
             "--artifact",
@@ -459,7 +460,7 @@ def test_artifact_filter_flags_share_the_typed_query() -> None:
         ("--cursor", "cursor", "page"),
     ],
 )
-@pytest.mark.parametrize("command", ["search-artifacts", "artifact-status"])
+@pytest.mark.parametrize("command", ["catalog artifacts", "catalog status"])
 def test_artifact_query_conflicts_are_typed_cli_errors(
     capsys, flag, field, value, command
 ) -> None:
@@ -467,7 +468,7 @@ def test_artifact_query_conflicts_are_typed_cli_errors(
     status = main(
         [
             "--json",
-            command,
+            *command.split(),
             flag,
             value,
             "--query",
@@ -498,7 +499,8 @@ def test_artifact_listing_is_readable_and_json_stays_exact(
 
     monkeypatch.setattr(cli, "dispatch", observed)
     arguments = [
-        "search-artifacts",
+        "catalog",
+        "artifacts",
         "--root",
         str(tmp_path),
         "--run",
@@ -515,7 +517,11 @@ def test_artifact_listing_is_readable_and_json_stays_exact(
 
     calls.clear()
     expected = dispatch(
-        "search_artifacts", {"root": tmp_path, "query": {"run_ids": [selected.run_id]}}
+        "search_artifacts",
+        {
+            "root": tmp_path,
+            "query": {"run_ids": [selected.run_id], "newest_first": True, "limit": 20},
+        },
     )
     assert main(["--json", *arguments]) == 0
     assert capsys.readouterr().out.encode() == result_json_bytes(expected)
@@ -622,7 +628,7 @@ def test_catalog_trace_member_resolves_immutable_reference(
                 item.files[0].file.path,
                 "--root",
                 str(tmp_path),
-                "--trust-source",
+                "--trust",
                 approval,
             ]
         )
@@ -634,18 +640,46 @@ def test_catalog_trace_member_resolves_immutable_reference(
     assert [operation for operation, _ in calls] == ["search_artifacts", "lineage"]
 
 
+def test_catalog_canonical_grammar_rejects_retired_spellings(capsys):
+    """One command grammar, without aliases or redundant record-type flags."""
+    for arguments in (
+        ["search-runs"],
+        ["runs"],
+        ["catalog-sync"],
+        ["artifact-policy"],
+        ["lineage", "run.yaml", "--trust", "https://example.test/repo"],
+        ["catalog", "--type", "runs"],
+        ["catalog", "trace", "run.yaml", "--trust-source", "https://example.test/repo"],
+    ):
+        assert main(["--json", *arguments]) == 1
+        assert json.loads(capsys.readouterr().out)["code"] == "invalid_request"
+    for collection, selector, field in (
+        ("artifacts", "atlas", "artifact_names"),
+        ("runs", "my_experiment", "experiment_id"),
+        ("measurements", "loss", "metric_ids"),
+        ("benchmarks", "speed", "benchmark_ids"),
+    ):
+        operation, payload = _operation_and_payload(
+            build_parser().parse_args(["catalog", collection, selector])
+        )
+        assert operation == f"search_{collection}"
+        assert payload["query"][field] == (
+            selector if field == "experiment_id" else [selector]
+        )
+
+
 def test_artifact_listing_handles_empty_pages_and_pagination(tmp_path, capsys) -> None:
     """Keep empty results clear and make the next catalog page directly usable."""
     selected = catalog_artifact(tmp_path)
     catalog_artifact(tmp_path, artifact_name="cell_qc")
-    arguments = ["search-artifacts", "--root", str(tmp_path), "--limit", "1"]
+    arguments = ["catalog", "artifacts", "--root", str(tmp_path), "--limit", "1"]
     assert main(arguments) == 0
     first = capsys.readouterr().out
     cursor = first.split("--cursor ")[1].strip()
-    assert "atlas" in first and "cell_qc" not in first
+    assert "cell_qc" in first and "atlas" not in first
     assert main([*arguments, "--cursor", cursor]) == 0
     second = capsys.readouterr().out
-    assert "cell_qc" in second and "--cursor" not in second
+    assert "atlas" in second and "--cursor" not in second
     assert (
         main([*arguments, "--run", str(selected.run_id), "--artifact", "missing"]) == 0
     )
@@ -670,7 +704,7 @@ def test_artifact_completion_lookup_failure_preserves_rows_and_warnings(
         return result.model_copy(update={"warnings": ("fixture warning",)})
 
     monkeypatch.setattr(cli, "dispatch", observed)
-    assert main(["search-artifacts", "--root", str(tmp_path)]) == 0
+    assert main(["catalog", "artifacts", "--root", str(tmp_path)]) == 0
     captured = capsys.readouterr()
     assert str(selected.run_id) in captured.out and "unknown" in captured.out
     assert (
@@ -687,7 +721,8 @@ def test_artifact_status_human_output_distinguishes_policy_and_presence(
     assert (
         main(
             [
-                "artifact-status",
+                "catalog",
+                "status",
                 "--root",
                 str(tmp_path),
                 "--run",
@@ -764,7 +799,7 @@ def test_artifact_policy_rejects_conflicting_or_incomplete_cli_selectors(
     arguments, capsys
 ) -> None:
     """Reject invalid mutation selectors and preferences before execution."""
-    assert main(["--json", "artifact-policy", *arguments]) != 0
+    assert main(["--json", "catalog", "policy", *arguments]) != 0
     result = json.loads(capsys.readouterr().out)
     assert result["code"] == "invalid_request"
 
@@ -779,7 +814,8 @@ def test_artifact_status_filters_show_all_matching_runs_and_cursor(
     )
     catalog_artifact(tmp_path, artifact_name="cell_qc")
     arguments = [
-        "artifact-status",
+        "catalog",
+        "status",
         "--root",
         str(tmp_path),
         "--artifact",
@@ -800,7 +836,8 @@ def test_artifact_status_filters_show_all_matching_runs_and_cursor(
     assert main([*arguments, "--limit", "1", "--cursor", cursor]) == 0
     assert "slim_atlas" in capsys.readouterr().out
     assert (
-        main(["artifact-status", "--root", str(tmp_path), "--artifact", "absent"]) == 0
+        main(["catalog", "status", "--root", str(tmp_path), "--artifact", "absent"])
+        == 0
     )
     assert capsys.readouterr().out == "No matching artifacts.\n"
 
@@ -811,7 +848,8 @@ def test_artifact_status_rejects_invalid_exact_selector(capsys) -> None:
         main(
             [
                 "--json",
-                "artifact-status",
+                "catalog",
+                "status",
                 "--run",
                 "01ARZ3NDEKTSV4RRFFQ69G5FAV",
                 "--artifact",
@@ -920,8 +958,8 @@ def test_contextual_help_and_human_errors(capsys) -> None:
     assert "Did you mean 'save'?" in error
     assert "Try: viper help" in error
     assert "choose from" not in error
-    assert main(["restore"]) == 1
-    assert "Try: viper help restore" in capsys.readouterr().err
+    assert main(["catalog", "restore"]) == 1
+    assert "Try: viper help catalog restore" in capsys.readouterr().err
 
 
 def test_json_flag_after_command_preserves_typed_output(capsys) -> None:
@@ -971,7 +1009,18 @@ def test_short_catalog_command_supports_common_filters(monkeypatch, capsys) -> N
 
     monkeypatch.setattr(cli, "dispatch", observe)
     assert (
-        main(["runs", "--experiment", "test", "--status", "succeeded", "--limit", "3"])
+        main(
+            [
+                "catalog",
+                "runs",
+                "--experiment",
+                "test",
+                "--status",
+                "succeeded",
+                "--limit",
+                "3",
+            ]
+        )
         == 0
     )
     assert "No matching results" in capsys.readouterr().out
@@ -979,32 +1028,33 @@ def test_short_catalog_command_supports_common_filters(monkeypatch, capsys) -> N
     assert operation == "search_runs"
     assert payload["query"] == {
         "experiment_id": "test",
+        "newest_first": True,
         "statuses": ["succeeded"],
         "limit": 3,
     }
 
 
 @pytest.mark.parametrize(
-    "command", ["verify-run", "lineage", "export-run", "compare-runs"]
+    "command", ["verify run", "catalog trace", "run export", "run compare"]
 )
 def test_cli_run_selectors_preserve_ids_and_uris(command) -> None:
     """Accept catalog IDs and cloud references as well as local run manifests."""
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
     uri = "viper://owner/models@" + "a" * 64 + "/run.yaml"
-    options = ["--trust-source", "https://github.com/example/workspace"]
-    if command == "export-run":
+    options = ["--trust", "https://github.com/example/workspace"]
+    if command == "run export":
         options += ["--output", "bundle"]
-    paths = [run_id, uri] if command == "compare-runs" else [run_id]
+    paths = [run_id, uri] if command == "run compare" else [run_id]
     operation, payload = _operation_and_payload(
-        build_parser().parse_args([command, *paths, *options])
+        build_parser().parse_args([*command.split(), *paths, *options])
     )
     validated = REQUEST_REGISTRY[operation].validate_python(payload)
-    if command == "compare-runs":
+    if command == "run compare":
         assert validated["left_path"] == run_id
         assert validated["right_path"] == uri
     else:
         assert (
-            validated["resolved_run" if command == "export-run" else "path"] == run_id
+            validated["resolved_run" if command == "run export" else "path"] == run_id
         )
 
 
@@ -1012,7 +1062,9 @@ def test_restore_cli_selects_catalog_run_by_full_id() -> None:
     """Use the identifier returned by viper runs without finding a manifest path."""
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
     operation, payload = _operation_and_payload(
-        build_parser().parse_args(["restore", run_id, "--artifact", "prepare.atlas"])
+        build_parser().parse_args(
+            ["catalog", "restore", run_id, "--artifact", "prepare.atlas"]
+        )
     )
     validated = REQUEST_REGISTRY[operation].validate_python(payload)
     assert validated["run_reference"].run_id == run_id

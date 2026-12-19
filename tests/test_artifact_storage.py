@@ -448,7 +448,8 @@ def test_storage_rejects_wal_without_changing_files(
                 main(
                     [
                         "--json",
-                        "artifact-status",
+                        "catalog",
+                        "status",
                         "--root",
                         str(tmp_path),
                         "--run",

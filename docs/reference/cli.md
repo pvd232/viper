@@ -7,16 +7,16 @@ The installed `viper` command maps each subcommand to one typed operation.
 Run `viper` or `viper help` for grouped commands and examples. Use
 `viper help COMMAND` for options, including nested commands.
 
-The catalog searches and `artifact-status` print compact tables. Add `--paths`
-to `artifact-status` for labeled local and recorded cloud locations. `save`,
-`status`, `doctor` and the single-run execution and publication commands print
+The catalog searches and `catalog status` print compact tables. Add `--paths`
+to `catalog status` for labeled local and recorded cloud locations. `save`,
+`status`, `env doctor` and the single-run execution and publication commands print
 concise summaries. Structured evidence tools retain indented JSON. Add
 `--json` before or after the command for its typed success or failure document.
 
 ```bash
-viper --json verify-run path/to/resolved.yaml \
+viper --json verify run path/to/resolved.yaml \
   --root . \
-  --trust-source https://github.com/example/workspace
+  --trust https://github.com/example/workspace
 ```
 
 ## Save the workspace
@@ -25,14 +25,14 @@ viper --json verify-run path/to/resolved.yaml \
 viper status
 viper save --plan
 viper save
-viper save --timeout-seconds 600
+viper save --timeout 600
 ```
 
 Programmatic callers can pass `expected_target` to `viper.api.save` to require the configured publication destination before publication begins. Recovery tooling can use `ArtifactStore.discover_ontology_copies()` to list ontology packs, import those copies with normal integrity checks, then call `ArtifactStore.restore_ontology(copies=...)` to merge the exact verified inventory without rediscovery or redundant downloads.
 
 
 `status` summarizes registered snapshots and recorded publication operations.
-It performs no cloud transfers. `status --run-id RUN_ID` inspects one run.
+It performs no cloud transfers. `status --run RUN_ID` inspects one run.
 
 `save` scans registered immutable snapshots and publication journals in the
 current workspace. It resumes unfinished cloud operations at their original
@@ -47,7 +47,7 @@ continue to apply; save does not change them.
 foreground wait; pending work remains recoverable. An active workflow or a
 failed or timed-out publication causes an incomplete result and nonzero exit
 status. Run save again after fixing the failure or closing the workflow.
-Use `publication-status` for details about an individual operation.
+Use `publication status` for details about an individual operation.
 
 The scan covers the immutable file and run snapshots tracked in the storage
 registry, including sealed measurement evidence. It also publishes standalone scientific
@@ -85,7 +85,7 @@ size. The verified count advances only after the snapshot passes its checks.
 
 Use `VIPER_PROGRESS=0` to silence the display or `VIPER_PROGRESS=1` to
 include it in redirected logs. The default follows stderr's terminal status.
-`--json` suppresses these updates. Use `viper status --run-id RUN_ID` in
+`--json` suppresses these updates. Use `viper status --run RUN_ID` in
 another terminal to see the last recorded transition. That timestamp describes
 the journal, so a quiet stage can continue to run after the last event.
 
@@ -93,11 +93,11 @@ the journal, so a quiet stage can continue to run after the last event.
 
 | Goal | Commands |
 | --- | --- |
-| Create and inspect a workspace | `init`, `status`, `doctor`, `capabilities`, `schema` |
-| Author, validate or execute plans | `validate-stage`, `validate-resolved-stage`, `validate-run`, `preflight`, `freeze-stage-plan`, `stage`, `run`, `run-many`, `retry` |
-| Verify evidence | `verify-run`, `verify-benchmark`, `verify-pointer`, `execute-benchmark` |
-| Inspect and recover runs | `status --run-id RUN_ID`, `save`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `artifact-policy`, `artifact-status`, `export-run`, `publication-status`, `retry-publication` |
-| Build and query the catalog | `sync`, `catalog-refresh`, `runs`, `artifacts`, `measurements`, `benchmarks` |
+| Create and inspect a workspace | `init`, `status`, `env doctor`, `capabilities`, `schema` |
+| Author, validate or execute plans | `validate stage`, `validate resolved`, `validate run`, `preflight`, `stage freeze`, `stage`, `run`, `run many`, `retry` |
+| Verify evidence | `verify run`, `verify benchmark`, `verify pointer`, `benchmark execute` |
+| Inspect and recover runs | `status --run RUN_ID`, `save`, `run diff`, `run compare`, `catalog trace`, `catalog restore`, `catalog policy`, `catalog status`, `run export`, `publication status`, `publication retry` |
+| Build and query the catalog | `catalog sync`, `catalog refresh`, `catalog runs`, `catalog artifacts`, `catalog measurements`, `catalog benchmarks` |
 | Publish and query knowledge | `knowledge refresh`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |
 
@@ -110,11 +110,11 @@ defaults, and selection rules. Required operands have no implicit value.
 | --- | --- |
 | `--json` | Off. Place it before or after the command for one typed result or failure on stdout; diagnostics use stderr. |
 | `--root` | Discover the workspace from the selected record, or from the current directory for catalog commands and selections by run ID. An explicit value selects that workspace. |
-| `--left-root`, `--right-root` | Discover each comparison record's workspace independently; override either side explicitly when needed. |
-| `--trust-source URL` | Repeat for each approved executable source repository. Verification commands require explicit approval; execution commands already trust their current workspace and accept additional approvals. |
-| `--timeout-seconds N` | Unset. A positive value bounds each stage or metric worker invocation. |
-| `run-many --max-concurrency N` | `1`. Bounds simultaneous runs; accepts values of at least one. |
-| `run-many --stop-on-failure` | Off. Enable it to stop scheduling further runs after a failure. |
+| `--left`, `--right` | Discover each comparison record's workspace independently; override either side explicitly when needed. |
+| `--trust URL` | Repeat for each approved executable source repository. Verification commands require explicit approval; execution commands already trust their current workspace and accept additional approvals. |
+| `--timeout N` | Unset. A positive value bounds each stage or metric worker invocation. |
+| `run many --workers N` | `1`. Bounds simultaneous runs; accepts values of at least one. |
+| `run many --failfast` | Off. Enable it to stop scheduling further runs after a failure. |
 
 Specific commands describe their remaining options in `--help`, including
 restore destinations, authoring inputs, knowledge records, and MCP access.
@@ -125,59 +125,57 @@ restore destinations, authoring inputs, knowledge records, and MCP access.
 viper
 viper help run
 viper help knowledge search
-viper artifacts --artifact atlas --limit 10
-viper runs --experiment experiment_id --status succeeded
-viper measurements --metric loss --run RUN_ID
+viper catalog artifacts --artifact atlas --limit 10
+viper catalog runs --experiment experiment_id --status succeeded
+viper catalog measurements --metric loss --run RUN_ID
 ```
 
-The short commands `artifacts`, `runs`, `measurements`, `benchmarks`, `sync` and
-`doctor` map to `search-artifacts`, `search-runs`, `search-measurements`,
-`search-benchmarks`, `catalog-sync` and `env doctor`. Both forms work.
+Use `catalog` alone for recent artifacts, or supply the collection as a positional word.
 All four catalog searches accept `--run`, `--experiment`, `--variant`,
 `--limit` and `--cursor`; other flags depend on the selected evidence type.
 The parser in [`viper.cli`](../../src/viper/cli.py) defines the arguments and defaults.
 
 ## Source trust
 
-`verify-run`, `verify-benchmark`, `verify-pointer`, `lineage`, `compare-runs`, and
-`catalog-refresh` require `--trust-source`. Pass the source repository URL recorded by
+`verify run`, `verify benchmark`, `verify pointer`, `catalog trace`, `run compare`, and
+`catalog refresh` require `--trust`. Pass the source repository URL recorded by
 the run; repeat the option when more than one repository supplies code. Verification can
 load executable workspace code, including artifact loaders. Select repositories whose
 code you have reviewed.
 
-Plan commands `preflight`, `freeze-stage-plan`, `run`, `stage`, `retry`, `run-many` and
-`execute-benchmark` accept repeated `--trust-source` flags for additional
+Plan commands `preflight`, `stage freeze`, `run`, `stage`, `retry`, `run many` and
+`benchmark execute` accept repeated `--trust` flags for additional
 approved producer repositories. The current workspace source remains the default.
 
-Use `freeze-stage-plan STAGE_SPEC --input NAME RUN_PATH` to select a
+Use `stage freeze STAGE_SPEC --input NAME RUN_PATH` to select a
 prior-run artifact during authoring. Repeat the option for multiple inputs.
 Append `STAGE_ID ARTIFACT_NAME` for a named output and use `--output NAME`
 if the new plan needs an explicit result selection. The command returns
 the frozen stage and run paths; it does not execute either.
 
-Run `viper execute-benchmark RESOLVED_RUN` from the workspace to confirm
+Run `viper benchmark execute RESOLVED_RUN` from the workspace to confirm
 the benchmark selected by that saved run's plan. Replace `RESOLVED_RUN`
 with the actual path to its `resolved.yaml`. The result remains in the
-experiment run directory; `search-benchmarks` queries results by benchmark ID.
+experiment run directory; `catalog benchmarks` queries results by benchmark ID.
 
-Use `viper --json status --run-id RUN_ID --root .` to find a run's latest journal.
-For a returned publication path, use `viper --json publication-status PATH --root .`.
-After a failed upload, `viper --json retry-publication PATH --root .` requests
+Use `viper --json status --run RUN_ID --root .` to find a run's latest journal.
+For a returned publication path, use `viper --json publication status PATH --root .`.
+After a failed upload, `viper --json publication retry PATH --root .` requests
 recovery of the existing upload operation.
 
 ## Artifact discovery and storage
 
 Search by output name, producer stage, full run ID, or scientific data role.
-Use the full ID directly with `restore`, `verify-run`, `lineage`, `compare-runs`
-and `export-run`; these commands also accept a manifest path or a ViperCloud run URI.
-For a selected restore, use `viper restore RUN_ID --artifact STAGE.ARTIFACT`.
+Use the full ID directly with `catalog restore`, `verify run`, `catalog trace`, `run compare`
+and `run export`; these commands also accept a manifest path or a ViperCloud run URI.
+For a selected restore, use `viper catalog restore RUN_ID --artifact STAGE.ARTIFACT`.
 
 ```bash
-viper search-artifacts --artifact atlas --artifact cell_qc
-viper search-artifacts --stage prepare --role train --limit 10
-viper artifact-status --artifact atlas --artifact cell_qc
-viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas --paths
-viper --json artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact prepare.atlas
+viper catalog artifacts --artifact atlas --artifact cell_qc
+viper catalog artifacts --stage prepare --role train --limit 10
+viper catalog status --artifact atlas --artifact cell_qc
+viper catalog status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas --paths
+viper --json catalog status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact prepare.atlas
 ```
 
 Use a full run ID from the table in place of the example ID. Filters use exact
@@ -190,15 +188,15 @@ filters intersect. The catalog preserves every matching run and earlier version.
 | `--stage ID` | All producer stages. Repeat for several exact stage IDs. |
 | `--run ID` | All runs. Each value must be a full run ID; repeat to query several runs. |
 | `--role ROLE` | All roles. Choose `train`, `tune`, `test`, or `benchmark`; repeat as needed. |
-| `--limit N` | `50` per page; accepts `1` through `500`. |
+| `--limit N` | `20` per page; accepts `1` through `500`. |
 | `--cursor TOKEN` | First page. Use the returned cursor with the same filters for the next page. |
 | `--query JSON` | `{}`. Supply the typed query fields as one JSON object. Assign each field through JSON or its flag, once; overlap is an error. |
-| `artifact-status --paths` | Off. Expand each member's local states, absolute local paths, and full recorded remote addresses. `--json` continues to return the typed JSON document. |
+| `catalog status --paths` | Off. Expand each member's local states, absolute local paths, and full recorded remote addresses. `--json` continues to return the typed JSON document. |
 
-A single `artifact-status --run ID` with an optional `--artifact NAME` selects
+A single `catalog status --run ID` with an optional `--artifact NAME` selects
 one unique indexed output. Use `STAGE.ARTIFACT` to resolve a repeated output name;
 omitting the artifact requires a sole indexed output. This exact selection
-shares its lookup with `artifact-policy --run`. Adding `--stage`, `--role`,
+shares its lookup with `catalog policy --run`. Adding `--stage`, `--role`,
 `--limit`, `--cursor`, a nonempty `--query`, or repeated run/name flags selects
 a page instead. In paged mode, pass output and stage separately as
 `--artifact NAME --stage STAGE`.
@@ -226,17 +224,17 @@ and [CLI renderer](../../src/viper/_cli_render.py). See also
 
 ## Set artifact policy
 
-Start with `search-artifacts`, copy the desired full run ID, inspect it, and
+Start with `catalog artifacts`, copy the desired full run ID, inspect it, and
 choose exactly one policy. Replace `RUN_ID` below with that ID:
 
 ```bash
-viper artifact-policy --run RUN_ID --artifact atlas --keep
-viper artifact-policy --run RUN_ID --artifact download.atlas --offload
-viper artifact-policy --run RUN_ID --artifact atlas --inherit
-viper --json artifact-status --run RUN_ID --artifact atlas
+viper catalog policy --run RUN_ID --artifact atlas --keep
+viper catalog policy --run RUN_ID --artifact download.atlas --offload
+viper catalog policy --run RUN_ID --artifact atlas --inherit
+viper --json catalog status --run RUN_ID --artifact atlas
 ```
 
-`artifact-policy RUN_PATH` and `artifact-policy --run RUN_ID` are mutually
+`catalog policy RUN_PATH` and `catalog policy --run RUN_ID` are mutually
 exclusive. A saved path defaults to its run estimator; a catalog run ID defaults
 to its sole indexed output. Supply `--artifact NAME` or `STAGE.ARTIFACT` to choose
 another output. Every policy applies to the artifact's complete membership.
@@ -256,8 +254,8 @@ report operation boundaries when a caller supplies a sink; the CLI policy path
 creates its storage clients without that sink.
 
 Uploads and later eligible cleanup use the existing detached publication worker.
-Inspect an existing saved publication operation with `publication-status`;
-`retry-publication` requests recovery of an existing failed operation. Offload permission alone
+Inspect an existing saved publication operation with `publication status`;
+`publication retry` requests recovery of an existing failed operation. Offload permission alone
 promises neither an immediate deletion nor a new upload. Cleanup also requires
 successful whole-driver completion, closed publication collection, verified
 backing/discovery records, released readers, and an unchanged managed copy.
@@ -281,7 +279,7 @@ use `knowledge search --query JSON` with a typed query kind.
 See [catalog and knowledge](../how-to/catalog-knowledge-mcp.md) for indexing and
 publication.
 
-`knowledge journal RESOLVED_RUN --trust-source URL` parses and encodes that
+`knowledge journal RESOLVED_RUN --trust URL` parses and encodes that
 run's current scientific journal from saved evidence. It honors
 `[journals].enabled`; see the [complete journal example](../how-to/journals.md).
 

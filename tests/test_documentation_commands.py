@@ -223,9 +223,9 @@ def test_documented_run_commands_execute(
                 assert response["result"]["artifact"]["run_id"] == result.run_id
                 assert response["result"]["artifact"]["artifact_name"] == "atlas"
     parser = build_parser()
-    for command_name in ("search-artifacts", "artifact-status", "artifact-policy"):
+    for command_name in ("catalog artifacts", "catalog status", "catalog policy"):
         with pytest.raises(SystemExit) as exited:
-            parser.parse_args([command_name, "--help"])
+            parser.parse_args([*command_name.split(), "--help"])
         assert exited.value.code == 0
         help_output = capsys.readouterr().out
         examples = [
@@ -236,11 +236,20 @@ def test_documented_run_commands_execute(
         assert examples, command_name
         for example in examples:
             assert example.pop(0) == "viper"
-            arguments = [bindings.get(value, value) for value in example]
+            arguments = [
+                {**bindings, "control_programs": "atlas",
+                 "experiments/.../resolved.yaml": str(result.path),
+                 "REPOSITORY": REPOSITORY}.get(value, value)
+                for value in example
+            ]
+            # Catalog help also includes generic collection queries and a trace.
+            if command_name == "catalog artifacts":
+                parser.parse_args(arguments)
+                continue
             assert main(arguments) == 0
             captured = capsys.readouterr()
             assert captured.err == ""
-            if "--json" in arguments or arguments[0] == "artifact-policy":
+            if "--json" in arguments or arguments[:2] == ["catalog", "policy"]:
                 assert json.loads(captured.out)["status"] == "ok"
             else:
                 assert str(result.run_id) in captured.out
@@ -398,7 +407,7 @@ def test_artifact_policy_replaces_the_historical_retain_command(
             assert command[:2] == ["viper", "retain"]
             assert main(["--json", *command[1:]]) == 1
             assert json.loads(capsys.readouterr().out)["code"] == "invalid_request"
-            arguments = build_parser().parse_args(["artifact-policy", *command[2:]])
+            arguments = build_parser().parse_args(["catalog", "policy", *command[2:]])
             operation, payload = _operation_and_payload(arguments)
             assert operation == "artifact_policy"
             assert payload["path"] == Path("RUN_PATH")

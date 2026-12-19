@@ -616,6 +616,7 @@ def test_restore_result_matches_python_api_and_cli(
     status = main(
         [
             "--json",
+            "catalog",
             "restore",
             "runs/example/resolved.yaml",
             "--root",
@@ -762,15 +763,16 @@ def test_run_many_result_matches_python_api_and_cli(
     status = main(
         [
             "--json",
-            "run-many",
+            "run",
+            "many",
             str(run_spec),
             "--root",
             str(tmp_path),
-            "--max-concurrency",
+            "--workers",
             "2",
-            "--timeout-seconds",
+            "--timeout",
             "5",
-            "--stop-on-failure",
+            "--failfast",
         ]
     )
     output = capsys.readouterr().out
@@ -838,11 +840,12 @@ def test_catalog_result_matches_python_api_and_cli(
     status_code = main(
         [
             "--json",
-            "catalog-refresh",
+            "catalog",
+            "refresh",
             str(run_path),
             "--root",
             str(tmp_path),
-            "--trust-source",
+            "--trust",
             "https://example.test/source",
         ]
     )
@@ -860,7 +863,7 @@ def test_catalog_result_matches_python_api_and_cli(
     actual_catalog.refresh()
     search = search_runs(root=tmp_path)
     status_code = main(
-        ["--json", "search-runs", "--root", str(tmp_path), "--query", "{}"]
+        ["--json", "catalog", "runs", "--root", str(tmp_path), "--query", "{}"]
     )
     output = capsys.readouterr().out
     assert status_code == 0
@@ -884,7 +887,18 @@ def test_configuration_only_workspace_queries_match_all_surfaces(
     assert isinstance(response, api.Response)
     assert getattr(api, operation)(**request) == response.result
     expected = json.loads(result_json_bytes(response))
-    assert main(["--json", operation.replace("_", "-"), "--root", str(tmp_path)]) == 0
+    assert (
+        main(
+            [
+                "--json",
+                "catalog",
+                operation.removeprefix("search_"),
+                "--root",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
     assert json.loads(capsys.readouterr().out) == expected
     assert build_server(tmp_path, "read")
     response = call_tool(tmp_path, "read", operation, {})
@@ -1496,7 +1510,8 @@ def test_artifact_status_matches_domain_cli_and_read_mcp(
     ).structured_content == result.model_dump(mode="json")
     arguments = [
         "--json",
-        "artifact-status",
+        "catalog",
+        "status",
         "--root",
         str(tmp_path),
         "--run",
@@ -1709,7 +1724,7 @@ def test_artifact_policy_run_selection_matches_api_cli_and_execute_mcp(
     ).structured_content == result.model_dump(mode="json")
     with pytest.raises(ValueError, match="unavailable"):
         call_tool(tmp_path, "read", "artifact_policy", payload)
-    arguments = ["--json", "artifact-policy", "--run", str(item.run_id), "--keep"]
+    arguments = ["--json", "catalog", "policy", "--run", str(item.run_id), "--keep"]
     if not inferred_root:
         arguments += ["--root", str(tmp_path)]
     if selection is not None:
@@ -1757,7 +1772,7 @@ def test_artifact_policy_legacy_path_preserves_inference_and_selection(
         "artifact_policy", {"path": "resolved.yaml", "preference": "keep"}
     )
     assert isinstance(result, api.ArtifactPolicySuccess)
-    assert main(["--json", "artifact-policy", "resolved.yaml", "--keep"]) == 0
+    assert main(["--json", "catalog", "policy", "resolved.yaml", "--keep"]) == 0
     assert capsys.readouterr().out.encode() == result_json_bytes(result)
     assert received == [(Path("resolved.yaml"), "keep", None, None)] * 2
 
@@ -1802,7 +1817,8 @@ def test_artifact_status_query_pages_match_cli_and_mcp(tmp_path, capsys) -> None
         main(
             [
                 "--json",
-                "artifact-status",
+                "catalog",
+                "status",
                 "--root",
                 str(tmp_path),
                 "--artifact",

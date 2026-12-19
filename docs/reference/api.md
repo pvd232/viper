@@ -938,7 +938,7 @@ complete copies explicitly, use `storage.import_publication_copies()`.
 
 `artifact()` accepts the same [run keys](#reopen-a-run-or-select-a-saved-output) for cloud-backed runs. `catalog().sync()` verifies and indexes newly discovered runs
 and benchmarks, preserving existing entries. The CLI equivalent is
-`catalog-sync`; MCP exposes `catalog_sync` in execute mode.
+`catalog sync`; MCP exposes `catalog_sync` in execute mode.
 New native cloud-managed runs use direct queued publication.
 
 For extensions that work with ontology records, `store = ArtifactStore()`
@@ -1022,43 +1022,43 @@ which Python computes on access.
 
 | Operation | Request | Success | CLI |
 | --- | --- | --- | --- |
-| `validate_stage` | `validate_stage.request` | `ValidateStageSuccess` | `validate-stage` |
-| `validate_resolved_stage` | `validate_resolved_stage.request` | `ValidateResolvedStageSuccess` | `validate-resolved-stage` |
-| `validate_run_spec` | `validate_run_spec.request` | `ValidateRunSpecSuccess` | `validate-run` |
+| `validate_stage` | `validate_stage.request` | `ValidateStageSuccess` | `validate stage` |
+| `validate_resolved_stage` | `validate_resolved_stage.request` | `ValidateResolvedStageSuccess` | `validate resolved` |
+| `validate_run_spec` | `validate_run_spec.request` | `ValidateRunSpecSuccess` | `validate run` |
 | `preflight` | `preflight.request` | `PreflightSuccess` | `preflight` |
-| `freeze_stage_plan` | `freeze_stage_plan.request` | `FreezeStagePlanSuccess` | `freeze-stage-plan` |
+| `freeze_stage_plan` | `freeze_stage_plan.request` | `FreezeStagePlanSuccess` | `stage freeze` |
 | `execute_stage` | `execute_stage.request` | `ExecuteStageSuccess` | `stage` |
 | `run` | `run.request` | `RunSuccess` | `run` |
-| `run_many` | `run_many.request` | `RunManySuccess` | `run-many` |
+| `run_many` | `run_many.request` | `RunManySuccess` | `run many` |
 | `retry` | `retry.request` | `RetrySuccess` | `retry` |
-| `execute_benchmark` | `execute_benchmark.request` | `ExecuteBenchmarkSuccess` | `execute-benchmark` |
-| `export_run` | `export_run.request` | `ExportRunSuccess` | `export-run` |
+| `execute_benchmark` | `execute_benchmark.request` | `ExecuteBenchmarkSuccess` | `benchmark execute` |
+| `export_run` | `export_run.request` | `ExportRunSuccess` | `run export` |
 | `build_paper` | `build_paper.request` | `BuildPaperSuccess` | `paper build` |
 | `verify_paper` | `verify_paper.request` | `VerifyPaperSuccess` | `paper verify` |
 | `env_doctor` | `env_doctor.request` | `EnvDoctorSuccess` | `env doctor` |
-| `restore` | `restore.request` | `RestoreSuccess` | `restore` |
-| `artifact_policy` | `artifact_policy.request` | `ArtifactPolicySuccess` | `artifact-policy` |
-| `artifact_status` | `artifact_status.request` | `ArtifactStatusSuccess` | `artifact-status` |
-| `plan_diff` | `plan_diff.request` | `PlanDiffSuccess` | `plan-diff` |
-| `lineage` | `lineage.request` | `LineageSuccess` | `lineage` |
+| `restore` | `restore.request` | `RestoreSuccess` | `catalog restore` |
+| `artifact_policy` | `artifact_policy.request` | `ArtifactPolicySuccess` | `catalog policy` |
+| `artifact_status` | `artifact_status.request` | `ArtifactStatusSuccess` | `catalog status` |
+| `plan_diff` | `plan_diff.request` | `PlanDiffSuccess` | `run diff` |
+| `lineage` | `lineage.request` | `LineageSuccess` | `catalog trace` |
 | `status` | `status.request` | `StatusSuccess` | `status` |
-| `publication_status` | `publication_status.request` | `PublicationStatusSuccess` | `publication-status` |
+| `publication_status` | `publication_status.request` | `PublicationStatusSuccess` | `publication status` |
 | `save` | `save.request` | `SaveSuccess` | `save` |
-| `workspace_status` | `workspace_status.request` | `WorkspaceStatusSuccess` | `status` |
-| `retry_publication` | `retry_publication.request` | `RetryPublicationSuccess` | `retry-publication` |
-| `compare_runs` | `compare_runs.request` | `CompareRunsSuccess` | `compare-runs` |
-| `verify_run` | `verify_run.request` | `VerifyRunSuccess` | `verify-run` |
-| `verify_benchmark` | `verify_benchmark.request` | `VerifyBenchmarkSuccess` | `verify-benchmark` |
-| `verify_pointer` | `verify_pointer.request` | `VerifyPointerSuccess` | `verify-pointer` |
+| `workspace_status` | `workspace_status.request` | `WorkspaceStatusSuccess` | `workspace status` |
+| `retry_publication` | `retry_publication.request` | `RetryPublicationSuccess` | `publication retry` |
+| `compare_runs` | `compare_runs.request` | `CompareRunsSuccess` | `run compare` |
+| `verify_run` | `verify_run.request` | `VerifyRunSuccess` | `verify run` |
+| `verify_benchmark` | `verify_benchmark.request` | `VerifyBenchmarkSuccess` | `verify benchmark` |
+| `verify_pointer` | `verify_pointer.request` | `VerifyPointerSuccess` | `verify pointer` |
 | `get_schema` | `get_schema.request` | `SchemaSuccess` | `schema` |
 | `get_capabilities` | `get_capabilities.request` | `CapabilitiesSuccess` | `capabilities` |
 | `init_workspace` | `init_workspace.request` | `InitWorkspaceSuccess` | `init` |
-| `catalog_refresh` | `catalog_refresh.request` | `CatalogRefreshSuccess` | `catalog-refresh` |
-| `catalog_sync` | `catalog_sync.request` | `CatalogSyncSuccess` | `catalog-sync` |
-| `search_runs` | `search_runs.request` | `SearchRunsSuccess` | `search-runs` |
-| `search_artifacts` | `search_artifacts.request` | `SearchArtifactsSuccess` | `search-artifacts` |
-| `search_measurements` | `search_measurements.request` | `SearchMeasurementsSuccess` | `search-measurements` |
-| `search_benchmarks` | `search_benchmarks.request` | `SearchBenchmarksSuccess` | `search-benchmarks` |
+| `catalog_refresh` | `catalog_refresh.request` | `CatalogRefreshSuccess` | `catalog refresh` |
+| `catalog_sync` | `catalog_sync.request` | `CatalogSyncSuccess` | `catalog sync` |
+| `search_runs` | `search_runs.request` | `SearchRunsSuccess` | `catalog runs` |
+| `search_artifacts` | `search_artifacts.request` | `SearchArtifactsSuccess` | `catalog artifacts` |
+| `search_measurements` | `search_measurements.request` | `SearchMeasurementsSuccess` | `catalog measurements` |
+| `search_benchmarks` | `search_benchmarks.request` | `SearchBenchmarksSuccess` | `catalog benchmarks` |
 | `knowledge_refresh` | `knowledge_refresh.request` | `KnowledgeRefreshSuccess` | `knowledge refresh` |
 | `publish_run_journal` | `publish_run_journal.request` | `PublishRunJournalSuccess` | `knowledge journal` |
 | `search_knowledge` | `search_knowledge.request` | `KnowledgeSearchSuccess` | `knowledge search` |

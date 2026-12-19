@@ -2868,7 +2868,7 @@ def test_stage_runs_are_complete_independent_runs(
     registry = ArtifactStore(root).registry
     assert (
         cli_main(
-            ["artifact-policy", str(build.path), "--artifact", "features", "--keep"]
+            ["catalog", "policy", str(build.path), "--artifact", "features", "--keep"]
         )
         == 0
     )
@@ -2876,7 +2876,8 @@ def test_stage_runs_are_complete_independent_runs(
     assert (
         cli_main(
             [
-                "artifact-policy",
+                "catalog",
+                "policy",
                 str(build.path),
                 "--artifact",
                 "prepare.features",
@@ -2888,7 +2889,7 @@ def test_stage_runs_are_complete_independent_runs(
     assert registry.retention(source, selector) == "inherit"
     assert (
         cli_main(
-            ["artifact-policy", str(build.path), "--artifact", "missing", "--keep"]
+            ["catalog", "policy", str(build.path), "--artifact", "missing", "--keep"]
         )
         != 0
     )

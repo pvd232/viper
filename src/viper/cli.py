@@ -126,58 +126,84 @@ _COMMAND_GROUPS = (
 )
 
 
-_ALIASES = {
-    "artifacts": ("search-artifacts",),
-    "runs": ("search-runs",),
-    "measurements": ("search-measurements",),
-    "benchmarks": ("search-benchmarks",),
-    "sync": ("catalog-sync",),
-    "doctor": ("env", "doctor"),
+# Canonical command paths translate to private parser operation names. The
+# operation registry is independent of the public command grammar.
+_COMMAND_PATHS = {
+    ("catalog", "sync"): ("catalog-sync",),
+    ("catalog", "refresh"): ("catalog-refresh",),
+    ("catalog", "status"): ("artifact-status",),
+    ("catalog", "policy"): ("artifact-policy",),
+    ("catalog", "restore"): ("restore",),
+    ("catalog", "trace"): ("lineage",),
+    ("run", "many"): ("run-many",),
+    ("run", "compare"): ("compare-runs",),
+    ("run", "diff"): ("plan-diff",),
+    ("run", "export"): ("export-run",),
+    ("verify", "run"): ("verify-run",),
+    ("validate", "run"): ("validate-run",),
+    ("stage", "freeze"): ("freeze-stage-plan",),
+    ("validate", "stage"): ("validate-stage",),
+    ("validate", "resolved"): ("validate-resolved-stage",),
+    ("benchmark", "execute"): ("execute-benchmark",),
+    ("verify", "benchmark"): ("verify-benchmark",),
+    ("verify", "pointer"): ("verify-pointer",),
+    ("publication", "status"): ("publication-status",),
+    ("publication", "retry"): ("retry-publication",),
+    ("workspace", "status"): ("workspace-status",),
 }
+_CATALOG_COLLECTIONS = ("artifacts", "runs", "measurements", "benchmarks")
 
 
-_CATALOG_ALIASES = {
-    "sync": ("catalog-sync",),
-    "refresh": ("catalog-refresh",),
-    "status": ("artifact-status",),
-    "policy": ("artifact-policy",),
-    "restore": ("restore",),
-    "trace": ("lineage", "--human"),
-}
-
-
-def _expand_alias(words: list[str]) -> list[str]:
-    """Expand intuitive short names while retaining the original operation names."""
-    if len(words) >= 2 and words[0] == "catalog" and words[1] in _CATALOG_ALIASES:
-        return [*_CATALOG_ALIASES[words[1]], *words[2:]]
-    if words and words[0] in _ALIASES:
-        return [*_ALIASES[words[0]], *words[1:]]
+def _command_path(words: list[str], *, for_help: bool = False) -> list[str]:
+    """Translate canonical command paths to private parser operation names."""
+    if len(words) >= 2:
+        if for_help and words[0] == "catalog" and words[1] in _CATALOG_COLLECTIONS:
+            return ["catalog"]
+        if path := _COMMAND_PATHS.get((words[0], words[1])):
+            return [*path, *words[2:]]
+    if words:
+        private = {target[0]: " ".join(path) for path, target in _COMMAND_PATHS.items()}
+        private.update(
+            {f"search-{name}": f"catalog {name}" for name in _CATALOG_COLLECTIONS}
+        )
+        if words[0] in private:
+            raise CliParseError(
+                f"Unknown command '{words[0]}'. Use 'viper {private[words[0]]}'."
+            )
     return words
 
 
 def _command_help(commands: argparse._SubParsersAction) -> str:
     """Group the actual parser descriptions, including newly added commands."""
     descriptions = {action.dest: action.help for action in commands._choices_actions}
-    width = max(map(len, descriptions))
+    descriptions.update(
+        {f"search-{name}": f"browse verified {name}" for name in _CATALOG_COLLECTIONS}
+    )
+    paths = {target[0]: " ".join(path) for path, target in _COMMAND_PATHS.items()}
+    paths.update({f"search-{name}": f"catalog {name}" for name in _CATALOG_COLLECTIONS})
+    width = max(len(paths.get(name, name)) for name in descriptions)
     lines = []
     for heading, names in _COMMAND_GROUPS:
         lines.extend(("", heading + ":"))
         for name in names:
             if name in descriptions:
-                lines.append(f"  {name:<{width}}  {descriptions.pop(name)}")
+                label = paths.get(name, name)
+                lines.append(f"  {label:<{width}}  {descriptions.pop(name)}")
     if descriptions:
         lines.extend(("", "Other commands:"))
         for name, description in descriptions.items():
-            lines.append(f"  {name:<{width}}  {description}")
+            label = paths.get(name, name)
+            lines.append(f"  {label:<{width}}  {description}")
     lines.extend(
         (
             "",
             "Examples:",
             "  viper save                              Publish unsaved artifacts",
             "  viper save --plan                       Preview pending publication",
-            "  viper artifacts --artifact atlas         Find an artifact",
-            "  viper artifact-status --artifact atlas  Check local/cloud availability",
-            "  viper doctor                            Diagnose the environment",
+            "  viper catalog atlas                     Find an artifact",
+            "  viper catalog runs --since 24h          Find recent runs",
+            "  viper catalog status --artifact atlas   Check local/cloud availability",
+            "  viper env doctor                        Diagnose the environment",
             "",
             "Use viper help COMMAND (or viper COMMAND --help) for options.",
         )
@@ -208,6 +234,19 @@ def _help_parser(parser: ArgumentParser, words: list[str]) -> ArgumentParser:
 class ViperArgumentParser(ArgumentParser):
     """Raise parser failures so JSON mode retains one-document output."""
 
+    def __init__(self, *args, **kwargs):
+        """Disable partial spellings so the command grammar is exact."""
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
+    def parse_args(self, args=None, namespace=None):
+        """Accept only public command paths at the root parser."""
+        if self.prog == "viper":
+            words = list(sys.argv[1:] if args is None else args)
+            prefix = ["--json"] if words[:1] == ["--json"] else []
+            args = [*prefix, *_command_path(words[len(prefix) :])]
+        return super().parse_args(args, namespace)
+
     def error(self, message: str) -> NoReturn:
         """Convert one argparse syntax error into a catchable exception."""
         raise CliParseError(message)
@@ -217,7 +256,7 @@ def add_root(
     parser: ArgumentParser, name: RootArg = "root", *, infer_from_path: bool = False
 ) -> None:
     """Add one workspace-root option with current-directory discovery."""
-    option = f"--{name.replace('_', '-')}"
+    option = {"root": "--root", "left_root": "--left", "right_root": "--right"}[name]
     parser.add_argument(
         option,
         dest=name,
@@ -235,8 +274,9 @@ def add_root(
 def _add_source_trust(parser: ArgumentParser, *, required: bool = False) -> None:
     """Accept repositories explicitly approved by the user to supply code."""
     parser.add_argument(
-        "--trust-source",
+        "--trust",
         dest="trusted_source_repositories",
+        metavar="REPOSITORY",
         action="append",
         default=argparse.SUPPRESS,
         required=required,
@@ -530,7 +570,9 @@ def build_parser() -> ArgumentParser:
                 path,
                 type=str if run_selector else Path,
                 help=(
-                    "full run ID, resolved run YAML path, or viper:// run URI"
+                    "artifact member, full run ID, resolved run YAML path or run URI"
+                    if name == "lineage"
+                    else "full run ID, resolved run YAML path, or viper:// run URI"
                     if run_selector
                     else "saved publication operation JSON path"
                     if path == "operation_path"
@@ -589,7 +631,8 @@ def build_parser() -> ArgumentParser:
         ("execute-benchmark", "path", "execute benchmark confirmation"),
     ):
         rooted(name, help_text, operand, infer=True, trust="optional").add_argument(
-            "--timeout-seconds",
+            "--timeout",
+            dest="timeout_seconds",
             type=float,
             help="positive time limit for each stage or metric worker "
             "(default: wait without a time limit)",
@@ -608,19 +651,22 @@ def build_parser() -> ArgumentParser:
         help="one or more frozen run-plan YAML paths",
     )
     run_many.add_argument(
-        "--max-concurrency",
+        "--workers",
+        dest="max_concurrency",
         type=int,
         default=1,
         help="maximum simultaneous runs, at least 1 (default: 1)",
     )
     run_many.add_argument(
-        "--timeout-seconds",
+        "--timeout",
+        dest="timeout_seconds",
         type=float,
         help="positive time limit for each stage or metric worker "
         "(default: wait without a time limit)",
     )
     run_many.add_argument(
-        "--stop-on-failure",
+        "--failfast",
+        dest="stop_on_failure",
         action="store_true",
         help="stop scheduling further runs after a failure "
         "(default: continue scheduling)",
@@ -639,7 +685,8 @@ def build_parser() -> ArgumentParser:
         help="terminal run YAML paths to verify and index",
     )
     catalog_refresh.add_argument(
-        "--benchmark-paths",
+        "--benchmarks",
+        dest="benchmark_paths",
         nargs="*",
         type=Path,
         default=[],
@@ -655,14 +702,13 @@ def build_parser() -> ArgumentParser:
     catalog.add_argument(
         "selector",
         nargs="?",
-        help="exact artifact name, SHA-256, artifact member path, "
-        "run ID or resolved.yaml path",
+        help="collection (artifacts, runs, measurements, benchmarks), or exact "
+        "artifact name, digest, run ID or path",
     )
     catalog.add_argument(
-        "--type",
-        choices=("artifacts", "runs", "measurements", "benchmarks"),
-        dest="catalog_type",
-        help="record type (default: infer from selector, otherwise artifacts)",
+        "member",
+        nargs="?",
+        help="optional exact selector after a collection name",
     )
     catalog.add_argument(
         "--since",
@@ -673,7 +719,7 @@ def build_parser() -> ArgumentParser:
         "--query",
         type=parse_query,
         default={},
-        help="advanced typed query JSON (same fields as search-* commands)",
+        help="advanced typed query JSON for the selected collection",
     )
     catalog.add_argument(
         "--details",
@@ -694,44 +740,22 @@ def build_parser() -> ArgumentParser:
     )
     _add_catalog_filters(catalog, "catalog")
     catalog.epilog = (
+        "Collections: artifacts, runs, measurements, benchmarks\n\n"
         "Examples:\n"
         "  viper catalog --since 24h\n"
         "  viper catalog control_programs --details\n"
-        "  viper catalog --type measurements --metric loss\n"
+        "  viper catalog runs --since 7d\n"
+        "  viper catalog measurements --metric loss\n"
         "  viper catalog experiments/.../resolved.yaml\n"
-        "  viper catalog trace RUN_ID --trust-source REPOSITORY\n"
-        "Management: catalog sync, refresh, status, policy, restore.\n"
-        "All existing search-* and management commands remain available."
+        "  viper catalog trace RUN_ID --trust REPOSITORY\n\n"
+        "Management:\n"
+        "  catalog sync       Index published results\n"
+        "  catalog refresh    Rebuild the verified index\n"
+        "  catalog status     Inspect storage availability\n"
+        "  catalog policy     Set artifact retention\n"
+        "  catalog restore    Recover published artifacts\n"
+        "  catalog trace      Verify generating source and dependencies"
     )
-
-    for name, help_text in (
-        ("search-runs", "query verified runs"),
-        ("search-artifacts", "query verified artifacts"),
-        ("search-measurements", "query verified measurements"),
-        ("search-benchmarks", "query verified benchmark results"),
-    ):
-        search = rooted(name, help_text)
-        search.add_argument(
-            "--query",
-            type=parse_query,
-            default={},
-            help="typed query as one JSON object "
-            "(default: {}, all matches, 50 per page)",
-        )
-        _add_catalog_filters(search, name)
-        if name == "search-artifacts":
-            search.epilog = (
-                "Repeated values within one filter are alternatives; different filters "
-                "intersect.\nAssign each field through --query or its flag, once. "
-                "Reuse the same filters\nwith the printed --cursor. Names are exact; "
-                "the catalog preserves every run.\n\n"
-                "Examples:\n"
-                "  viper search-artifacts --artifact atlas --limit 10\n"
-                "  viper --json search-artifacts --artifact atlas\n\n"
-                "Use a full RUN ID from the table with artifact-status or "
-                "artifact-policy.\n"
-                "See also: viper artifact-status --help; viper artifact-policy --help"
-            )
 
     paper = commands.add_parser(
         "paper", help="build or verify a paper from VIPER results"
@@ -853,7 +877,8 @@ def build_parser() -> ArgumentParser:
         "--plan", action="store_true", help="show pending work without uploading"
     )
     save.add_argument(
-        "--timeout-seconds",
+        "--timeout",
+        dest="timeout_seconds",
         type=float,
         help="maximum wait for publication (default: wait until finished)",
     )
@@ -863,7 +888,7 @@ def build_parser() -> ArgumentParser:
         "Examples:\n"
         "  viper save\n"
         "  viper save --plan\n"
-        "  viper save --timeout-seconds 600 --json"
+        "  viper save --timeout 600 --json"
     )
 
     restore = rooted(
@@ -895,7 +920,7 @@ def build_parser() -> ArgumentParser:
         "destinations are independent user-owned copies; matching files are reused\n"
         "and conflicting bytes cause an error. Large copies and local hashing may\n"
         "remain quiet until completion. Use artifact-policy to manage retention.\n"
-        "See also: viper artifact-policy --help; viper artifact-status --help"
+        "See also: viper catalog policy --help; viper catalog status --help"
     )
 
     artifact_policy = rooted(
@@ -958,11 +983,11 @@ def build_parser() -> ArgumentParser:
         "requires completed publication, verified backing, released readers and\n"
         "an unchanged managed copy. Another artifact's keep protects shared bytes.\n"
         "Existing uploads and cleanup run in the detached publication worker.\n\n"
-        "Examples (replace RUN_ID with a full ID from search-artifacts):\n"
-        "  viper artifact-policy --run RUN_ID --artifact atlas --keep\n"
-        "  viper artifact-status --run RUN_ID --artifact atlas --paths\n"
-        "  viper artifact-policy --run RUN_ID --artifact atlas --inherit\n\n"
-        "See also: viper search-artifacts --help; viper publication-status --help\n"
+        "Examples (replace RUN_ID with a full ID from catalog):\n"
+        "  viper catalog policy --run RUN_ID --artifact atlas --keep\n"
+        "  viper catalog status --run RUN_ID --artifact atlas --paths\n"
+        "  viper catalog policy --run RUN_ID --artifact atlas --inherit\n\n"
+        "See also: viper catalog artifacts --help; viper publication status --help\n"
         "Guide: https://github.com/pvd232/viper/blob/main/docs/how-to/"
         "cloud-storage.md#local-availability-and-retention"
     )
@@ -999,11 +1024,11 @@ def build_parser() -> ArgumentParser:
         "another reference protects bytes despite this artifact's offload policy.\n"
         "--paths and JSON expose per-member offload permission; deletion also\n"
         "requires publication, reader and ownership checks.\n\n"
-        "Examples (replace RUN_ID with a full ID from search-artifacts):\n"
-        "  viper artifact-status --artifact atlas\n"
-        "  viper artifact-status --run RUN_ID --artifact atlas --paths\n"
+        "Examples (replace RUN_ID with a full ID from catalog):\n"
+        "  viper catalog status --artifact atlas\n"
+        "  viper catalog status --run RUN_ID --artifact atlas --paths\n"
         "  viper --json artifact-status --run RUN_ID --artifact atlas\n\n"
-        "See also: viper search-artifacts --help; viper artifact-policy --help"
+        "See also: viper catalog artifacts --help; viper catalog policy --help"
     )
 
     rooted(
@@ -1025,7 +1050,8 @@ def build_parser() -> ArgumentParser:
         help="attempt journal path (omit for workspace status)",
     )
     selection.add_argument(
-        "--run-id",
+        "--run",
+        dest="run_id",
         help="full local run ID whose latest journal will be read",
     )
 
@@ -1045,7 +1071,8 @@ def build_parser() -> ArgumentParser:
         trust="required",
     )
     compare_runs.add_argument(
-        "--summary-output",
+        "--summary",
+        dest="summary_output",
         type=Path,
         help="also write a compact JSON summary with low-signal changes filtered "
         "out (default: no summary file)",
@@ -1059,15 +1086,12 @@ def build_parser() -> ArgumentParser:
     ):
         command = rooted(name, help_text, "path", infer=True, trust="required")
         if name == "lineage":
-            command.add_argument(
-                "--human",
-                action="store_true",
-                help="display a readable provenance graph",
-            )
+            command.set_defaults(human=True)
             command.add_argument(
                 "--artifact",
                 type=parse_artifact_selector,
-                help="focus the readable graph on STAGE.ARTIFACT",
+                metavar="STAGE.ARTIFACT",
+                help="focus the graph on one artifact",
             )
 
     schema = commands.add_parser("schema", help="return one public JSON Schema")
@@ -1088,6 +1112,10 @@ def build_parser() -> ArgumentParser:
         "--package",
         help="Python import package (default: normalized workspace directory name)",
     )
+    # Human help names the real public command, even when the internal parser
+    # has a different operation key.
+    for path, target in _COMMAND_PATHS.items():
+        commands.choices[target[0]].prog = "viper " + " ".join(path)
     parser.epilog = _command_help(commands)
     return parser
 
@@ -1147,7 +1175,12 @@ def _catalog_logical_path(selector: str, root: Path | None) -> tuple[str, Path]:
 def _catalog_command(values: dict[str, Any]) -> str:
     """Translate the convenient browser into the existing typed query operations."""
     selector = values.pop("selector")
-    kind = values.pop("catalog_type")
+    member = values.pop("member")
+    kind = None
+    if selector in _CATALOG_COLLECTIONS:
+        kind, selector = selector, member
+    elif member is not None:
+        raise CliParseError("a second selector requires a catalog collection")
     since = values.pop("since")
     query = values["query"].copy()
     if kind is None:
@@ -1188,6 +1221,12 @@ def _catalog_command(values: dict[str, Any]) -> str:
             else:
                 add("path", logical)
                 kind = kind or "artifacts"
+        elif kind == "measurements":
+            add("metric_ids", [selector])
+        elif kind == "benchmarks":
+            add("benchmark_ids", [selector])
+        elif kind == "runs":
+            add("experiment_id", selector)
         else:
             add("artifact_names", [selector])
             kind = kind or "artifacts"
@@ -1531,20 +1570,19 @@ def main(argv: list[str] | None = None) -> int:
         ]
     parser = build_parser()
     help_words = arguments[1:] if json_output else arguments
+    expanded = help_words
     try:
         if not arguments or help_words[:1] == ["help"]:
             target = _help_parser(
                 parser,
-                [word for word in _expand_alias(help_words[1:]) if word != "--human"],
+                _command_path(help_words[1:], for_help=True),
             )
             target.print_help()
             return 0
-        expanded = _expand_alias(help_words)
+        expanded = _command_path(help_words)
         if not json_output and expanded in (["paper"], ["knowledge"], ["env"]):
             _help_parser(parser, expanded).print_help()
             return 0
-        arguments = ["--json", *expanded] if json_output else expanded
-        help_words = expanded
         parsed = parser.parse_args(arguments)
         request = None if parsed.command == "mcp" else _operation_and_payload(parsed)
     except CliParseError as exc:
@@ -1571,7 +1609,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {message}", file=sys.stderr)
         path = []
         target = parser
-        for word in help_words:
+        for word in expanded:
             if word.startswith("-"):
                 break
             try:
@@ -1581,7 +1619,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(str(error), file=sys.stderr)
                 break
             path.append(word)
-        suffix = " ".join(path)
+        suffix = target.prog.removeprefix("viper").strip() if path else ""
         print(f"Try: viper help{(' ' + suffix) if suffix else ''}", file=sys.stderr)
         return 1
 
@@ -1687,7 +1725,11 @@ def main(argv: list[str] | None = None) -> int:
         and not isinstance(result, ViperFailure)
     ):
         if isinstance(result, Response):
-            if getattr(parsed, "show_paths", False) or parsed.selector:
+            if (
+                getattr(parsed, "show_paths", False)
+                or parsed.member
+                or (parsed.selector and parsed.selector not in _CATALOG_COLLECTIONS)
+            ):
                 for item in result.result.items:
                     if isinstance(item, CatalogArtifact):
                         print(f"{item.stage_id}.{item.artifact_name} · {item.run_id}")

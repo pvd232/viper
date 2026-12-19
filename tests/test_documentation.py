@@ -32,7 +32,13 @@ from viper.api import (
     OperationName,
     operation_success_model,
 )
-from viper.cli import CLI_OPERATION_REGISTRY, build_parser, main
+from viper.cli import (
+    _CATALOG_COLLECTIONS,
+    _COMMAND_PATHS,
+    CLI_OPERATION_REGISTRY,
+    build_parser,
+    main,
+)
 from viper.diagnostics import Invocation
 
 API_REFERENCE = ROOT / "docs/reference/api.md"
@@ -203,8 +209,11 @@ def test_api_operation_table_matches_python_and_cli_surfaces() -> None:
         assert SCHEMA_REGISTRY[success] is operation_success_model(operation)
     documented = {op: cli for op, _, _, cli in rows}
 
+    paths = {target[0]: " ".join(path) for path, target in _COMMAND_PATHS.items()}
+    paths.update({f"search-{name}": f"catalog {name}" for name in _CATALOG_COLLECTIONS})
     expected = {
-        operation: command for command, operation in CLI_OPERATION_REGISTRY.items()
+        operation: paths.get(command, command)
+        for command, operation in CLI_OPERATION_REGISTRY.items()
     }
     for operation in expected:
         if operation == "env_doctor":

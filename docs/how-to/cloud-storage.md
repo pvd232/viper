@@ -236,17 +236,17 @@ and `offload`; `inherit` follows the current global setting. Use
 snapshot. The CLI uses the same run ID and artifact selector as inspection:
 
 ```bash
-viper artifact-policy RUN_PATH --artifact atlas --keep
-viper artifact-policy --run RUN_ID --artifact atlas --keep
-viper artifact-policy --run RUN_ID --artifact download.atlas --offload
-viper artifact-policy --run RUN_ID --artifact atlas --inherit
-viper --json artifact-status --run RUN_ID --artifact atlas
+viper catalog policy RUN_PATH --artifact atlas --keep
+viper catalog policy --run RUN_ID --artifact atlas --keep
+viper catalog policy --run RUN_ID --artifact download.atlas --offload
+viper catalog policy --run RUN_ID --artifact atlas --inherit
+viper --json catalog status --run RUN_ID --artifact atlas
 ```
 
-Use a full run ID from `viper search-artifacts`. A bare output name must be unique
+Use a full run ID from `viper catalog artifacts`. A bare output name must be unique
 across the run; a stage-qualified name selects one exact output. With a run ID,
 omitting the artifact requires one indexed output. The existing
-`viper artifact-policy RUN_PATH --artifact atlas --keep` form also accepts saved run paths;
+`viper catalog policy RUN_PATH --artifact atlas --keep` form also accepts saved run paths;
 omitting its artifact selects the run's estimator. These commands
 change local retention policy. A bundle preference covers its complete membership.
 
@@ -279,8 +279,8 @@ Uploads and eligible cleanup continue there. Foreground publication waits show
 the number of complete snapshots and their verified bytes on interactive stderr.
 When custom metadata is absent, a retry
 checks the actual generation against the expected SHA-256 and size. Conflicting
-metadata or different bytes still fail verification. Use `publication-status` for the
-saved operation, and `retry-publication` for an existing failed operation.
+metadata or different bytes still fail verification. Use `publication status` for the
+saved operation, and `publication retry` for an existing failed operation.
 The [CLI guide](../reference/cli.md#set-artifact-policy) connects discovery,
 inspection, policy changes, and output modes.
 
@@ -374,7 +374,7 @@ that executes loaders requires Git access to their pinned commit.
 
 To verify and index published runs, call
 `catalog().sync(trusted_source_repositories=trusted)` or
-`viper catalog-sync --trust-source <approved-source-url>`. Existing catalog queries
+`viper catalog sync --trust <approved-source-url>`. Existing catalog queries
 use the local index.
 
 The resolver checks an original inventory before accessing an individual

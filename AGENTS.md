@@ -24,6 +24,14 @@ For agents using VIPER to run or inspect experiments, start with the
   Give functions imported by another module normal names. Prefix functions
   confined to one module with one underscore.
 
+## CLI design
+
+Prefer the simplest sufficient complete command surface. Use short, ordinary
+words and domain context, rather than hyphenated compound command names or
+redundant options. Expose exactly one canonical grammar; migrate callers,
+examples and tests instead of retaining compatibility aliases. Favor aligned,
+readable terminal output, preserving complete identities and machine JSON.
+
 ## Runtime environment
 
 - Read `README.md` and `pyproject.toml` before running repository Python,

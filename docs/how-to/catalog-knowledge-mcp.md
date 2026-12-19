@@ -20,15 +20,15 @@ The catalog is the verified local index; browsing does not fetch artifact payloa
 viper catalog                                 # 20 newest artifact records
 viper catalog --since 24h                     # completed within the last 24 hours
 viper catalog control_programs                # exact output name, with paths and hashes
-viper catalog --type runs --since 7d
-viper catalog --type measurements --metric training_mse
-viper catalog --type artifacts --kind bundle --limit 50
+viper catalog runs --since 7d
+viper catalog measurements --metric training_mse
+viper catalog artifacts --kind bundle --limit 50
 viper catalog RUN_ID                          # full run ID and provenance
 viper catalog path/to/resolved.yaml           # indexed terminal manifest
 viper catalog path/to/artifact.npz             # exact indexed artifact member
 viper catalog SHA256                          # exact member content digest
-viper catalog trace RUN_ID --artifact STAGE.ARTIFACT --trust-source REPOSITORY_URL
-viper catalog trace path/to/artifact.npz --trust-source REPOSITORY_URL
+viper catalog trace RUN_ID --artifact STAGE.ARTIFACT --trust REPOSITORY_URL
+viper catalog trace path/to/artifact.npz --trust REPOSITORY_URL
 ```
 
 Replace the example selectors with paths or identifiers from your own catalog.
@@ -50,8 +50,7 @@ response. `--query` accepts all the existing advanced query fields.
 
 The same management operations are available under `viper catalog sync`,
 `catalog refresh`, `catalog status`, `catalog policy`, and `catalog restore`.
-These are aliases for the existing commands, whose arguments and behavior
-remain unchanged. Run `viper help catalog` for the browser options.
+These are the catalog management commands. Run `viper help catalog` for the browser options.
 
 ## Build the local catalog
 
@@ -113,7 +112,7 @@ results published at any path. In a configuration-only workspace,
 pass `trusted_source_repositories` containing approved source URLs. Full verification
 requires access to the pinned Git commits for executable loaders.
 
-Use `viper catalog-sync --trust-source <approved-source-url>` from the command line, or `catalog_sync` in MCP
+Use `viper catalog sync --trust <approved-source-url>` from the command line, or `catalog_sync` in MCP
 execute mode. Queries remain local. Use `catalog_refresh` when you want to
 replace the local catalog with an explicitly selected set of results.
 
@@ -170,10 +169,10 @@ The ID below belongs to the small documentation fixture; replace it with your
 selected run ID in your workspace.
 
 ```bash
-viper search-artifacts --artifact atlas --artifact cell_qc
-viper artifact-status --artifact atlas --artifact cell_qc
-viper artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas --paths
-viper --json artifact-status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
+viper catalog artifacts --artifact atlas --artifact cell_qc
+viper catalog status --artifact atlas --artifact cell_qc
+viper catalog status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas --paths
+viper --json catalog status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
 ```
 
 The default table shows each run, retention policy, local coverage, and recorded
@@ -223,7 +222,7 @@ A bundle can have partial local coverage and mixed member policies. Permission
 to offload differs from readiness for deletion: publication, active readers,
 ownership, and file observations also govern cleanup. The command reports the
 current evidence without repairing missing metadata. Change the saved preference
-through [`viper artifact-policy`](cloud-storage.md#local-availability-and-retention).
+through [`viper catalog policy`](cloud-storage.md#local-availability-and-retention).
 
 ## Publish an observation
 

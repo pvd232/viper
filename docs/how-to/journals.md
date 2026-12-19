@@ -202,7 +202,7 @@ The equivalent CLI command is:
 ```bash
 viper --json knowledge journal \
   'experiments/cpu_quickstart/runs/baseline/<YOUR_RUN_ID>/resolved.yaml' \
-  --root . --trust-source https://github.com/example/workspace
+  --root . --trust https://github.com/example/workspace
 ```
 
 For execute-mode MCP, call `publish_run_journal` with:

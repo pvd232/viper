@@ -371,8 +371,8 @@ Place `--json` before a CLI command when another program needs one typed result
 document:
 
 ```bash
-viper --json verify-run path/to/resolved.yaml \
-  --trust-source https://github.com/example/my-workspace
+viper --json verify run path/to/resolved.yaml \
+  --trust https://github.com/example/my-workspace
 ```
 
 ## Documentation

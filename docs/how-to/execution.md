@@ -86,7 +86,7 @@ stage has several outputs and no clear default, choose `output` during authoring
 For CLI use, freeze the stage first and execute the returned `stage_spec`:
 
 ```bash
-viper --json freeze-stage-plan EMBED_SPEC --input features PREPARED_RESULT
+viper --json stage freeze EMBED_SPEC --input features PREPARED_RESULT
 viper stage FROZEN_STAGE_SPEC
 ```
 

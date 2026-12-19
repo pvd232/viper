@@ -1,5 +1,7 @@
 """Format execution receipts and artifact observations without performing I/O."""
 
+import shutil
+import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Literal
@@ -79,12 +81,27 @@ def _table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
     """Align complete values while keeping control characters inside their cells."""
     cells = [tuple(_text(value) for value in row) for row in (headers, *rows)]
     widths = [max(map(len, column)) for column in zip(*cells, strict=True)]
-    return "\n".join(
+    lines = [
         "  ".join(
             value.ljust(width) for value, width in zip(row, widths, strict=True)
         ).rstrip()
         for row in cells
-    )
+    ]
+    if sys.stdout.isatty():
+        available = shutil.get_terminal_size().columns
+        if len(lines[0]) > available and rows:
+            # Keep every identity copyable; narrow terminals use labeled rows
+            # rather than clipping identifiers or wrapping table columns.
+            label_width = max(map(len, headers))
+            return "\n\n".join(
+                "\n".join(
+                    f"{label:<{label_width}}  {value}"
+                    for label, value in zip(cells[0], row, strict=True)
+                )
+                for row in cells[1:]
+            )
+        lines.insert(1, "  ".join("─" * width for width in widths))
+    return "\n".join(lines)
 
 
 def render_artifacts(
