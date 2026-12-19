@@ -867,3 +867,38 @@ def test_short_catalog_command_supports_common_filters(monkeypatch, capsys) -> N
         "statuses": ["succeeded"],
         "limit": 3,
     }
+
+
+@pytest.mark.parametrize(
+    "command", ["verify-run", "lineage", "export-run", "compare-runs"]
+)
+def test_cli_run_selectors_preserve_ids_and_uris(command) -> None:
+    """Accept catalog IDs and cloud references as well as local run manifests."""
+    run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    uri = "viper://owner/models@" + "a" * 64 + "/run.yaml"
+    options = ["--trust-source", "https://github.com/example/workspace"]
+    if command == "export-run":
+        options += ["--output", "bundle"]
+    paths = [run_id, uri] if command == "compare-runs" else [run_id]
+    operation, payload = _operation_and_payload(
+        build_parser().parse_args([command, *paths, *options])
+    )
+    validated = REQUEST_REGISTRY[operation].validate_python(payload)
+    if command == "compare-runs":
+        assert validated["left_path"] == run_id
+        assert validated["right_path"] == uri
+    else:
+        assert (
+            validated["resolved_run" if command == "export-run" else "path"] == run_id
+        )
+
+
+def test_restore_cli_selects_catalog_run_by_full_id() -> None:
+    """Use the identifier returned by viper runs without finding a manifest path."""
+    run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    operation, payload = _operation_and_payload(
+        build_parser().parse_args(["restore", run_id, "--artifact", "prepare.atlas"])
+    )
+    validated = REQUEST_REGISTRY[operation].validate_python(payload)
+    assert validated["run_reference"].run_id == run_id
+    assert validated["artifacts"][0].artifact_name == "atlas"
