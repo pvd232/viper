@@ -227,3 +227,79 @@ def test_repeated_unicode_passages_keep_byte_offsets() -> None:
     assert second.byte_end == len(raw)
     assert "byte_end" not in first.model_dump()
     assert "kind" not in first.model_dump()
+
+
+_RUN = "01MA776QAHRVQFDN6PG45V46CC"
+_PROVENANCE = f"## Inputs and provenance\nRun ID: `{_RUN}`\n\n"
+_METHODS = "## Formal methodology\nFit the fixed gene program matrix.\n"
+
+
+@pytest.mark.parametrize(
+    "heading", ["Methods", "Formal methodology", "Comparison and methods"]
+)
+def test_journal_requires_real_run_and_populated_methods(heading: str) -> None:
+    """Accept flexible methods headings and nested subheadings."""
+    raw = (_PROVENANCE + f"## {heading}\n### Steps\nFit $W$.\n").encode()
+    result, passages = journals.validate_journal_document(raw, _RUN)
+    assert result == raw
+    assert passages[0].fields["run_id"] == f"`{_RUN}`"
+
+
+def test_template_binding_is_exact_and_preserves_other_bytes() -> None:
+    """Bind the declared slot while preserving line endings and code examples."""
+    raw = (
+        b"## Inputs and provenance\r\n"
+        b"Run ID: <producing run ID from resolved.yaml>\r\n\r\n"
+        b"## Methods\r\nFit $W$.\r\n\r\n"
+        b"## Notes\r\n```markdown\r\n"
+        b"Run ID: <producing run ID from resolved.yaml>\r\n```\r\n"
+    )
+    bound, passages = journals.validate_journal_document(raw, _RUN)
+    assert bound == raw.replace(
+        b"<producing run ID from resolved.yaml>", _RUN.encode(), 1
+    )
+    assert passages[0].fields["run_id"] == _RUN
+    assert journals.validate_journal_document(bound, _RUN)[0] == bound
+
+
+@pytest.mark.parametrize(
+    "text,error",
+    [
+        (_METHODS, "exactly one Run ID"),
+        (
+            _PROVENANCE.replace(_RUN, "01MA776QAHRVQFDN6PG45V46CD") + _METHODS,
+            "must match",
+        ),
+        (_PROVENANCE + _PROVENANCE + _METHODS, "exactly one Run ID"),
+        ("## Notes\nRun ID: " + _RUN + "\n" + _METHODS, "exactly one Run ID"),
+        (_PROVENANCE + "## Methods\n", "populated Methods"),
+        (
+            _PROVENANCE + "## Results\n```markdown\n" + _METHODS + "```\n",
+            "populated Methods",
+        ),
+        (_PROVENANCE + "## Methods\n" + r"\(x\)", "chat delimiters"),
+        (_PROVENANCE + "## Methods\n$x", "unbalanced dollar"),
+    ],
+)
+def test_invalid_journal_rejected_before_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, error: str
+) -> None:
+    """Reject invalid input before recording any journal evidence."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    path = tmp_path / "experiments/demo/JOURNAL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(text)
+    verified = cast(
+        VerifiedRunResult,
+        SimpleNamespace(
+            plan=SimpleNamespace(run=SimpleNamespace(experiment_id="demo", run_id=_RUN))
+        ),
+    )
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Invalid journal reached the evidence store or encoder")
+
+    monkeypatch.setattr(journals, "ArtifactStore", fail)
+    monkeypatch.setattr(journals, "encode_journal", fail)
+    with pytest.raises(ValueError, match=error):
+        journals.publish_completed_journal(tmp_path, cast(RunFile, None), verified)

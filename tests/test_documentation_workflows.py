@@ -513,14 +513,14 @@ def test_documented_independent_stage_python_cli_and_mcp(tmp_path: Path) -> None
 
 @pytest.mark.documentation(
     ("docs/how-to/journals.md", "python", (0, 1)),
-    ("docs/how-to/journals.md", "bash", (2,)),
+    ("docs/how-to/journals.md", "bash", (3,)),
     ("docs/how-to/journals.md", "json", (0,)),
 )
 def test_documented_journal_publication_and_similarity(tmp_path: Path) -> None:
     """Publish the supplied scientific journal and query its actual learned vectors."""
     markdown = (ROOT / "docs/how-to/journals.md").read_text()
     blocks = python_blocks(markdown)
-    command = shlex.split(code_blocks(markdown, "bash")[2].replace("\\\n", " "))
+    command = shlex.split(code_blocks(markdown, "bash")[3].replace("\\\n", " "))
     request = json.loads(code_blocks(markdown, "json")[0])
     declarations = dedent(r"""
         import json

@@ -6,6 +6,10 @@ Hypothesis: Gradient descent will reduce training mean squared error.
 Falsification: Final training loss exceeds the first recorded loss.
 Author: VIPER example
 
+## Inputs and provenance
+Run ID: <producing run ID from resolved.yaml>
+Inputs: the toy training and evaluation data.
+
 ## Comparison and methods
 Baseline: Initial weight 0
 Candidate: Weight after 20 updates

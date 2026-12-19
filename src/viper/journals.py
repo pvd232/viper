@@ -44,6 +44,8 @@ _LOGGER = logging.getLogger(__name__)
 _DEFAULT_ENCODER_TIMEOUT_SECONDS = 600
 _HEADING = re.compile(rb" {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*(?:\r?\n)?$")
 _FIELD = re.compile(r"^([A-Za-z][A-Za-z _-]*):[ \t]*(.*)$")
+_RUN_ID_PLACEHOLDER = "<producing run ID from resolved.yaml>"
+_METHODS_HEADING = re.compile(r"\b(?:methods?|methodology)\b", re.IGNORECASE)
 _FENCE = re.compile(rb" {0,3}(`{3,}|~{3,})([^\r\n]*)(?:\r?\n)?$")
 _KINDS: dict[str, Literal["observation", "hypothesis", "decision", "note"]] = {
     "hypothesis": "hypothesis",
@@ -221,6 +223,80 @@ def parse_journal(raw: bytes) -> tuple[JournalPassage, ...]:
     return tuple(passages)
 
 
+def _has_methods(raw: bytes, passages: tuple[JournalPassage, ...]) -> bool:
+    """Recognize a populated methods heading or any of its nested subsections."""
+    stack: list[tuple[int, bool]] = []
+    fence: tuple[bytes, int] | None = None
+    pending = iter(passages)
+    passage = next(pending, None)
+    offset = 0
+    for line in raw.splitlines(keepends=True):
+        fence = _fence_state(line, fence)
+        heading = _HEADING.fullmatch(line) if fence is None else None
+        if heading is not None:
+            level = len(line.lstrip()) - len(line.lstrip().lstrip(b"#"))
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            stack.append(
+                (level, bool(_METHODS_HEADING.search(heading[1].decode("utf-8"))))
+            )
+        if passage is not None and passage.byte_start == offset:
+            if any(methods for _, methods in stack) and passage.text.strip():
+                return True
+            passage = next(pending, None)
+        offset += len(line)
+    return False
+
+
+def validate_journal_document(
+    raw: bytes, run_id: str
+) -> tuple[bytes, tuple[JournalPassage, ...]]:
+    """Validate journal structure and bind an explicit template slot to a verified run.
+
+    A completed journal preserves its original bytes. A template yields a
+    run-specific Markdown revision, leaving the editable template unchanged.
+    """
+    validate_markdown_math(raw.decode("utf-8"))
+    passages = parse_journal(raw)
+    bindings = [p for p in passages if "run_id" in p.fields]
+    if len(bindings) != 1 or bindings[0].section.casefold() != "inputs and provenance":
+        raise ValueError(
+            "journal requires exactly one Run ID field under Inputs and provenance"
+        )
+    binding = bindings[0]
+    value = binding.fields["run_id"].strip()
+    if value == _RUN_ID_PLACEHOLDER:
+        # Replace only the parsed field; examples in fenced code remain literal.
+        offset = binding.byte_start
+        fence: tuple[bytes, int] | None = None
+        for line in raw[binding.byte_start : binding.byte_end].splitlines(
+            keepends=True
+        ):
+            previous = fence
+            fence = _fence_state(line, fence)
+            field = _FIELD.fullmatch(line.decode("utf-8").rstrip("\r\n"))
+            if (
+                previous is None
+                and fence is None
+                and field is not None
+                and field[1].lower().replace(" ", "_").replace("-", "_") == "run_id"
+            ):
+                field_start = offset + line.index(_RUN_ID_PLACEHOLDER.encode())
+                raw = (
+                    raw[:field_start]
+                    + run_id.encode()
+                    + raw[field_start + len(_RUN_ID_PLACEHOLDER) :]
+                )
+                break
+            offset += len(line)
+        passages = parse_journal(raw)
+    elif value not in (run_id, f"`{run_id}`"):
+        raise ValueError(f"journal Run ID must match the verified run {run_id}")
+    if not _has_methods(raw, passages):
+        raise ValueError("journal requires a populated Methods or Methodology section")
+    return raw, passages
+
+
 def encode_journal(
     texts: tuple[str, ...],
     *,
@@ -274,8 +350,7 @@ def publish_completed_journal(
         return JournalPublicationResult(skipped=True)
     path = resolve_path(root, relative, operation="read")
     raw = path.read_bytes()
-    validate_markdown_math(raw.decode("utf-8"))
-    passages = parse_journal(raw)
+    raw, passages = validate_journal_document(raw, verified.plan.run.run_id)
     destination = "local"
     source_path = f"knowledge/journals/{hashlib.sha256(raw).hexdigest()}.md"
     source = ArtifactStore(root).write(
@@ -431,6 +506,7 @@ __all__ = [
     "JournalEncodingResult",
     "load_journal_settings",
     "parse_journal",
+    "validate_journal_document",
     "encode_journal",
     "publish_run_journal",
 ]

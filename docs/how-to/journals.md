@@ -77,9 +77,14 @@ Next action: Evaluate on held-out data.
 Supersedes: decision-previous
 ```
 
-Complete the producing `Run ID` after execution and identify each input by its
-artifact name and producing run ID (or its pinned external digest). Validate every
-new or revised journal before committing it:
+VIPER requires exactly one `Run ID:` field in **Inputs and provenance**,
+matching the verified producing run (bare or backtick-delimited). An explicit
+template slot above is replaced with the verified run ID in the published Markdown
+revision; the editable template remains unchanged. A missing, duplicate, or
+different run ID rejects publication. A populated Methods or Methodology section
+is required; other headings are flexible. Identify each input by its artifact name
+and producing run ID (or pinned external digest). Validate every new or revised
+journal before committing it:
 
 ```bash
 python -m viper.markdown_math experiments/cpu_quickstart/JOURNAL.md
@@ -87,8 +92,12 @@ python -m viper.markdown_math experiments/cpu_quickstart/JOURNAL.md
 
 Use `$...$` for inline math, standalone `$$` lines or fenced `math` for
 displays, and `\mathrm` for upright function names. Journal publication checks
-these delimiters and the GitHub macro restriction before encoding. The static
-check supplements inspection in the target Markdown preview.
+these delimiters, balanced TeX groups, matching environments, and the GitHub
+macro restriction before recording journal evidence. The static check supplements inspection in the target Markdown preview.
+Prefer Question and hypothesis, Inputs and provenance, Formal methodology,
+Results or Observations, Interpretation and decision, and, when useful, Evidence
+and verification scope. The API enforces only provenance, a populated methods
+section, and math syntax; other headings remain optional.
 
 The parser stores each paragraph's exact UTF-8 bytes, original heading, and
 label:value fields. Field names become lowercase with underscores, such as

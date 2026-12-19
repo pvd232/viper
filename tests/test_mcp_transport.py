@@ -474,6 +474,9 @@ def test_stdio_executes_a_saved_training_plan(
     shutil.copy(source_root / "pyproject.toml", root / "pyproject.toml")
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
     journal_raw = (
+        "## Inputs and provenance\r\n"
+        "Run ID: <producing run ID from resolved.yaml>\r\n\r\n"
+        "## Methods\r\nFit the toy linear model.\r\n\r\n"
         "## Observations\r\nMetric: training_mse\r\nStage: train\r\n"
         "Epoch: 20\r\nThe saved α-model reached a finite loss.\r\n"
     ).encode()
@@ -572,8 +575,19 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
             assert json.loads(model.read_text())["weight"] == pytest.approx(2, abs=1e-5)
             if journal:
                 model_before_publication = model.read_bytes()
-                passages = parse_journal(journal_raw)
-                expected = encode_journal(tuple(passage.text for passage in passages))
+                completed_raw = journal_raw.replace(
+                    b"<producing run ID from resolved.yaml>",
+                    prepared["run_id"].encode(),
+                    1,
+                )
+                passages = parse_journal(completed_raw)
+                observation_index = next(
+                    i for i, p in enumerate(passages) if p.kind == "observation"
+                )
+                observation = passages[observation_index]
+                batch = encode_journal(tuple(p.text for p in passages))
+                expected_values = batch.values[observation_index]
+                expected_encoding = batch.encodings[observation_index]
                 assertions = await client.call_tool(
                     "search_knowledge",
                     {"query": {"kind": "assertions", "kinds": ["observation"]}},
@@ -583,7 +597,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 items = assertions.structured_content["result"]["items"]
                 assert len(items) == 1
                 assertion = JournalAssertion.model_validate(items[0]["record"]["value"])
-                assert assertion.text.encode("utf-8") == passages[0].text.encode(
+                assert assertion.text.encode("utf-8") == observation.text.encode(
                     "utf-8"
                 )
                 assert assertion.status == "proposed"
@@ -593,8 +607,8 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 retained = local_artifact_store(document.stored_at).read(
                     document.stored_at
                 )
-                assert retained == journal_raw
-                assert document.sha256 == hashlib.sha256(journal_raw).hexdigest()
+                assert retained == completed_raw
+                assert document.sha256 == hashlib.sha256(completed_raw).hexdigest()
                 assert any(
                     evidence.kind == "measurement" for evidence in assertion.evidence
                 )
@@ -604,8 +618,9 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                         "query": {
                             "kind": "similar",
                             "view_id": "journal-qwen3-0.6b",
-                            "view_version": expected.encodings[0].encoder_sha256,
-                            "values": expected.values[0],
+                            "view_version": expected_encoding.encoder_sha256,
+                            "values": expected_values,
+                            "limit": 1,
                         }
                     },
                 )
@@ -621,15 +636,14 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 ).value
                 assert isinstance(vector, KnowledgeVector)
                 assert isinstance(vector.view, JournalVectorView)
-                assert vector.values == expected.values[0]
+                assert vector.values == expected_values
                 assert struct.pack("<1024f", *vector.values) == struct.pack(
-                    "<1024f", *expected.values[0]
+                    "<1024f", *expected_values
                 )
-                assert vector.encoding == expected.encodings[0]
-                assert vector.view.embedder == expected.encoder
+                assert vector.encoding == expected_encoding
+                assert vector.view.embedder == batch.encoder
                 assert (
-                    expected.encoder.revision
-                    == "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+                    batch.encoder.revision == "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
                 )
                 before_rows = catalog(root=root).runs()
                 refreshed = await client.call_tool("knowledge_refresh", {})
@@ -655,15 +669,17 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert repeated.structured_content is not None
                 publication = repeated.structured_content["result"]
                 assert publication["source"] == document.model_dump(mode="json")
-                assert publication["assertions"] == [
-                    vector.source.model_dump(mode="json")
-                ]
-                assert publication["vectors"] == [reference]
+                assert len(publication["assertions"]) == len(passages)
+                assert (
+                    vector.source.model_dump(mode="json") in publication["assertions"]
+                )
+                assert len(publication["vectors"]) == len(passages)
+                assert reference in publication["vectors"]
 
                 # Reject unmatched selectors before any partial assertion publication.
                 journal_path = root / "experiments/cpu_quickstart/JOURNAL.md"
                 journal_path.write_bytes(
-                    b"## Notes\nValid prose.\n\n## Observations\nMetric: absent\n"
+                    journal_raw.replace(b"Metric: training_mse", b"Metric: absent")
                 )
                 invalid = await client.call_tool(
                     "publish_run_journal", publication_arguments
@@ -673,9 +689,16 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                     "search_knowledge", {"query": {"kind": "assertions"}}
                 )
                 assert still_original.structured_content is not None
-                assert len(still_original.structured_content["result"]["items"]) == 1
+                assert len(still_original.structured_content["result"]["items"]) == len(
+                    passages
+                )
 
                 edited_raw = journal_raw.replace(b"finite loss", b"finite final loss")
+                edited_completed = edited_raw.replace(
+                    b"<producing run ID from resolved.yaml>",
+                    prepared["run_id"].encode(),
+                    1,
+                )
                 journal_path.write_bytes(edited_raw)
                 (root / "viper.toml").write_text(
                     "[workspace]\nschema_version = 2\n[journals]\nenabled = false\n"
@@ -697,7 +720,7 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 revision = revised.structured_content["result"]
                 assert (
                     revision["source"]["sha256"]
-                    == hashlib.sha256(edited_raw).hexdigest()
+                    == hashlib.sha256(edited_completed).hexdigest()
                 )
                 assert revision["source"] != publication["source"]
                 assert revision["vectors"] != publication["vectors"]
@@ -708,7 +731,9 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert {
                     item["record"]["value"]["text"]
                     for item in all_notes.structured_content["result"]["items"]
-                } == {passages[0].text, parse_journal(edited_raw)[0].text}
+                } == {p.text for p in passages} | {
+                    p.text for p in parse_journal(edited_completed)
+                }
                 assert model.read_bytes() == model_before_publication
                 assert catalog(root=root).runs() == before_rows
             if refresh_knowledge:
