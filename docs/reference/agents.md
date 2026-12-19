@@ -201,7 +201,7 @@ workspace, including through symlinks, are rejected. Both sides of an MCP compar
 Use Python or CLI calls for comparisons across workspace roots.
 
 `read` exposes discovery, search, status, comparison, and verification.
-`execute` also exposes execution, retry, restoration, catalog refresh, and
+`execute` also exposes execution, retry, restoration, catalog rebuild, and
 knowledge publication. Restart with the desired mode to change the tool set.
 `tools/list` and MCP `get_capabilities` report exactly the permitted operations;
 Python and CLI capability discovery report the full installed API.

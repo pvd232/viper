@@ -53,6 +53,13 @@ from .api import (
     dispatch,
     result_json_bytes,
 )
+from .catalog import (
+    ArtifactQuery,
+    BenchmarkQuery,
+    MeasurementQuery,
+    RunQuery,
+    _query_key,
+)
 from .inspection import Change, RunLineage
 from .repository import RootError, find_root
 from .runtime import PythonEnvironmentDiagnosis
@@ -130,26 +137,28 @@ _COMMAND_GROUPS = (
 # operation registry is independent of the public command grammar.
 _COMMAND_PATHS = {
     ("catalog", "sync"): ("catalog-sync",),
-    ("catalog", "refresh"): ("catalog-refresh",),
-    ("catalog", "status"): ("artifact-status",),
-    ("catalog", "policy"): ("artifact-policy",),
+    ("catalog", "rebuild"): ("catalog-refresh",),
+    ("catalog", "locate"): ("artifact-status",),
+    ("catalog", "retention"): ("artifact-policy",),
     ("catalog", "restore"): ("restore",),
-    ("catalog", "trace"): ("lineage",),
+    ("run", "trace"): ("lineage",),
     ("run", "many"): ("run-many",),
     ("run", "compare"): ("compare-runs",),
-    ("run", "diff"): ("plan-diff",),
+    ("plan", "diff"): ("plan-diff",),
     ("run", "export"): ("export-run",),
     ("verify", "run"): ("verify-run",),
     ("validate", "run"): ("validate-run",),
     ("stage", "freeze"): ("freeze-stage-plan",),
     ("validate", "stage"): ("validate-stage",),
-    ("validate", "resolved"): ("validate-resolved-stage",),
+    ("validate", "resolved-stage"): ("validate-resolved-stage",),
     ("benchmark", "execute"): ("execute-benchmark",),
     ("verify", "benchmark"): ("verify-benchmark",),
     ("verify", "pointer"): ("verify-pointer",),
-    ("publication", "status"): ("publication-status",),
+    ("publication", "progress"): ("publication-status",),
     ("publication", "retry"): ("retry-publication",),
-    ("workspace", "status"): ("workspace-status",),
+    ("workspace", "summary"): ("workspace-status",),
+    ("run", "progress"): ("status",),
+    ("plan", "check"): ("preflight",),
 }
 _CATALOG_COLLECTIONS = ("artifacts", "runs", "measurements", "benchmarks")
 
@@ -157,6 +166,21 @@ _CATALOG_COLLECTIONS = ("artifacts", "runs", "measurements", "benchmarks")
 def _command_path(words: list[str], *, for_help: bool = False) -> list[str]:
     """Translate canonical command paths to private parser operation names."""
     if len(words) >= 2:
+        if words[0] == "catalog" and words[1] in {
+            "status",
+            "policy",
+            "refresh",
+            "trace",
+        }:
+            replacement = {
+                "status": "catalog locate",
+                "policy": "catalog retention",
+                "refresh": "catalog rebuild",
+                "trace": "run trace",
+            }[words[1]]
+            raise CliParseError(
+                f"Unknown command 'catalog {words[1]}'. Use 'viper {replacement}'."
+            )
         if for_help and words[0] == "catalog" and words[1] in _CATALOG_COLLECTIONS:
             return ["catalog"]
         if path := _COMMAND_PATHS.get((words[0], words[1])):
@@ -199,11 +223,11 @@ def _command_help(commands: argparse._SubParsersAction) -> str:
             "",
             "Examples:",
             "  viper save                              Publish unsaved artifacts",
-            "  viper save --plan                       Preview pending publication",
+            "  viper save --dry-run                       Preview pending publication",
             "  viper catalog atlas                     Find an artifact",
             "  viper catalog runs --since 24h          Find recent runs",
-            "  viper catalog status --artifact atlas   Check local/cloud availability",
-            "  viper env doctor                        Diagnose the environment",
+            "  viper catalog locate atlas   Check local/cloud availability",
+            "  viper env check                        Diagnose the environment",
             "",
             "Use viper help COMMAND (or viper COMMAND --help) for options.",
         )
@@ -256,7 +280,11 @@ def add_root(
     parser: ArgumentParser, name: RootArg = "root", *, infer_from_path: bool = False
 ) -> None:
     """Add one workspace-root option with current-directory discovery."""
-    option = {"root": "--root", "left_root": "--left", "right_root": "--right"}[name]
+    option = {
+        "root": "--root",
+        "left_root": "--left-root",
+        "right_root": "--right-root",
+    }[name]
     parser.add_argument(
         option,
         dest=name,
@@ -459,16 +487,12 @@ def _write_json_sidecar(path: Path, value: dict[str, Any]) -> None:
 _SEARCH_FILTERS = {
     "search-runs": (("status", "statuses", "run status"),),
     "catalog": (
-        ("artifact", "artifact_names", "output name"),
         ("stage", "stage_ids", "producer stage ID"),
         ("role", "data_roles", "data role"),
-        ("metric", "metric_ids", "metric ID"),
         ("origin", "origins", "measurement origin"),
-        ("benchmark", "benchmark_ids", "benchmark ID"),
         ("status", "statuses", "run or benchmark status"),
     ),
     "search-artifacts": (
-        ("artifact", "artifact_names", "output name"),
         ("stage", "stage_ids", "producer stage ID"),
         ("role", "data_roles", "data role: train, tune, test, or benchmark"),
     ),
@@ -513,13 +537,13 @@ def _add_catalog_filters(parser: ArgumentParser, command: str) -> None:
         "--limit",
         type=int,
         default=argparse.SUPPRESS,
-        help="maximum items per query page, 1 through 500 "
-        f"(default: {20 if command == 'catalog' else 50})",
+        help="maximum items per query page, 1 through 500 (default: 20)",
     )
     parser.add_argument(
-        "--cursor",
+        "--offset",
+        type=int,
         default=argparse.SUPPRESS,
-        help="continue a returned page using the same filters (default: first page)",
+        help="skip this many matching results (default: 0)",
     )
 
 
@@ -700,15 +724,10 @@ def build_parser() -> ArgumentParser:
         "catalog", "browse recent verified artifacts and provenance", infer=True
     )
     catalog.add_argument(
-        "selector",
-        nargs="?",
-        help="collection (artifacts, runs, measurements, benchmarks), or exact "
-        "artifact name, digest, run ID or path",
-    )
-    catalog.add_argument(
-        "member",
-        nargs="?",
-        help="optional exact selector after a collection name",
+        "selectors",
+        nargs="*",
+        help="optional collection followed by exact artifact names, run IDs, "
+        "metric IDs, or benchmark IDs",
     )
     catalog.add_argument(
         "--since",
@@ -738,6 +757,11 @@ def build_parser() -> ArgumentParser:
         default=argparse.SUPPRESS,
         help="exact artifact member content digest",
     )
+    catalog.add_argument(
+        "--path",
+        default=argparse.SUPPRESS,
+        help="exact artifact path relative to the workspace",
+    )
     _add_catalog_filters(catalog, "catalog")
     catalog.epilog = (
         "Collections: artifacts, runs, measurements, benchmarks\n\n"
@@ -745,16 +769,16 @@ def build_parser() -> ArgumentParser:
         "  viper catalog --since 24h\n"
         "  viper catalog control_programs --details\n"
         "  viper catalog runs --since 7d\n"
-        "  viper catalog measurements --metric loss\n"
+        "  viper catalog measurements loss\n"
         "  viper catalog experiments/.../resolved.yaml\n"
-        "  viper catalog trace RUN_ID --trust REPOSITORY\n\n"
+        "  viper run trace RUN_ID --trust REPOSITORY\n\n"
         "Management:\n"
         "  catalog sync       Index published results\n"
-        "  catalog refresh    Rebuild the verified index\n"
-        "  catalog status     Inspect storage availability\n"
-        "  catalog policy     Set artifact retention\n"
+        "  catalog rebuild    Rebuild the verified index\n"
+        "  catalog locate     Inspect storage availability\n"
+        "  catalog retention     Set artifact retention\n"
         "  catalog restore    Recover published artifacts\n"
-        "  catalog trace      Verify generating source and dependencies"
+        "  run trace      Verify generating source and dependencies"
     )
 
     paper = commands.add_parser(
@@ -802,7 +826,7 @@ def build_parser() -> ArgumentParser:
         help="terminal run YAML whose journal will be encoded",
     )
     knowledge_refresh = knowledge_commands.add_parser(
-        "refresh",
+        "rebuild",
         help="rebuild the local knowledge projection",
     )
     add_root(knowledge_refresh)
@@ -820,10 +844,9 @@ def build_parser() -> ArgumentParser:
     )
     add_root(knowledge_search)
     knowledge_search.add_argument(
-        "--query",
+        "query",
         type=parse_query,
-        required=True,
-        help="required typed knowledge query JSON, including its kind discriminator",
+        help="typed knowledge query JSON, including its kind discriminator",
     )
     knowledge_publish = knowledge_commands.add_parser(
         "publish",
@@ -853,10 +876,9 @@ def build_parser() -> ArgumentParser:
         trust="required",
     )
     export.add_argument(
-        "--output",
+        "output",
         type=Path,
-        required=True,
-        help="required new destination directory for the verified evidence bundle",
+        help="new destination directory for the verified evidence bundle",
     )
 
     environment = commands.add_parser(
@@ -868,13 +890,16 @@ def build_parser() -> ArgumentParser:
         required=True,
     )
     environment_commands.add_parser(
-        "doctor",
+        "check",
         help="diagnose strict Python-environment violations",
     )
 
     save = rooted("save", "publish all unsaved tracked artifacts and wait")
     save.add_argument(
-        "--plan", action="store_true", help="show pending work without uploading"
+        "--dry-run",
+        dest="plan",
+        action="store_true",
+        help="show pending work without uploading",
     )
     save.add_argument(
         "--timeout",
@@ -887,7 +912,7 @@ def build_parser() -> ArgumentParser:
         "copies are reused; unfinished publication operations are resumed.\n"
         "Examples:\n"
         "  viper save\n"
-        "  viper save --plan\n"
+        "  viper save --dry-run\n"
         "  viper save --timeout 600 --json"
     )
 
@@ -899,10 +924,8 @@ def build_parser() -> ArgumentParser:
         help="full run ID, successful run YAML path, or immutable viper:// run URI",
     )
     restore.add_argument(
-        "--artifact",
-        "--artifacts",
-        dest="artifacts",
-        nargs="+",
+        "artifacts",
+        nargs="*",
         default=[],
         type=parse_artifact_selector,
         metavar="STAGE.ARTIFACT",
@@ -919,77 +942,34 @@ def build_parser() -> ArgumentParser:
         "Restore verifies sources and copies synchronously before returning. New\n"
         "destinations are independent user-owned copies; matching files are reused\n"
         "and conflicting bytes cause an error. Large copies and local hashing may\n"
-        "remain quiet until completion. Use artifact-policy to manage retention.\n"
-        "See also: viper catalog policy --help; viper catalog status --help"
+        "remain quiet until completion. Use catalog retention to manage retention.\n"
+        "See also: viper catalog retention --help; viper catalog locate --help"
     )
 
     artifact_policy = rooted(
         "artifact-policy", "set local artifact storage policy", infer=True
     )
-    selection = artifact_policy.add_mutually_exclusive_group(required=True)
-    selection.add_argument(
-        "path",
-        nargs="?",
-        type=Path,
-        help="successful run YAML path; choose this or --run",
-    )
-    selection.add_argument(
-        "--run",
-        dest="run_id",
-        metavar="RUN_ID",
-        help="full catalog run ID; choose this or path; use --artifact for "
-        "runs with several indexed outputs",
+    artifact_policy.add_argument(
+        "reference",
+        help="full catalog run ID or successful run YAML path",
     )
     artifact_policy.add_argument(
-        "--artifact",
+        "artifact",
         type=parse_retention_selector,
         metavar="STAGE.ARTIFACT|NAME",
-        help=(
-            "NAME or STAGE.ARTIFACT; a bare name must be unique across stages "
-            "(default with path: run estimator; with --run: sole indexed output)"
-        ),
+        help="exact output name; qualify with its stage if the name is ambiguous",
     )
-    preferences = artifact_policy.add_mutually_exclusive_group(required=True)
-    for preference, effect in (
-        (
-            "keep",
-            "save keep, then synchronously verify or restore every member; "
-            "protect the shared bytes from cleanup",
-        ),
-        (
-            "offload",
-            "save permission to remove eligible managed copies; "
-            "wake the existing cleanup worker",
-        ),
-        (
-            "inherit",
-            "follow the current storage.offload workspace setting "
-            "(its default is false, meaning keep); wake the cleanup worker",
-        ),
-    ):
-        preferences.add_argument(
-            f"--{preference}",
-            dest="preference",
-            action="store_const",
-            const=preference,
-            help=effect,
-        )
+    artifact_policy.add_argument(
+        "preference",
+        choices=("keep", "offload", "inherit"),
+        help="keep: verify/restore and protect; offload: permit eligible cleanup; "
+        "inherit: use workspace preference",
+    )
     artifact_policy.epilog = (
-        "Choose exactly one of --keep, --offload, or --inherit; there is no\n"
-        "implicit policy change. Every choice verifies producer evidence and saves\n"
-        "policy synchronously. Keep can restore or hash large files before the\n"
-        "final result appears; an error after saving keep leaves that preference.\n\n"
-        "Offload is permission, rather than immediate deletion. Worker cleanup\n"
-        "requires completed publication, verified backing, released readers and\n"
-        "an unchanged managed copy. Another artifact's keep protects shared bytes.\n"
-        "Existing uploads and cleanup run in the detached publication worker.\n\n"
-        "Examples (replace RUN_ID with a full ID from catalog):\n"
-        "  viper catalog policy --run RUN_ID --artifact atlas --keep\n"
-        "  viper catalog status --run RUN_ID --artifact atlas --paths\n"
-        "  viper catalog policy --run RUN_ID --artifact atlas --inherit\n\n"
-        "See also: viper catalog artifacts --help; viper publication status --help\n"
-        "Guide: https://github.com/pvd232/viper/blob/main/docs/how-to/"
-        "cloud-storage.md#local-availability-and-retention"
+        "Every choice verifies producer evidence and saves policy synchronously. "
+        "Keep can restore files. Offload permits eligible cleanup after verified "
+        "publication and released readers; it does not delete immediately.\n\n"
+        "Examples:\n  viper catalog retention RUN_ID atlas keep"
     )
 
     artifact_status = rooted("artifact-status", "inspect indexed artifact storage")
@@ -997,8 +977,11 @@ def build_parser() -> ArgumentParser:
         "--query",
         type=parse_query,
         default={},
-        help="artifact query JSON; a nonempty object selects paged mode "
-        "(default: {}, all matches, 50 per page)",
+        help="advanced typed artifact query JSON "
+        "(default: {}, all matches, 20 per page)",
+    )
+    artifact_status.add_argument(
+        "names", nargs="*", help="artifact names (or a single STAGE.ARTIFACT)"
     )
     _add_catalog_filters(artifact_status, "search-artifacts")
     artifact_status.add_argument(
@@ -1009,26 +992,11 @@ def build_parser() -> ArgumentParser:
         "addresses (default: compact table; --json keeps the typed JSON result)",
     )
     artifact_status.epilog = (
-        "Observe saved policy, local file metadata and recorded backing without\n"
-        "restoring, hashing payloads, or contacting remote storage. Recorded remote\n"
-        "evidence describes earlier verification; current remote availability "
-        "is unknown.\n\n"
-        "One --run and optional --artifact select one unique indexed output; use\n"
-        "STAGE.ARTIFACT to resolve a repeated name. --stage, --role, --limit,\n"
-        "--cursor, a nonempty --query, or repeated run/name flags select a page;\n"
-        "use separate --stage and --artifact name filters in paged mode.\n"
-        "Repeated values are alternatives; different filters intersect. Define each\n"
-        "field once through --query or flags, and keep filters when using --cursor.\n\n"
-        "PREFERENCE is saved per artifact. POLICY resolves that preference against\n"
-        "the workspace default. LOCAL counts unchanged members; 'shared' means\n"
-        "another reference protects bytes despite this artifact's offload policy.\n"
-        "--paths and JSON expose per-member offload permission; deletion also\n"
-        "requires publication, reader and ownership checks.\n\n"
-        "Examples (replace RUN_ID with a full ID from catalog):\n"
-        "  viper catalog status --artifact atlas\n"
-        "  viper catalog status --run RUN_ID --artifact atlas --paths\n"
-        "  viper --json artifact-status --run RUN_ID --artifact atlas\n\n"
-        "See also: viper catalog artifacts --help; viper catalog policy --help"
+        "Observe saved policy, unchanged local files and recorded remote backing. "
+        "Current remote availability is unknown; no payload is restored or hashed. "
+        "Filters intersect; repeated values are alternatives. Use --paths for member "
+        "locations, or --offset for another page.\n\n"
+        "Examples:\n  viper catalog locate atlas cell_qc --run RUN_ID"
     )
 
     rooted(
@@ -1041,18 +1009,10 @@ def build_parser() -> ArgumentParser:
     )
 
     rooted("workspace-status", "summarize tracked evidence and cloud publication")
-    status = rooted("status", "show workspace status or inspect one run")
-    selection = status.add_mutually_exclusive_group()
-    selection.add_argument(
-        "path",
-        nargs="?",
-        type=Path,
-        help="attempt journal path (omit for workspace status)",
-    )
-    selection.add_argument(
-        "--run",
-        dest="run_id",
-        help="full local run ID whose latest journal will be read",
+    status = rooted("status", "inspect the latest recorded run transition")
+    status.add_argument(
+        "reference",
+        help="full local run ID or attempt journal path",
     )
 
     for name, help_text in (
@@ -1088,7 +1048,8 @@ def build_parser() -> ArgumentParser:
         if name == "lineage":
             command.set_defaults(human=True)
             command.add_argument(
-                "--artifact",
+                "artifact",
+                nargs="?",
                 type=parse_artifact_selector,
                 metavar="STAGE.ARTIFACT",
                 help="focus the graph on one artifact",
@@ -1173,70 +1134,62 @@ def _catalog_logical_path(selector: str, root: Path | None) -> tuple[str, Path]:
 
 
 def _catalog_command(values: dict[str, Any]) -> str:
-    """Translate the convenient browser into the existing typed query operations."""
-    selector = values.pop("selector")
-    member = values.pop("member")
-    kind = None
-    if selector in _CATALOG_COLLECTIONS:
-        kind, selector = selector, member
-    elif member is not None:
-        raise CliParseError("a second selector requires a catalog collection")
+    """Translate explicit collection operands into the corresponding typed query."""
+    selectors = list(values.pop("selectors"))
+    kind = (
+        selectors.pop(0) if selectors and selectors[0] in _CATALOG_COLLECTIONS else None
+    )
     since = values.pop("since")
     query = values["query"].copy()
-    if kind is None:
-        if "benchmark_ids" in values:
-            kind = "benchmarks"
-        elif "metric_ids" in values or "origins" in values:
-            kind = "measurements"
-        elif "statuses" in values:
-            kind = "runs"
 
     def add(field: str, value: Any) -> None:
         if field in query or field in values:
             raise CliParseError(f"{field} specified more than once")
         query[field] = value
 
-    if selector:
+    # Preserve exact single-path/digest/ID browsing. Otherwise operands
+    # are names in the selected collection (artifacts by default).
+    if kind is None and len(selectors) == 1:
+        selector = selectors[0]
         if re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", selector):
-            add("run_ids", [selector])
-            kind = kind or (
-                "artifacts"
-                if "artifact_names" in values or "stage_ids" in values
-                else "runs"
-            )
+            add("run_ids", selectors)
+            kind, selectors = "runs", []
         elif re.fullmatch(r"[0-9a-fA-F]{64}", selector):
             add("sha256", selector.lower())
-            kind = kind or "artifacts"
+            selectors = []
         elif "/" in selector or selector.endswith(".yaml"):
-            path = Path(selector)
             logical, root = _catalog_logical_path(selector, values["root"])
             values["root"] = root
-            if path.name == "resolved.yaml":
+            if Path(selector).name == "resolved.yaml":
                 add("run_path", logical)
-                kind = kind or (
-                    "artifacts"
-                    if "artifact_names" in values or "stage_ids" in values
-                    else "runs"
-                )
+                kind = "runs"
             else:
                 add("path", logical)
-                kind = kind or "artifacts"
-        elif kind == "measurements":
-            add("metric_ids", [selector])
-        elif kind == "benchmarks":
-            add("benchmark_ids", [selector])
-        elif kind == "runs":
-            add("experiment_id", selector)
-        else:
-            add("artifact_names", [selector])
-            kind = kind or "artifacts"
+            selectors = []
+    kind = kind or "artifacts"
+    if kind == "runs" and "run_ids" in values:
+        raise CliParseError("run IDs are positional in catalog runs")
+    if selectors:
+        add(
+            {
+                "artifacts": "artifact_names",
+                "runs": "run_ids",
+                "measurements": "metric_ids",
+                "benchmarks": "benchmark_ids",
+            }[kind],
+            selectors,
+        )
+    if "path" in values:
+        logical, root = _catalog_logical_path(values.pop("path"), values["root"])
+        values["root"] = root
+        add("path", logical)
     if since is not None:
         add("completed_after", _catalog_window(since))
     query.setdefault("newest_first", True)
     if "limit" not in query and "limit" not in values:
         query["limit"] = 20
     values["query"] = query
-    return "search-" + (kind or "artifacts")
+    return "search-" + kind
 
 
 def _operation_and_payload(
@@ -1247,22 +1200,30 @@ def _operation_and_payload(
     command = values.pop("command")
     values.pop("json_output")
     if command == "env":
-        command = f"env-{values.pop('environment_command')}"
+        values.pop("environment_command")
+        command = "env-doctor"
     if command == "paper":
         command = f"{values.pop('paper_command')}-paper"
     if command == "knowledge":
         knowledge_command = values.pop("knowledge_command")
-        if knowledge_command == "refresh":
+        if knowledge_command == "rebuild":
             values["heads"] = values.pop("head")
             command = "knowledge-refresh"
         elif knowledge_command == "journal":
             command = "publish-run-journal"
         else:
             command = f"{knowledge_command}-knowledge"
-    if command == "status" and not values.get("path") and not values.get("run_id"):
-        command = "workspace-status"
-        values.pop("path", None)
-        values.pop("run_id", None)
+    if command in {"status", "artifact-policy"}:
+        reference = values.pop("reference")
+        if re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", reference):
+            values["run_id"] = reference
+        else:
+            path = Path(reference)
+            if command == "artifact-policy" and path.suffix != ".yaml":
+                raise CliParseError(
+                    "retention requires a full run ID or resolved run YAML path"
+                )
+            values["path"] = path
     if command == "catalog":
         command = _catalog_command(values)
     operation = CLI_OPERATION_REGISTRY[command]
@@ -1287,8 +1248,27 @@ def _operation_and_payload(
         "search_measurements",
         "search_benchmarks",
     }:
-        explicit_query = bool(values["query"])
         query = values["query"].copy()
+        if operation == "artifact_status":
+            names = values.pop("names")
+            if names:
+                if "artifact_names" in query:
+                    raise CliParseError("artifact_names specified more than once")
+                if any("." in name for name in names):
+                    if len(names) != 1 or "stage_ids" in query or "stage_ids" in values:
+                        raise CliParseError(
+                            "use one qualified artifact without a separate stage filter"
+                        )
+                    try:
+                        stage_id, name = parse_artifact_selector(names[0])
+                    except argparse.ArgumentTypeError as error:
+                        raise CliParseError(str(error)) from error
+                    query["stage_ids"] = [stage_id]
+                    names = [name]
+                query["artifact_names"] = names
+            query.setdefault("newest_first", True)
+            if "limit" not in query and "limit" not in values:
+                query["limit"] = 20
         for field in sorted(_QUERY_FIELDS):
             if field in values:
                 if field in query:
@@ -1296,23 +1276,25 @@ def _operation_and_payload(
                         f"{field} appears in both --query and a filter flag"
                     )
                 query[field] = values.pop(field)
-        values["query"] = query
-        if (
-            operation == "artifact_status"
-            and not explicit_query
-            and set(query) <= {"run_ids", "artifact_names"}
-            and len(query.get("run_ids", ())) == 1
-            and len(query.get("artifact_names", ())) <= 1
-        ):
-            values.pop("query")
-            values["run_id"] = query["run_ids"][0]
-            names = query.get("artifact_names", ())
-            try:
-                values["artifact"] = (
-                    parse_retention_selector(names[0]) if names else None
+        offset = values.pop("offset", None)
+        if offset is not None:
+            if offset < 0 or query.get("cursor") is not None:
+                raise CliParseError(
+                    "offset must be nonnegative and cannot accompany a query cursor"
                 )
-            except argparse.ArgumentTypeError as error:
+            model = {
+                "search_artifacts": ArtifactQuery,
+                "artifact_status": ArtifactQuery,
+                "search_runs": RunQuery,
+                "search_measurements": MeasurementQuery,
+                "search_benchmarks": BenchmarkQuery,
+            }[operation]
+            try:
+                typed_query = model.model_validate(query)
+            except ValueError as error:
                 raise CliParseError(str(error)) from error
+            query["cursor"] = f"{_query_key(typed_query)}:{offset}"
+        values["query"] = query
     values.pop("human", None)
     if command == "lineage":
         values.pop("artifact", None)
@@ -1657,17 +1639,20 @@ def main(argv: list[str] | None = None) -> int:
             )
             if isinstance(lookup, ViperFailure):
                 return _render(lookup, json_output=parsed.json_output)
+            assert (
+                isinstance(lookup, Response) and lookup.operation == "search_artifacts"
+            )
             items = lookup.result.items
             if len(items) != 1 or lookup.result.next_cursor:
                 raise CliParseError(
                     "artifact path must identify exactly one catalog occurrence; "
-                    "use a run ID with --artifact STAGE.ARTIFACT instead"
+                    "use a run ID followed by STAGE.ARTIFACT instead"
                 )
             item = items[0]
             focus = (item.stage_id, item.artifact_name)
             if parsed.artifact is not None and parsed.artifact != focus:
                 raise CliParseError(
-                    "--artifact conflicts with the selected member path"
+                    "artifact operand conflicts with the selected member path"
                 )
             parsed.artifact = focus
             payload["path"] = item.run
@@ -1725,10 +1710,12 @@ def main(argv: list[str] | None = None) -> int:
         and not isinstance(result, ViperFailure)
     ):
         if isinstance(result, Response):
-            if (
-                getattr(parsed, "show_paths", False)
-                or parsed.member
-                or (parsed.selector and parsed.selector not in _CATALOG_COLLECTIONS)
+            if getattr(parsed, "show_paths", False) or (
+                len(parsed.selectors) == 1
+                and (
+                    "/" in parsed.selectors[0]
+                    or re.fullmatch(r"[0-9a-fA-F]{64}", parsed.selectors[0])
+                )
             ):
                 for item in result.result.items:
                     if isinstance(item, CatalogArtifact):
@@ -1746,7 +1733,7 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"  environment sha256:{item.env_sha256}")
             cutoff = payload["query"].get("completed_after")
             if cutoff and result.result.next_cursor:
-                print(f"Continue using --since {cutoff} and the cursor below.")
+                print(f"Continue using --since {cutoff} and the offset below.")
     return _render(
         result,
         json_output=parsed.json_output,

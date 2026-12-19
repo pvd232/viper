@@ -28,7 +28,7 @@ obscure the introductory programs.
 | Verification, status, lineage, comparison, restoration | [Inspection tutorial](../tutorials/inspect-results.md) | Complete inspection workflow; [test_verification_acceptance.py](../../tests/test_verification_acceptance.py), [test_inspection.py](../../tests/test_inspection.py) |
 | Catalog indexing, filters, pagination, observations | [Inspection tutorial](../tutorials/inspect-results.md), [catalog guide](../how-to/catalog-knowledge-mcp.md) | Complete inspection workflow; [test_inspection.py](../../tests/test_inspection.py) |
 | Knowledge record types and similarity queries | [Catalog guide](../how-to/catalog-knowledge-mcp.md#choose-a-knowledge-record) | Knowledge publication, filtering, and ranking cases in [test_inspection.py](../../tests/test_inspection.py) and [test_api.py](../../tests/test_api.py) |
-| Measured diagnostic vectors and preserving knowledge refresh | [Knowledge-search tutorial](../tutorials/knowledge-search.md) | Complete knowledge workflow reads saved measurements, publishes a vector, queries it, and checks both run and reuse indexes. MCP preserving-refresh regression in [test_mcp_transport.py](../../tests/test_mcp_transport.py). |
+| Measured diagnostic vectors and preserving knowledge rebuild | [Knowledge-search tutorial](../tutorials/knowledge-search.md) | Complete knowledge workflow reads saved measurements, publishes a vector, queries it, and checks both run and reuse indexes. MCP preserving-refresh regression in [test_mcp_transport.py](../../tests/test_mcp_transport.py). |
 | Default-on scientific journals, exact source spans, pinned learned vectors, edited revisions, and opt-out | [Journal guide](../how-to/journals.md), [journal_search.py](../../examples/journal_search.py), [input journal](../../examples/data/JOURNAL.md) | [test_journals.py](../../tests/test_journals.py); complete journal workflow; real stdio MCP test `test_stdio_executes_a_saved_training_plan[False-True]` checks exact vector equality, forged identities, unchanged publication, edited revisions, opt-out, and retained runs. |
 | Run export and offline verification | [Export guide](../how-to/retry-restore-compare.md#export-run-evidence), [export_run.py](../../examples/export_run.py) | Complete export workflow uses `RunExportResult.bundle_path` and pins the returned manifest digest. |
 | Cloud configuration, promotion, and local retention | [Cloud guide](../how-to/cloud-storage.md) | Controlled provider and retention tests; live account/bucket acceptance remains separate. |
@@ -73,7 +73,7 @@ Together they found and corrected these usage gaps:
   local output copy. The reuse program restores each model before comparing it.
 - `RunResult` exposes its spec reference, not a `.run_id` field. New examples
   retain the authored draft's run ID. Export returns `.bundle_path`, not `.path`.
-- The CLI command-group summary omitted `env doctor` and `export-run`; both now
+- The CLI command-group summary omitted `env check` and `export-run`; both now
   appear alongside the complete operation table.
 - Journal publication, measured-vector search, cloud promotion/retention, and
   public test selection needed usable entry points. Each now has a guide and

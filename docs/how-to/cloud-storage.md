@@ -236,18 +236,15 @@ and `offload`; `inherit` follows the current global setting. Use
 snapshot. The CLI uses the same run ID and artifact selector as inspection:
 
 ```bash
-viper catalog policy RUN_PATH --artifact atlas --keep
-viper catalog policy --run RUN_ID --artifact atlas --keep
-viper catalog policy --run RUN_ID --artifact download.atlas --offload
-viper catalog policy --run RUN_ID --artifact atlas --inherit
-viper --json catalog status --run RUN_ID --artifact atlas
+viper catalog retention RUN_PATH atlas keep
+viper catalog retention RUN_ID atlas keep
+viper catalog retention RUN_ID download.atlas offload
+viper catalog retention RUN_ID atlas inherit
+viper --json catalog locate atlas --run RUN_ID
 ```
 
 Use a full run ID from `viper catalog artifacts`. A bare output name must be unique
-across the run; a stage-qualified name selects one exact output. With a run ID,
-omitting the artifact requires one indexed output. The existing
-`viper catalog policy RUN_PATH --artifact atlas --keep` form also accepts saved run paths;
-omitting its artifact selects the run's estimator. These commands
+across the run; a stage-qualified name selects one exact output. Both the run ID and saved run path forms require an explicit artifact name. These commands
 change local retention policy. A bundle preference covers its complete membership.
 
 - `keep` saves the preference before resolving every member and returns only
@@ -279,7 +276,7 @@ Uploads and eligible cleanup continue there. Foreground publication waits show
 the number of complete snapshots and their verified bytes on interactive stderr.
 When custom metadata is absent, a retry
 checks the actual generation against the expected SHA-256 and size. Conflicting
-metadata or different bytes still fail verification. Use `publication status` for the
+metadata or different bytes still fail verification. Use `publication progress` for the
 saved operation, and `publication retry` for an existing failed operation.
 The [CLI guide](../reference/cli.md#set-artifact-policy) connects discovery,
 inspection, policy changes, and output modes.

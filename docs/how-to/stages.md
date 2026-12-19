@@ -385,7 +385,7 @@ relative member names and content identities. Workspace config source bytes
 also contribute to reuse identity, including helpers in the config module.
 Earlier reuse keys require their producing version.
 Runs completed before automatic registration, imported runs, and a deleted
-catalog still need [a catalog refresh](catalog-knowledge-mcp.md#build-the-local-catalog).
+catalog still need [a catalog rebuild](catalog-knowledge-mcp.md#build-the-local-catalog).
 
 Run [the complete reuse program](../../examples/reuse.py) with:
 

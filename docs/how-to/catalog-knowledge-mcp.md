@@ -21,14 +21,14 @@ viper catalog
 viper catalog --since 24h
 viper catalog control_programs
 viper catalog runs --since 7d
-viper catalog measurements --metric training_mse
+viper catalog measurements training_mse
 viper catalog artifacts --kind bundle --limit 50
 viper catalog RUN_ID
 viper catalog path/to/resolved.yaml
 viper catalog path/to/artifact.npz
 viper catalog SHA256
-viper catalog trace RUN_ID --artifact STAGE.ARTIFACT --trust REPOSITORY_URL
-viper catalog trace path/to/artifact.npz --trust REPOSITORY_URL
+viper run trace RUN_ID STAGE.ARTIFACT --trust REPOSITORY_URL
+viper run trace path/to/artifact.npz --trust REPOSITORY_URL
 ```
 
 Replace the example selectors with paths or identifiers from your own catalog.
@@ -43,13 +43,13 @@ Following those references to other runs requires a separate trace.
 Time windows use the terminal **run completion** timestamp, including for
 artifacts and metrics. Durations accept minutes (`m`), hours (`h`), days
 (`d`), and weeks (`w`). For a paginated relative window, repeat the query
-with the absolute `--since` timestamp printed on the first page and its cursor.
+with the absolute `--since` timestamp printed on the first page and its offset.
 For machine pagination use an absolute timestamp from the start.
 Add `--details` for paths and hashes, or `--json` for the full typed API
 response. `--query` accepts all the existing advanced query fields.
 
 The same management operations are available under `viper catalog sync`,
-`catalog refresh`, `catalog status`, `catalog policy`, and `catalog restore`.
+`catalog rebuild`, `catalog locate`, `catalog retention`, and `catalog restore`.
 These are the catalog management commands. Run `viper help catalog` for the browser options.
 
 ## Build the local catalog
@@ -164,15 +164,15 @@ is active. For ID lookup from elsewhere, supply `root=workspace`.
 See the [artifact reader](cloud-storage.md#execute-with-cloud-publication)
 for file and bundle access.
 
-Inspect several outputs by name, or use a full run ID to select one output.
+Inspect several outputs by name, or filter by a full run ID.
 The ID below belongs to the small documentation fixture; replace it with your
 selected run ID in your workspace.
 
 ```bash
-viper catalog artifacts --artifact atlas --artifact cell_qc
-viper catalog status --artifact atlas --artifact cell_qc
-viper catalog status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas --paths
-viper --json catalog status --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --artifact atlas
+viper catalog atlas cell_qc
+viper catalog locate atlas cell_qc
+viper catalog locate atlas --run 01ARZ3NDEKTSV4RRFFQ69G5FAV --paths
+viper --json catalog locate atlas --run 01ARZ3NDEKTSV4RRFFQ69G5FAV
 ```
 
 The default table shows each run, retention policy, local coverage, and recorded
@@ -181,7 +181,7 @@ against the workspace default. `LOCAL` counts available members and adds `shared
 when another artifact keeps any of those local files despite this artifact's
 offload policy. `--paths` switches to literal absolute local paths and full
 recorded remote addresses.
-Repeat filters to include several values, and use `--limit` and `--cursor` for paging.
+Repeat filters to include several values, and use `--limit` and `--offset` for paging.
 
 The same observation is available through the typed API:
 
@@ -222,7 +222,7 @@ A bundle can have partial local coverage and mixed member policies. Permission
 to offload differs from readiness for deletion: publication, active readers,
 ownership, and file observations also govern cleanup. The command reports the
 current evidence without repairing missing metadata. Change the saved preference
-through [`viper catalog policy`](cloud-storage.md#local-availability-and-retention).
+through [`viper catalog retention`](cloud-storage.md#local-availability-and-retention).
 
 ## Publish an observation
 
@@ -256,7 +256,7 @@ knowledge index while preserving indexed runs, benchmarks, measurements, and
 stage-reuse candidates. Use `refresh(runs=..., knowledge=...)` for a deliberate
 full-catalog rebuild with verified `CatalogRunSource` objects.
 The Python API, CLI, and MCP `knowledge_refresh` operation use this preserving
-path. A failed knowledge refresh leaves the existing catalog intact.
+path. A failed knowledge rebuild leaves the existing catalog intact.
 
 Use your author identity in `authored_by`. A reviewed assertion also requires
 `reviewed_by` and `reviewed_at`. Publication records an interpretation; the

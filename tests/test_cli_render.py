@@ -188,15 +188,13 @@ def test_status_page_preserves_all_run_ids_and_continuation(observed_status) -> 
         }
     )
     page = CatalogPage[ArtifactStorageStatus](
-        items=(observed_status, other), next_cursor="next-page"
+        items=(observed_status, other), next_cursor="ArtifactQuery.fixture:20"
     )
     rendered = render_artifact_status(page)
     assert observed_status.artifact.run_id in rendered
     assert other_run in rendered
     assert rendered.count("Workspace default:") == 1
-    assert rendered.endswith(
-        "More results: repeat these filters with --cursor next-page"
-    )
+    assert rendered.endswith("Next page: --offset 20")
     assert (
         render_artifact_status(CatalogPage[ArtifactStorageStatus](items=()))
         == "No matching artifacts."
@@ -303,7 +301,7 @@ def test_status_separates_artifact_policy_from_shared_local_retention(
         for line in render_artifact_status(status).splitlines()
         if line.startswith("atlas ")
     )
-    assert re.split(r" {2,}", row)[5:7] == [policy, local]
+    assert re.split(r" {2,}", row)[6:8] == [policy, local]
     detailed = render_artifact_status(status, show_paths=True)
     assert f"Preference: {preference or 'unregistered'}; policy: {policy}" in detailed
     assert f"Local: {local}" in detailed.splitlines()
@@ -342,7 +340,7 @@ def test_status_identifies_partial_shared_retention_in_a_mixed_bundle(
         for line in render_artifact_status(status).splitlines()
         if line.startswith("atlas ")
     )
-    assert re.split(r" {2,}", row)[5:7] == ["offload", "2/3 shared"]
+    assert re.split(r" {2,}", row)[6:8] == ["offload", "2/3 shared"]
     detailed = render_artifact_status(status, show_paths=True)
     assert "Preference: inherit; policy: offload" in detailed
     assert "Local: 2/3 shared" in detailed.splitlines()

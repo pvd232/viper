@@ -70,7 +70,7 @@ def test_env_doctor_reports_active_interpreter(
     monkeypatch.setattr(runtime.sys, "executable", str(tmp_path / "bin/python"))
     monkeypatch.setattr(runtime.sys, "path", [str(root)])
 
-    status = main(["--json", "env", "doctor"])
+    status = main(["--json", "env", "check"])
     result = json.loads(capsys.readouterr().out)
 
     assert status == 0
@@ -99,7 +99,7 @@ def test_env_doctor_fails_with_duplicate_distribution_evidence(
     monkeypatch.setattr(runtime.sys, "path", [str(root) for root in roots])
     expected = runtime.diagnose_python_env().model_dump(mode="json")
 
-    status = main(["--json", "env", "doctor"])
+    status = main(["--json", "env", "check"])
     result = json.loads(capsys.readouterr().out)
     diagnosis = result["details"]["diagnosis"]
 
@@ -129,7 +129,7 @@ def test_env_doctor_fails_when_no_distributions_are_installed(
     """Expose the existing empty-environment rejection through the doctor."""
     monkeypatch.setattr(runtime.importlib.metadata, "distributions", lambda: ())
 
-    status = main(["--json", "env", "doctor"])
+    status = main(["--json", "env", "check"])
     result = json.loads(capsys.readouterr().out)
 
     assert status == 1
@@ -217,7 +217,8 @@ class CommandLineTests(unittest.TestCase):
                 "-m",
                 "viper.cli",
                 "--json",
-                "preflight",
+                "plan",
+                "check",
                 "missing/spec.yaml",
             ],
             check=False,
@@ -263,7 +264,15 @@ class CommandLineTests(unittest.TestCase):
                 recorded_at=datetime(2026, 8, 22, tzinfo=UTC),
             )
             process = subprocess.run(
-                [sys.executable, "-m", "viper.cli", "--json", "status", str(path)],
+                [
+                    sys.executable,
+                    "-m",
+                    "viper.cli",
+                    "--json",
+                    "run",
+                    "progress",
+                    str(path),
+                ],
                 check=False,
                 capture_output=True,
             )
@@ -333,21 +342,21 @@ class CommandLineTests(unittest.TestCase):
 @pytest.mark.parametrize(
     "argv,required",
     (
-        (["preflight", "spec.yaml"], False),
+        (["plan", "check", "spec.yaml"], False),
         (["run", "spec.yaml"], False),
         (["stage", "spec.yaml"], False),
         (["stage", "freeze", "spec.yaml"], False),
         (["retry", "spec.yaml"], False),
         (["run", "many", "spec.yaml"], False),
         (["benchmark", "execute", "run.yaml"], False),
-        (["run", "export", "run.yaml", "--output", "bundle"], True),
-        (["catalog", "refresh", "run.yaml"], True),
+        (["run", "export", "run.yaml", "bundle"], True),
+        (["catalog", "rebuild", "run.yaml"], True),
         (["knowledge", "journal", "run.yaml"], True),
         (["run", "compare", "left.yaml", "right.yaml"], True),
         (["verify", "run", "run.yaml"], True),
         (["verify", "benchmark", "benchmark.yaml"], True),
         (["verify", "pointer", "pointer.yaml"], True),
-        (["catalog", "trace", "run.yaml"], True),
+        (["run", "trace", "run.yaml"], True),
     ),
 )
 def test_source_approval_options_preserve_required_and_optional_fields(
@@ -417,9 +426,7 @@ def test_artifact_filter_flags_share_the_typed_query() -> None:
         [
             "catalog",
             "artifacts",
-            "--artifact",
             "atlas",
-            "--artifact",
             "cell_qc",
             "--stage",
             "prepare",
@@ -429,10 +436,8 @@ def test_artifact_filter_flags_share_the_typed_query() -> None:
             "train",
             "--limit",
             "7",
-            "--cursor",
-            "page",
             "--query",
-            '{"experiment_id":"example"}',
+            '{"experiment_id":"example","cursor":"page"}',
         ]
     )
     operation, payload = _operation_and_payload(parsed)
@@ -453,15 +458,15 @@ def test_artifact_filter_flags_share_the_typed_query() -> None:
 @pytest.mark.parametrize(
     "flag,field,value",
     [
-        ("--artifact", "artifact_names", "atlas"),
+        ("", "artifact_names", "atlas"),
         ("--stage", "stage_ids", "prepare"),
         ("--run", "run_ids", "01ARZ3NDEKTSV4RRFFQ69G5FAV"),
         ("--role", "data_roles", "train"),
         ("--limit", "limit", "1"),
-        ("--cursor", "cursor", "page"),
+        ("--offset", "cursor", "1"),
     ],
 )
-@pytest.mark.parametrize("command", ["catalog artifacts", "catalog status"])
+@pytest.mark.parametrize("command", ["catalog artifacts", "catalog locate"])
 def test_artifact_query_conflicts_are_typed_cli_errors(
     capsys, flag, field, value, command
 ) -> None:
@@ -470,7 +475,7 @@ def test_artifact_query_conflicts_are_typed_cli_errors(
         [
             "--json",
             *command.split(),
-            flag,
+            *([flag] if flag else []),
             value,
             "--query",
             json.dumps({field: value}),
@@ -513,6 +518,8 @@ def test_artifact_listing_is_readable_and_json_stays_exact(
     assert str(selected.run_id) in human.out and other_id not in human.out
     assert "2026-01-01T00:00:00Z" in human.out
     assert "14 B" in human.out
+    assert "EXPERIMENT PATH" in human.out
+    assert Path(selected.run.stored_at.path).parts[0] in human.out
     assert calls == ["search_artifacts", "search_runs"]
     assert human.err == ""
 
@@ -546,8 +553,8 @@ def test_catalog_browser_recent_exact_and_paginated(tmp_path, capsys) -> None:
     assert main([*command, "--limit", "1"]) == 0
     output = capsys.readouterr().out
     assert str(new.run_id) in output and str(old.run_id) not in output
-    cursor = output.split("--cursor ")[1].strip()
-    assert main([*command, "--limit", "1", "--cursor", cursor]) == 0
+    cursor = output.split("--offset ")[1].strip()
+    assert main([*command, "--limit", "1", "--offset", cursor]) == 0
     assert str(old.run_id) in capsys.readouterr().out
     assert main([*command, "--since", "2026-01-02T00:00:00Z"]) == 0
     output = capsys.readouterr().out
@@ -558,7 +565,7 @@ def test_catalog_browser_recent_exact_and_paginated(tmp_path, capsys) -> None:
     assert "source:" in output and str(old.run_id) not in output
     member = new.files[0].file
     for selector in ("new", member.path, str(tmp_path / member.path), member.sha256):
-        assert main([*command, selector]) == 0
+        assert main([*command, selector, "--details"]) == 0
         output = capsys.readouterr().out
         assert member.sha256 in output and str(old.run_id) not in output
     assert main([*command, "--kind", "bundle"]) == 0
@@ -624,7 +631,7 @@ def test_catalog_trace_member_resolves_immutable_reference(
     assert (
         main(
             [
-                "catalog",
+                "run",
                 "trace",
                 item.files[0].file.path,
                 "--root",
@@ -645,18 +652,22 @@ def test_catalog_canonical_grammar_rejects_retired_spellings(capsys):
     """One command grammar, without aliases or redundant record-type flags."""
     for arguments in (
         ["search-runs"],
+        ["catalog", "status"],
+        ["catalog", "locate", "--artifact", "atlas"],
+        ["status"],
+        ["env", "doctor"],
         ["runs"],
         ["catalog-sync"],
         ["artifact-policy"],
         ["lineage", "run.yaml", "--trust", "https://example.test/repo"],
         ["catalog", "--type", "runs"],
-        ["catalog", "trace", "run.yaml", "--trust-source", "https://example.test/repo"],
+        ["run", "trace", "run.yaml", "--trust-source", "https://example.test/repo"],
     ):
         assert main(["--json", *arguments]) == 1
         assert json.loads(capsys.readouterr().out)["code"] == "invalid_request"
     for collection, selector, field in (
         ("artifacts", "atlas", "artifact_names"),
-        ("runs", "my_experiment", "experiment_id"),
+        ("runs", "01ARZ3NDEKTSV4RRFFQ69G5FAV", "run_ids"),
         ("measurements", "loss", "metric_ids"),
         ("benchmarks", "speed", "benchmark_ids"),
     ):
@@ -664,9 +675,7 @@ def test_catalog_canonical_grammar_rejects_retired_spellings(capsys):
             build_parser().parse_args(["catalog", collection, selector])
         )
         assert operation == f"search_{collection}"
-        assert payload["query"][field] == (
-            selector if field == "experiment_id" else [selector]
-        )
+        assert payload["query"][field] == ([selector])
 
 
 def test_artifact_listing_handles_empty_pages_and_pagination(tmp_path, capsys) -> None:
@@ -676,13 +685,24 @@ def test_artifact_listing_handles_empty_pages_and_pagination(tmp_path, capsys) -
     arguments = ["catalog", "artifacts", "--root", str(tmp_path), "--limit", "1"]
     assert main(arguments) == 0
     first = capsys.readouterr().out
-    cursor = first.split("--cursor ")[1].strip()
+    cursor = first.split("--offset ")[1].strip()
     assert "cell_qc" in first and "atlas" not in first
-    assert main([*arguments, "--cursor", cursor]) == 0
+    assert main([*arguments, "--offset", cursor]) == 0
     second = capsys.readouterr().out
-    assert "atlas" in second and "--cursor" not in second
+    assert "atlas" in second and "--offset" not in second
     assert (
-        main([*arguments, "--run", str(selected.run_id), "--artifact", "missing"]) == 0
+        main(
+            [
+                "catalog",
+                "artifacts",
+                "missing",
+                "--root",
+                str(tmp_path),
+                "--run",
+                str(selected.run_id),
+            ]
+        )
+        == 0
     )
     assert capsys.readouterr().out == "No matching artifacts.\n"
 
@@ -723,12 +743,11 @@ def test_artifact_status_human_output_distinguishes_policy_and_presence(
         main(
             [
                 "catalog",
-                "status",
+                "locate",
                 "--root",
                 str(tmp_path),
                 "--run",
                 str(selected.run_id),
-                "--artifact",
                 "prepare.atlas",
                 "--paths",
             ]
@@ -800,7 +819,7 @@ def test_artifact_policy_rejects_conflicting_or_incomplete_cli_selectors(
     arguments, capsys
 ) -> None:
     """Reject invalid mutation selectors and preferences before execution."""
-    assert main(["--json", "catalog", "policy", *arguments]) != 0
+    assert main(["--json", "catalog", "retention", *arguments]) != 0
     result = json.loads(capsys.readouterr().out)
     assert result["code"] == "invalid_request"
 
@@ -816,12 +835,10 @@ def test_artifact_status_filters_show_all_matching_runs_and_cursor(
     catalog_artifact(tmp_path, artifact_name="cell_qc")
     arguments = [
         "catalog",
-        "status",
+        "locate",
         "--root",
         str(tmp_path),
-        "--artifact",
         "atlas",
-        "--artifact",
         "slim_atlas",
     ]
     assert main(arguments) == 0
@@ -832,14 +849,16 @@ def test_artifact_status_filters_show_all_matching_runs_and_cursor(
     assert "cell_qc" not in output
     assert main([*arguments, "--limit", "1"]) == 0
     output = capsys.readouterr().out
-    cursor = output.split("--cursor ")[1].strip()
-    assert "slim_atlas" not in output
-    assert main([*arguments, "--limit", "1", "--cursor", cursor]) == 0
-    assert "slim_atlas" in capsys.readouterr().out
+    cursor = output.split("--offset ")[1].strip()
+    first_name = "slim_atlas" if "slim_atlas" in output else "atlas"
+    assert main([*arguments, "--limit", "1", "--offset", cursor]) == 0
+    second_page = capsys.readouterr().out
+    assert ("atlas" if first_name == "slim_atlas" else "slim_atlas") in second_page
     assert (
-        main(["catalog", "status", "--root", str(tmp_path), "--artifact", "absent"])
-        == 0
+        str(first.run_id if first_name == "slim_atlas" else second.run_id)
+        in second_page
     )
+    assert main(["catalog", "locate", "absent", "--root", str(tmp_path)]) == 0
     assert capsys.readouterr().out == "No matching artifacts.\n"
 
 
@@ -850,10 +869,9 @@ def test_artifact_status_rejects_invalid_exact_selector(capsys) -> None:
             [
                 "--json",
                 "catalog",
-                "status",
+                "locate",
                 "--run",
                 "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-                "--artifact",
                 "a.b.c",
             ]
         )
@@ -978,9 +996,9 @@ def test_save_preview_cli_renders_human_and_machine_output(tmp_path, capsys) -> 
         '[storage]\ndestination = "viper://owner/models"\n'
         '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
     )
-    assert main(["save", "--plan", "--root", str(tmp_path)]) == 0
+    assert main(["save", "--dry-run", "--root", str(tmp_path)]) == 0
     assert "Preview only" in capsys.readouterr().out
-    assert main(["save", "--plan", "--root", str(tmp_path), "--json"]) == 0
+    assert main(["save", "--dry-run", "--root", str(tmp_path), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["operation"] == "save"
     assert data["result"]["status"] == "plan"
@@ -990,9 +1008,9 @@ def test_save_preview_cli_renders_human_and_machine_output(tmp_path, capsys) -> 
 def test_status_defaults_to_workspace_summary(tmp_path, capsys) -> None:
     """Inspect a workspace without supplying a run or using cloud credentials."""
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    assert main(["status", "--root", str(tmp_path)]) == 0
+    assert main(["workspace", "summary", "--root", str(tmp_path)]) == 0
     assert "0 tracked" in capsys.readouterr().out
-    assert main(["status", "--root", str(tmp_path), "--json"]) == 0
+    assert main(["workspace", "summary", "--root", str(tmp_path), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["operation"] == "workspace_status"
     assert data["result"]["destination"] == "local"
@@ -1036,7 +1054,7 @@ def test_short_catalog_command_supports_common_filters(monkeypatch, capsys) -> N
 
 
 @pytest.mark.parametrize(
-    "command", ["verify run", "catalog trace", "run export", "run compare"]
+    "command", ["verify run", "run trace", "run export", "run compare"]
 )
 def test_cli_run_selectors_preserve_ids_and_uris(command) -> None:
     """Accept catalog IDs and cloud references as well as local run manifests."""
@@ -1044,7 +1062,7 @@ def test_cli_run_selectors_preserve_ids_and_uris(command) -> None:
     uri = "viper://owner/models@" + "a" * 64 + "/run.yaml"
     options = ["--trust", "https://github.com/example/workspace"]
     if command == "run export":
-        options += ["--output", "bundle"]
+        options += ["bundle"]
     paths = [run_id, uri] if command == "run compare" else [run_id]
     operation, payload = _operation_and_payload(
         build_parser().parse_args([*command.split(), *paths, *options])
@@ -1063,10 +1081,29 @@ def test_restore_cli_selects_catalog_run_by_full_id() -> None:
     """Use the identifier returned by viper runs without finding a manifest path."""
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
     operation, payload = _operation_and_payload(
-        build_parser().parse_args(
-            ["catalog", "restore", run_id, "--artifact", "prepare.atlas"]
-        )
+        build_parser().parse_args(["catalog", "restore", run_id, "prepare.atlas"])
     )
     validated = REQUEST_REGISTRY[operation].validate_python(payload)
     assert validated["run_reference"].run_id == run_id
     assert validated["artifacts"][0].artifact_name == "atlas"
+
+
+def test_catalog_positional_selectors_and_experiment_path(tmp_path, capsys) -> None:
+    """Expose relative provenance paths without expanding the complete manifest."""
+    artifact = catalog_artifact(tmp_path)
+    assert main(["catalog", "runs", str(artifact.run_id), "--root", str(tmp_path)]) == 0
+    output = capsys.readouterr().out
+    assert "EXPERIMENT PATH" in output
+    expected = Path(artifact.run.stored_at.path)
+    if expected.parts[0] == "experiments" and "runs" in expected.parts:
+        expected = Path(*expected.parts[: expected.parts.index("runs")])
+    else:
+        expected = expected.parent
+    assert str(expected) in output
+    assert main(["catalog", "atlas", "cell_qc", "--root", str(tmp_path)]) == 0
+    assert str(artifact.run_id) in capsys.readouterr().out
+    assert (
+        main(["catalog", "locate", "atlas", "--offset", "-1", "--root", str(tmp_path)])
+        == 1
+    )
+    assert "nonnegative" in capsys.readouterr().err

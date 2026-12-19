@@ -211,7 +211,7 @@ def test_documented_run_commands_execute(
                 preference = next(
                     value.removeprefix("--")
                     for value in command
-                    if value in {"--keep", "--offload", "--inherit"}
+                    if value in {"keep", "offload", "inherit"}
                 )
                 assert response["preference"] == preference
                 assert response["artifact"] == {
@@ -219,11 +219,12 @@ def test_documented_run_commands_execute(
                     "artifact_name": "atlas",
                 }
             elif response["operation"] == "artifact_status":
-                assert response["result"]["preference"] == "inherit"
-                assert response["result"]["artifact"]["run_id"] == result.run_id
-                assert response["result"]["artifact"]["artifact_name"] == "atlas"
+                observed = response["result"]["items"][0]
+                assert observed["preference"] == "inherit"
+                assert observed["artifact"]["run_id"] == result.run_id
+                assert observed["artifact"]["artifact_name"] == "atlas"
     parser = build_parser()
-    for command_name in ("catalog artifacts", "catalog status", "catalog policy"):
+    for command_name in ("catalog artifacts", "catalog locate", "catalog retention"):
         with pytest.raises(SystemExit) as exited:
             parser.parse_args([*command_name.split(), "--help"])
         assert exited.value.code == 0
@@ -237,9 +238,12 @@ def test_documented_run_commands_execute(
         for example in examples:
             assert example.pop(0) == "viper"
             arguments = [
-                {**bindings, "control_programs": "atlas",
-                 "experiments/.../resolved.yaml": str(result.path),
-                 "REPOSITORY": REPOSITORY}.get(value, value)
+                {
+                    **bindings,
+                    "control_programs": "atlas",
+                    "experiments/.../resolved.yaml": str(result.path),
+                    "REPOSITORY": REPOSITORY,
+                }.get(value, value)
                 for value in example
             ]
             # Catalog help also includes generic collection queries and a trace.
@@ -249,8 +253,10 @@ def test_documented_run_commands_execute(
             assert main(arguments) == 0
             captured = capsys.readouterr()
             assert captured.err == ""
-            if "--json" in arguments or arguments[:2] == ["catalog", "policy"]:
+            if "--json" in arguments:
                 assert json.loads(captured.out)["status"] == "ok"
+            elif arguments[:2] == ["catalog", "retention"]:
+                assert "Artifact policy:" in captured.out and "atlas" in captured.out
             else:
                 assert str(result.run_id) in captured.out
                 assert "atlas" in captured.out
@@ -407,9 +413,11 @@ def test_artifact_policy_replaces_the_historical_retain_command(
             assert command[:2] == ["viper", "retain"]
             assert main(["--json", *command[1:]]) == 1
             assert json.loads(capsys.readouterr().out)["code"] == "invalid_request"
-            arguments = build_parser().parse_args(["catalog", "policy", *command[2:]])
+            arguments = build_parser().parse_args(
+                ["catalog", "retention", "resolved.yaml", "atlas", "keep"]
+            )
             operation, payload = _operation_and_payload(arguments)
             assert operation == "artifact_policy"
-            assert payload["path"] == Path("RUN_PATH")
+            assert payload["path"] == Path("resolved.yaml")
             assert payload["artifact"] == "atlas"
             assert payload["preference"] == "keep"
