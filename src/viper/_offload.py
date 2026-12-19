@@ -532,7 +532,7 @@ def session_scope(
 ) -> Generator[PublicationSession, None, None]:
     """Borrow the outer workflow or establish one owner at the native boundary."""
     root = root.resolve(strict=True)
-    owner = session or current_session()
+    owner = session if session is not None else current_session()
     created = owner is None
     if owner is None:
         owner = PublicationSession(root, targets, store)
@@ -540,6 +540,7 @@ def session_scope(
         raise PublicationError("nested workflow belongs to another workspace")
     elif targets and owner.targets != targets:
         raise PublicationError("nested workflow changes publication destinations")
+
     succeeded = False
     with bind_session(owner):
         try:
@@ -548,16 +549,9 @@ def session_scope(
         finally:
             if not succeeded:
                 owner.note_result(False)
+
             if created:
-                if succeeded:
-                    owner.close(True)
-                else:
-                    try:
-                        owner.close(False)
-                    except Exception:
-                        # Preserve the exception from the scientific workflow.
-                        # Recovery treats the still-open record as unsuccessful.
-                        pass
+                owner.close(succeeded)
 
 
 def _jobs(path: Path, operation: Operation) -> tuple[PublicationJob, ...]:
@@ -657,19 +651,15 @@ def _publication_detail(
 def read_publication_status(
     operation_path: Path,
     *,
-    wait: bool = False,
     timeout_seconds: float | None = None,
 ) -> PublicationStatus:
     """Return publication status; waiting is always an explicit caller choice."""
     path = operation_path.absolute()
     waiter = _PublicationWait(timeout_seconds)
-    with reporting("Checking publication", enabled=wait) as progress:
+    with reporting("Checking publication") as progress:
         while True:
             operation = load_operation(path)
-            if wait and operation.status == "running":
-                raise PublicationError(
-                    "workflow is still open; observe a snapshot instead"
-                )
+
             jobs = _jobs(path, operation)
             result = _status(path, operation, jobs)
             if progress:
@@ -682,7 +672,7 @@ def read_publication_status(
                     progress.update(summary)
                 else:
                     progress.stage(f"Publication {result.status}", summary)
-            if not wait or result.status != "pending":
+            if result.status != "pending":
                 return result
             waiter.pause(operation, "publication is still pending", result.completed)
 
