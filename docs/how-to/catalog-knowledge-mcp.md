@@ -17,16 +17,16 @@ Run these commands from the workspace, or supply `--root /path/to/workspace`.
 The catalog is the verified local index; browsing does not fetch artifact payloads.
 
 ```bash
-viper catalog                                 # 20 newest artifact records
-viper catalog --since 24h                     # completed within the last 24 hours
-viper catalog control_programs                # exact output name, with paths and hashes
+viper catalog
+viper catalog --since 24h
+viper catalog control_programs
 viper catalog runs --since 7d
 viper catalog measurements --metric training_mse
 viper catalog artifacts --kind bundle --limit 50
-viper catalog RUN_ID                          # full run ID and provenance
-viper catalog path/to/resolved.yaml           # indexed terminal manifest
-viper catalog path/to/artifact.npz             # exact indexed artifact member
-viper catalog SHA256                          # exact member content digest
+viper catalog RUN_ID
+viper catalog path/to/resolved.yaml
+viper catalog path/to/artifact.npz
+viper catalog SHA256
 viper catalog trace RUN_ID --artifact STAGE.ARTIFACT --trust REPOSITORY_URL
 viper catalog trace path/to/artifact.npz --trust REPOSITORY_URL
 ```

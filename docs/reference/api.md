@@ -1037,14 +1037,14 @@ which Python computes on access.
 | `verify_paper` | `verify_paper.request` | `VerifyPaperSuccess` | `paper verify` |
 | `env_doctor` | `env_doctor.request` | `EnvDoctorSuccess` | `env doctor` |
 | `restore` | `restore.request` | `RestoreSuccess` | `catalog restore` |
+| `save` | `save.request` | `SaveSuccess` | `save` |
+| `workspace_status` | `workspace_status.request` | `WorkspaceStatusSuccess` | `workspace status` |
 | `artifact_policy` | `artifact_policy.request` | `ArtifactPolicySuccess` | `catalog policy` |
 | `artifact_status` | `artifact_status.request` | `ArtifactStatusSuccess` | `catalog status` |
 | `plan_diff` | `plan_diff.request` | `PlanDiffSuccess` | `run diff` |
 | `lineage` | `lineage.request` | `LineageSuccess` | `catalog trace` |
 | `status` | `status.request` | `StatusSuccess` | `status` |
 | `publication_status` | `publication_status.request` | `PublicationStatusSuccess` | `publication status` |
-| `save` | `save.request` | `SaveSuccess` | `save` |
-| `workspace_status` | `workspace_status.request` | `WorkspaceStatusSuccess` | `workspace status` |
 | `retry_publication` | `retry_publication.request` | `RetryPublicationSuccess` | `publication retry` |
 | `compare_runs` | `compare_runs.request` | `CompareRunsSuccess` | `run compare` |
 | `verify_run` | `verify_run.request` | `VerifyRunSuccess` | `verify run` |

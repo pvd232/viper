@@ -127,7 +127,9 @@ def test_current_documented_cli_invocations_match_the_parser() -> None:
                 if not line.startswith("viper "):
                     continue
                 arguments = shlex.split(line)[1:]
-                if "--help" in arguments:
+                if arguments[:1] == ["help"]:
+                    assert main(arguments) == 0, (document, line)
+                elif "--help" in arguments:
                     with pytest.raises(SystemExit) as exited:
                         parser.parse_args(arguments)
                     assert exited.value.code == 0, (document, line)

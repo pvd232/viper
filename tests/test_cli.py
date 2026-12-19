@@ -446,6 +446,7 @@ def test_artifact_filter_flags_share_the_typed_query() -> None:
         "limit": 7,
         "cursor": "page",
         "experiment_id": "example",
+        "newest_first": True,
     }
 
 
