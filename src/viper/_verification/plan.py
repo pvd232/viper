@@ -318,7 +318,7 @@ def verify_metric_signature(
     """Reject role edits against authenticated workspace sources without import."""
     signature = metric.signature
     try:
-        check_source(raw, metric.implementation, signature)
+        check_source(raw, metric.implementation, signature, historical=True)
         if isinstance(signature, MetricSignature):
             ref = signature.value_type
             if type_source is None or mismatch(type_source, ref.bytes, ref.sha256):

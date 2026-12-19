@@ -285,11 +285,27 @@ def _context_role(param: ast.arg) -> bool:
 def _metric_decorator(
     fn: ast.FunctionDef | ast.ClassDef,
     specification: SpecificationBinding | None = None,
+    *,
+    historical: bool = False,
 ) -> bool:
     """Recognize a single bare or configured metric declaration."""
     if len(fn.decorator_list) != 1:
         return False
     target = fn.decorator_list[0]
+    callee = target.func if isinstance(target, ast.Call) else target
+    name = (
+        callee.id
+        if isinstance(callee, ast.Name)
+        else callee.attr
+        if isinstance(callee, ast.Attribute)
+        else None
+    )
+    # Immutable source from the earlier observation API has the same native
+    # declaration contract. Do not expose that API during current authoring
+    # or treat an observation as a proof-bound computation.
+    legacy = name == "observation" and historical and specification is None
+    if name != "metric" and not legacy:
+        return False
     if isinstance(target, ast.Call):
         keys = [kw.arg for kw in target.keywords]
         if target.args or len(set(keys)) != len(keys):
@@ -301,6 +317,8 @@ def _metric_decorator(
         )
         if specification is not None and specification.kind == "rational":
             allowed.update(("requires", "same_result"))
+        if legacy:
+            allowed.discard("specification")
         if not set(keys) <= allowed:
             return False
         if "specification" in keys:
@@ -315,18 +333,18 @@ def _metric_decorator(
                     return False
         elif specification is not None:
             return False
-        target = target.func
     elif specification is not None:
         return False
-    return (
-        isinstance(target, ast.Name)
-        and target.id == "metric"
-        or isinstance(target, ast.Attribute)
-        and target.attr == "metric"
-    )
+    return True
 
 
-def check_source(raw: bytes, implementation: CallableRef, signature: Signature) -> None:
+def check_source(
+    raw: bytes,
+    implementation: CallableRef,
+    signature: Signature,
+    *,
+    historical: bool = False,
+) -> None:
     """Compare the stored declaration to pinned source without importing it."""
     tree = ast.parse(raw, filename=implementation.path)
     if signature == "stateful":
@@ -339,7 +357,7 @@ def check_source(raw: bytes, implementation: CallableRef, signature: Signature) 
         if (
             len(matches) != 1
             or not isinstance(matches[0], ast.ClassDef)
-            or not _metric_decorator(matches[0])
+            or not _metric_decorator(matches[0], historical=historical)
         ):
             raise ValueError("stateful signature requires one decorated class")
         return
@@ -357,14 +375,14 @@ def check_source(raw: bytes, implementation: CallableRef, signature: Signature) 
         if (
             policies
             or (params and _context_role(params[0]))
-            or not _metric_decorator(fn, signature.specification)
+            or not _metric_decorator(fn, signature.specification, historical=historical)
             or _array_shape(fn, signature.specification) != signature
         ):
             raise ValueError("VR-ENTRY: signature differs from array declaration")
         return
     if not isinstance(signature, MetricSignature):
         raise ValueError("VR-ENTRY: unsupported metric signature")
-    if not _metric_decorator(fn):
+    if not _metric_decorator(fn, historical=historical):
         raise ValueError("signature requires the metric decorator")
     declared = "allow_aliases"
     if policies:
