@@ -80,6 +80,7 @@ from .catalog import (
     RunQuery,
     catalog,
 )
+from .cloud import PublicationTarget
 from .evidence import (
     StorageFetcher,
     VerificationError,
@@ -1387,6 +1388,10 @@ def save(
     timeout_seconds: Annotated[
         float | None, Field(gt=0, description="Maximum publication wait in seconds.")
     ] = None,
+    expected_target: Annotated[
+        PublicationTarget | None,
+        Field(description="Require the configured save target to match this target."),
+    ] = None,
 ) -> SaveSuccess:
     """Publish unsaved workspace snapshots and finish unfinished cloud operations."""
     workspace = _root(root, "save")
@@ -1395,13 +1400,22 @@ def save(
             return SaveSuccess(
                 operation="save",
                 result=save_workspace(
-                    workspace, plan=plan, timeout_seconds=timeout_seconds
+                    workspace,
+                    plan=plan,
+                    timeout_seconds=timeout_seconds,
+                    expected_target=expected_target,
                 ),
             )
     except ViperError as error:
         if isinstance(error.__cause__, PublicationError) and str(
             error.__cause__
-        ).startswith(("Configure storage.destination", "Another viper save")):
+        ).startswith(
+            (
+                "Configure storage.destination",
+                "Another viper save",
+                "VIPER destination differs",
+            )
+        ):
             raise _application_error(
                 "save", "invalid_request", str(error.__cause__)
             ) from error

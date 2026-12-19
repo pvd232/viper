@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
 from typing import Any, cast
@@ -45,7 +46,11 @@ from viper.references import (
     resolve_snapshot_file_ref,
     snapshot_location,
 )
-from viper.storage import ArtifactStore, ViperCloudDestination
+from viper.storage import (
+    ArtifactStore,
+    ViperCloudDestination,
+    import_publication_copies,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -145,15 +150,19 @@ class _Blob:
         self,
         filename: str,
         *,
+        if_generation_match: int,
         checksum: str,
         timeout: float,
     ) -> None:
-        """Model a streamed object download to one local file."""
+        """Model a streamed object download pinned to the current generation."""
         assert checksum == "crc32c"
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
         self.bucket.file_download_calls.append(self.name)
+        raw, _, generation = self.bucket.objects[self.name]
+        if generation != if_generation_match:
+            raise PreconditionFailed("replaced")
         with Path(filename).open("wb") as stream:
-            stream.write(self.bucket.objects[self.name][0])
+            stream.write(raw)
 
     def download_to_file(
         self,
@@ -1040,3 +1049,78 @@ def test_worker_rechecks_saved_gcs_copy(
     repaired = _finalize(path, retry, [])
     assert repaired is not None and repaired.published
     assert fake.value.objects[key][0] == b"weights"
+
+
+def test_import_gcs_copies_share_one_generation_verified_transfer(
+    tmp_path, monkeypatch
+):
+    """Concurrent snapshot imports share one generation-verified payload."""
+    producer = tmp_path / "producer"
+    producer.mkdir()
+    reader = tmp_path / "reader"
+    reader.mkdir()
+    provider, fake = _client(producer)
+    target = PublicationTarget(
+        repository=GcsRepository(bucket="mantra-fixture"),
+        destination=ViperCloudDestination(owner="machina", workspace="mantra"),
+    )
+    store = ArtifactStore(producer)
+    cloud = ViperCloud(producer, target.repository, provider=provider)
+    copies = []
+    for name in ("first", "second", "third"):
+        files = {name: b"shared"}
+        source = store.snapshot(files)
+        published, members = cloud.publish(target.destination, files)
+        copies.append(
+            SnapshotCopy(
+                source=source,
+                source_files=members,
+                expected=provider.read_manifest(published),
+                dependencies_sha256="0" * 64,
+                previous_head=None,
+                published=published,
+            )
+        )
+    # A fresh worker has none of the publisher's generation receipts.
+    home = tmp_path / "fresh-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    fake.value.file_download_calls.clear()
+    fake.value.stream_download_calls.clear()
+
+    def service(cls, root, selected):
+        return ViperCloud(
+            root,
+            selected.repository,
+            provider=GcsProvider(root, "mantra-fixture", client=cast(Any, fake)),
+        )
+
+    monkeypatch.setattr(ViperCloud, "for_target", classmethod(service))
+    fresh = ArtifactStore(reader, targets=(target,))
+    with fresh.transaction(write=True):
+        pass
+
+    def fetch(copy):
+        import_publication_copies((copy,), root=reader, targets=(target,), hydrate=True)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(fetch, copies[:2]))
+    member = copies[0].source_files[0]
+    key = f"viper/machina/mantra/blobs/{member.sha256}"
+    assert fake.value.file_download_calls == [key]
+    assert fake.value.stream_download_calls == []
+    for copy in copies[:2]:
+        assert fresh.registry.backings(copy.source) == (copy,)
+        assert (
+            fresh.read(resolve_snapshot_file_ref(copy.source, copy.source_files[0]))
+            == b"shared"
+        )
+    # Replacing the remote generation invalidates the receipt even if local
+    # bytes are still valid. Spoofed custom metadata cannot authenticate it.
+    raw, metadata, generation = fake.value.objects[key]
+    fake.value.objects[key] = (b"forged", metadata, generation + 1)
+    with pytest.raises(ViperCloudError, match="identity changed"):
+        fetch(copies[2])
+    assert fake.value.file_download_calls == [key]
+    assert fake.value.stream_download_calls == [key]
+    assert fresh.registry.backings(copies[2].source) == ()

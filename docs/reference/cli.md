@@ -28,6 +28,9 @@ viper save
 viper save --timeout-seconds 600
 ```
 
+Programmatic callers can pass `expected_target` to `viper.api.save` to require the configured publication destination before publication begins. Recovery tooling can use `ArtifactStore.discover_ontology_copies()` to list ontology packs, import those copies with normal integrity checks, then call `ArtifactStore.restore_ontology(copies=...)` to merge the exact verified inventory without rediscovery or redundant downloads.
+
+
 `status` summarizes registered snapshots and recorded publication operations.
 It performs no cloud transfers. `status --run-id RUN_ID` inspects one run.
 

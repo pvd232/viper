@@ -64,7 +64,7 @@ from ._offload import (
     read_publication_status as publication_status,  # noqa: F401
 )
 from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
-from ._storage_locks import PayloadLocks, WorkflowReaders
+from ._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from ._storage_registry import StorageRegistry
 from ._verified_cache import VerifiedObjectCache
 from .artifact_values import ResolvedSingleFileArtifact
@@ -259,9 +259,17 @@ class ArtifactStore:
         if not _ontology_cloud.contains(self, ref.digest) and self.discovery_clients():
             self.restore_ontology()
 
-    def restore_ontology(self) -> int:
-        """Merge cloud ontology packs and return the new record count."""
-        return _ontology_cloud.restore(self)
+    def discover_ontology_copies(self) -> tuple[SnapshotCopy, ...]:
+        """List immutable ontology pack descriptors without fetching payloads."""
+        return _ontology_cloud.discover(self)
+
+    def restore_ontology(self, *, copies: Sequence[SnapshotCopy] | None = None) -> int:
+        """Merge missing records; use exact verified copies after bulk hydration.
+
+        A supplied inventory must already have verified backing proofs in this
+        store. It seals the restore set rather than rediscovering concurrent copies.
+        """
+        return _ontology_cloud.restore(self, copies)
 
     def publish(
         self, record: _records.Data | _records.Definition | _records.Application
@@ -1300,8 +1308,9 @@ def import_publication_copies(
 
     Verify the inventory and bytes before registering a new backing proof.
     Keep downloaded files in the shared cache and reuse matching proofs.
-    With hydrate=True, refill offloaded files and share checked bytes across
-    snapshots whose cloud generations match the committed version.
+    With hydrate=True, refill offloaded files. Share checked bytes only when
+    the remote member matches a committed version or independently verifies
+    through a provider's reusable physical-object proof.
     Optional transfer hooks enforce a dedicated budget. Workflow completion
     remains a separate operation.
     """
@@ -1350,23 +1359,41 @@ def import_publication_copies(
                 prepare_cloud(cloud)
             if not ViperCloud.manifest_matches(cloud, published, copy.expected):
                 raise VerificationError("cloud inventory differs from its saved proof")
-            # Identical bytes alone cannot authenticate a second publication.
-            # Require its own committed generation proof before cache reuse.
+            # Identical cached bytes alone do not authenticate another publication.
+            # A committed version or provider-verified remote member does.
             reuse = hydrate and store._matches_committed_version(copy)
             locations: dict[RelPath, tuple[LocalSource, ...]] = {}
             for member in copy.source_files:
                 original = resolve_snapshot_file_ref(copy.source, member)
-                installed = store._objects.verified_path(original) if reuse else None
-                if installed is None:
-                    if check_space is not None:
-                        check_space(member.bytes)
-                    installed = store._download(
-                        original,
-                        resolve_snapshot_file_ref(published, member),
-                        cloud,
-                        store._objects,
+                remote = resolve_snapshot_file_ref(published, member)
+                assert is_cloud_file(remote.stored_at)
+                lock = resolve_path(
+                    root,
+                    f"{store.store}/.restore-locks/{member.sha256[:2]}/{member.sha256}.lock",
+                    operation="write",
+                )
+                lock.parent.mkdir(parents=True, exist_ok=True)
+                # Separate from retention's shared reader locks, so readers of
+                # independent payloads can progress while this one is materialized.
+                with file_lock(lock):
+                    installed = store._objects.verified_path(original)
+                    if installed is not None and not reuse:
+                        if (
+                            cloud.provider.verify_reusable_file(
+                                remote.stored_at, member
+                            )
+                            is not True
+                        ):
+                            installed = None
+                    if installed is None:
+                        if check_space is not None:
+                            check_space(member.bytes)
+                        installed = store._download(
+                            original, remote, cloud, store._objects
+                        )
+                    locations[member.path] = (
+                        store._observe(installed, custody="cache"),
                     )
-                locations[member.path] = (store._observe(installed, custody="cache"),)
                 if check_space is not None:
                     check_space(0)
             registry.register_snapshot(

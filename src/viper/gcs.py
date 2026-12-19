@@ -380,23 +380,10 @@ class GcsProvider(ViperCloudProvider):
         if cached is not None:
             return generation if cached == expected else None
 
-        proof = None
-        if name.endswith(f"/blobs/{sha256}"):
-            directory = private_cache(self.root)
-            endpoint = getattr(self.client, "api_endpoint", None)
-            if directory is not None and isinstance(endpoint, str):
-                proof = GenerationProof(
-                    directory,
-                    endpoint,
-                    self.bucket_name,
-                    name,
-                    generation,
-                    sha256,
-                    size,
-                )
-                if proof.matches():
-                    self._generation_hash_cache[key] = expected
-                    return generation
+        proof = self._generation_proof(name, generation, sha256, size)
+        if proof is not None and proof.matches():
+            self._generation_hash_cache[key] = expected
+            return generation
 
         observed = _DigestWriter()
         blob.download_to_file(
@@ -412,6 +399,20 @@ class GcsProvider(ViperCloudProvider):
             proof.save()
         self._generation_hash_cache[key] = expected
         return generation
+
+    def _generation_proof(
+        self, name: str, generation: int, sha256: SHA256, size: int
+    ) -> GenerationProof | None:
+        """Locate the private proof for this exact physical object generation."""
+        if not name.endswith(f"/blobs/{sha256}"):
+            return None
+        directory = private_cache(self.root)
+        endpoint = getattr(self.client, "api_endpoint", None)
+        if directory is None or not isinstance(endpoint, str):
+            return None
+        return GenerationProof(
+            directory, endpoint, self.bucket_name, name, generation, sha256, size
+        )
 
     def _load_manifest(
         self,
@@ -635,10 +636,10 @@ class GcsProvider(ViperCloudProvider):
             identity.sha256,
         )
         if identity.bytes < self.sliced_fetch_min_bytes:
-            self._download_python_to_path(key=key, destination=destination)
+            generation = self._download_python_to_path(key=key, destination=destination)
         else:
             self._event("stream_fetch_sliced_start", location, identity)
-            self._download_sliced_to_path(
+            generation = self._download_sliced_to_path(
                 key=key, size=identity.bytes, destination=destination
             )
             self._event("stream_fetch_sliced_done", location, identity)
@@ -646,28 +647,45 @@ class GcsProvider(ViperCloudProvider):
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         if destination.stat().st_size != identity.bytes or digest != identity.sha256:
             raise ViperCloudError("GCS restored file identity changed")
+        # Both transports pin the read to this generation. Publish the same
+        # private byte-verification proof used by verify_file(), only after SHA-256.
+        proof = self._generation_proof(key, generation, identity.sha256, identity.bytes)
+        if proof is not None:
+            proof.save()
+        self._generation_hash_cache[(key, generation)] = (
+            identity.sha256,
+            identity.bytes,
+        )
 
-    def _download_python_to_path(self, *, key: str, destination: Path) -> None:
+    def _download_python_to_path(self, *, key: str, destination: Path) -> int:
         """Download one small object through the GCS Python client."""
         self._emit_progress("stream_fetch_python_start", key=key)
         try:
-            self.bucket.blob(key).download_to_filename(
+            blob = self.bucket.blob(key)
+            blob.reload(timeout=self.operation_timeout)
+            generation = blob.generation
+            if generation is None:
+                raise ViperCloudError("GCS restore object has no generation")
+            blob.download_to_filename(
                 str(destination),
+                if_generation_match=generation,
                 checksum="crc32c",
                 timeout=self.operation_timeout,
             )
         except (GoogleAPIError, RequestException, DataCorruption) as error:
             raise ViperCloudError("GCS object could not be restored") from error
         self._emit_progress("stream_fetch_python_done", key=key)
+        return generation
 
     def _download_sliced_to_path(
         self, *, key: str, size: int, destination: Path
-    ) -> None:
+    ) -> int:
         """Let the Google SDK download one pinned object in parallel."""
         try:
             blob = self.bucket.blob(key)
             blob.reload(timeout=self.operation_timeout)
-            if blob.size != size or blob.generation is None:
+            generation = blob.generation
+            if blob.size != size or generation is None:
                 raise ViperCloudError("GCS restored file identity changed")
             transfer_manager.download_chunks_concurrently(
                 blob,
@@ -676,12 +694,13 @@ class GcsProvider(ViperCloudProvider):
                 max_workers=self.sliced_fetch_max_workers,
                 worker_type=transfer_manager.THREAD,
                 download_kwargs={
-                    "if_generation_match": blob.generation,
+                    "if_generation_match": generation,
                     "timeout": (self.operation_timeout, self.range_fetch_read_timeout),
                 },
             )
         except (GoogleAPIError, RequestException, DataCorruption) as error:
             raise ViperCloudError("GCS object could not be restored") from error
+        return generation
 
     def read_manifest(self, snapshot: CloudStageResultSnapshotRef) -> RevisionManifest:
         """Read the validated manifest of a sealed GCS snapshot."""
@@ -709,6 +728,13 @@ class GcsProvider(ViperCloudProvider):
         except GoogleAPIError as error:
             raise ViperCloudError("GCS metadata lookup failed") from error
         return str(blob.generation) if blob.generation is not None else None
+
+    def verify_reusable_file(
+        self, reference: CloudFileRef, identity: SnapshotFileRef
+    ) -> bool:
+        """Authenticate a backing through its generation proof or fresh byte check."""
+        self.verify_file(reference, identity)
+        return True
 
     def verify_file(self, reference: CloudFileRef, identity: SnapshotFileRef) -> str:
         """Verify the file and return its immutable GCS generation."""

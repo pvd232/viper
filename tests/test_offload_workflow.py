@@ -87,6 +87,7 @@ from viper.storage import (
     ArtifactStore,
     LocalStoreError,
     ViperCloudDestination,
+    import_publication_copies,
     load_storage_settings,
     publication_status,
     snapshot_file,
@@ -1011,6 +1012,22 @@ def test_workspace_save_only_uploads_missing_snapshots(
     assert len(provider.upload_calls) == 3
 
 
+def test_save_rejects_changed_target_before_initializing_store(tmp_path):
+    """Reject an edited destination before any publication side effect."""
+    (tmp_path / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://owner/models"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+    )
+    target = PublicationTarget(
+        repository=_GCS_TARGET.repository,
+        destination=ViperCloudDestination(owner="owner", workspace="other"),
+    )
+    with pytest.raises(PublicationError, match="expected save target"):
+        save_workspace(tmp_path, expected_target=target)
+    assert not (tmp_path / ".viper").exists()
+
+
 def test_ontology_save_incremental_restore_and_remote_dedup(tmp_path, monkeypatch):
     """Restore metric evidence and binding-only deltas across workspaces."""
     settings = (
@@ -1081,6 +1098,25 @@ def test_ontology_save_incremental_restore_and_remote_dedup(tmp_path, monkeypatc
     assert unchanged.status == "complete" and unchanged.ontology_records == 0
     assert len(provider.upload_calls) == 4
     assert save_workspace(duplicate, timeout_seconds=5).queued == 0
+
+    # Provisioning merges the exact inventory already hydrated in its first pass.
+    # No new discovery scan or payload fetch is permitted during the merge.
+    hydrated = tmp_path / "hydrated"
+    hydrated.mkdir()
+    (hydrated / "viper.toml").write_text(settings)
+    copies = store.discover_ontology_copies()
+    restored = ArtifactStore(hydrated, targets=(_GCS_TARGET,))
+    import_publication_copies(
+        copies, root=hydrated, targets=(_GCS_TARGET,), hydrate=True
+    )
+    previous = tuple(provider.fetch_to_path_calls)
+    monkeypatch.setattr(
+        provider, "iter_discovery", lambda *args: pytest.fail("duplicate discovery")
+    )
+    assert restored.restore_ontology(copies=copies) == len(initial.records)
+    assert local_state(restored) == local_state(store)
+    assert tuple(provider.fetch_to_path_calls) == previous
+    assert restored.restore_ontology(copies=copies) == 0
 
 
 def test_ontology_restore_rejects_conflicting_history_atomically(tmp_path, monkeypatch):

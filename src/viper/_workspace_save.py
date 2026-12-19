@@ -228,6 +228,7 @@ def save_workspace(
     *,
     plan: bool = False,
     timeout_seconds: float | None = None,
+    expected_target: PublicationTarget | None = None,
 ) -> SaveResult:
     """Publish tracked snapshots and resume existing transfers without recomputation."""
     if timeout_seconds is not None and (
@@ -243,6 +244,10 @@ def save_workspace(
     target = PublicationTarget(
         repository=settings.repository, destination=settings.destination
     )
+    if expected_target is not None and target != expected_target:
+        raise PublicationError(
+            "VIPER destination differs from the expected save target"
+        )
     store = ArtifactStore(root, targets=(target,))
     if plan:
         records, bindings = _ontology_cloud.local_coverage(

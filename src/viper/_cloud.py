@@ -443,6 +443,17 @@ class ViperCloudProvider(ABC):
         """Read the immutable file version from metadata when supported."""
         return None
 
+    def verify_reusable_file(
+        self, reference: CloudFileRef, identity: SnapshotFileRef
+    ) -> bool:
+        """Verify a remote backing for already-authenticated cached bytes if supported.
+
+        Providers without a reusable physical-object identity retain the ordinary
+        materializing download. A true result requires verification of the exact
+        remote member, not just a matching logical digest or metadata.
+        """
+        return False
+
     def verify_file(
         self, reference: CloudFileRef, identity: SnapshotFileRef
     ) -> str | None:

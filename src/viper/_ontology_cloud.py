@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -147,34 +148,68 @@ def local_coverage(store: ArtifactStore, *, allow_fetch: bool) -> Coverage:
     return covered
 
 
-def _remote_indexes(store: ArtifactStore):
-    """Discover exact worker-verified snapshots and cache their small indexes."""
-    clients = store.discovery_clients()
-    seen: dict[str, str] = {}
-    for target, cloud in clients:
+def _discovered_copies(store: ArtifactStore):
+    """List authenticated pack descriptors without transferring their payloads."""
+    seen: set[SnapshotCopy] = set()
+    for target, cloud in store.discovery_clients():
         for copy in read_records(((target, cloud),), DISCOVERY, SnapshotCopy):
             validate_snapshot_copy(copy)
-            if not copy_matches_target(copy, target) or copy.published is None:
+            if not copy_matches_target(copy, target):
                 raise VerificationError(
                     "ontology publication has a different destination"
                 )
-            members = pack_members(copy.source_files)
-            if members is None:
+            if pack_members(copy.source_files) is None:
                 raise VerificationError("ontology discovery points to a non-pack")
-            payload, member = members
-            previous = seen.setdefault(payload.sha256, member.sha256)
-            if previous != member.sha256:
-                raise VerificationError("different indexes for the same ontology pack")
-            # A discovery entry alone cannot create a verified residency proof.
-            if copy not in store.registry.backings(copy.source):
-                cloud.verify_copy(copy)
-                proof = f"{store.store}/proofs/{document_digest(copy)}.json"
-                store.registry.persist_backing(copy, proof)
-            index = _read_index(
-                store, copy.published, payload, member, allow_fetch=True
-            )
-            assert index is not None
-            yield copy, payload, index
+            if copy not in seen:
+                seen.add(copy)
+                yield cloud, copy
+
+
+def discover(store: ArtifactStore) -> tuple[SnapshotCopy, ...]:
+    """List authenticated descriptors without transferring their payloads."""
+    return tuple(copy for _, copy in _discovered_copies(store))
+
+
+def _remote_indexes(store: ArtifactStore, copies: Sequence[SnapshotCopy] | None = None):
+    """Read indices, optionally restricted to an already verified hydration set."""
+    selected = (
+        _discovered_copies(store)
+        if copies is None
+        else ((None, copy) for copy in copies)
+    )
+    seen: dict[str, str] = {}
+    for cloud, copy in selected:
+        validate_snapshot_copy(copy)
+        members = pack_members(copy.source_files)
+        if members is None:
+            if copies is None:
+                raise VerificationError("ontology discovery points to a non-pack")
+            continue
+        if copy.published is None:
+            raise VerificationError("ontology publication has no verified destination")
+        if store.targets and not any(
+            copy_matches_target(copy, target) for target in store.targets
+        ):
+            raise VerificationError("ontology publication has a different destination")
+        payload, member = members
+        previous = seen.setdefault(payload.sha256, member.sha256)
+        if previous != member.sha256:
+            raise VerificationError("different indexes for the same ontology pack")
+        if copy not in store.registry.backings(copy.source):
+            if copies is not None:
+                raise VerificationError(
+                    "ontology recovery requires already verified copies"
+                )
+            assert cloud is not None
+            cloud.verify_copy(copy)
+            proof = f"{store.store}/proofs/{document_digest(copy)}.json"
+            store.registry.persist_backing(copy, proof)
+        source = copy.published if copies is None else copy.source
+        if isinstance(source, GitSource):
+            raise VerificationError("ontology pack cannot be a Git source")
+        index = _read_index(store, source, payload, member, allow_fetch=True)
+        assert index is not None
+        yield copy, payload, index
 
 
 def prepare(store: ArtifactStore) -> tuple[set[str], tuple[Binding, ...]]:
@@ -246,13 +281,13 @@ def capture(
                 path.unlink(missing_ok=True)
 
 
-def restore(store: ArtifactStore) -> int:
+def restore(store: ArtifactStore, copies: Sequence[SnapshotCopy] | None = None) -> int:
     """Merge missing immutable rows atomically, preserving every original address."""
     local = local_state(store)
     covered = Coverage()
     packs: list[tuple[Path, PackIndex]] = []
     seen: set[str] = set()
-    for copy, payload, index in _remote_indexes(store):
+    for copy, payload, index in _remote_indexes(store, copies):
         covered.add(index)
         if payload.sha256 in seen:
             continue
@@ -262,8 +297,10 @@ def restore(store: ArtifactStore) -> int:
         )
         records, bindings = local.missing(needed)
         if records or bindings:
-            assert copy.published is not None
-            path = store.resolve(resolve_snapshot_file_ref(copy.published, payload))
+            source = copy.published if copies is None else copy.source
+            if source is None or isinstance(source, GitSource):
+                raise VerificationError("ontology pack has an invalid source")
+            path = store.resolve(resolve_snapshot_file_ref(source, payload))
             packs.append((path, index))
     if not packs:
         return 0
