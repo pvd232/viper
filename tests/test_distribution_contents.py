@@ -173,6 +173,7 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         "viper/_native/Methods/KMeans.lean",
         "viper/_native/Methods/Metrics.lean",
         "viper/_native/lean/Portable/Certification/Specification.olean",
+        "viper/_native/lean/Portable/Certification/PythonScalar.olean",
         "viper/_native/lean/Portable/RationalDecoder.olean",
         "viper/_native/LICENSE",
         "viper/_native/LICENSES",
@@ -185,6 +186,7 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
     assert {
         "lean/VerifyPortableOutput.lean",
         "lean/Portable/Certification/Specification.lean",
+        "lean/Portable/Certification/PythonScalar.lean",
         "lean/VerifyScreen.lean",
         "llms.txt",
         "CHANGELOG.md",
