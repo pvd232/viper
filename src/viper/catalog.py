@@ -31,6 +31,7 @@ from ._schema import (
     ArtifactName,
     BenchmarkId,
     GitCommit,
+    RelPath,
 )
 from ._source import RunFetcher
 from ._verification.paths import run_root
@@ -188,6 +189,13 @@ class _RunQueryContext(BaseModel):
     experiment_id: ExperimentId | None = None
     variant_ids: tuple[VariantId, ...] = ()
     run_ids: tuple[RunId, ...] = Field(default=(), exclude_if=lambda value: not value)
+    completed_after: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    newest_first: bool = Field(default=False, exclude_if=lambda value: not value)
+    run_path: RelPath | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     limit: int = Field(default=50, ge=1, le=500)
     cursor: str | None = None
 
@@ -212,6 +220,10 @@ class ArtifactQuery(_RunQueryContext):
     artifact_names: tuple[ArtifactName, ...] = ()
     data_roles: tuple[DataRole, ...] = ()
     sha256: SHA256 | None = None
+    path: RelPath | None = Field(default=None, exclude_if=lambda value: value is None)
+    kind: Literal["file", "bundle"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     source_commit: GitCommit | None = None
 
 
@@ -814,6 +826,11 @@ def _matching_runs(
             (query.experiment_id is None or item.experiment_id == query.experiment_id)
             and (not query.variant_ids or item.variant_id in query.variant_ids)
             and (not query.run_ids or item.run_id in query.run_ids)
+            and (
+                query.completed_after is None
+                or item.completed_at >= query.completed_after
+            )
+            and (query.run_path is None or item.run.stored_at.path == query.run_path)
             and (source is None or item.source_commit == source)
             and (env is None or item.env_sha256 == env)
             and (inputs is None or key in inputs)
@@ -1081,6 +1098,7 @@ class Catalog:
                 str(item.run_id),
                 document_digest(item.run),
             ),
+            reverse=query.newest_first,
         )
         return _page(query, values, CatalogPage[CatalogRun])
 
@@ -1102,17 +1120,28 @@ class Catalog:
                     or item.artifact_name in query.artifact_names
                 )
                 and (not query.data_roles or item.data_role in query.data_roles)
+                and (query.kind is None or item.kind == query.kind)
+                and (
+                    query.path is None
+                    or any(file.file.path == query.path for file in item.files)
+                )
                 and (
                     query.sha256 is None
                     or any(file.file.sha256 == query.sha256 for file in item.files)
                 )
             ),
             key=lambda item: (
+                *(
+                    (runs[document_digest(item.run)].completed_at,)
+                    if query.newest_first
+                    else ()
+                ),
                 str(item.run_id),
                 str(item.stage_id),
                 str(item.artifact_name),
                 document_digest(item.run),
             ),
+            reverse=query.newest_first,
         )
         return _page(query, values, CatalogPage[CatalogArtifact])
 
@@ -1144,6 +1173,11 @@ class Catalog:
                 and (not query.origins or item.origin in query.origins)
             ),
             key=lambda item: (
+                *(
+                    (runs[document_digest(item.run)].completed_at,)
+                    if query.newest_first
+                    else ()
+                ),
                 str(item.run_id),
                 str(item.stage_id),
                 str(item.metric_id),
@@ -1157,6 +1191,7 @@ class Catalog:
                 item.position if item.position is not None else -1,
                 item.citation.selector,
             ),
+            reverse=query.newest_first,
         )
         return _page(query, values, CatalogPage[CatalogMeasurement])
 
@@ -1184,10 +1219,16 @@ class Catalog:
                 )
             ),
             key=lambda item: (
+                *(
+                    (runs[document_digest(item.run)].completed_at,)
+                    if query.newest_first
+                    else ()
+                ),
                 str(item.benchmark_id),
                 str(runs[document_digest(item.run)].run_id),
                 document_digest(item.result),
             ),
+            reverse=query.newest_first,
         )
         return _page(query, values, CatalogPage[CatalogBenchmark])
 

@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ._measurement import display, observations
 from ._metric_call import SpecificationObservation
@@ -19,6 +19,7 @@ from .ids import MetricId, RunId
 from .inputs import ExternalInputRef, StoredInputRef
 from .journal import ATTEMPT_STATE_TRANSITIONS, AttemptState, DurableJournal
 from .metrics import recorded_id, stage_recording
+from .references import CallableRef
 from .repository import PathError, resolve_execution_path, resolve_path
 from .reuse import stage_reuse_key_sha256
 from .runs import RunPlan
@@ -101,6 +102,9 @@ class LineageNode(BaseModel):
     reuse_key_sha256: SHA256 | None = None
     metric_id: MetricId | None = None
     citation: ArtifactRef | None = None
+    implementation: CallableRef | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class LineageEdge(BaseModel):
@@ -321,6 +325,16 @@ def lineage(verified: VerifiedRunResult) -> RunLineage:
             kind="stage",
             path=stage_reference.spec,
             reuse_key_sha256=key_digest,
+            implementation=(
+                CallableRef(
+                    path=stage.implementation.path,
+                    symbol=stage.implementation.symbol,
+                    sha256=stage.implementation.sha256,
+                    bytes=stage.implementation.bytes,
+                )
+                if isinstance(stage, ComputationApplication)
+                else None
+            ),
         )
         if receipt is not None:
             source_node = f"source-run:{receipt.source_run.sha256}"

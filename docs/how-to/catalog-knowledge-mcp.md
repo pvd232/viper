@@ -11,6 +11,48 @@ python -m examples.inspect_results
 The following sections explain its catalog and knowledge operations. Each
 excerpt belongs in that program's entry-point block; keep its imports at module scope.
 
+## Browse and trace from the command line
+
+Run these commands from the workspace, or supply `--root /path/to/workspace`.
+The catalog is the verified local index; browsing does not fetch artifact payloads.
+
+```bash
+viper catalog                                 # 20 newest artifact records
+viper catalog --since 24h                     # completed within the last 24 hours
+viper catalog control_programs                # exact output name, with paths and hashes
+viper catalog --type runs --since 7d
+viper catalog --type measurements --metric training_mse
+viper catalog --type artifacts --kind bundle --limit 50
+viper catalog RUN_ID                          # full run ID and provenance
+viper catalog path/to/resolved.yaml           # indexed terminal manifest
+viper catalog path/to/artifact.npz             # exact indexed artifact member
+viper catalog SHA256                          # exact member content digest
+viper catalog trace RUN_ID --artifact STAGE.ARTIFACT --trust-source REPOSITORY_URL
+viper catalog trace path/to/artifact.npz --trust-source REPOSITORY_URL
+```
+
+Replace the example selectors with paths or identifiers from your own catalog.
+Paths can refer to offloaded members; a local payload need not exist.
+A repeated digest or path can return several occurrences. Tracing a member
+requires exactly one occurrence; otherwise select its run and qualified output.
+Tracing re-verifies the run with the explicitly approved source repository and
+shows the frozen function, source hash, inputs, and upstream edges within that
+run. Promoted inputs and reused runs identify their recorded external references.
+Following those references to other runs requires a separate trace.
+
+Time windows use the terminal **run completion** timestamp, including for
+artifacts and metrics. Durations accept minutes (`m`), hours (`h`), days
+(`d`), and weeks (`w`). For a paginated relative window, repeat the query
+with the absolute `--since` timestamp printed on the first page and its cursor.
+For machine pagination use an absolute timestamp from the start.
+Add `--details` for paths and hashes, or `--json` for the full typed API
+response. `--query` accepts all the existing advanced query fields.
+
+The same management operations are available under `viper catalog sync`,
+`catalog refresh`, `catalog status`, `catalog policy`, and `catalog restore`.
+These are aliases for the existing commands, whose arguments and behavior
+remain unchanged. Run `viper help catalog` for the browser options.
+
 ## Build the local catalog
 
 Successful execution also captures an experiment's `JOURNAL.md` by default.

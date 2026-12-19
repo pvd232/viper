@@ -8,7 +8,7 @@ import re
 import sys
 from argparse import ArgumentParser
 from contextlib import redirect_stdout
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Literal, NoReturn
@@ -35,6 +35,7 @@ from .api import (
     CompareRunsSuccess,
     EnvDoctorSuccess,
     InitWorkspaceSuccess,
+    LineageSuccess,
     OperationName,
     PreflightSuccess,
     Response,
@@ -52,7 +53,8 @@ from .api import (
     dispatch,
     result_json_bytes,
 )
-from .inspection import Change
+from .inspection import Change, RunLineage
+from .repository import RootError, find_root
 from .runtime import PythonEnvironmentDiagnosis
 from .serialization import document_digest
 
@@ -68,6 +70,7 @@ _COMMAND_GROUPS = (
     (
         "Artifacts and cloud storage",
         (
+            "catalog",
             "save",
             "search-artifacts",
             "artifact-status",
@@ -133,8 +136,20 @@ _ALIASES = {
 }
 
 
+_CATALOG_ALIASES = {
+    "sync": ("catalog-sync",),
+    "refresh": ("catalog-refresh",),
+    "status": ("artifact-status",),
+    "policy": ("artifact-policy",),
+    "restore": ("restore",),
+    "trace": ("lineage", "--human"),
+}
+
+
 def _expand_alias(words: list[str]) -> list[str]:
     """Expand intuitive short names while retaining the original operation names."""
+    if len(words) >= 2 and words[0] == "catalog" and words[1] in _CATALOG_ALIASES:
+        return [*_CATALOG_ALIASES[words[1]], *words[2:]]
     if words and words[0] in _ALIASES:
         return [*_ALIASES[words[0]], *words[1:]]
     return words
@@ -403,6 +418,15 @@ def _write_json_sidecar(path: Path, value: dict[str, Any]) -> None:
 
 _SEARCH_FILTERS = {
     "search-runs": (("status", "statuses", "run status"),),
+    "catalog": (
+        ("artifact", "artifact_names", "output name"),
+        ("stage", "stage_ids", "producer stage ID"),
+        ("role", "data_roles", "data role"),
+        ("metric", "metric_ids", "metric ID"),
+        ("origin", "origins", "measurement origin"),
+        ("benchmark", "benchmark_ids", "benchmark ID"),
+        ("status", "statuses", "run or benchmark status"),
+    ),
     "search-artifacts": (
         ("artifact", "artifact_names", "output name"),
         ("stage", "stage_ids", "producer stage ID"),
@@ -421,7 +445,7 @@ _SEARCH_FILTERS = {
 }
 _QUERY_FIELDS = {
     field for filters in _SEARCH_FILTERS.values() for _, field, _ in filters
-} | {"run_ids", "variant_ids", "experiment_id", "limit", "cursor"}
+} | {"run_ids", "variant_ids", "experiment_id", "limit", "cursor", "kind", "sha256"}
 
 
 def _add_catalog_filters(parser: ArgumentParser, command: str) -> None:
@@ -449,7 +473,8 @@ def _add_catalog_filters(parser: ArgumentParser, command: str) -> None:
         "--limit",
         type=int,
         default=argparse.SUPPRESS,
-        help="maximum items per query page, 1 through 500 (default: 50)",
+        help="maximum items per query page, 1 through 500 "
+        f"(default: {20 if command == 'catalog' else 50})",
     )
     parser.add_argument(
         "--cursor",
@@ -623,6 +648,61 @@ def build_parser() -> ArgumentParser:
     )
 
     rooted("catalog-sync", "verify and index new cloud results", trust="optional")
+
+    catalog = rooted(
+        "catalog", "browse recent verified artifacts and provenance", infer=True
+    )
+    catalog.add_argument(
+        "selector",
+        nargs="?",
+        help="exact artifact name, SHA-256, artifact member path, "
+        "run ID or resolved.yaml path",
+    )
+    catalog.add_argument(
+        "--type",
+        choices=("artifacts", "runs", "measurements", "benchmarks"),
+        dest="catalog_type",
+        help="record type (default: infer from selector, otherwise artifacts)",
+    )
+    catalog.add_argument(
+        "--since",
+        help="run completion window: 30m, 2h, 7d, 1w, "
+        "or an absolute ISO-8601 UTC timestamp",
+    )
+    catalog.add_argument(
+        "--query",
+        type=parse_query,
+        default={},
+        help="advanced typed query JSON (same fields as search-* commands)",
+    )
+    catalog.add_argument(
+        "--details",
+        dest="show_paths",
+        action="store_true",
+        help="include exact manifest and artifact member paths and SHA-256 digests",
+    )
+    catalog.add_argument(
+        "--kind",
+        choices=("file", "bundle"),
+        default=argparse.SUPPRESS,
+        help="restrict artifacts to files or bundles",
+    )
+    catalog.add_argument(
+        "--sha256",
+        default=argparse.SUPPRESS,
+        help="exact artifact member content digest",
+    )
+    _add_catalog_filters(catalog, "catalog")
+    catalog.epilog = (
+        "Examples:\n"
+        "  viper catalog --since 24h\n"
+        "  viper catalog control_programs --details\n"
+        "  viper catalog --type measurements --metric loss\n"
+        "  viper catalog experiments/.../resolved.yaml\n"
+        "  viper catalog trace RUN_ID --trust-source REPOSITORY\n"
+        "Management: catalog sync, refresh, status, policy, restore.\n"
+        "All existing search-* and management commands remain available."
+    )
 
     for name, help_text in (
         ("search-runs", "query verified runs"),
@@ -977,7 +1057,18 @@ def build_parser() -> ArgumentParser:
         ("verify-pointer", "verify one promoted artifact pointer"),
         ("lineage", "return the verified upstream lineage of one run"),
     ):
-        rooted(name, help_text, "path", infer=True, trust="required")
+        command = rooted(name, help_text, "path", infer=True, trust="required")
+        if name == "lineage":
+            command.add_argument(
+                "--human",
+                action="store_true",
+                help="display a readable provenance graph",
+            )
+            command.add_argument(
+                "--artifact",
+                type=parse_artifact_selector,
+                help="focus the readable graph on STAGE.ARTIFACT",
+            )
 
     schema = commands.add_parser("schema", help="return one public JSON Schema")
     schema.add_argument("name", help="public schema name listed by viper capabilities")
@@ -1014,6 +1105,101 @@ CLI_OPERATION_REGISTRY = {
 }
 
 
+def _catalog_window(value: str) -> str:
+    """Resolve a relative window once, or accept a timezone-aware absolute cutoff."""
+    relative = re.fullmatch(r"([1-9][0-9]*)([mhdw])", value)
+    try:
+        if relative:
+            amount, unit = relative.groups()
+            seconds = int(amount) * {"m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+            cutoff = datetime.now(UTC) - timedelta(seconds=seconds)
+        else:
+            cutoff = datetime.fromisoformat(value)
+            if cutoff.tzinfo is None:
+                raise ValueError("timezone required")
+        return cutoff.astimezone(UTC).isoformat()
+    except (ValueError, OverflowError) as exc:
+        raise CliParseError(
+            "--since requires a positive duration (30m, 2h, 7d, 1w) "
+            "or a timezone-aware ISO timestamp"
+        ) from exc
+
+
+def _catalog_logical_path(selector: str, root: Path | None) -> tuple[str, Path]:
+    """Normalize a workspace path without accessing the selected artifact bytes."""
+    path = Path(selector)
+    try:
+        explicit = root is not None
+        root = (root or find_root(path if path.is_absolute() else Path.cwd())).resolve()
+        if path.is_absolute():
+            absolute = path.resolve()
+        elif explicit or path.parts[0] in {"experiments", "artifacts", "runs"}:
+            absolute = (root / path).resolve()
+        else:
+            absolute = path.resolve()
+        return absolute.relative_to(root).as_posix(), root
+    except (RootError, ValueError, OSError) as exc:
+        raise CliParseError(
+            f"selector must be a path inside the workspace: {selector}"
+        ) from exc
+
+
+def _catalog_command(values: dict[str, Any]) -> str:
+    """Translate the convenient browser into the existing typed query operations."""
+    selector = values.pop("selector")
+    kind = values.pop("catalog_type")
+    since = values.pop("since")
+    query = values["query"].copy()
+    if kind is None:
+        if "benchmark_ids" in values:
+            kind = "benchmarks"
+        elif "metric_ids" in values or "origins" in values:
+            kind = "measurements"
+        elif "statuses" in values:
+            kind = "runs"
+
+    def add(field: str, value: Any) -> None:
+        if field in query or field in values:
+            raise CliParseError(f"{field} specified more than once")
+        query[field] = value
+
+    if selector:
+        if re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", selector):
+            add("run_ids", [selector])
+            kind = kind or (
+                "artifacts"
+                if "artifact_names" in values or "stage_ids" in values
+                else "runs"
+            )
+        elif re.fullmatch(r"[0-9a-fA-F]{64}", selector):
+            add("sha256", selector.lower())
+            kind = kind or "artifacts"
+        elif "/" in selector or selector.endswith(".yaml"):
+            path = Path(selector)
+            logical, root = _catalog_logical_path(selector, values["root"])
+            values["root"] = root
+            if path.name == "resolved.yaml":
+                add("run_path", logical)
+                kind = kind or (
+                    "artifacts"
+                    if "artifact_names" in values or "stage_ids" in values
+                    else "runs"
+                )
+            else:
+                add("path", logical)
+                kind = kind or "artifacts"
+        else:
+            add("artifact_names", [selector])
+            kind = kind or "artifacts"
+    if since is not None:
+        add("completed_after", _catalog_window(since))
+    query.setdefault("newest_first", True)
+    if "limit" not in query and "limit" not in values:
+        query["limit"] = 20
+    values["query"] = query
+    return "search-" + (kind or "artifacts")
+
+
 def _operation_and_payload(
     arguments: argparse.Namespace,
 ) -> tuple[OperationName, dict[str, Any]]:
@@ -1038,6 +1224,8 @@ def _operation_and_payload(
         command = "workspace-status"
         values.pop("path", None)
         values.pop("run_id", None)
+    if command == "catalog":
+        command = _catalog_command(values)
     operation = CLI_OPERATION_REGISTRY[command]
     if operation == "restore":
         reference = values.pop("run_reference")
@@ -1086,6 +1274,9 @@ def _operation_and_payload(
                 )
             except argparse.ArgumentTypeError as error:
                 raise CliParseError(str(error)) from error
+    values.pop("human", None)
+    if command == "lineage":
+        values.pop("artifact", None)
     values.pop("summary_output", None)
     values.pop("show_paths", None)
     return operation, values
@@ -1118,6 +1309,56 @@ def _artifact_completion_times(
     return completed, (
         ("Some completion times are absent from the catalog.",) if pending else ()
     )
+
+
+def _render_lineage(graph: RunLineage, focus: tuple[str, str] | None) -> str:
+    """Display dependencies, optionally restricted to the selected upstream graph."""
+    nodes = {node.node_id: node for node in graph.nodes}
+    selected = set(nodes)
+    if focus is not None:
+        target = f"artifact:{focus[0]}:{focus[1]}"
+        if target not in nodes:
+            raise CliParseError(
+                f"artifact {focus[0]}.{focus[1]} is absent from run {graph.run_id}"
+            )
+        selected = {target}
+        pending = [target]
+        while pending:
+            current = pending.pop()
+            for edge in graph.edges:
+                if edge.target == current and edge.source not in selected:
+                    selected.add(edge.source)
+                    pending.append(edge.source)
+    lines = [f"Run {graph.run_id} · verified lineage"]
+    for node in graph.nodes:
+        if node.node_id not in selected or node.kind != "stage":
+            continue
+        lines.append(f"\n{node.node_id.removeprefix('stage:')}")
+        if node.implementation is not None:
+            source = node.implementation
+            lines.append(f"  function: {source.path}:{source.symbol}")
+            lines.append(f"  source sha256:{source.sha256}")
+        elif node.path:
+            lines.append(f"  stage specification: {node.path}")
+        for edge in graph.edges:
+            if edge.target == node.node_id and edge.source in selected:
+                upstream = nodes[edge.source]
+                lines.append(
+                    f"  {edge.relation}: {upstream.node_id} · {upstream.path or '-'}"
+                )
+                for parent in graph.edges:
+                    if parent.target == upstream.node_id and parent.source in selected:
+                        dependency = nodes[parent.source]
+                        lines.append(
+                            f"    {parent.relation}: {dependency.node_id}"
+                            f" · {dependency.path or '-'}"
+                        )
+            elif edge.source == node.node_id and edge.target in selected:
+                output = nodes[edge.target]
+                lines.append(
+                    f"  {edge.relation}: {output.node_id} · {output.path or '-'}"
+                )
+    return "\n".join(lines)
 
 
 def _render(
@@ -1292,7 +1533,10 @@ def main(argv: list[str] | None = None) -> int:
     help_words = arguments[1:] if json_output else arguments
     try:
         if not arguments or help_words[:1] == ["help"]:
-            target = _help_parser(parser, _expand_alias(help_words[1:]))
+            target = _help_parser(
+                parser,
+                [word for word in _expand_alias(help_words[1:]) if word != "--human"],
+            )
             target.print_help()
             return 0
         expanded = _expand_alias(help_words)
@@ -1360,6 +1604,46 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     operation, payload = request
+    if (
+        operation == "lineage"
+        and getattr(parsed, "human", False)
+        and "/" in parsed.path
+        and not parsed.path.startswith("viper://")
+        and Path(parsed.path).name != "resolved.yaml"
+    ):
+        try:
+            logical, root = _catalog_logical_path(parsed.path, payload.get("root"))
+            lookup = dispatch(
+                "search_artifacts",
+                {"root": root, "query": {"path": logical, "limit": 2}},
+            )
+            if isinstance(lookup, ViperFailure):
+                return _render(lookup, json_output=parsed.json_output)
+            items = lookup.result.items
+            if len(items) != 1 or lookup.result.next_cursor:
+                raise CliParseError(
+                    "artifact path must identify exactly one catalog occurrence; "
+                    "use a run ID with --artifact STAGE.ARTIFACT instead"
+                )
+            item = items[0]
+            focus = (item.stage_id, item.artifact_name)
+            if parsed.artifact is not None and parsed.artifact != focus:
+                raise CliParseError(
+                    "--artifact conflicts with the selected member path"
+                )
+            parsed.artifact = focus
+            payload["path"] = item.run
+            payload["root"] = root
+        except CliParseError as exc:
+            return _render(
+                ViperFailure(
+                    operation="lineage",
+                    origin="cli",
+                    code="invalid_request",
+                    message=str(exc),
+                ),
+                json_output=parsed.json_output,
+            )
     with machine_output(parsed.json_output):
         if parsed.command == "paper":
             # Bindings may print diagnostics. Reserve stdout for the PDF path or JSON.
@@ -1379,6 +1663,48 @@ def main(argv: list[str] | None = None) -> int:
             result, payload.get("root")
         )
         result = result.model_copy(update={"warnings": (*result.warnings, *warnings)})
+    if (
+        isinstance(result, LineageSuccess)
+        and getattr(parsed, "human", False)
+        and not parsed.json_output
+    ):
+        try:
+            print(_render_lineage(result.result, parsed.artifact))
+        except CliParseError as exc:
+            return _render(
+                ViperFailure(
+                    operation="lineage",
+                    origin="cli",
+                    code="invalid_request",
+                    message=str(exc),
+                ),
+                json_output=False,
+            )
+        return 0
+    if (
+        parsed.command == "catalog"
+        and not parsed.json_output
+        and not isinstance(result, ViperFailure)
+    ):
+        if isinstance(result, Response):
+            if getattr(parsed, "show_paths", False) or parsed.selector:
+                for item in result.result.items:
+                    if isinstance(item, CatalogArtifact):
+                        print(f"{item.stage_id}.{item.artifact_name} · {item.run_id}")
+                        print(f"  manifest: {item.run.stored_at.path}")
+                        print(f"  kind: {item.kind} · role: {item.data_role}")
+                        for member in item.files:
+                            print(f"  {member.file.path} · sha256:{member.file.sha256}")
+                    elif operation == "search_runs":
+                        print(f"{item.run_id} · {item.run.stored_at.path}")
+                        print(
+                            f"  source: {item.source_commit}"
+                            f" · manifest sha256:{item.run.sha256}"
+                        )
+                        print(f"  environment sha256:{item.env_sha256}")
+            cutoff = payload["query"].get("completed_after")
+            if cutoff and result.result.next_cursor:
+                print(f"Continue using --since {cutoff} and the cursor below.")
     return _render(
         result,
         json_output=parsed.json_output,

@@ -20,6 +20,7 @@ from viper import _subprocess as subprocess
 from viper.api import (
     REQUEST_REGISTRY,
     ArtifactQuery,
+    LineageSuccess,
     Response,
     ViperFailure,
     dispatch,
@@ -33,9 +34,11 @@ from viper.cli import (
     build_parser,
     main,
 )
+from viper.inspection import LineageEdge, LineageNode, RunLineage
 from viper.journal import DurableJournal
 from viper.mcp import tool_registry
 from viper.publication import Paper
+from viper.references import CallableRef
 from viper.serialization import document_digest
 
 
@@ -517,6 +520,118 @@ def test_artifact_listing_is_readable_and_json_stays_exact(
     assert main(["--json", *arguments]) == 0
     assert capsys.readouterr().out.encode() == result_json_bytes(expected)
     assert calls == ["search_artifacts"]
+
+
+def test_catalog_browser_recent_exact_and_paginated(tmp_path, capsys) -> None:
+    """Browse by completion time rather than label, then resolve exact references."""
+    old = catalog_artifact(
+        tmp_path,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        artifact_name="old",
+        completed_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    new = catalog_artifact(
+        tmp_path,
+        artifact_name="new",
+        completed_at=datetime(2026, 1, 3, tzinfo=UTC),
+    )
+    command = ["catalog", "--root", str(tmp_path)]
+    assert main([*command, "--limit", "1"]) == 0
+    output = capsys.readouterr().out
+    assert str(new.run_id) in output and str(old.run_id) not in output
+    cursor = output.split("--cursor ")[1].strip()
+    assert main([*command, "--limit", "1", "--cursor", cursor]) == 0
+    assert str(old.run_id) in capsys.readouterr().out
+    assert main([*command, "--since", "2026-01-02T00:00:00Z"]) == 0
+    output = capsys.readouterr().out
+    assert str(new.run_id) in output and str(old.run_id) not in output
+    assert main([*command, str(new.run.stored_at.path)]) == 0
+    output = capsys.readouterr().out
+    assert str(new.run.stored_at.path) in output
+    assert "source:" in output and str(old.run_id) not in output
+    member = new.files[0].file
+    for selector in ("new", member.path, str(tmp_path / member.path), member.sha256):
+        assert main([*command, selector]) == 0
+        output = capsys.readouterr().out
+        assert member.sha256 in output and str(old.run_id) not in output
+    assert main([*command, "--kind", "bundle"]) == 0
+    assert "No matching artifacts" in capsys.readouterr().out
+    assert main([*command, "--since", "yesterday"]) == 1
+    assert "--since requires" in capsys.readouterr().err
+
+
+def test_catalog_trace_member_resolves_immutable_reference(
+    tmp_path, monkeypatch, capsys
+):
+    """Trace an exact member while retaining its immutable run and source approval."""
+    item = catalog_artifact(tmp_path)
+    approval = "https://github.com/example/workspace"
+    calls = []
+
+    def observed(operation, payload):
+        calls.append((operation, payload))
+        if operation != "lineage":
+            return dispatch(operation, payload)
+        validated = REQUEST_REGISTRY[operation].validate_python(payload)
+        assert validated["path"] == item.run
+        assert validated["trusted_source_repositories"] == frozenset({approval})
+        return LineageSuccess(
+            operation="lineage",
+            result=RunLineage(
+                run_id=item.run_id,
+                nodes=(
+                    LineageNode(
+                        node_id="stage:prepare",
+                        kind="stage",
+                        implementation=CallableRef(
+                            path="src/work.py",
+                            symbol="prepare",
+                            sha256="a" * 64,
+                            bytes=1,
+                        ),
+                    ),
+                    LineageNode(
+                        node_id="input:prepare:data",
+                        kind="input",
+                        path="inputs/data.csv",
+                    ),
+                    LineageNode(node_id="artifact:prepare:atlas", kind="artifact"),
+                    LineageNode(node_id="stage:unrelated", kind="stage"),
+                ),
+                edges=(
+                    LineageEdge(
+                        source="input:prepare:data",
+                        target="stage:prepare",
+                        relation="consumes",
+                    ),
+                    LineageEdge(
+                        source="stage:prepare",
+                        target="artifact:prepare:atlas",
+                        relation="produces",
+                    ),
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(cli, "dispatch", observed)
+    assert (
+        main(
+            [
+                "catalog",
+                "trace",
+                item.files[0].file.path,
+                "--root",
+                str(tmp_path),
+                "--trust-source",
+                approval,
+            ]
+        )
+        == 0
+    )
+    output = capsys.readouterr().out
+    assert "src/work.py:prepare" in output and "inputs/data.csv" in output
+    assert "unrelated" not in output
+    assert [operation for operation, _ in calls] == ["search_artifacts", "lineage"]
 
 
 def test_artifact_listing_handles_empty_pages_and_pagination(tmp_path, capsys) -> None:

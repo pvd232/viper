@@ -652,6 +652,7 @@ def catalog_artifact(
     artifact_name: str = "atlas",
     preference: RetentionPreference = "inherit",
     missing: bool = False,
+    completed_at: datetime = datetime(2026, 1, 1, tzinfo=UTC),
 ) -> CatalogArtifact:
     """Seed an indexed artifact with a tiny payload and real storage registration."""
     root.mkdir(parents=True, exist_ok=True)
@@ -693,7 +694,7 @@ def catalog_artifact(
         env_sha256="b" * 64,
         reproducibility_sha256="c" * 64,
         benchmark_id=None,
-        completed_at=datetime(2026, 1, 1, tzinfo=UTC),
+        completed_at=completed_at,
     )
     index = Catalog(root)
     if not index.path.exists():
