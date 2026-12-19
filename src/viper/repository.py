@@ -317,6 +317,11 @@ def workspace_files(package: str) -> dict[str, str]:
 Question: Can a one-dimensional linear model fit y = 2x?
 Hypothesis: The held-out root mean squared error is below 0.01.
 
+## Inputs and provenance
+
+Run ID: <producing run ID from resolved.yaml>
+Inputs: training CSV, test CSV, and holdout indices.
+
 ## Methods
 
 Fit the training rows with gradient descent and evaluate rows 0 and 2

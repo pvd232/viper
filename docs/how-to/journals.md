@@ -53,6 +53,10 @@ Hypothesis: Training loss decreases during 20 updates.
 Falsification: Final loss exceeds initial loss.
 Author: Researcher
 
+## Inputs and provenance
+Run ID: <producing run ID from resolved.yaml>
+Inputs: <artifact names and producing run IDs>
+
 ## Comparison and methods
 Baseline: Initial weight 0
 Candidate: Weight after 20 updates
@@ -72,6 +76,19 @@ Limitations: Training fit does not establish held-out generalization.
 Next action: Evaluate on held-out data.
 Supersedes: decision-previous
 ```
+
+Complete the producing `Run ID` after execution and identify each input by its
+artifact name and producing run ID (or its pinned external digest). Validate every
+new or revised journal before committing it:
+
+```bash
+python -m viper.markdown_math experiments/cpu_quickstart/JOURNAL.md
+```
+
+Use `$...$` for inline math, standalone `$$` lines or fenced `math` for
+displays, and `\mathrm` for upright function names. Journal publication checks
+these delimiters and the GitHub macro restriction before encoding. The static
+check supplements inspection in the target Markdown preview.
 
 The parser stores each paragraph's exact UTF-8 bytes, original heading, and
 label:value fields. Field names become lowercase with underscores, such as

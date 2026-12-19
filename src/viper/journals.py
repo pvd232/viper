@@ -31,6 +31,7 @@ from .knowledge import (
     KnowledgeVector,
     knowledge,
 )
+from .markdown_math import validate_markdown_math
 from .metrics import recorded_id
 from .references import ResolvedFileRef, RunFile
 from .repository import read_source, resolve_execution_path, resolve_path
@@ -273,6 +274,7 @@ def publish_completed_journal(
         return JournalPublicationResult(skipped=True)
     path = resolve_path(root, relative, operation="read")
     raw = path.read_bytes()
+    validate_markdown_math(raw.decode("utf-8"))
     passages = parse_journal(raw)
     destination = "local"
     source_path = f"knowledge/journals/{hashlib.sha256(raw).hexdigest()}.md"
