@@ -1818,7 +1818,7 @@ def _indexed_artifact(
             "not_found" if absent else "invalid_request",
             "artifact is absent from the indexed run"
             if absent
-            else "artifact selection is ambiguous; supply --artifact STAGE.ARTIFACT",
+            else "artifact selection is ambiguous; supply STAGE.ARTIFACT",
             details={
                 "run_id": str(run_id),
                 "artifacts": [

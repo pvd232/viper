@@ -219,11 +219,11 @@ def test_api_operation_table_matches_python_and_cli_surfaces() -> None:
     }
     for operation in expected:
         if operation == "env_doctor":
-            expected[operation] = "env doctor"
+            expected[operation] = "env check"
         elif operation in {"build_paper", "verify_paper"}:
             expected[operation] = f"paper {operation.removesuffix('_paper')}"
         elif operation == "knowledge_refresh":
-            expected[operation] = "knowledge refresh"
+            expected[operation] = "knowledge rebuild"
         elif operation == "publish_run_journal":
             expected[operation] = "knowledge journal"
         elif operation == "publish_knowledge":
@@ -337,7 +337,7 @@ def test_documented_artifact_inspection_executes(
             assert artifact.artifact_name in output
             assert artifact.stage_id in output
             if "--json" in command:
-                observed = json.loads(output)["result"]
+                observed = json.loads(output)["result"]["items"][0]
                 assert observed["preference"] == "inherit"
                 assert observed["artifact"]["run_id"] == artifact.run_id
     programs = python_blocks(section)

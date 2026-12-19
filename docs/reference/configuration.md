@@ -95,7 +95,7 @@ Supply `env=LocalEnvSpec(...)` when selecting another dependency file. Its
 the installed Python and package versions. Explicit environments carry their
 own compute specification; choose either `env=` or `compute=`.
 `observe_python_env()` supplies that observation for an explicit environment.
-Run `viper env doctor` when observation reports conflicting distributions; its
+Run `viper env check` when observation reports conflicting distributions; its
 JSON output names the interpreter, search paths, versions, and installation roots
 used to locate the conflict.
 
@@ -215,7 +215,7 @@ and configure the machine before running VIPER there.
 After saving the plan, inspect its preflight result:
 
 ```bash
-viper --json preflight path/to/spec.yaml --root .
+viper --json plan check path/to/spec.yaml --root .
 ```
 
 Read `ready` and the individual `checks` in the response. A failed check names

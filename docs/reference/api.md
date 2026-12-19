@@ -1023,9 +1023,9 @@ which Python computes on access.
 | Operation | Request | Success | CLI |
 | --- | --- | --- | --- |
 | `validate_stage` | `validate_stage.request` | `ValidateStageSuccess` | `validate stage` |
-| `validate_resolved_stage` | `validate_resolved_stage.request` | `ValidateResolvedStageSuccess` | `validate resolved` |
+| `validate_resolved_stage` | `validate_resolved_stage.request` | `ValidateResolvedStageSuccess` | `validate resolved-stage` |
 | `validate_run_spec` | `validate_run_spec.request` | `ValidateRunSpecSuccess` | `validate run` |
-| `preflight` | `preflight.request` | `PreflightSuccess` | `preflight` |
+| `preflight` | `preflight.request` | `PreflightSuccess` | `plan check` |
 | `freeze_stage_plan` | `freeze_stage_plan.request` | `FreezeStagePlanSuccess` | `stage freeze` |
 | `execute_stage` | `execute_stage.request` | `ExecuteStageSuccess` | `stage` |
 | `run` | `run.request` | `RunSuccess` | `run` |
@@ -1035,16 +1035,16 @@ which Python computes on access.
 | `export_run` | `export_run.request` | `ExportRunSuccess` | `run export` |
 | `build_paper` | `build_paper.request` | `BuildPaperSuccess` | `paper build` |
 | `verify_paper` | `verify_paper.request` | `VerifyPaperSuccess` | `paper verify` |
-| `env_doctor` | `env_doctor.request` | `EnvDoctorSuccess` | `env doctor` |
+| `env_doctor` | `env_doctor.request` | `EnvDoctorSuccess` | `env check` |
 | `restore` | `restore.request` | `RestoreSuccess` | `catalog restore` |
 | `save` | `save.request` | `SaveSuccess` | `save` |
-| `workspace_status` | `workspace_status.request` | `WorkspaceStatusSuccess` | `workspace status` |
-| `artifact_policy` | `artifact_policy.request` | `ArtifactPolicySuccess` | `catalog policy` |
-| `artifact_status` | `artifact_status.request` | `ArtifactStatusSuccess` | `catalog status` |
-| `plan_diff` | `plan_diff.request` | `PlanDiffSuccess` | `run diff` |
-| `lineage` | `lineage.request` | `LineageSuccess` | `catalog trace` |
-| `status` | `status.request` | `StatusSuccess` | `status` |
-| `publication_status` | `publication_status.request` | `PublicationStatusSuccess` | `publication status` |
+| `workspace_status` | `workspace_status.request` | `WorkspaceStatusSuccess` | `workspace summary` |
+| `artifact_policy` | `artifact_policy.request` | `ArtifactPolicySuccess` | `catalog retention` |
+| `artifact_status` | `artifact_status.request` | `ArtifactStatusSuccess` | `catalog locate` |
+| `plan_diff` | `plan_diff.request` | `PlanDiffSuccess` | `plan diff` |
+| `lineage` | `lineage.request` | `LineageSuccess` | `run trace` |
+| `status` | `status.request` | `StatusSuccess` | `run progress` |
+| `publication_status` | `publication_status.request` | `PublicationStatusSuccess` | `publication progress` |
 | `retry_publication` | `retry_publication.request` | `RetryPublicationSuccess` | `publication retry` |
 | `compare_runs` | `compare_runs.request` | `CompareRunsSuccess` | `run compare` |
 | `verify_run` | `verify_run.request` | `VerifyRunSuccess` | `verify run` |
@@ -1053,13 +1053,13 @@ which Python computes on access.
 | `get_schema` | `get_schema.request` | `SchemaSuccess` | `schema` |
 | `get_capabilities` | `get_capabilities.request` | `CapabilitiesSuccess` | `capabilities` |
 | `init_workspace` | `init_workspace.request` | `InitWorkspaceSuccess` | `init` |
-| `catalog_refresh` | `catalog_refresh.request` | `CatalogRefreshSuccess` | `catalog refresh` |
+| `catalog_refresh` | `catalog_refresh.request` | `CatalogRefreshSuccess` | `catalog rebuild` |
 | `catalog_sync` | `catalog_sync.request` | `CatalogSyncSuccess` | `catalog sync` |
 | `search_runs` | `search_runs.request` | `SearchRunsSuccess` | `catalog runs` |
 | `search_artifacts` | `search_artifacts.request` | `SearchArtifactsSuccess` | `catalog artifacts` |
 | `search_measurements` | `search_measurements.request` | `SearchMeasurementsSuccess` | `catalog measurements` |
 | `search_benchmarks` | `search_benchmarks.request` | `SearchBenchmarksSuccess` | `catalog benchmarks` |
-| `knowledge_refresh` | `knowledge_refresh.request` | `KnowledgeRefreshSuccess` | `knowledge refresh` |
+| `knowledge_refresh` | `knowledge_refresh.request` | `KnowledgeRefreshSuccess` | `knowledge rebuild` |
 | `publish_run_journal` | `publish_run_journal.request` | `PublishRunJournalSuccess` | `knowledge journal` |
 | `search_knowledge` | `search_knowledge.request` | `KnowledgeSearchSuccess` | `knowledge search` |
 | `publish_knowledge` | `publish_knowledge.request` | `PublishKnowledgeSuccess` | `knowledge publish` |

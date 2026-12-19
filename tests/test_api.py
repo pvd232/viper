@@ -432,7 +432,6 @@ def test_knowledge_operations_match_python_cli_and_mcp(
                 "search",
                 "--root",
                 str(tmp_path),
-                "--query",
                 json.dumps(query),
             ]
         )
@@ -619,10 +618,9 @@ def test_restore_result_matches_python_api_and_cli(
             "catalog",
             "restore",
             "runs/example/resolved.yaml",
+            "train.model",
             "--root",
             str(tmp_path),
-            "--artifacts",
-            "train.model",
             "--output",
             "model.bin",
         ]
@@ -841,7 +839,7 @@ def test_catalog_result_matches_python_api_and_cli(
         [
             "--json",
             "catalog",
-            "refresh",
+            "rebuild",
             str(run_path),
             "--root",
             str(tmp_path),
@@ -1511,7 +1509,7 @@ def test_artifact_status_matches_domain_cli_and_read_mcp(
     arguments = [
         "--json",
         "catalog",
-        "status",
+        "locate",
         "--root",
         str(tmp_path),
         "--run",
@@ -1519,11 +1517,11 @@ def test_artifact_status_matches_domain_cli_and_read_mcp(
     ]
     if selection is not None:
         arguments += [
-            "--artifact",
             "atlas" if isinstance(selection, str) else "prepare.atlas",
         ]
     assert main(arguments) == 0
-    assert capsys.readouterr().out.encode() == result_json_bytes(result)
+    rendered = json.loads(capsys.readouterr().out)
+    assert rendered["result"]["items"] == [result.result.model_dump(mode="json")]
     assert {
         path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()
     } == before
@@ -1724,14 +1722,16 @@ def test_artifact_policy_run_selection_matches_api_cli_and_execute_mcp(
     ).structured_content == result.model_dump(mode="json")
     with pytest.raises(ValueError, match="unavailable"):
         call_tool(tmp_path, "read", "artifact_policy", payload)
-    arguments = ["--json", "catalog", "policy", "--run", str(item.run_id), "--keep"]
+    arguments = [
+        "--json",
+        "catalog",
+        "retention",
+        str(item.run_id),
+        "prepare.atlas" if isinstance(selection, dict) else "atlas",
+        "keep",
+    ]
     if not inferred_root:
         arguments += ["--root", str(tmp_path)]
-    if selection is not None:
-        arguments += [
-            "--artifact",
-            "atlas" if isinstance(selection, str) else "prepare.atlas",
-        ]
     assert main(arguments) == 0
     rendered = capsys.readouterr().out
     assert json.loads(rendered)["operation"] == "artifact_policy"
@@ -1772,9 +1772,14 @@ def test_artifact_policy_legacy_path_preserves_inference_and_selection(
         "artifact_policy", {"path": "resolved.yaml", "preference": "keep"}
     )
     assert isinstance(result, api.ArtifactPolicySuccess)
-    assert main(["--json", "catalog", "policy", "resolved.yaml", "--keep"]) == 0
+    assert (
+        main(["--json", "catalog", "retention", "resolved.yaml", "atlas", "keep"]) == 0
+    )
     assert capsys.readouterr().out.encode() == result_json_bytes(result)
-    assert received == [(Path("resolved.yaml"), "keep", None, None)] * 2
+    assert received == [
+        (Path("resolved.yaml"), "keep", None, None),
+        (Path("resolved.yaml"), "keep", "atlas", None),
+    ]
 
 
 def test_artifact_policy_index_requires_verified_producer_before_policy_change(
@@ -1818,13 +1823,13 @@ def test_artifact_status_query_pages_match_cli_and_mcp(tmp_path, capsys) -> None
             [
                 "--json",
                 "catalog",
-                "status",
+                "locate",
                 "--root",
                 str(tmp_path),
-                "--artifact",
                 "atlas",
-                "--artifact",
                 "slim_atlas",
+                "--query",
+                '{"newest_first":false}',
                 "--limit",
                 "1",
             ]

@@ -4,6 +4,7 @@ import shutil
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from typing import Literal
 from urllib.parse import quote
 
@@ -27,6 +28,7 @@ from .catalog import (
 from .references import (
     GitFileRef,
     ResolvedFileRef,
+    RunFile,
     is_gcs_file,
     is_huggingface_file,
     is_local_file,
@@ -43,10 +45,21 @@ def _text(value: str) -> str:
 def _page(output: str, cursor: str | None) -> str:
     """Append the shared continuation instruction to a human-readable page."""
     if cursor is not None:
-        output += (
-            f"\n\nMore results: repeat these filters with --cursor {_text(cursor)}"
-        )
+        offset = cursor.rpartition(":")[2]
+        if offset.isascii() and offset.isdecimal():
+            output += f"\n\nNext page: --offset {offset}"
+        else:
+            output += "\n\nMore results available; see JSON for the continuation."
     return output
+
+
+def _experiment_path(run: RunFile) -> str:
+    """Display the recorded workspace-relative experiment directory."""
+    path = PurePosixPath(run.stored_at.path)
+    parts = path.parts
+    if parts and parts[0] == "experiments" and "runs" in parts:
+        return PurePosixPath(*parts[: parts.index("runs")]).as_posix()
+    return path.parent.as_posix()
 
 
 def _remote_location(reference: ResolvedFileRef) -> str:
@@ -116,6 +129,7 @@ def render_artifacts(
                 item.artifact_name,
                 item.stage_id,
                 str(item.run_id),
+                _experiment_path(item.run),
                 _size(sum(member.file.bytes for member in item.files)),
                 completed.astimezone(UTC)
                 .isoformat(timespec="seconds")
@@ -125,7 +139,10 @@ def render_artifacts(
             )
         )
     output = (
-        _table(("ARTIFACT", "STAGE", "RUN", "SIZE", "COMPLETED (UTC)"), rows)
+        _table(
+            ("ARTIFACT", "STAGE", "RUN", "EXPERIMENT PATH", "SIZE", "COMPLETED (UTC)"),
+            rows,
+        )
         if rows
         else "No matching artifacts."
     )
@@ -239,6 +256,7 @@ def render_artifact_status(
                 item.artifact.artifact_name,
                 item.artifact.stage_id,
                 str(item.artifact.run_id),
+                _experiment_path(item.artifact.run),
                 _size(sum(member.file.file.bytes for member in item.members)),
                 item.preference or "unregistered",
                 item.retention_policy,
@@ -254,11 +272,12 @@ def render_artifact_status(
                         "ARTIFACT",
                         "STAGE",
                         "RUN",
+                        "EXPERIMENT PATH",
                         "SIZE",
                         "PREFERENCE",
                         "POLICY",
                         "LOCAL",
-                        "REMOTE",
+                        "REMOTE (RECORDED)",
                     ),
                     rows,
                 ),
@@ -341,6 +360,7 @@ def render_catalog_page(
         headers = (
             "RUN ID",
             "EXPERIMENT",
+            "EXPERIMENT PATH",
             "VARIANT",
             "REPLICATE",
             "STATUS",
@@ -350,6 +370,7 @@ def render_catalog_page(
             (
                 str(item.run_id),
                 item.experiment_id,
+                _experiment_path(item.run),
                 item.variant_id,
                 item.replicate_id,
                 item.status,
@@ -359,10 +380,19 @@ def render_catalog_page(
             if isinstance(item, CatalogRun)
         ]
     elif isinstance(first, CatalogMeasurement):
-        headers = ("RUN ID", "STAGE", "METRIC", "VALUE", "EPOCH", "STEP")
+        headers = (
+            "RUN ID",
+            "EXPERIMENT PATH",
+            "STAGE",
+            "METRIC",
+            "VALUE",
+            "EPOCH",
+            "STEP",
+        )
         rows = [
             (
                 str(item.run_id),
+                _experiment_path(item.run),
                 item.stage_id,
                 item.metric_id,
                 str(item.value),
@@ -375,6 +405,7 @@ def render_catalog_page(
     else:
         headers = (
             "BENCHMARK",
+            "EXPERIMENT PATH",
             "STATUS",
             "METRIC",
             "CANDIDATE",
@@ -384,6 +415,7 @@ def render_catalog_page(
         rows = [
             (
                 item.benchmark_id,
+                _experiment_path(item.run),
                 item.status,
                 metric.metric_id,
                 str(metric.candidate_value),

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Simplify the CLI with positional collection names and exact retention operands, explicit progress and location commands, readable offset pagination, and relative experiment paths in catalog tables. Retired command spellings have no aliases; Python API operations and typed JSON cursors remain unchanged.
+
 ## 0.7.6b5 — December 18, 2026
 
 - Select NumPy, JAX or PyTorch with `framework=` in `plan()` and `expand()`.
