@@ -107,8 +107,7 @@ groups = fit.restart_groups(programs=(13, 15), restarts=(5, 6))
 preview = metrics.compile(restart_separation, **groups)
 if not preview.eligible:
     raise ValueError(preview.reason)
-result_id = metrics.evaluate(preview)
-result = metrics.load(result_id)
+result = metrics.evaluate(preview)
 print(result.status, result.value)
 ```
 
@@ -180,7 +179,7 @@ The [two-question regression](../../tests/test_portable_metric_reuse.py) exercis
 
 ### Save a diagnostic and a report
 
-Use `metrics.evaluate(fn, **groups)` to obtain a fresh result reference. The example below uses an existing `separation` field. Each group supplies ordered pairs of `(subject, measurement)`. Add a third element for an exclusion reason. Use `(subject, None, reason)` for a failed measurement. Each exclusion applies only to its occurrence within that group.
+Use `metrics.evaluate(fn, **groups)` to obtain a fresh result with its occurrence reference. The example below uses an existing `separation` field. Each group supplies ordered pairs of `(subject, measurement)`. Add a third element for an exclusion reason. Use `(subject, None, reason)` for a failed measurement. Each exclusion applies only to its occurrence within that group.
 
 ```python
 diagnostic_id = diagnostics.diagnose(
@@ -246,8 +245,7 @@ def restart_separation_fields(a_r, b_r, a_s, b_s):
 The standalone evaluator accepts the function and its bound inputs directly.
 
 ```text
-ref = metrics.evaluate(restart_separation_fields, **groups)
-result = metrics.load(ref)
+result = metrics.evaluate(restart_separation_fields, **groups)
 ```
 
 For single-column groups containing `[1, 1, 0]`, `[0]`, `[1]` and `[0]`, the four dot products are 2/3, 0, 0 and 0. The two averages are 1/3 and 0. The gap is 1/3. A direct PyTorch float32 call gave `0.3333333432674408`. Rounding the exact gap once to binary64 gives `0.3333333333333333`.

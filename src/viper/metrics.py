@@ -848,9 +848,7 @@ class MetricHandle:
         coordinates = self._sink.coordinates(stamp, named)
         measurement, result = execute_bound(
             plan,
-            publish=lambda p, owner: records.publish(
-                p, owner, include_result=True, stage=coordinates
-            ),
+            publish=lambda p, owner: records.publish(p, owner, stage=coordinates),
         )
         self._sink.append_result(measurement.ref, result, stamp, named)
         return measurement
@@ -860,7 +858,6 @@ class MetricHandle:
         measurement = records.native(
             result,
             stage=self._sink.coordinates(stamp, result.named),
-            include_result=True,
         )
         self._sink.append_result(measurement.ref, result, stamp, result.named)
         return measurement
@@ -1270,11 +1267,11 @@ def evaluate(
     /,
     *args: Any,
     **kwargs: Any,
-) -> ArtifactRef:
+) -> Result:
     """Evaluate a function with inputs or a previously compiled plan.
 
-    Pass the returned reference to metrics.load() to read the measurement.
-    A compiled plan already binds its inputs.
+    Return the issued measurement directly, with its saved occurrence in
+    result.ref. A compiled array plan already binds its inputs.
     """
     if (
         callable(fn)
@@ -1286,7 +1283,7 @@ def evaluate(
         result = fn.evaluate(*args, **kwargs)
         if result is None:
             raise MetricError("undefined metric has no measurement to reference")
-        return result.ref
+        return result
     if _methods.registered(fn) or isinstance(fn, RegisteredPlan):
         raise MetricError("call directly or use context.evaluate for a stage result")
     reuse = isinstance(fn, _Preview)
@@ -1299,8 +1296,10 @@ def evaluate(
         plan = prepare(fn, args, kwargs)
     if plan.expression is None:
         records.require_workspace()
-    answer = execute_bound(plan, reusable=reuse, publish=records.publish)
-    return answer if isinstance(answer, ArtifactRef) else records.native(answer)
+    answer = execute_bound(
+        plan, reusable=reuse, publish=lambda p, owner: records.publish(p, owner)[0]
+    )
+    return answer if isinstance(answer, Result) else records.native(answer)
 
 
 def load(ref: ArtifactRef) -> Result:

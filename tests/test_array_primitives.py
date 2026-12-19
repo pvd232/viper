@@ -169,8 +169,10 @@ def test_public_metric_round_trip(tmp_path, monkeypatch):
         selections={"x": (0,), "y": (1,)},
         source="array-primitives",
     )
-    ref = metrics.evaluate(score, **groups)
-    assert metrics.load(ref).exact("ratio") == Fraction(20, 3)
+    result = metrics.evaluate(score, **groups)
+    assert isinstance(result, metrics.Result)
+    assert result.exact("ratio") == Fraction(20, 3)
+    assert metrics.load(result.ref).exact("ratio") == Fraction(20, 3)
 
 
 def _positional(*values):
@@ -190,8 +192,13 @@ def test_variadic_reuse(fn, tmp_path, monkeypatch):
     args, kwargs = ((value,), {}) if fn is _positional else ((), {"x": value})
     preview = metrics.compile(fn, *args, **kwargs)
     assert not preview.eligible
-    assert metrics.load(metrics.evaluate(fn, *args, **kwargs)).status == "native"
-    assert metrics.load(metrics.evaluate(preview)).status == "native"
+    direct = metrics.evaluate(fn, *args, **kwargs)
+    repeated = metrics.evaluate(preview)
+    assert isinstance(direct, metrics.Result) and isinstance(repeated, metrics.Result)
+    assert direct.status == repeated.status == "native"
+    assert direct.value == repeated.value == 7.0
+    assert direct.ref != repeated.ref
+    assert metrics.load(direct.ref).value == direct.value
     value[0] = 2
     with pytest.raises(VerificationError, match="stale compilation"):
         metrics.evaluate(preview)
@@ -227,7 +234,7 @@ def test_public_vector_backend(backend, fn, tmp_path, monkeypatch):
     )
     preview = metrics.compile(fn, **selected)
     assert preview.eligible
-    assert metrics.load(metrics.evaluate(preview)).exact("value") == Fraction(81, 2)
+    assert metrics.evaluate(preview).exact("value") == Fraction(81, 2)
 
 
 def test_public_scalar_shape(tmp_path, monkeypatch):
@@ -246,9 +253,7 @@ def test_public_scalar_shape(tmp_path, monkeypatch):
         source="scalar",
         shape="scalar",
     )
-    assert metrics.load(metrics.evaluate(ratio, **selected)).exact("value") == Fraction(
-        3, 2
-    )
+    assert metrics.evaluate(ratio, **selected).exact("value") == Fraction(3, 2)
 
 
 @pytest.mark.parametrize(

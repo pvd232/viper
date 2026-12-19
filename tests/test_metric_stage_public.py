@@ -712,11 +712,12 @@ def test_public_results_and_sharing(tmp_path, monkeypatch):
     for root in roots:
         prior.update(worker("shared", (root,))[1])
     assert (prior["dot"], prior["mean"]) == (12, 20)
-    ref = metrics.evaluate(plan)
+    saved = metrics.evaluate(plan)
     repeated = metrics.evaluate(_comparison, **groups)
-    saved = metrics.load(ref)
+    ref = saved.ref
+    assert metrics.load(ref).fields == saved.fields
     assert (saved.metric_id, saved.epoch, saved.step) == (None, None, None)
-    assert ref != repeated and metrics.load(repeated).fields == saved.fields
+    assert ref != repeated.ref and repeated.fields == saved.fields
     assert tuple(saved.exact(k) for k in plan.fields) == exact
     with pytest.raises(ValueError, match="named"):
         _ = saved.value
@@ -775,5 +776,5 @@ def test_public_results_and_sharing(tmp_path, monkeypatch):
         metrics.audit(ref)
     with _metric_records._records() as records:
         checks = records.checks(ref)
-        assert len(checks) == 3 and len(records.checks(repeated)) == 1
+        assert len(checks) == 3 and len(records.checks(repeated.ref)) == 1
         assert records.read(checks[-1], type(check)).fields.decision == "inconclusive"

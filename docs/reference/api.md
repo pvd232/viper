@@ -269,7 +269,8 @@ the metric with its decorated function or class.
   input, then `context.evaluate(Average)` to save its current value
   and retain the accumulated state.
 
-Both `evaluate()` and `log()` return a `Result`. Use `result.value` for
+Both stage and standalone `evaluate()` calls and stage `log()` return a
+`Result`. Use `result.value` for
 a scalar or `result["name"]` for a named field. Keep `result.ref` to reopen
 the same occurrence later with `metrics.load(ref)`.
 `result.bits` returns the scalar’s original binary64 encoding, preserving
@@ -324,7 +325,7 @@ def population_rate(kept: Fraction, total: Fraction) -> Fraction:
 
 
 plan = metrics.compile(population_rate)
-sample = metrics.load(metrics.evaluate(plan, 2, 3))
+sample = metrics.evaluate(plan, 2, 3)
 assert sample.exact("value") == Fraction(2, 3)
 ```
 

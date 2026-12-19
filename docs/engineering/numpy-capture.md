@@ -28,8 +28,7 @@ groups = metrics.select_rows(
 )
 plan = metrics.compile(score, **groups)
 assert plan.eligible
-ref = metrics.evaluate(plan)
-result = metrics.load(ref)
+result = metrics.evaluate(plan)
 assert result.value == 20 and result.status == "certified"
 ```
 

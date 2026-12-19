@@ -7,7 +7,7 @@ import sqlite3
 import struct
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
-from typing import Annotated, Literal, overload
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from pydantic import AwareDatetime, Field, TypeAdapter
@@ -590,7 +590,7 @@ def _verdict(
     )
 
 
-def publish(plan: BoundPlan, owner: str, *, include_result: bool = False, stage=None):
+def publish(plan: BoundPlan, owner: str, *, stage=None):
     """Issue before dispatch. Commit outcome and verdict together after verification."""
     if plan.expression is None:
         raise VerificationError("missing certified expression")
@@ -623,26 +623,10 @@ def publish(plan: BoundPlan, owner: str, *, include_result: bool = False, stage=
             o.Data(format=_RECEIPT, content=observed.model_dump_json().encode()),
         )
         _verdict(records, ref, proof, observed)
-        if include_result:
-            return _bind(metric, ref, exact=observed.exact, stage=stage), result
-        return ref
+        return _bind(metric, ref, exact=observed.exact, stage=stage), result
 
 
-@overload
-def native(
-    result: Result, *, stage=None, include_result: Literal[False] = False
-) -> o.ArtifactRef: ...
-
-
-@overload
-def native(
-    result: Result, *, stage=None, include_result: Literal[True]
-) -> o.Result: ...
-
-
-def native(
-    result: Result, *, stage=None, include_result: bool = False
-) -> o.ArtifactRef | o.Result:
+def native(result: Result, *, stage=None) -> o.Result:
     """Record a native observation without issuing a numerical certificate."""
     obs = result.evidence
     if not isinstance(obs, NativeObservation):
@@ -664,7 +648,7 @@ def native(
         )
         metric = o.Result(producer=producer, fields=fields)
         ref = records.complete(metric)
-        return _bind(metric, ref, native=obs, stage=stage) if include_result else ref
+        return _bind(metric, ref, native=obs, stage=stage)
 
 
 def _check(records, ref, metric, app, proof):

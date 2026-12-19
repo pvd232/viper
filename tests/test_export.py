@@ -491,7 +491,7 @@ for file in result.latest_attempt.measurement_files:
     if entry.metric_id=="pair_score":
         assert metrics.audit(entry.ref).fields.decision=="passed"
 other=metrics.evaluate(reading,12.0)
-Path("unrelated").write_text(other.digest)
+Path("unrelated").write_text(other.ref.digest)
 Path("terminal").write_text(str(result.path))
 """,
         files={"source.bin": "\x00\x00\x00@" * 2},

@@ -40,10 +40,9 @@ def main() -> None:
             source="wheel-smoke",
             shape="vector",
         )
-        ref = metrics.evaluate(training_mse, **rows)
-        result = metrics.load(ref)
+        result = metrics.evaluate(training_mse, **rows)
         assert result.status == "certified" and result.exact("value") == 5
-        assert metrics.audit(ref).fields.decision == "passed"
+        assert metrics.audit(result.ref).fields.decision == "passed"
     print(
         "Installed wheel passed native loading, screening, exact evaluation and audit."
     )

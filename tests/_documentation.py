@@ -29,6 +29,7 @@ import viper.http as http
 import viper.inspection as inspection
 import viper.journals as journals
 import viper.knowledge as knowledge
+import viper.methods as methods
 import viper.metrics as metrics
 import viper.outputs as outputs
 import viper.publication as publication
@@ -69,6 +70,7 @@ DOCUMENTED_MODULES = {
         inspection,
         journals,
         knowledge,
+        methods,
         metrics,
         outputs,
         publication,

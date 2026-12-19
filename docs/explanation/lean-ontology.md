@@ -31,8 +31,8 @@ producer and the registry binding.
   `result = context.evaluate(loss, values)` with the decorated
   function `loss`. Read a scalar with `result.value` or a named field with
   `result["gap"]`. For an existing scalar, `context.metrics[loss].log(value)`
-  saves a native result. Both stage calls expose `result.ref`.
-  Standalone `metrics.evaluate(loss, values)` returns the reference directly.
+  saves a native result. Both stage calls and standalone
+  `metrics.evaluate(loss, values)` return a `Result` exposing `result.ref`.
   Use `metrics.load(ref)` to reopen the result. Certified expressions expose
   their exact rational values through `result.exact("gap")`.
   `metrics.audit(ref)` replays an eligible expression and issues a fresh

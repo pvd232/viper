@@ -64,8 +64,8 @@ groups = fit.restart_groups(programs=(13, 15), restarts=(5, 6))
 preview = metrics.compile(restart_metric, **groups)
 if not preview.eligible:
     raise ValueError((preview.reason, preview.operation, preview.line))
-ref = metrics.evaluate(preview)
-result = metrics.load(ref)
+result = metrics.evaluate(preview)
+ref = result.ref
 print(result.exact("same_minus_swapped"))
 check = metrics.audit(ref)
 assert check.subject == ref and check.fields.decision == "passed"
@@ -111,7 +111,7 @@ Fixed means the preview addresses the reported behavior. It conveys development 
 |---:|---|---|---|---|
 | 1 | P1 | The managed recorder rejects the seven outputs | Fixed | Named stages publish a reference for all seven outputs. Catalog lookup preserves the producing occurrence. |
 | 2 | P1 | Valid NumPy type hints break managed authoring | Fixed | Signature freezing accepts NumPy NDArray annotations. A declared-access stage passed through execution.run. |
-| 3 | P1 | A certified standalone result cannot enter the saved workflow | Fixed | metrics.evaluate publishes a Result reference. The standalone loader and checked summary path consume it. |
+| 3 | P1 | A certified standalone result cannot enter the saved workflow | Fixed | metrics.evaluate publishes and returns a Result with its reference. The standalone loader and checked summary path consume it. |
 | 4 | P1 | The public reader rejects results written by the BAMI publisher | Fixed | The public readers resolve the saved BAMI metric, diagnostic and report and reject the wrong result kind. |
 | 5 | P1 | The displayed certification and durable verdict are disconnected | Fixed | The issued application, worker identities, fields and exact evidence bind to a persistent check on the metric. |
 | 6 | P1 | BAMI reconstructs a file instead of selecting the saved fit | Fixed | BAMI selects the original verified fit buffers. VIPER hashes the immutable rows and copies only requested positions. The adapter constructs zero storage objects. |
