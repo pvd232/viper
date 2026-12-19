@@ -181,7 +181,7 @@ def test_init_generates_importable_python_project(
     assert "`uv.lock`" in guide
     ignore_rules = (target / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "experiments/**/artifacts/" in ignore_rules
-    assert ".venv/" in ignore_rules
+    assert ".venv" in ignore_rules
     metadata = tomllib.loads((target / "pyproject.toml").read_text())
     installed = version("viper-provenance")
     dependencies = metadata["project"]["dependencies"]
@@ -201,3 +201,23 @@ def test_init_generates_importable_python_project(
         assert metadata["tool"]["uv"]["environments"] == markers
     else:
         assert dependencies == [f"viper-provenance[torch]=={installed}"]
+
+
+def test_scaffold_ignores_symlinked_virtual_environment(tmp_path: Path) -> None:
+    """Ignore linked environments while retaining publication pointers."""
+    target = tmp_path / "project"
+    create_workspace(target, "sample_workspace")
+    subprocess.run(["git", "init", str(target)], check=True, capture_output=True)
+    outside = tmp_path / "environment"
+    outside.mkdir()
+    (target / ".venv").symlink_to(outside, target_is_directory=True)
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--quiet", ".venv"], cwd=target, check=False
+    )
+    assert ignored.returncode == 0
+    pointer = subprocess.run(
+        ["git", "check-ignore", "--quiet", ".viper/pointers/versions/example.sha256"],
+        cwd=target,
+        check=False,
+    )
+    assert pointer.returncode == 1

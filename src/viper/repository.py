@@ -333,7 +333,7 @@ from the separate test file. VIPER independently repeats the candidate.
             "!.viper/pointers/**\n"
             "experiments/**/artifacts/\n"
             "__pycache__/\n"
-            ".venv/\n"
+            ".venv\n"
             ".pytest_cache/\n"
             "*.egg-info/\n"
         ),
