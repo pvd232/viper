@@ -115,7 +115,7 @@ def test_rational_syntax_boundary() -> None:
         with pytest.raises(ValueError):
             compile_tree(invalid)
 
-    deepest = x
+    deepest: list[object] = ["Name", "x"]
     for _ in range(63):
         deepest = ["UnaryOp", "USub", deepest]
     compile_tree(deepest)
