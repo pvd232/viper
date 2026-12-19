@@ -18,6 +18,7 @@ from ._cloud import (
     validate_snapshot_copy,
 )
 from ._git_proof import GIT_PROOF_PREFIX, GitFileProof, proof_member_path
+from ._ontology_pack import DISCOVERY, pack_members
 from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
 from ._storage_registry import StorageRegistry
 from .cloud import PublicationTarget, ViperCloud
@@ -103,6 +104,7 @@ def register_copy(
     validate_snapshot_copy(copy)
     if copy.published is None:
         raise ViperCloudError("discovery requires a verified cloud copy")
+    ontology_pack = pack_members(copy.source_files)
     _write(
         cloud,
         destination,
@@ -110,6 +112,8 @@ def register_copy(
         copy,
         verify_only=verify_only,
     )
+    if ontology_pack is not None:
+        _write(cloud, destination, DISCOVERY, copy, verify_only=verify_only)
     for member in copy.source_files:
         if member.path.startswith(GIT_PROOF_PREFIX):
             key = member.path.removeprefix(GIT_PROOF_PREFIX).removesuffix(".json")

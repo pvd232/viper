@@ -1211,7 +1211,19 @@ def _render(
             f"Publication: {status.active_operations} active · "
             f"{status.pending_operations} pending · {status.failed_operations} failed"
         )
-        if status.unsaved or status.pending_operations or status.failed_operations:
+        print(
+            f"Ontology: {status.ontology_records} records · "
+            f"{status.ontology_bindings} bindings · "
+            f"{status.ontology_unsaved_records} records and "
+            f"{status.ontology_unsaved_bindings} bindings unpacked"
+        )
+        if (
+            status.unsaved
+            or status.pending_operations
+            or status.failed_operations
+            or status.ontology_unsaved_records
+            or status.ontology_unsaved_bindings
+        ):
             print("Run viper save to publish pending artifacts.")
     elif isinstance(result, SaveSuccess):
         saved = result.result
@@ -1219,6 +1231,10 @@ def _render(
             f"Save: {saved.status} · {saved.resident} already resident · "
             f"{saved.unsaved} snapshot(s) needed saving · "
             f"{saved.pending_operations} pending publication(s)"
+        )
+        print(
+            f"Ontology delta: {saved.ontology_records} records · "
+            f"{saved.ontology_bindings} bindings"
         )
         for path in saved.incomplete_operations:
             print(f"  Incomplete: {path}")

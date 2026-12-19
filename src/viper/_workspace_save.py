@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from . import _ontology_cloud
 from ._cloud import SnapshotInventory, ViperCloudDestination
 from ._offload import (
     Operation,
@@ -27,7 +28,7 @@ from .cloud import PublicationTarget
 from .references import CloudStageResultSnapshotRef
 from .repository import resolve_path
 from .serialization import document_digest
-from .storage import load_storage_settings, workflow
+from .storage import ArtifactStore, load_storage_settings, workflow
 
 
 class SaveResult(ProtocolModel):
@@ -39,6 +40,8 @@ class SaveResult(ProtocolModel):
     queued: int
     pending_operations: int
     incomplete_operations: tuple[Path, ...]
+    ontology_records: int = 0
+    ontology_bindings: int = 0
 
 
 class WorkspaceStatus(ProtocolModel):
@@ -52,6 +55,10 @@ class WorkspaceStatus(ProtocolModel):
     active_operations: int
     pending_operations: int
     failed_operations: int
+    ontology_records: int = 0
+    ontology_bindings: int = 0
+    ontology_unsaved_records: int = 0
+    ontology_unsaved_bindings: int = 0
 
 
 def workspace_status(root: Path) -> WorkspaceStatus:
@@ -77,6 +84,11 @@ def workspace_status(root: Path) -> WorkspaceStatus:
                 failed += 1
             else:
                 pending += 1
+    store = ArtifactStore(root)
+    local = _ontology_cloud.local_state(store)
+    records, bindings = _ontology_cloud.local_coverage(
+        store, allow_fetch=False
+    ).missing(local)
     return WorkspaceStatus(
         root=root,
         destination=(
@@ -90,6 +102,10 @@ def workspace_status(root: Path) -> WorkspaceStatus:
         active_operations=active,
         pending_operations=pending,
         failed_operations=failed,
+        ontology_records=len(local.records),
+        ontology_bindings=len(local.bindings),
+        ontology_unsaved_records=len(records),
+        ontology_unsaved_bindings=len(bindings),
     )
 
 
@@ -227,13 +243,19 @@ def save_workspace(
     target = PublicationTarget(
         repository=settings.repository, destination=settings.destination
     )
+    store = ArtifactStore(root, targets=(target,))
     if plan:
+        records, bindings = _ontology_cloud.local_coverage(
+            store, allow_fetch=False
+        ).missing(_ontology_cloud.local_state(store))
         selected = _plan(root, target)
         return SaveResult(
             status="plan",
             resident=selected.resident,
-            unsaved=selected.unsaved,
-            queued=len(selected.snapshots),
+            unsaved=selected.unsaved + bool(records or bindings),
+            queued=len(selected.snapshots) + bool(records or bindings),
+            ontology_records=len(records),
+            ontology_bindings=len(bindings),
             pending_operations=len(selected.pending),
             incomplete_operations=selected.pending,
         )
@@ -244,12 +266,14 @@ def save_workspace(
     with file_lock(lock, blocking=False) as locked:
         if not locked:
             raise PublicationError("Another viper save is already running.")
+        records, bindings = _ontology_cloud.prepare(store)
         selected = _plan(root, target)
         paths = list(selected.pending)
-        if selected.snapshots:
+        if selected.snapshots or records or bindings:
             with workflow(root, targets=(target,)) as session:
                 for inventory in selected.snapshots:
                     session.admit(inventory)
+                _ontology_cloud.capture(store, records, bindings)
             paths.append(session.operation_path)
         # Retain discovery for already-completed local-only runs, including
         # their Git membership proofs. Each original operation has its own
@@ -267,8 +291,10 @@ def save_workspace(
         return SaveResult(
             status="incomplete" if incomplete else "complete",
             resident=selected.resident,
-            unsaved=selected.unsaved,
-            queued=len(selected.snapshots),
+            unsaved=selected.unsaved + bool(records or bindings),
+            queued=len(selected.snapshots) + bool(records or bindings),
+            ontology_records=len(records),
+            ontology_bindings=len(bindings),
             pending_operations=len(incomplete),
             incomplete_operations=incomplete,
         )

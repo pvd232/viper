@@ -47,8 +47,19 @@ status. Run save again after fixing the failure or closing the workflow.
 Use `publication-status` for details about an individual operation.
 
 The scan covers the immutable file and run snapshots tracked in the storage
-registry, including sealed measurement evidence. Standalone scientific records
-that exist only in the local ontology database have no cloud snapshot yet.
+registry, including sealed measurement evidence. It also publishes standalone scientific
+records, including metric producers, results, histories, and their ordered
+bindings, as immutable content-addressed ontology packs. Each pack has a small
+verified index, so subsequent saves transmit only new identities. A preview
+counts records and bindings absent from locally known pack indexes; an actual
+save also checks cloud discovery before packing an uncovered delta.
+
+A fresh workspace with the same cloud destination can recover missing owners
+through `metrics.load(ref)` or `ArtifactStore.read_record(ref, expected)` using
+the original reference. `ArtifactStore.restore_ontology()` explicitly merges
+missing records across all published packs, including newly added audit bindings.
+The restore authenticates pack bytes, merges the original bindings atomically,
+and rejects conflicting histories.
 Save neither copies arbitrary untracked files nor claims a fresh remote
 availability check for previously verified copies.
 

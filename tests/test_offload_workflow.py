@@ -21,7 +21,7 @@ import viper.execution._metric as metric_execution
 from tests.test_authoring import _compiled_plan
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
-from viper import Artifact, artifact
+from viper import Artifact, artifact, metrics, ontology
 from viper._cloud import (
     GcsRepository,
     HuggingFaceRepository,
@@ -32,6 +32,8 @@ from viper._cloud import (
     restore_path,
 )
 from viper._offload import PublicationError, current_session, load_operation
+from viper._ontology_cloud import local_state
+from viper._ontology_pack import DISCOVERY
 from viper._source import RunFetcher, run_git
 from viper._storage_locks import PayloadLocks
 from viper._verification.paths import run_root
@@ -1007,3 +1009,145 @@ def test_workspace_save_only_uploads_missing_snapshots(
     assert again.status == "complete"
     assert (again.resident, again.unsaved, again.queued) == (3, 0, 0)
     assert len(provider.upload_calls) == 3
+
+
+def test_ontology_save_incremental_restore_and_remote_dedup(tmp_path, monkeypatch):
+    """Restore metric evidence and binding-only deltas across workspaces."""
+    settings = (
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://owner/models"\noffload = true\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+    )
+    producer = tmp_path / "producer"
+    consumer = tmp_path / "consumer"
+    duplicate = tmp_path / "duplicate"
+    for root in (producer, consumer, duplicate):
+        root.mkdir()
+        (root / "viper.toml").write_text(settings)
+    provider = InMemoryViperCloudProvider(producer)
+    cloud = install_in_memory_cloud(monkeypatch, producer, provider)
+    monkeypatch.setattr(
+        ViperCloud, "for_target", classmethod(lambda cls, root, target: cloud)
+    )
+    monkeypatch.setattr("viper._workspace_save.start_publication_worker", drain_once)
+
+    @metrics.metric
+    def score(x: float) -> float:
+        return x + 1
+
+    monkeypatch.chdir(producer)
+    metric = metrics.evaluate(score, 4.0)
+    store = ArtifactStore(producer)
+    data = ontology.Data(format="test/data", content=b"payload")
+    data_ref = store.publish(data)
+    initial = local_state(store)
+    preview = save_workspace(producer, plan=True)
+    assert preview.ontology_records == len(initial.records)
+    assert preview.ontology_bindings == len(initial.bindings)
+    assert not provider.upload_calls
+
+    first = save_workspace(producer, timeout_seconds=5)
+    assert first.status == "complete" and first.ontology_records == len(initial.records)
+    assert len(provider.upload_calls) == 2
+    previous = tuple(provider.upload_calls)
+    again = save_workspace(producer, timeout_seconds=5)
+    assert again.ontology_records == again.ontology_bindings == again.queued == 0
+    assert tuple(provider.upload_calls) == previous
+
+    with store.transaction(write=True) as records:
+        # This attachment targets a document already in the first pack.
+        assert records.attach("diagnostic", metric.ref, data) == data_ref
+    delta = save_workspace(producer, timeout_seconds=5)
+    assert (delta.ontology_records, delta.ontology_bindings) == (0, 1)
+    assert len(provider.upload_calls) == 4
+    assert len(tuple(provider.iter_discovery(_GCS_TARGET.destination, DISCOVERY))) == 2
+
+    monkeypatch.chdir(consumer)
+    recovered = metrics.load(metric.ref)
+    assert recovered.ref == metric.ref and recovered.value == 5
+    reader = ArtifactStore(consumer)
+    assert reader.read_record(data_ref, ontology.Data) == data
+    with reader.transaction() as records:
+        assert records.lookup("diagnostic", metric.ref.digest) == data_ref
+    assert local_state(reader) == local_state(store)
+    transfers = len(provider.fetch_to_path_calls)
+    assert reader.restore_ontology() == 0
+    assert len(provider.fetch_to_path_calls) == transfers
+
+    # An independently produced identical record is resident in the same cloud.
+    second = ArtifactStore(duplicate)
+    assert second.publish(data) == data_ref
+    unchanged = save_workspace(duplicate, timeout_seconds=5)
+    assert unchanged.status == "complete" and unchanged.ontology_records == 0
+    assert len(provider.upload_calls) == 4
+    assert save_workspace(duplicate, timeout_seconds=5).queued == 0
+
+
+def test_ontology_restore_rejects_conflicting_history_atomically(tmp_path, monkeypatch):
+    """A divergent issuance cannot overwrite a local binding or import partial rows."""
+    settings = (
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://owner/models"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+    )
+    producer = tmp_path / "producer"
+    consumer = tmp_path / "consumer"
+    for root in (producer, consumer):
+        root.mkdir()
+        (root / "viper.toml").write_text(settings)
+    provider = InMemoryViperCloudProvider(producer)
+    cloud = install_in_memory_cloud(monkeypatch, producer, provider)
+    monkeypatch.setattr(
+        ViperCloud, "for_target", classmethod(lambda cls, root, target: cloud)
+    )
+    monkeypatch.setattr("viper._workspace_save.start_publication_worker", drain_once)
+    source = ArtifactStore(producer)
+    target = ArtifactStore(consumer)
+
+    def issue(store, content):
+        with store.transaction(write=True) as records:
+            data = records.publish(ontology.Data(format="example", content=content))
+            return records.begin_call(
+                "metric", "a" * 64, (("data", data),), ("value",), owner="shared"
+            )
+
+    original = issue(source, b"original")
+    other = issue(target, b"substitute")
+    assert original != other
+    assert save_workspace(producer, timeout_seconds=5).status == "complete"
+    unchanged = local_state(target)
+    with pytest.raises(VerificationError, match="binding conflicts"):
+        target.restore_ontology()
+    assert local_state(target) == unchanged
+    with pytest.raises(VerificationError, match="binding conflicts"):
+        save_workspace(consumer, timeout_seconds=5)
+    assert len(provider.upload_calls) == 2
+
+
+def test_ontology_pack_detects_corrupt_remote_payload(tmp_path, monkeypatch):
+    """Reject corrupt payload bytes before importing any scientific records."""
+    settings = (
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://owner/models"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+    )
+    for root in (tmp_path / "producer", tmp_path / "consumer"):
+        root.mkdir()
+        (root / "viper.toml").write_text(settings)
+    source = ArtifactStore(tmp_path / "producer")
+    target = ArtifactStore(tmp_path / "consumer")
+    provider = InMemoryViperCloudProvider(source.repository_root)
+    cloud = install_in_memory_cloud(monkeypatch, source.repository_root, provider)
+    monkeypatch.setattr(
+        ViperCloud, "for_target", classmethod(lambda cls, root, target: cloud)
+    )
+    monkeypatch.setattr("viper._workspace_save.start_publication_worker", drain_once)
+    source.publish(ontology.Data(format="example", content=b"original"))
+    assert (
+        save_workspace(source.repository_root, timeout_seconds=5).status == "complete"
+    )
+    key = next(key for key in provider.uploads if key[-1].endswith(".jsonl"))
+    provider.uploads[key] = b"damaged"
+    with pytest.raises((VerificationError, ViperCloudError, AssertionError)):
+        target.restore_ontology()
+    assert not local_state(target).records

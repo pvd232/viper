@@ -231,6 +231,164 @@ class Records:
         for (digest,) in pending.execute("SELECT digest FROM records"):
             self._register(source._owner(digest), *keys.get(digest, ()))
 
+    def restore_document(self, digest: str, raw: bytes) -> None:
+        """Merge an authenticated wire record without inventing a new address."""
+        _check(_digest(raw) == digest, "restored record digest differs")
+        _decode(raw)
+        current = self._db.execute(
+            "SELECT document FROM records WHERE digest=?", (digest,)
+        ).fetchone()
+        if current is None:
+            self._db.execute("INSERT INTO records VALUES (?,?)", (digest, raw))
+        else:
+            _check(current[0] == raw, "restored record collides with local record")
+
+    def restore_binding(
+        self, relation: str, owner: str, position: int, digest: str
+    ) -> None:
+        """Preserve original binding coordinates, rejecting any conflicting history."""
+        self._owner(digest)
+        self._cache.clear()
+        current = self._db.execute(
+            "SELECT digest FROM bindings WHERE relation=? AND owner=? AND position=?",
+            (relation, owner, position),
+        ).fetchone()
+        _check(
+            current is None or current[0] == digest, f"conflicting {relation} binding"
+        )
+        self._db.execute(
+            "INSERT OR IGNORE INTO bindings VALUES (?,?,?,?)",
+            (relation, owner, position, digest),
+        )
+
+    def validate_restored(
+        self, digests: set[str], bindings: set[tuple[str, str, int, str]]
+    ) -> None:
+        """Authenticate restored dependency closures and exact binding coordinates."""
+
+        def require(relation: str, owner: str, position: int, ref: ArtifactRef) -> None:
+            _check(
+                self.lookup(relation, owner, position) == ref,
+                "missing restored binding",
+            )
+
+        def result_position(value: _Result) -> tuple[str, int]:
+            archived = isinstance(self._owner(value.producer.digest), Assignment)
+            return self._validate(value, archived=archived)
+
+        for digest in sorted(digests):
+            self._cache.clear()
+            record = self._owner(digest)
+            ref = ArtifactRef(digest=digest)
+            if isinstance(record, (Data, Definition, Application)):
+                self.publish(record)
+            elif isinstance(record, Assignment):
+                _check(bool(record.calls), "empty restored assignment")
+                for call in record.calls:
+                    self._validate_call(call)
+                require("assignment", record.scope, 0, ref)
+            elif isinstance(record, Execution):
+                request = self.read(record.assignment, Assignment)
+                require("assignment", request.scope, 0, record.assignment)
+                _check(
+                    bool(record.starts) and _unique(record.starts),
+                    "invalid restored starts",
+                )
+                require("execution", record.assignment.digest, 0, ref)
+                for token in record.starts:
+                    require("worker", token, 0, ref)
+            elif isinstance(record, _Result):
+                owner, position = result_position(record)
+                require("result", owner, position, ref)
+            elif isinstance(record, History):
+                request = self.read(ArtifactRef(digest=record.scope), Assignment)
+                _check(
+                    len(request.calls) == len(record.observations),
+                    "partial restored history",
+                )
+                require("history", record.scope, 0, ref)
+                for position, observation in enumerate(record.observations):
+                    target = (
+                        observation
+                        if isinstance(observation, ArtifactRef)
+                        else ref.select(position)
+                    )
+                    require("result", record.scope, position, target)
+                    row = (
+                        self.read(observation, Result)
+                        if isinstance(observation, ArtifactRef)
+                        else observation
+                    )
+                    _check(
+                        result_position(row) == (record.scope, position),
+                        "invalid restored history position",
+                    )
+        for relation, owner, position, digest in sorted(bindings):
+            self._cache.clear()
+            ref = ArtifactRef(digest=digest)
+            record = self._owner(digest)
+            if relation == "assignment":
+                valid = (
+                    isinstance(record, Assignment)
+                    and owner == record.scope
+                    and position == 0
+                )
+            elif relation == "execution":
+                valid = (
+                    isinstance(record, Execution)
+                    and owner == record.assignment.digest
+                    and position == 0
+                )
+            elif relation == "worker":
+                valid = (
+                    isinstance(record, Execution)
+                    and owner in record.starts
+                    and position == 0
+                )
+            elif relation == "history":
+                valid = (
+                    isinstance(record, History)
+                    and owner == record.scope
+                    and position == 0
+                )
+            elif relation == "result":
+                if isinstance(record, History):
+                    valid = (
+                        owner == record.scope
+                        and position < len(record.observations)
+                        and isinstance(record.observations[position], Result)
+                    )
+                else:
+                    valid = isinstance(record, _Result) and result_position(record) == (
+                        owner,
+                        position,
+                    )
+            elif relation == "check":
+                self._owner(owner)
+                if isinstance(record, VerificationResult):
+                    app = self.read(record.producer, Application)
+                    valid = bool(app.arguments) and app.arguments[0] == (
+                        "subject",
+                        ArtifactRef(digest=owner),
+                    )
+                    checks = self.checks(ArtifactRef(digest=owner))
+                    valid = (
+                        valid
+                        and position < len(checks)
+                        and checks[position] == ref
+                        and len(set(checks)) == len(checks)
+                    )
+                else:
+                    valid = False
+            else:
+                self._owner(owner)
+                valid = (
+                    relation in ("authorization", "portable", "diagnostic")
+                    and isinstance(record, Data)
+                    and position == 0
+                )
+            _check(valid, f"invalid restored {relation} binding")
+
     def lookup(
         self, relation: str, owner: str, position: int = 0
     ) -> ArtifactRef | None:

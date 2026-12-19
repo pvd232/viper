@@ -750,6 +750,8 @@ def _bind(metric, ref, *, exact=None, native=None, stage=None) -> o.Result:
 def load(ref: o.ArtifactRef) -> o.Result:
     if not isinstance(ref, o.ArtifactRef) or ref.selector:
         raise VerificationError("load expects a whole metric reference")
+    if _active.get() is None:
+        ArtifactStore().ensure_ontology(ref)
     with _records() as records:
         metric = records.read(ref, o.Result)
         app = records.read(metric.producer, o.Application)
@@ -792,6 +794,8 @@ def audit(ref: o.ArtifactRef) -> o.VerificationResult:
     """Re-execute the recorded expression on its immutable selected source words."""
     if not isinstance(ref, o.ArtifactRef) or ref.selector:
         raise VerificationError("audit expects a whole metric reference")
+    if _active.get() is None:
+        ArtifactStore().ensure_ontology(ref)
     with _records() as records:
         metric = records.read(ref, o.Result)
         proof = records.lookup("authorization", ref.digest)

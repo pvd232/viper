@@ -21,6 +21,7 @@ from pydantic import (
 from viper._discovery import committed_copy_version
 from viper._offload import copy_matches_target
 
+from . import _ontology_cloud
 from . import ontology as _records
 from ._cloud import (
     GcsRepository,
@@ -249,8 +250,18 @@ class ArtifactStore:
 
         Use metrics.load(ref) to recover a measurement and its numerical evidence.
         """
+        self.ensure_ontology(ref)
         with self.transaction() as records:
             return records.read(ref, expected, producer=producer)
+
+    def ensure_ontology(self, ref: _records.ArtifactRef) -> None:
+        """Recover a missing immutable owner through the configured cloud."""
+        if not _ontology_cloud.contains(self, ref.digest) and self.discovery_clients():
+            self.restore_ontology()
+
+    def restore_ontology(self) -> int:
+        """Merge cloud ontology packs and return the new record count."""
+        return _ontology_cloud.restore(self)
 
     def publish(
         self, record: _records.Data | _records.Definition | _records.Application

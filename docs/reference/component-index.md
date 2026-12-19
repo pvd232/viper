@@ -207,7 +207,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_artifact_selection.py](../../src/viper/_artifact_selection.py) | Find a selected output and verify the run that produced it. |
 | [storage.py](../../src/viper/storage.py) | Save and read files through the local Viper store or cloud storage. |
 | [_storage_locks.py](../../src/viper/_storage_locks.py) | Prevent Viper from deleting files while workflows still need them. |
-| [_workspace_save.py](../../src/viper/_workspace_save.py) | Inspect registered workspace snapshots and resume or enroll missing cloud publications. |
+| [_workspace_save.py](../../src/viper/_workspace_save.py) | Inspect registered workspace snapshots and ontology records; resume or enroll missing cloud publications. |
 | [_storage_registry.py](../../src/viper/_storage_registry.py) | Save snapshot file lists and track their known local copies. |
 | [_verified_cache.py](../../src/viper/_verified_cache.py) | Check file bytes and save checked files in the local cache. |
 | [retention.py](../../src/viper/retention.py) | Keep artifact preferences and remove eligible managed local copies. |
@@ -220,6 +220,8 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [cloud.py](../../src/viper/cloud.py) | Publish copies of saved runs and provide cloud storage and retrieval across providers. |
 | [_cloud.py](../../src/viper/_cloud.py) | Define the cloud storage interface and shared upload and download logic. |
 | [_discovery.py](../../src/viper/_discovery.py) | Read and write the cloud discovery index. |
+| [_ontology_cloud.py](../../src/viper/_ontology_cloud.py) | Capture incremental ontology packs and merge authenticated cloud records. |
+| [_ontology_pack.py](../../src/viper/_ontology_pack.py) | Define the canonical ontology payload and index carried by immutable snapshots. |
 | [_gcs_progress.py](../../src/viper/_gcs_progress.py) | Report Google Cloud Storage transfer progress independently of the Google client library. |
 | [gcs.py](../../src/viper/gcs.py) | Store sealed VIPER revisions in Google Cloud Storage. |
 | [huggingface.py](../../src/viper/huggingface.py) | Store sealed VIPER revisions in Hugging Face repositories. |
