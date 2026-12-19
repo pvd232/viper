@@ -90,10 +90,21 @@ journal before committing it:
 python -m viper.markdown_math experiments/cpu_quickstart/JOURNAL.md
 ```
 
-Use `$...$` for inline math, standalone `$$` lines or fenced `math` for
-displays, and `\mathrm` for upright function names. Journal publication checks
-these delimiters, balanced TeX groups, matching environments, and the GitHub
-macro restriction before recording journal evidence. The static check supplements inspection in the target Markdown preview.
+Use `$...$` for simple inline math and GitHub's protected dollar/backtick form
+for expressions with Markdown-sensitive underscores or asterisks:
+
+```markdown
+$`B^{(b)}_Q`$ and $`3\epsilon_{\mathrm{dtype}}`$
+```
+
+The guard requires this protected form when an unescaped emphasis mark could
+become Markdown formatting. Ordinary intraword subscripts such as `$x_i$`
+remain valid. See [GitHub's mathematical expression guide](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/writing-mathematical-expressions).
+Use standalone `$$` lines or fenced `math` for displays, and `\mathrm` for
+upright function names. Journal publication checks delimiters, balanced TeX
+groups, matching environments, Markdown emphasis collisions, and the GitHub
+macro restriction before recording journal evidence. The static check
+supplements inspection in the target Markdown preview.
 Prefer Question and hypothesis, Inputs and provenance, Formal methodology,
 Results or Observations, Interpretation and decision, and, when useful, Evidence
 and verification scope. The API enforces only provenance, a populated methods

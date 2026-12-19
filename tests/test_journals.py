@@ -279,6 +279,12 @@ def test_template_binding_is_exact_and_preserves_other_bytes() -> None:
         ),
         (_PROVENANCE + "## Methods\n" + r"\(x\)", "chat delimiters"),
         (_PROVENANCE + "## Methods\n$x", "unbalanced dollar"),
+        (
+            _PROVENANCE
+            + "## Methods\n"
+            + r"$B^{(b)}_Q$ and $3\epsilon_{\mathrm{dtype}}$",
+            "Markdown-sensitive inline math",
+        ),
     ],
 )
 def test_invalid_journal_rejected_before_publication(

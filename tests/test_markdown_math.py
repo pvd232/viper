@@ -51,3 +51,49 @@ def test_accepts_multiline_groups_escaped_braces_and_environments() -> None:
         r"$\left\{x\mid x\in\mathbb{R}\right\}$"
         + "\n$$\n\\begin{aligned}\nx &= \\frac{1}{\n2}\n\\end{aligned}\n$$\n"
     )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        r"$3\epsilon_{\mathrm{dtype}}$",
+        r"$B^{(b)}_Q$",
+        r"$B^{(b)}_0$ is the intercept; $3\epsilon_{\mathrm{dtype}}$ is the tolerance.",
+        r"$x^*$ and $y^*$",
+    ],
+)
+def test_rejects_inline_markdown_emphasis_collisions(text: str) -> None:
+    """Require protected syntax for inline TeX that can become Markdown emphasis."""
+    with pytest.raises(ValueError, match=r"line 1: Markdown-sensitive inline math"):
+        validate_markdown_math(text)
+
+
+def test_accepts_protected_inline_math_and_literal_code() -> None:
+    """Accept GitHub's protected form without losing literal-code isolation."""
+    validate_markdown_math(
+        r"$`B^{(b)}_0`$ is the intercept; $`3\epsilon_{\mathrm{dtype}}`$ "
+        r"is the tolerance. $`B^{(b)}_Q`$, $x_i$, $\text{a\_b}$, $x * y$."
+        "\n"
+        r"$`x^*`$ and $`\sqrt{\$4}`$ and ``$`\frac{x}{`$``."
+        "\n\n"
+        "$$\nx_{i}=y^{(b)}_Q\n$$\n\n```math\nx_{i}=y^{(b)}_Q\n```\n"
+    )
+    validate_markdown_math(r"$`B^{(b)}_Q`$")
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        (r"$`\frac{x}{y`$", "TeX"),
+        (r"$`\begin{aligned}x\end{matrix}`$", "TeX"),
+        (r"$`\operatorname{phase}(x)`$", "operatorname"),
+        (r"$`\(x\)`$", "chat delimiters"),
+        (r"$`x$y`$", "nested dollar"),
+        (r"$`x_{i}`", "unbalanced dollar"),
+        ("$$\n$`x_{i}`$\n$$", "nested dollar"),
+    ],
+)
+def test_validates_protected_math_payloads(text: str, error: str) -> None:
+    """Apply the existing math checks inside protected inline expressions."""
+    with pytest.raises(ValueError, match=error):
+        validate_markdown_math(text)

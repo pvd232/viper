@@ -9,6 +9,9 @@ _CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 _CHAT_MATH = re.compile(r"(?<!\\)\\[()\[\]]")
 _GITHUB_MACRO = re.compile(r"(?<!\\)\\operatorname\*?\b")
 _DOLLAR = re.compile(r"(?<!\\)\$+")
+_PROTECTED_MATH = re.compile(r"(?<![\\$])\$`([^`]+)`\$(?!\$)")
+_INLINE_MATH = re.compile(f"{_PROTECTED_MATH.pattern}|{_DOLLAR.pattern}")
+_EMPHASIS = re.compile(r"\\.|_+|\*+")
 
 
 _TEX_TOKEN = re.compile(r"\\[a-zA-Z]+|\\.|[{}]")
@@ -36,6 +39,32 @@ def _validate_tex_structure(text: str, line: int) -> None:
             raise ValueError(f"line {line}: mismatched TeX environment {name}")
     if environments:
         raise ValueError(f"line {line}: unclosed TeX environment {environments[-1]}")
+
+
+def _mask_literal_code(match: re.Match[str]) -> str:
+    """Keep GitHub's dollar/backtick math while masking ordinary code spans."""
+    start, end = match.span()
+    if start > 0 and _PROTECTED_MATH.fullmatch(match.string, start - 1, end + 1):
+        return match[0]
+    return " " * len(match[0])
+
+
+def _validate_inline_emphasis(text: str, line: int) -> None:
+    """Require protected math where Markdown could consume TeX emphasis marks."""
+    for match in _EMPHASIS.finditer(text):
+        marker = match[0][0]
+        if marker == "\\":
+            continue
+        before = text[match.start() - 1] if match.start() else "$"
+        after = text[match.end()] if match.end() < len(text) else "$"
+        if before.isspace() and after.isspace():
+            continue
+        if marker == "_" and before.isalnum() and after.isalnum():
+            continue
+        raise ValueError(
+            f"line {line}: Markdown-sensitive inline math; "
+            "use $`...`$ to protect underscores or asterisks"
+        )
 
 
 def validate_markdown_math(text: str) -> None:
@@ -71,7 +100,7 @@ def validate_markdown_math(text: str) -> None:
             fence, math_fence = match[1], match[2].strip() == "math"
             math_start = number
             continue
-        content = _CODE.sub("", line)
+        content = _CODE.sub(_mask_literal_code, line)
         if _CHAT_MATH.search(content):
             raise ValueError(
                 f"line {number}: use $...$ or $$...$$ in Markdown, not chat delimiters"
@@ -86,7 +115,7 @@ def validate_markdown_math(text: str) -> None:
                 math_lines.clear()
                 display = None
             continue
-        tokens = tuple(_DOLLAR.finditer(content))
+        tokens = tuple(_INLINE_MATH.finditer(content))
         if display is not None:
             if tokens:
                 raise ValueError(
@@ -97,6 +126,14 @@ def validate_markdown_math(text: str) -> None:
         opened: str | None = None
         span_start = 0
         for token in tokens:
+            protected = token[1]
+            if protected is not None:
+                if opened is not None or _DOLLAR.search(protected):
+                    raise ValueError(
+                        f"line {number}: nested dollar delimiter in protected math"
+                    )
+                _validate_tex_structure(protected, number)
+                continue
             delimiter = token[0]
             if delimiter not in ("$", "$$") or (
                 opened is not None and opened != delimiter
@@ -106,7 +143,10 @@ def validate_markdown_math(text: str) -> None:
                 opened = delimiter
                 span_start = token.end()
             else:
-                _validate_tex_structure(content[span_start : token.start()], number)
+                span = content[span_start : token.start()]
+                _validate_tex_structure(span, number)
+                if opened == "$":
+                    _validate_inline_emphasis(span, number)
                 opened = None
         if opened is not None:
             raise ValueError(f"line {number}: unbalanced dollar math delimiter")
