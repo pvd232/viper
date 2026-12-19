@@ -15,7 +15,13 @@ from .api import (
     StatusSuccess,
 )
 from .artifacts import ArtifactStorageStatus
-from .catalog import CatalogArtifact, CatalogPage
+from .catalog import (
+    CatalogArtifact,
+    CatalogBenchmark,
+    CatalogMeasurement,
+    CatalogPage,
+    CatalogRun,
+)
 from .references import (
     GitFileRef,
     ResolvedFileRef,
@@ -23,6 +29,7 @@ from .references import (
     is_huggingface_file,
     is_local_file,
 )
+from .runtime import PythonEnvironmentDiagnosis
 from .serialization import document_digest
 
 
@@ -286,3 +293,88 @@ def render_execution(result: ExecutionReceipt) -> str:
         if result.publication_path:
             rows.append(("Publication", str(result.publication_path)))
     return _table(("VIPER", "STATUS"), rows)
+
+
+def render_environment(diagnosis: PythonEnvironmentDiagnosis) -> str:
+    """Display environment health and exact conflicts instead of distribution JSON."""
+    lines = [
+        f"Python environment: {'healthy' if diagnosis.healthy else 'unhealthy'}",
+        f"Interpreter: {diagnosis.interpreter}",
+        f"Version: {diagnosis.python_version}",
+        f"Installed distributions: {len(diagnosis.distributions)}",
+    ]
+    if diagnosis.violations:
+        lines.append("Violations: " + ", ".join(diagnosis.violations))
+    for name, installations in sorted(diagnosis.conflicts.items()):
+        lines.append(f"  {name}:")
+        lines.extend(f"    {item.version} at {item.root}" for item in installations)
+    return "\n".join(lines)
+
+
+def render_catalog_page(
+    page: CatalogPage[CatalogRun]
+    | CatalogPage[CatalogMeasurement]
+    | CatalogPage[CatalogBenchmark],
+) -> str:
+    """Give each scientific catalog a compact table with full immutable identifiers."""
+    if not page.items:
+        return _page("No matching results.", page.next_cursor)
+    first = page.items[0]
+    if isinstance(first, CatalogRun):
+        headers = (
+            "RUN ID",
+            "EXPERIMENT",
+            "VARIANT",
+            "REPLICATE",
+            "STATUS",
+            "COMPLETED",
+        )
+        rows = [
+            (
+                str(item.run_id),
+                item.experiment_id,
+                item.variant_id,
+                item.replicate_id,
+                item.status,
+                item.completed_at.strftime("%Y-%m-%d %H:%M"),
+            )
+            for item in page.items
+            if isinstance(item, CatalogRun)
+        ]
+    elif isinstance(first, CatalogMeasurement):
+        headers = ("RUN ID", "STAGE", "METRIC", "VALUE", "EPOCH", "STEP")
+        rows = [
+            (
+                str(item.run_id),
+                item.stage_id,
+                item.metric_id,
+                str(item.value),
+                str(item.epoch) if item.epoch is not None else "-",
+                str(item.step) if item.step is not None else "-",
+            )
+            for item in page.items
+            if isinstance(item, CatalogMeasurement)
+        ]
+    else:
+        headers = (
+            "BENCHMARK",
+            "STATUS",
+            "METRIC",
+            "CANDIDATE",
+            "CONFIRMATION",
+            "MATCH",
+        )
+        rows = [
+            (
+                item.benchmark_id,
+                item.status,
+                metric.metric_id,
+                str(metric.candidate_value),
+                str(metric.confirmation_value),
+                "yes" if metric.matched else "no",
+            )
+            for item in page.items
+            if isinstance(item, CatalogBenchmark)
+            for metric in item.metrics
+        ]
+    return _page(_table(headers, rows), page.next_cursor)

@@ -57,6 +57,8 @@ from ._terminal import (
     read_run_document,
     run_key,
 )
+from ._workspace_save import SaveResult, WorkspaceStatus, save_workspace
+from ._workspace_save import workspace_status as observe_workspace_status
 from .artifact_values import ArtifactPointer, StageArtifactRef
 from .artifacts import ArtifactStorageStatus, artifact_storage, artifact_storage_many
 from .artifacts import artifact as saved_artifact
@@ -201,6 +203,8 @@ OperationName = Literal[
     "verify_paper",
     "env_doctor",
     "restore",
+    "save",
+    "workspace_status",
     "artifact_policy",
     "artifact_status",
     "plan_diff",
@@ -532,6 +536,8 @@ PublishRunJournalSuccess = Response[
     Literal["publish_run_journal"], JournalPublicationResult
 ]
 RestoreSuccess = Response[Literal["restore"], RestoreResult]
+SaveSuccess = Response[Literal["save"], SaveResult]
+WorkspaceStatusSuccess = Response[Literal["workspace_status"], WorkspaceStatus]
 RetryPublicationSuccess = Response[Literal["retry_publication"], PublicationStatus]
 RunManySuccess = Response[Literal["run_many"], ExperimentExecutionResult]
 RunSuccess = RunCompletion[Literal["run"]]
@@ -643,6 +649,8 @@ def requires_git_root(operation: OperationName) -> bool:
     """Allow catalog queries and sync in configuration-only workspaces."""
     return operation not in {
         "artifact_policy",
+        "save",
+        "workspace_status",
         "artifact_status",
         "catalog_sync",
         "get_schema",
@@ -1343,6 +1351,45 @@ def retry_publication(
         result = recover_publication(path)
     result = _public_publication_status(result)
     return RetryPublicationSuccess(operation="retry_publication", result=result)
+
+
+@_operation("workspace_status", "observe")
+def workspace_status(*, root: Path | None = None) -> WorkspaceStatusSuccess:
+    """Summarize registered snapshots and publication state without cloud I/O."""
+    workspace = _root(root, "workspace_status")
+    with _errors("workspace_status", root=workspace):
+        return WorkspaceStatusSuccess(
+            operation="workspace_status", result=observe_workspace_status(workspace)
+        )
+
+
+@_operation("save", "execute")
+def save(
+    *,
+    root: Path | None = None,
+    plan: Annotated[bool, Field(description="Preview without uploading.")] = False,
+    timeout_seconds: Annotated[
+        float | None, Field(gt=0, description="Maximum publication wait in seconds.")
+    ] = None,
+) -> SaveSuccess:
+    """Publish unsaved workspace snapshots and finish unfinished cloud operations."""
+    workspace = _root(root, "save")
+    try:
+        with _errors("save", root=workspace):
+            return SaveSuccess(
+                operation="save",
+                result=save_workspace(
+                    workspace, plan=plan, timeout_seconds=timeout_seconds
+                ),
+            )
+    except ViperError as error:
+        if isinstance(error.__cause__, PublicationError) and str(
+            error.__cause__
+        ).startswith(("Configure storage.destination", "Another viper save")):
+            raise _application_error(
+                "save", "invalid_request", str(error.__cause__)
+            ) from error
+        raise
 
 
 @_operation("export_run", "excluded")

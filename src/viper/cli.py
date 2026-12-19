@@ -9,6 +9,7 @@ import sys
 from argparse import ArgumentParser
 from contextlib import redirect_stdout
 from datetime import datetime
+from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
@@ -16,6 +17,8 @@ from ._cli_render import (
     ExecutionReceipt,
     render_artifact_status,
     render_artifacts,
+    render_catalog_page,
+    render_environment,
     render_execution,
 )
 from ._deferred import mcp
@@ -27,14 +30,21 @@ from .api import (
     CatalogArtifact,
     CatalogPage,
     CompareRunsSuccess,
+    EnvDoctorSuccess,
     OperationName,
     Response,
+    SaveSuccess,
+    SearchBenchmarksSuccess,
+    SearchMeasurementsSuccess,
+    SearchRunsSuccess,
     SuccessModel,
     ViperFailure,
+    WorkspaceStatusSuccess,
     dispatch,
     result_json_bytes,
 )
 from .inspection import Change
+from .runtime import PythonEnvironmentDiagnosis
 from .serialization import document_digest
 
 RootArg = Literal["root", "left_root", "right_root"]
@@ -42,6 +52,133 @@ RootArg = Literal["root", "left_root", "right_root"]
 
 class CliParseError(ValueError):
     """Carry one command-line syntax failure into the result renderer."""
+
+
+# Root help follows the user workflow instead of the API registration order.
+_COMMAND_GROUPS = (
+    (
+        "Artifacts and cloud storage",
+        (
+            "save",
+            "search-artifacts",
+            "artifact-status",
+            "artifact-policy",
+            "restore",
+            "catalog-sync",
+            "publication-status",
+            "retry-publication",
+        ),
+    ),
+    (
+        "Run experiments",
+        (
+            "run",
+            "stage",
+            "run-many",
+            "retry",
+            "status",
+            "preflight",
+            "freeze-stage-plan",
+            "execute-benchmark",
+        ),
+    ),
+    (
+        "Find and inspect evidence",
+        (
+            "search-runs",
+            "search-measurements",
+            "search-benchmarks",
+            "compare-runs",
+            "plan-diff",
+            "lineage",
+            "export-run",
+            "catalog-refresh",
+        ),
+    ),
+    (
+        "Verify evidence",
+        (
+            "verify-run",
+            "verify-benchmark",
+            "verify-pointer",
+            "validate-stage",
+            "validate-resolved-stage",
+            "validate-run",
+        ),
+    ),
+    (
+        "Workspace and publishing",
+        ("init", "workspace-status", "env", "paper", "knowledge"),
+    ),
+    ("Developer tools", ("capabilities", "schema", "mcp")),
+)
+
+
+_ALIASES = {
+    "artifacts": ("search-artifacts",),
+    "runs": ("search-runs",),
+    "measurements": ("search-measurements",),
+    "benchmarks": ("search-benchmarks",),
+    "sync": ("catalog-sync",),
+    "doctor": ("env", "doctor"),
+}
+
+
+def _expand_alias(words: list[str]) -> list[str]:
+    """Expand intuitive short names while retaining the original operation names."""
+    if words and words[0] in _ALIASES:
+        return [*_ALIASES[words[0]], *words[1:]]
+    return words
+
+
+def _command_help(commands: argparse._SubParsersAction) -> str:
+    """Group the actual parser descriptions, including newly added commands."""
+    descriptions = {action.dest: action.help for action in commands._choices_actions}
+    width = max(map(len, descriptions))
+    lines = []
+    for heading, names in _COMMAND_GROUPS:
+        lines.extend(("", heading + ":"))
+        for name in names:
+            if name in descriptions:
+                lines.append(f"  {name:<{width}}  {descriptions.pop(name)}")
+    if descriptions:
+        lines.extend(("", "Other commands:"))
+        for name, description in descriptions.items():
+            lines.append(f"  {name:<{width}}  {description}")
+    lines.extend(
+        (
+            "",
+            "Examples:",
+            "  viper save                              Publish unsaved artifacts",
+            "  viper save --plan                       Preview pending publication",
+            "  viper artifacts --artifact atlas         Find an artifact",
+            "  viper artifact-status --artifact atlas  Check local/cloud availability",
+            "  viper doctor                            Diagnose the environment",
+            "",
+            "Use viper help COMMAND (or viper COMMAND --help) for options.",
+        )
+    )
+    return "\n".join(lines).lstrip()
+
+
+def _help_parser(parser: ArgumentParser, words: list[str]) -> ArgumentParser:
+    """Resolve a command path, without dispatching or interpreting operands."""
+    for word in words:
+        commands = next(
+            (
+                action
+                for action in parser._actions
+                if isinstance(action, argparse._SubParsersAction)
+            ),
+            None,
+        )
+        if commands is None or word not in commands.choices:
+            choices = () if commands is None else tuple(commands.choices)
+            matches = get_close_matches(word, choices, n=1, cutoff=0.5)
+            suggestion = f" Did you mean '{matches[0]}'?" if matches else ""
+            raise CliParseError(f"Unknown command '{word}'.{suggestion}")
+        parser = commands.choices[word]
+    return parser
 
 
 class ViperArgumentParser(ArgumentParser):
@@ -255,13 +392,35 @@ def _write_json_sidecar(path: Path, value: dict[str, Any]) -> None:
     )
 
 
-def _add_artifact_filters(parser: ArgumentParser) -> None:
-    """Share repeatable catalog filters between artifact discovery and observation."""
-    for flag, field, meaning in (
+_SEARCH_FILTERS = {
+    "search-runs": (("status", "statuses", "run status"),),
+    "search-artifacts": (
         ("artifact", "artifact_names", "output name"),
         ("stage", "stage_ids", "producer stage ID"),
-        ("run", "run_ids", "full run ID"),
         ("role", "data_roles", "data role: train, tune, test, or benchmark"),
+    ),
+    "search-measurements": (
+        ("metric", "metric_ids", "metric ID"),
+        ("stage", "stage_ids", "producer stage ID"),
+        ("origin", "origins", "measurement origin"),
+    ),
+    "search-benchmarks": (
+        ("benchmark", "benchmark_ids", "benchmark ID"),
+        ("metric", "metric_ids", "metric ID"),
+        ("status", "statuses", "benchmark status"),
+    ),
+}
+_QUERY_FIELDS = {
+    field for filters in _SEARCH_FILTERS.values() for _, field, _ in filters
+} | {"run_ids", "variant_ids", "experiment_id", "limit", "cursor"}
+
+
+def _add_catalog_filters(parser: ArgumentParser, command: str) -> None:
+    """Expose common selectors without requiring users to construct JSON."""
+    for flag, field, meaning in (
+        ("run", "run_ids", "full run ID"),
+        ("variant", "variant_ids", "variant ID"),
+        *_SEARCH_FILTERS[command],
     ):
         parser.add_argument(
             f"--{flag}",
@@ -269,9 +428,14 @@ def _add_artifact_filters(parser: ArgumentParser) -> None:
             action="append",
             default=argparse.SUPPRESS,
             metavar=flag.upper(),
-            help=f"exact {meaning}; repeat to include several values "
-            "(default: all values)",
+            help=f"exact {meaning}; repeat to include several values",
         )
+    parser.add_argument(
+        "--experiment",
+        dest="experiment_id",
+        default=argparse.SUPPRESS,
+        help="exact experiment ID",
+    )
     parser.add_argument(
         "--limit",
         type=int,
@@ -290,18 +454,21 @@ def build_parser() -> ArgumentParser:
     parser = ViperArgumentParser(
         prog="viper",
         description="Discover, inspect, and manage reproducible experiment evidence.",
-        epilog="Use viper COMMAND --help for arguments and defaults. "
-        "Artifact workflow: search-artifacts -> artifact-status -> artifact-policy. "
-        "Reference: https://github.com/pvd232/viper/blob/main/docs/reference/cli.md",
+        usage="viper [--json] COMMAND [ARGS]",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--json",
         action="store_true",
         dest="json_output",
-        help="emit one compact typed result or failure on stdout; place before "
-        "the subcommand (default: summaries, artifact tables or indented JSON)",
+        help="emit one compact typed result or failure on stdout",
     )
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(
+        dest="command",
+        required=True,
+        metavar="COMMAND",
+        help=argparse.SUPPRESS,
+    )
 
     def rooted(
         name: str,
@@ -452,8 +619,8 @@ def build_parser() -> ArgumentParser:
             help="typed query as one JSON object "
             "(default: {}, all matches, 50 per page)",
         )
+        _add_catalog_filters(search, name)
         if name == "search-artifacts":
-            _add_artifact_filters(search)
             search.epilog = (
                 "Repeated values within one filter are alternatives; different filters "
                 "intersect.\nAssign each field through --query or its flag, once. "
@@ -582,6 +749,24 @@ def build_parser() -> ArgumentParser:
         help="diagnose strict Python-environment violations",
     )
 
+    save = rooted("save", "publish all unsaved tracked artifacts and wait")
+    save.add_argument(
+        "--plan", action="store_true", help="show pending work without uploading"
+    )
+    save.add_argument(
+        "--timeout-seconds",
+        type=float,
+        help="maximum wait for publication (default: wait until finished)",
+    )
+    save.epilog = (
+        "Uses the workspace's configured ViperCloud destination. Existing verified "
+        "copies are reused; unfinished publication operations are resumed.\n"
+        "Examples:\n"
+        "  viper save\n"
+        "  viper save --plan\n"
+        "  viper save --timeout-seconds 600 --json"
+    )
+
     restore = rooted(
         "restore", "restore verified artifacts from one successful run", infer=True
     )
@@ -689,7 +874,7 @@ def build_parser() -> ArgumentParser:
         help="artifact query JSON; a nonempty object selects paged mode "
         "(default: {}, all matches, 50 per page)",
     )
-    _add_artifact_filters(artifact_status)
+    _add_catalog_filters(artifact_status, "search-artifacts")
     artifact_status.add_argument(
         "--paths",
         dest="show_paths",
@@ -729,17 +914,18 @@ def build_parser() -> ArgumentParser:
         infer=True,
     )
 
-    status = rooted("status", "read the latest durable state of one local attempt")
-    selection = status.add_mutually_exclusive_group(required=True)
+    rooted("workspace-status", "summarize tracked evidence and cloud publication")
+    status = rooted("status", "show workspace status or inspect one run")
+    selection = status.add_mutually_exclusive_group()
     selection.add_argument(
         "path",
         nargs="?",
         type=Path,
-        help="attempt journal path; choose this or --run-id",
+        help="attempt journal path (omit for workspace status)",
     )
     selection.add_argument(
         "--run-id",
-        help="full local run ID whose latest journal will be read; choose this or path",
+        help="full local run ID whose latest journal will be read",
     )
 
     for name, help_text in (
@@ -790,6 +976,7 @@ def build_parser() -> ArgumentParser:
         "--package",
         help="Python import package (default: normalized workspace directory name)",
     )
+    parser.epilog = _command_help(commands)
     return parser
 
 
@@ -826,6 +1013,10 @@ def _operation_and_payload(
             command = "publish-run-journal"
         else:
             command = f"{knowledge_command}-knowledge"
+    if command == "status" and not values.get("path") and not values.get("run_id"):
+        command = "workspace-status"
+        values.pop("path", None)
+        values.pop("run_id", None)
     operation = CLI_OPERATION_REGISTRY[command]
     if operation == "restore":
         reference = values.pop("run_reference")
@@ -839,17 +1030,16 @@ def _operation_and_payload(
             selectors.append({"stage_id": stage_id, "artifact_name": artifact_name})
         values["artifacts"] = selectors
         values["repository_root"] = values.pop("root")
-    if operation in {"search_artifacts", "artifact_status"}:
+    if operation in {
+        "search_artifacts",
+        "artifact_status",
+        "search_runs",
+        "search_measurements",
+        "search_benchmarks",
+    }:
         explicit_query = bool(values["query"])
         query = values["query"].copy()
-        for field in (
-            "artifact_names",
-            "stage_ids",
-            "run_ids",
-            "data_roles",
-            "limit",
-            "cursor",
-        ):
+        for field in sorted(_QUERY_FIELDS):
             if field in values:
                 if field in query:
                     raise CliParseError(
@@ -917,6 +1107,52 @@ def _render(
     """Write one result to its declared channel and return an exit status."""
     if json_output:
         sys.stdout.buffer.write(result_json_bytes(result))
+    elif isinstance(result, ViperFailure):
+        print(f"Error: {result.message} [{result.code}]", file=sys.stderr)
+        if result.operation == "env_doctor" and "diagnosis" in result.details:
+            diagnosis = PythonEnvironmentDiagnosis.model_validate(
+                result.details["diagnosis"]
+            )
+            print(render_environment(diagnosis), file=sys.stderr)
+        for key, value in result.details.items():
+            if result.operation == "env_doctor" and key == "diagnosis":
+                continue
+            print(f"  {key}: {value}", file=sys.stderr)
+        for warning in result.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+    elif isinstance(result, EnvDoctorSuccess):
+        print(render_environment(result.result))
+    elif isinstance(
+        result, SearchRunsSuccess | SearchMeasurementsSuccess | SearchBenchmarksSuccess
+    ):
+        print(render_catalog_page(result.result))
+        for warning in result.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+    elif isinstance(result, WorkspaceStatusSuccess):
+        status = result.result
+        print(f"Workspace: {status.root}")
+        print(f"Destination: {status.destination}")
+        print(
+            f"Snapshots: {status.snapshots} tracked · {status.resident} cloud-backed "
+            f"· {status.unsaved} unsaved"
+        )
+        print(
+            f"Publication: {status.active_operations} active · "
+            f"{status.pending_operations} pending · {status.failed_operations} failed"
+        )
+        if status.unsaved or status.pending_operations or status.failed_operations:
+            print("Run viper save to publish pending artifacts.")
+    elif isinstance(result, SaveSuccess):
+        saved = result.result
+        print(
+            f"Save: {saved.status} · {saved.resident} already resident · "
+            f"{saved.unsaved} snapshot(s) needed saving · "
+            f"{saved.pending_operations} pending publication(s)"
+        )
+        for path in saved.incomplete_operations:
+            print(f"  Incomplete: {path}")
+        if saved.status == "plan":
+            print("Preview only. Run viper save to publish.")
     elif isinstance(result, Response) and result.operation in {
         "build_paper",
         "verify_paper",
@@ -947,6 +1183,8 @@ def _render(
     if isinstance(result, ViperFailure):
         return 1
     assert isinstance(result, SuccessModel)
+    if isinstance(result, SaveSuccess) and result.result.status == "incomplete":
+        return 1
     if result.operation == "preflight" and not getattr(result, "result").ready:
         return 1
     return 0
@@ -955,9 +1193,27 @@ def _render(
 def main(argv: list[str] | None = None) -> int:
     """Parse, dispatch, and render one VIPER command."""
     arguments = list(sys.argv[1:] if argv is None else argv)
-    json_output = "--json" in arguments
+    boundary = arguments.index("--") if "--" in arguments else len(arguments)
+    json_output = "--json" in arguments[:boundary]
+    if json_output:
+        arguments = [
+            "--json",
+            *(arg for arg in arguments[:boundary] if arg != "--json"),
+            *arguments[boundary:],
+        ]
     parser = build_parser()
+    help_words = arguments[1:] if json_output else arguments
     try:
+        if not arguments or help_words[:1] == ["help"]:
+            target = _help_parser(parser, _expand_alias(help_words[1:]))
+            target.print_help()
+            return 0
+        expanded = _expand_alias(help_words)
+        if not json_output and expanded in (["paper"], ["knowledge"], ["env"]):
+            _help_parser(parser, expanded).print_help()
+            return 0
+        arguments = ["--json", *expanded] if json_output else expanded
+        help_words = expanded
         parsed = parser.parse_args(arguments)
         request = None if parsed.command == "mcp" else _operation_and_payload(parsed)
     except CliParseError as exc:
@@ -969,8 +1225,34 @@ def main(argv: list[str] | None = None) -> int:
         )
         if json_output:
             return _render(failure, json_output=True)
-        parser.print_usage(sys.stderr)
-        return _render(failure, json_output=False)
+        message = str(exc)
+        # argparse prints every command choice even for a simple typo.
+        if "invalid choice:" in message and message.startswith(
+            (
+                "argument COMMAND:",
+                "argument command:",
+                "argument paper_command:",
+                "argument environment_command:",
+                "argument knowledge_command:",
+            )
+        ):
+            message = message.split(" (choose from", 1)[0]
+        print(f"Error: {message}", file=sys.stderr)
+        path = []
+        target = parser
+        for word in help_words:
+            if word.startswith("-"):
+                break
+            try:
+                target = _help_parser(target, [word])
+            except CliParseError as error:
+                if not path and "invalid choice:" in message:
+                    print(str(error), file=sys.stderr)
+                break
+            path.append(word)
+        suffix = " ".join(path)
+        print(f"Try: viper help{(' ' + suffix) if suffix else ''}", file=sys.stderr)
+        return 1
 
     if request is None:
         try:

@@ -4,17 +4,53 @@ The installed `viper` command maps each subcommand to one typed operation.
 
 ## Output mode
 
-`search-artifacts` and `artifact-status` print compact tables. Add `--paths` to
-`artifact-status` for labeled local and recorded cloud locations. The commands
-`run`, `stage`, `retry`, `status`, `publication-status` and `retry-publication`
-print concise receipts. Other commands print indented JSON. Put `--json` before any subcommand
-for its typed success or failure document in compact JSON:
+Run `viper` or `viper help` for grouped commands and examples. Use
+`viper help COMMAND` for options, including nested commands.
+
+The catalog searches and `artifact-status` print compact tables. Add `--paths`
+to `artifact-status` for labeled local and recorded cloud locations. `save`,
+`status`, `doctor` and the single-run execution and publication commands print
+concise summaries. Structured evidence tools retain indented JSON. Add
+`--json` before or after the command for its typed success or failure document.
 
 ```bash
 viper --json verify-run path/to/resolved.yaml \
   --root . \
   --trust-source https://github.com/example/workspace
 ```
+
+## Save the workspace
+
+```bash
+viper status
+viper save --plan
+viper save
+viper save --timeout-seconds 600
+```
+
+`status` summarizes registered snapshots and recorded publication operations.
+It performs no cloud transfers. `status --run-id RUN_ID` inspects one run.
+
+`save` scans registered immutable snapshots and publication journals in the
+current workspace. It resumes unfinished cloud operations at their original
+targets and admits unqueued, unbacked local snapshots to the configured
+`storage.destination`. It reuses recorded verified copies and does not hash
+or upload their payloads again. Cloud references are already resident.
+Once the operation completes, the usual publication worker has verified the
+new copies and indexed their discovery metadata. Existing retention settings
+continue to apply; save does not change them.
+
+`--plan` previews the work without uploading. The optional timeout bounds the
+foreground wait; pending work remains recoverable. An active workflow or a
+failed or timed-out publication causes an incomplete result and nonzero exit
+status. Run save again after fixing the failure or closing the workflow.
+Use `publication-status` for details about an individual operation.
+
+The scan covers the immutable file and run snapshots tracked in the storage
+registry, including sealed measurement evidence. Standalone scientific records
+that exist only in the local ontology database have no cloud snapshot yet.
+Save neither copies arbitrary untracked files nor claims a fresh remote
+availability check for previously verified copies.
 
 ## Follow a run
 
@@ -43,11 +79,11 @@ the journal, so a quiet stage can continue to run after the last event.
 
 | Goal | Commands |
 | --- | --- |
-| Create and inspect a workspace | `init`, `capabilities`, `schema`, `env doctor` |
+| Create and inspect a workspace | `init`, `status`, `doctor`, `capabilities`, `schema` |
 | Author, validate or execute plans | `validate-stage`, `validate-resolved-stage`, `validate-run`, `preflight`, `freeze-stage-plan`, `stage`, `run`, `run-many`, `retry` |
 | Verify evidence | `verify-run`, `verify-benchmark`, `verify-pointer`, `execute-benchmark` |
-| Inspect and recover runs | `status`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `artifact-policy`, `artifact-status`, `export-run`, `publication-status`, `retry-publication` |
-| Build and query the catalog | `catalog-refresh`, `search-runs`, `search-artifacts`, `search-measurements`, `search-benchmarks` |
+| Inspect and recover runs | `status --run-id RUN_ID`, `save`, `plan-diff`, `compare-runs`, `lineage`, `restore`, `artifact-policy`, `artifact-status`, `export-run`, `publication-status`, `retry-publication` |
+| Build and query the catalog | `sync`, `catalog-refresh`, `runs`, `artifacts`, `measurements`, `benchmarks` |
 | Publish and query knowledge | `knowledge refresh`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |
 
@@ -58,7 +94,7 @@ defaults, and selection rules. Required operands have no implicit value.
 
 | Argument | Default and effect |
 | --- | --- |
-| `--json` | Off. Put it before the subcommand to keep one typed result or failure on stdout; diagnostics use stderr. |
+| `--json` | Off. Place it before or after the command for one typed result or failure on stdout; diagnostics use stderr. |
 | `--root` | Discover the workspace from the selected record, or from the current directory for catalog commands and selections by run ID. An explicit value selects that workspace. |
 | `--left-root`, `--right-root` | Discover each comparison record's workspace independently; override either side explicitly when needed. |
 | `--trust-source URL` | Repeat for each approved executable source repository. Verification commands require explicit approval; execution commands already trust their current workspace and accept additional approvals. |
@@ -72,13 +108,20 @@ restore destinations, authoring inputs, knowledge records, and MCP access.
 ## Discover exact arguments
 
 ```bash
-viper --help
-viper run --help
-viper knowledge search --help
+viper
+viper help run
+viper help knowledge search
+viper artifacts --artifact atlas --limit 10
+viper runs --experiment experiment_id --status succeeded
+viper measurements --metric loss --run RUN_ID
 ```
 
-The parser in [`viper.cli`](../../src/viper/cli.py) is authoritative for command names,
-positional arguments, defaults, and option placement.
+The short commands `artifacts`, `runs`, `measurements`, `benchmarks`, `sync` and
+`doctor` map to `search-artifacts`, `search-runs`, `search-measurements`,
+`search-benchmarks`, `catalog-sync` and `env doctor`. Both forms work.
+All four catalog searches accept `--run`, `--experiment`, `--variant`,
+`--limit` and `--cursor`; other flags depend on the selected evidence type.
+The parser in [`viper.cli`](../../src/viper/cli.py) defines the arguments and defaults.
 
 ## Source trust
 

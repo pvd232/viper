@@ -207,6 +207,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_artifact_selection.py](../../src/viper/_artifact_selection.py) | Find a selected output and verify the run that produced it. |
 | [storage.py](../../src/viper/storage.py) | Save and read files through the local Viper store or cloud storage. |
 | [_storage_locks.py](../../src/viper/_storage_locks.py) | Prevent Viper from deleting files while workflows still need them. |
+| [_workspace_save.py](../../src/viper/_workspace_save.py) | Inspect registered workspace snapshots and resume or enroll missing cloud publications. |
 | [_storage_registry.py](../../src/viper/_storage_registry.py) | Save snapshot file lists and track their known local copies. |
 | [_verified_cache.py](../../src/viper/_verified_cache.py) | Check file bytes and save checked files in the local cache. |
 | [retention.py](../../src/viper/retention.py) | Keep artifact preferences and remove eligible managed local copies. |
