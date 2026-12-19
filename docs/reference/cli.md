@@ -153,7 +153,10 @@ recovery of the existing upload operation.
 
 ## Artifact discovery and storage
 
-Search by output name, producer stage, full run ID, or scientific data role:
+Search by output name, producer stage, full run ID, or scientific data role.
+Use the full ID directly with `restore`, `verify-run`, `lineage`, `compare-runs`
+and `export-run`; these commands also accept a manifest path or a ViperCloud run URI.
+For a selected restore, use `viper restore RUN_ID --artifact STAGE.ARTIFACT`.
 
 ```bash
 viper search-artifacts --artifact atlas --artifact cell_qc

@@ -491,8 +491,18 @@ class ViperCloudRunReference(APIModel):
     uri: ViperCloudRunUri
 
 
+class IndexedRunReference(APIModel):
+    """Select exactly one verified catalog run by its full ID."""
+
+    kind: Literal["run_id"] = "run_id"
+    run_id: RunId
+
+
+WireRunSelector = RunId | ViperCloudRunUri | Path | RunFile
+
+
 RestoreRequestReference = Annotated[
-    LocalRunPath | ViperCloudRunReference | RunFile,
+    LocalRunPath | ViperCloudRunReference | IndexedRunReference | RunFile,
     Field(discriminator="kind"),
 ]
 
@@ -732,7 +742,11 @@ def _request_adapter(
             annotation = hints[name]
             required = param.default is Parameter.empty
             if name in aliases and name != "root":
-                annotation = RestoreRequestReference if operation == "restore" else Path
+                annotation = (
+                    RestoreRequestReference
+                    if operation == "restore"
+                    else WireRunSelector
+                )
                 required = True
             if aliases and name == "trusted_source_repositories":
                 annotation = Annotated[frozenset[str], Field(min_length=1)]
@@ -789,6 +803,8 @@ def _operation(name: OperationName, effect: OperationEffect) -> _Operation:
                     value = value.path
                 elif isinstance(value, ViperCloudRunReference):
                     value = value.uri
+                elif isinstance(value, IndexedRunReference):
+                    value = value.run_id
                 request[parameter] = value
             return handler(**request)
 

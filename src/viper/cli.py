@@ -26,18 +26,27 @@ from ._progress import machine_output
 from .api import (
     OPERATIONS,
     APIModel,
+    ArtifactPolicySuccess,
     ArtifactStorageStatus,
     CatalogArtifact,
     CatalogPage,
+    CatalogRefreshSuccess,
+    CatalogSyncSuccess,
     CompareRunsSuccess,
     EnvDoctorSuccess,
+    InitWorkspaceSuccess,
     OperationName,
+    PreflightSuccess,
     Response,
+    RestoreSuccess,
+    RunManySuccess,
     SaveSuccess,
     SearchBenchmarksSuccess,
     SearchMeasurementsSuccess,
     SearchRunsSuccess,
     SuccessModel,
+    VerifyBenchmarkSuccess,
+    VerifyRunSuccess,
     ViperFailure,
     WorkspaceStatusSuccess,
     dispatch,
@@ -486,12 +495,22 @@ def build_parser() -> ArgumentParser:
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
         for path in paths:
+            run_selector = name in {
+                "verify-run",
+                "lineage",
+                "compare-runs",
+                "export-run",
+            }
             command.add_argument(
                 path,
-                type=Path,
-                help="saved publication operation JSON path"
-                if path == "operation_path"
-                else f"{path.replace('_', ' ')} YAML path",
+                type=str if run_selector else Path,
+                help=(
+                    "full run ID, resolved run YAML path, or viper:// run URI"
+                    if run_selector
+                    else "saved publication operation JSON path"
+                    if path == "operation_path"
+                    else f"{path.replace('_', ' ')} YAML path"
+                ),
             )
         for root in roots:
             add_root(command, root, infer_from_path=infer)
@@ -772,10 +791,12 @@ def build_parser() -> ArgumentParser:
     )
     restore.add_argument(
         "run_reference",
-        help="successful run YAML path or immutable viper:// run URI",
+        help="full run ID, successful run YAML path, or immutable viper:// run URI",
     )
     restore.add_argument(
+        "--artifact",
         "--artifacts",
+        dest="artifacts",
         nargs="+",
         default=[],
         type=parse_artifact_selector,
@@ -1023,6 +1044,8 @@ def _operation_and_payload(
         values["run_reference"] = (
             {"kind": "viper_cloud_uri", "uri": reference}
             if reference.startswith("viper://")
+            else {"kind": "run_id", "run_id": reference}
+            if re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", reference)
             else {"kind": "local_path", "path": reference}
         )
         selectors = []
@@ -1128,6 +1151,54 @@ def _render(
         print(render_catalog_page(result.result))
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
+    elif isinstance(result, ArtifactPolicySuccess):
+        print(
+            f"Artifact policy: {result.artifact.stage_id}."
+            f"{result.artifact.artifact_name} · {result.preference}"
+        )
+    elif isinstance(result, RestoreSuccess):
+        for artifact in result.result.artifacts:
+            print(f"{artifact.selector.stage_id}.{artifact.selector.artifact_name}:")
+            for file in artifact.files:
+                print(f"  {file.status.replace('_', ' ')} · {file.path}")
+    elif isinstance(result, CatalogSyncSuccess | CatalogRefreshSuccess):
+        catalog = result.result
+        print(f"Catalog: {catalog.accepted} accepted · {catalog.rejected} rejected")
+        print(f"Database: {catalog.database}")
+    elif isinstance(result, RunManySuccess):
+        batch = result.result
+        for entry in batch.runs:
+            print(
+                f"{entry.run_id} · {entry.variant_id}/{entry.replicate_id}"
+                f" · {entry.status}"
+            )
+            if entry.failure:
+                print(f"  {entry.failure.message}")
+            elif entry.skip_reason:
+                print(f"  {entry.skip_reason}")
+        if batch.publication_path:
+            print(f"Publication: {batch.publication_path}")
+    elif isinstance(result, PreflightSuccess):
+        report = result.result
+        print(f"Preflight: {'ready' if report.ready else 'blocked'}")
+        for check in report.checks:
+            if check.status != "pass":
+                print(f"  {check.status}: {check.target} · {check.message}")
+    elif isinstance(result, VerifyRunSuccess):
+        print(f"Verified run {result.run_id} · {result.run_status}")
+        print(
+            f"Stages: {len(result.stage_ids)} · "
+            f"Measurements: {result.measurement_count}"
+        )
+    elif isinstance(result, VerifyBenchmarkSuccess):
+        print(
+            f"Verified benchmark {result.benchmark_id} · {result.benchmark_status}"
+            f" · run {result.run_id}"
+        )
+    elif isinstance(result, InitWorkspaceSuccess):
+        print(f"Initialized workspace: {result.repository_root}")
+        for file in result.files:
+            print(f"  {file}")
     elif isinstance(result, WorkspaceStatusSuccess):
         status = result.result
         print(f"Workspace: {status.root}")
