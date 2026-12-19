@@ -36,6 +36,7 @@ from viper._source import RunFetcher, run_git
 from viper._storage_locks import PayloadLocks
 from viper._verification.paths import run_root
 from viper._verification.plan import verify_run_plan
+from viper._workspace_save import save_workspace
 from viper.artifact_values import (
     ArtifactPointer,
     Readable,
@@ -960,3 +961,49 @@ def test_publication_identity_requires_a_complete_gcs_target() -> None:
             PublicationTarget(
                 repository=repository, destination=dest, google_project_id="project"
             )
+
+
+def test_workspace_save_only_uploads_missing_snapshots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reuse completed cloud journals and upload unqueued local artifacts once."""
+    _workspace(tmp_path)
+    (tmp_path / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://owner/models"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+    )
+    provider = InMemoryViperCloudProvider(tmp_path)
+    cloud = install_in_memory_cloud(monkeypatch, tmp_path, provider)
+    monkeypatch.setattr(
+        ViperCloud, "for_target", classmethod(lambda cls, root, target: cloud)
+    )
+    monkeypatch.setattr(
+        "viper._workspace_save.start_publication_worker",
+        lambda root: drain_once(root),
+    )
+    store = ArtifactStore(tmp_path)
+    with workflow(tmp_path) as existing:
+        store.write({"already.bin": b"already resident"})
+    drain_once(tmp_path)
+    assert publication_status(existing.operation_path).status == "complete"
+    assert len(provider.upload_calls) == 1
+
+    store.write({"new.bin": b"unsaved bytes"}, destination="local")
+    with workflow(tmp_path) as pending:
+        store.write({"queued.bin": b"pending bytes"})
+    previous = tuple(provider.upload_calls)
+    preview = save_workspace(tmp_path, plan=True)
+    assert (preview.resident, preview.unsaved, preview.queued) == (1, 2, 1)
+    assert preview.pending_operations == 1
+    assert tuple(provider.upload_calls) == previous
+
+    saved = save_workspace(tmp_path, timeout_seconds=3)
+    assert saved.status == "complete"
+    assert publication_status(pending.operation_path).status == "complete"
+    assert len(provider.upload_calls) == 3
+    again = save_workspace(tmp_path, timeout_seconds=3)
+    assert again.status == "complete"
+    assert (again.resident, again.unsaved, again.queued) == (3, 0, 0)
+    assert len(provider.upload_calls) == 3

@@ -224,6 +224,23 @@ class StorageRegistry:
             raise StorageRegistryError("registered membership index differs")
         return inventory
 
+    def inventories(self) -> tuple[SnapshotInventory, ...]:
+        """List authenticated registered inventories without reading payload bytes."""
+        if not self.path.exists():
+            return ()
+        with self._transaction() as cnx:
+            inventories = []
+            for row in cnx.execute("SELECT key, inventory FROM snapshots ORDER BY key"):
+                inventory = SnapshotInventory.model_validate(
+                    parse_yaml_bytes(row["inventory"])
+                )
+                if document_digest(inventory.source) != row["key"]:
+                    raise StorageRegistryError("registered snapshot address differs")
+                if self._inventory(cnx, inventory.source) != inventory:
+                    raise StorageRegistryError("registered snapshot inventory differs")
+                inventories.append(inventory)
+            return tuple(inventories)
+
     def snapshot(
         self,
         source: StageResultSnapshotRef | GitSource,

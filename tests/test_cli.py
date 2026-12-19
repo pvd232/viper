@@ -73,7 +73,7 @@ def test_env_doctor_reports_active_interpreter(
     assert status == 0
     assert result["status"] == "ok"
     assert result["operation"] == "env_doctor"
-    assert result["result"]["healthy"] is True
+    assert runtime.PythonEnvironmentDiagnosis.model_validate(result["result"]).healthy
     assert result["result"]["interpreter"] == str(tmp_path / "bin/python")
 
 
@@ -105,15 +105,16 @@ def test_env_doctor_fails_with_duplicate_distribution_evidence(
     assert result["code"] == "execution_failed"
     assert result["operation"] == "env_doctor"
     assert diagnosis == expected
-    assert diagnosis["healthy"] is False
+    decoded = runtime.PythonEnvironmentDiagnosis.model_validate(diagnosis)
+    assert not decoded.healthy
     assert diagnosis["interpreter"] == str(tmp_path / "bin/python")
     assert diagnosis["search_paths"] == [str(root) for root in roots]
-    assert diagnosis["conflicts"][0]["name"] == "cffi"
-    assert {item["version"] for item in diagnosis["conflicts"][0]["installations"]} == {
+    assert set(decoded.conflicts) == {"cffi"}
+    assert {item.version for item in decoded.conflicts["cffi"]} == {
         "1.16.0",
         "1.17.0",
     }
-    assert {item["root"] for item in diagnosis["conflicts"][0]["installations"]} == {
+    assert {str(item.root) for item in decoded.conflicts["cffi"]} == {
         str(root) for root in roots
     }
 
@@ -129,7 +130,10 @@ def test_env_doctor_fails_when_no_distributions_are_installed(
     result = json.loads(capsys.readouterr().out)
 
     assert status == 1
-    assert result["details"]["diagnosis"]["violations"] == ["no_distributions"]
+    diagnosed = runtime.PythonEnvironmentDiagnosis.model_validate(
+        result["details"]["diagnosis"]
+    )
+    assert diagnosed.violations == ("no_distributions",)
 
 
 def test_mcp_stdio_requires_explicit_execution_access(
@@ -778,3 +782,88 @@ def test_paper_bindings_reject_nonlocal_or_invalid_files(tmp_path: Path) -> None
         assert isinstance(failure, ViperFailure)
         assert failure.code == "invalid_document"
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("arguments", [[], ["help"]])
+def test_no_arguments_and_help_show_grouped_commands(arguments, capsys) -> None:
+    """Expose the complete grouped command list without an error envelope."""
+    assert main(arguments) == 0
+    captured = capsys.readouterr()
+    assert "Artifacts and cloud storage:" in captured.out
+    assert "viper save" in captured.out
+    assert "Developer tools:" in captured.out
+    assert captured.err == ""
+    assert "{validate-stage," not in captured.out
+
+
+def test_contextual_help_and_human_errors(capsys) -> None:
+    """Navigate nested help and give concise syntax errors and useful suggestions."""
+    assert main(["help", "paper", "verify"]) == 0
+    assert "viper paper verify" in capsys.readouterr().out
+    assert main(["saev"]) == 1
+    error = capsys.readouterr().err
+    assert "Did you mean 'save'?" in error
+    assert "Try: viper help" in error
+    assert "choose from" not in error
+    assert main(["restore"]) == 1
+    assert "Try: viper help restore" in capsys.readouterr().err
+
+
+def test_json_flag_after_command_preserves_typed_output(capsys) -> None:
+    """Allow the natural flag placement without breaking JSON transport."""
+    assert main(["capabilities", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["operation"] == "get_capabilities"
+    assert captured.err == ""
+
+
+def test_save_preview_cli_renders_human_and_machine_output(tmp_path, capsys) -> None:
+    """Preview a clean configured workspace without queue or provider access."""
+    (tmp_path / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://owner/models"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+    )
+    assert main(["save", "--plan", "--root", str(tmp_path)]) == 0
+    assert "Preview only" in capsys.readouterr().out
+    assert main(["save", "--plan", "--root", str(tmp_path), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["operation"] == "save"
+    assert data["result"]["status"] == "plan"
+    assert not (tmp_path / ".viper").exists()
+
+
+def test_status_defaults_to_workspace_summary(tmp_path, capsys) -> None:
+    """Inspect a workspace without supplying a run or using cloud credentials."""
+    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    assert main(["status", "--root", str(tmp_path)]) == 0
+    assert "0 tracked" in capsys.readouterr().out
+    assert main(["status", "--root", str(tmp_path), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["operation"] == "workspace_status"
+    assert data["result"]["destination"] == "local"
+
+
+def test_short_catalog_command_supports_common_filters(monkeypatch, capsys) -> None:
+    """Map short search names and natural filters into the original typed query."""
+    requests = []
+
+    def observe(operation, payload):
+        requests.append((operation, payload))
+        return cli.SearchRunsSuccess(
+            operation="search_runs", result=CatalogPage[CatalogRun](items=())
+        )
+
+    monkeypatch.setattr(cli, "dispatch", observe)
+    assert (
+        main(["runs", "--experiment", "test", "--status", "succeeded", "--limit", "3"])
+        == 0
+    )
+    assert "No matching results" in capsys.readouterr().out
+    operation, payload = requests[0]
+    assert operation == "search_runs"
+    assert payload["query"] == {
+        "experiment_id": "test",
+        "statuses": ["succeeded"],
+        "limit": 3,
+    }
