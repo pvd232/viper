@@ -115,6 +115,7 @@ from ._publication import (
     publish_attempt_files,
     publish_invocation_receipt,
     publish_terminal_result,
+    terminal_record,
     write_attempt_document,
 )
 from ._recovery import read_abandoned_attempts, reconcile_abandoned_attempts
@@ -539,24 +540,6 @@ def execute_attempt(
                 attempt,
                 destination,
                 replace_existing=failure is not None,
-            )
-
-        def terminal_record(attempt: RunAttempt, reference: AttemptFile) -> RunResult:
-            """Build an ordinary terminal record and preserve benchmark candidates."""
-            return RunResult(
-                spec=plan,
-                status=(
-                    "succeeded"
-                    if attempt.status == "succeeded"
-                    else "cancelled"
-                    if attempt.status == "cancelled"
-                    else "failed"
-                ),
-                attempts=previous_attempts + (reference,),
-                successful_attempt_id=attempt_id
-                if attempt.status == "succeeded"
-                else None,
-                completed_at=datetime.now(UTC),
             )
 
         def publish_terminal(
@@ -1041,7 +1024,13 @@ def execute_attempt(
                     ),
                     journal_path=journal.path,
                 )
-            resolved_run = terminal_record(attempt, attempt_reference)
+            resolved_run = terminal_record(
+                plan=plan,
+                previous_attempts=previous_attempts,
+                attempt=attempt,
+                reference=attempt_reference,
+                completed_at=datetime.now(UTC),
+            )
             terminal_raw = serialize_document(resolved_run)
             verified_run = verify_run_result(
                 resolved_run, policy=policy, fetcher=fetcher
@@ -1132,7 +1121,13 @@ def execute_attempt(
                         journal_path=journal.path,
                     ),
                 ) from exc
-            failed_run = terminal_record(failed_attempt, failed_attempt_reference)
+            failed_run = terminal_record(
+                plan=plan,
+                previous_attempts=previous_attempts,
+                attempt=failed_attempt,
+                reference=failed_attempt_reference,
+                completed_at=datetime.now(UTC),
+            )
             result = publish_terminal(
                 failed_run, failed_attempt, serialize_document(failed_run)
             )

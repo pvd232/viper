@@ -2256,7 +2256,7 @@ private def m_execution___promotion_worker : Module :=
 private def m_execution___publication : Module :=
   ⟨"execution/_publication.py", [
 
-  ], ["persist_terminal_reference", "publish_attempt_files", "write_attempt_document", "publish_invocation_receipt", "publish_terminal_result"]⟩
+  ], ["terminal_record", "persist_terminal_reference", "publish_attempt_files", "write_attempt_document", "publish_invocation_receipt", "publish_terminal_result"]⟩
 
 private def m_execution___recovery : Module :=
   ⟨"execution/_recovery.py", [

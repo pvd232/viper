@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 
 from .._measurement import citations, metric_evidence, metric_evidence_path
@@ -13,11 +14,12 @@ from ..metrics import RecordedMetric, stage_recording
 from ..references import (
     BenchmarkFile,
     InvocationFile,
+    PlanFile,
     ResolvedFileRef,
     RunFile,
     is_cloud_file,
 )
-from ..runs import AttemptFile, JournalFile, RunAttempt
+from ..runs import AttemptFile, JournalFile, RunAttempt, RunResult
 from ..serialization import (
     replace_synchronized,
     serialize_document,
@@ -26,6 +28,30 @@ from ..serialization import (
 from ..stages import StageInvocationReceipt
 from ..storage import ArtifactStore, StorageDestination
 from .errors import RunError
+
+
+def terminal_record(
+    *,
+    plan: PlanFile,
+    previous_attempts: tuple[AttemptFile, ...],
+    attempt: RunAttempt,
+    reference: AttemptFile,
+    completed_at: datetime,
+) -> RunResult:
+    """Construct an ordinary run result from persisted attempt evidence.
+
+    The caller supplies the ordered prior references and the reference to
+    the latest attempt. Verification and publication remain separate operations.
+    """
+    return RunResult(
+        spec=plan,
+        status="failed" if attempt.status == "preempted" else attempt.status,
+        attempts=previous_attempts + (reference,),
+        successful_attempt_id=(
+            attempt.attempt_id if attempt.status == "succeeded" else None
+        ),
+        completed_at=completed_at,
+    )
 
 
 def persist_terminal_reference(

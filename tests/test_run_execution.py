@@ -120,7 +120,7 @@ from viper.execution._promotion_transfer import (
     directory_bytes,
 )
 from viper.execution._promotion_worker import CopyRequest, copy_graphs
-from viper.execution._publication import write_attempt_document
+from viper.execution._publication import terminal_record, write_attempt_document
 from viper.execution._stage import (
     _resolve_artifact,
 )
@@ -177,6 +177,9 @@ from viper.reuse import ReusedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
+    AttemptFailureCode,
+    AttemptFile,
+    AttemptStatus,
     JournalFile,
     RunAttempt,
     RunPlan,
@@ -342,6 +345,90 @@ def test_trusted_source_repositories_extend_only_the_current_source() -> None:
     assert policy.permits_source(current)
     assert policy.permits_source(approved)
     assert not policy.permits_source("https://example.com/unapproved.git")
+
+
+@pytest.mark.parametrize(
+    ("status", "failure_code", "expected_status"),
+    [
+        ("succeeded", None, "succeeded"),
+        ("failed", "execution_failed", "failed"),
+        ("cancelled", "cancelled", "cancelled"),
+        ("preempted", "preempted", "failed"),
+    ],
+)
+def test_terminal_record_projects_latest_attempt(
+    tmp_path: Path,
+    status: AttemptStatus,
+    failure_code: AttemptFailureCode | None,
+    expected_status: str,
+) -> None:
+    """Build the terminal projection without executing or loading a stage."""
+    snapshot = LocalStageResultSnapshotRef(workspace=tmp_path, commit="a" * 64)
+    plan = PlanFile.at(
+        sha256="b" * 64,
+        bytes=1,
+        stored_at=StoredFile(snapshot=snapshot, path="spec.yaml"),
+    )
+    first = AttemptFile.at(
+        sha256="c" * 64,
+        bytes=1,
+        stored_at=StoredFile(snapshot=snapshot, path="attempts/1/resolved.yaml"),
+    )
+    latest = AttemptFile.at(
+        sha256="d" * 64,
+        bytes=1,
+        stored_at=StoredFile(snapshot=snapshot, path="attempts/2/resolved.yaml"),
+    )
+    started = datetime(2026, 9, 13, tzinfo=UTC)
+    completed = datetime(2026, 9, 13, 0, 1, tzinfo=UTC)
+    finalized = datetime(2026, 9, 13, 0, 2, tzinfo=UTC)
+    stage = StageResultRef(
+        stage_id="prepare",
+        snapshot=snapshot,
+        resolved_spec=SnapshotFileRef(
+            path="stages/prepare/resolved.yaml", sha256="e" * 64, bytes=1
+        ),
+    )
+    attempt = RunAttempt(
+        attempt_id=2,
+        purpose="run",
+        status=status,
+        started_at=started,
+        completed_at=completed,
+        resolved_stages=(stage,),
+        invocations=(),
+        journal=JournalFile.at(
+            sha256="f" * 64,
+            bytes=1,
+            stored_at=StoredFile(snapshot=snapshot, path="attempts/2/journal.jsonl"),
+        ),
+        measurement_files=(),
+        log_files=(),
+        failure=(
+            AttemptFailure(
+                code=failure_code,
+                stage_id=None,
+                message="attempt interrupted",
+                occurred_at=completed,
+            )
+            if failure_code is not None
+            else None
+        ),
+    )
+
+    record = terminal_record(
+        plan=plan,
+        previous_attempts=(first,),
+        attempt=attempt,
+        reference=latest,
+        completed_at=finalized,
+    )
+
+    assert record.spec == plan
+    assert record.attempts == (first, latest)
+    assert record.status == expected_status
+    assert record.successful_attempt_id == (2 if status == "succeeded" else None)
+    assert record.completed_at == finalized
 
 
 def test_failed_attempt_replaces_provisional_document(tmp_path: Path) -> None:
