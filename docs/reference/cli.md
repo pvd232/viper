@@ -96,7 +96,7 @@ the journal, so a quiet stage can continue to run after the last event.
 | Create and inspect a workspace | `init`, `workspace summary`, `env check`, `capabilities`, `schema` |
 | Author, validate or execute plans | `validate stage`, `validate resolved-stage`, `validate run`, `plan check`, `stage freeze`, `stage`, `run`, `run many`, `retry` |
 | Verify evidence | `verify run`, `verify benchmark`, `verify pointer`, `benchmark execute` |
-| Inspect and recover runs | `run progress RUN_ID`, `run finalize`, `save`, `plan diff`, `run compare`, `run trace`, `catalog restore`, `catalog retention`, `catalog locate`, `run export`, `publication progress`, `publication retry` |
+| Inspect and recover runs | `run progress RUN_ID`, `run finalize`, `save`, `plan diff`, `run compare`, `run trace`, `catalog restore`, `catalog retention`, `catalog locate`, `export pointer`, `run export`, `publication progress`, `publication retry` |
 | Build and query the catalog | `catalog sync`, `catalog rebuild`, `catalog runs`, `catalog artifacts`, `catalog measurements`, `catalog benchmarks` |
 | Publish and query knowledge | `knowledge rebuild`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |
@@ -215,6 +215,29 @@ Policy permission still leaves publication, active-reader, and ownership checks
 to cleanup. These meanings follow the [storage observations](../../src/viper/artifacts.py)
 and [CLI renderer](../../src/viper/_cli_render.py). See also
 [artifact storage inspection](../how-to/catalog-knowledge-mcp.md#inspect-artifact-storage).
+
+## Export an artifact pointer
+
+```bash
+viper export pointer RUN_ID train.model > config/model.json
+```
+
+Use a full run ID, manifest path or ViperCloud URI. Omit the output name to
+select the estimator, or use a unique name without the stage prefix. The
+command calls the same verified artifact selector as Python's `artifact()`
+and emits its native `ArtifactPointer` as JSON. Use `--trust URL` for additional
+approved source repositories, and `--json` for the typed response envelope.
+The exported pointer designates existing evidence. Publication and retention
+remain separate operations. Choose a cloud run reference for portable recovery.
+
+Reload the file with `artifact(ArtifactPointer.model_validate_json(path.read_text()))`.
+Verify the exported pointer and its payload with:
+
+```bash
+viper verify pointer config/model.json --trust https://github.com/example/workspace
+```
+
+See [artifact selection](api.md#reopen-a-run-or-select-a-saved-output).
 
 ## Set artifact policy
 

@@ -20,6 +20,7 @@ from mcp.client.stdio import StdioServerParameters
 from tests._documentation import ROOT, code_blocks
 from tests.git_repository import REPOSITORY, run_git
 from viper import Artifact, artifact, execution
+from viper.artifact_values import ArtifactPointer
 from viper.authoring import experiment, plan, replicate, stage, variant
 from viper.catalog import catalog
 from viper.cli import _operation_and_payload, build_parser, main
@@ -421,3 +422,34 @@ def test_artifact_policy_replaces_the_historical_retain_command(
             assert payload["path"] == Path("resolved.yaml")
             assert payload["artifact"] == "atlas"
             assert payload["preference"] == "keep"
+
+
+def test_export_pointer_round_trip_from_real_run(
+    documented_run: tuple[Path, RunExecutionResult],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Export and verify the reference to an actual completed producer."""
+    root, run = documented_run
+    command = ["export", "pointer", str(run.path), "download.model"]
+    assert main(command) == 0
+    raw = capsys.readouterr().out
+    pointer = ArtifactPointer.model_validate_json(raw)
+    original = artifact(run.reference, "model", stage="download")
+    assert pointer == original.pointer
+    exported = root / "model.json"
+    exported.write_text(raw)
+    reloaded = artifact(ArtifactPointer.model_validate_json(exported.read_text()))
+    assert reloaded == original
+    assert reloaded.read_bytes() == b'{"weight": 2.0}\n'
+
+    assert (
+        main(["--json", "verify", "pointer", str(exported), "--trust", REPOSITORY]) == 0
+    )
+    assert json.loads(capsys.readouterr().out)["result"] == 1
+    data = json.loads(raw)
+    data["artifact"]["artifact_name"] = "absent"
+    exported.write_text(json.dumps(data))
+    assert (
+        main(["--json", "verify", "pointer", str(exported), "--trust", REPOSITORY]) == 1
+    )
+    assert json.loads(capsys.readouterr().out)["code"] == "verification_failed"

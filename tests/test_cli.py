@@ -356,6 +356,7 @@ class CommandLineTests(unittest.TestCase):
         (["verify", "run", "run.yaml"], True),
         (["verify", "benchmark", "benchmark.yaml"], True),
         (["verify", "pointer", "pointer.yaml"], True),
+        (["export", "pointer", "run.yaml", "train.model"], False),
         (["run", "trace", "run.yaml"], True),
     ),
 )
@@ -658,6 +659,8 @@ def test_catalog_canonical_grammar_rejects_retired_spellings(capsys):
         ["env", "doctor"],
         ["runs"],
         ["catalog-sync"],
+        ["verify", "input", "pointer.yaml"],
+        ["export-pointer", "run.yaml"],
         ["artifact-policy"],
         ["lineage", "run.yaml", "--trust", "https://example.test/repo"],
         ["catalog", "--type", "runs"],

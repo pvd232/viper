@@ -211,6 +211,7 @@ OperationName = Literal[
     "workspace_status",
     "artifact_policy",
     "artifact_status",
+    "export_pointer",
     "plan_diff",
     "lineage",
     "status",
@@ -521,6 +522,7 @@ class ArtifactPolicySuccess(SuccessModel):
 
 # Public type specializations emitted from Ontology.Reduction.
 VerifyPointerSuccess = Response[Literal["verify_pointer"], int]
+ExportPointerSuccess = Response[Literal["export_pointer"], ArtifactPointer]
 LineageSuccess = Response[Literal["lineage"], RunLineage]
 PreflightSuccess = Response[Literal["preflight"], PreflightReport]
 StatusSuccess = Response[Literal["status"], AttemptJournalStatus]
@@ -667,6 +669,7 @@ def requires_git_root(operation: OperationName) -> bool:
         "save",
         "workspace_status",
         "artifact_status",
+        "export_pointer",
         "catalog_sync",
         "get_schema",
         "get_capabilities",
@@ -1694,6 +1697,27 @@ def verify_benchmark(
         benchmark_status=verified.result.status,
         confirmation_attempt_id=verified.confirmation.attempt_id,
     )
+
+
+@_operation("export_pointer", "read_effect")
+def export_pointer(
+    *,
+    run: RunKey,
+    name: ArtifactName | None = None,
+    stage: StageId | None = None,
+    root: Path | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> ExportPointerSuccess:
+    """Export the native pointer of a verified saved artifact."""
+    with _errors("export_pointer"):
+        selected = saved_artifact(
+            run,
+            name,
+            stage=stage,
+            root=root,
+            trusted_source_repositories=trusted_source_repositories,
+        )
+    return ExportPointerSuccess(operation="export_pointer", result=selected.pointer)
 
 
 @_operation("verify_pointer", "read_effect")

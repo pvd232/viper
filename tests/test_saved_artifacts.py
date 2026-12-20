@@ -1,5 +1,6 @@
 """Test the public selector against a verified producer with repeated names."""
 
+import json
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -7,9 +8,12 @@ import pytest
 
 from tests.test_offload_workflow import _reference_selection, _workspace
 from viper import Artifact, artifact
+from viper.api import export_pointer
 from viper.artifact_values import ArtifactPointer
 from viper.authoring import _stage_inputs, input
 from viper.catalog import CatalogArtifact
+from viper.cli import main
+from viper.evidence import VerificationError
 from viper.roles import DataRole
 from viper.verification import VerificationSession
 
@@ -67,3 +71,54 @@ def test_saved_artifact_selection(
     assert selected == artifact(row)
     with pytest.raises(ValueError, match="already specifies"):
         artifact(row, "model")
+
+
+def test_cli_export_pointer_matches_python_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Export the same verified occurrence; reject invalid selections on both paths."""
+    _workspace(tmp_path)
+    fetcher, pointer, producer, _ = _reference_selection(tmp_path)
+    fetcher.close()
+    verify = Mock(return_value=producer)
+    monkeypatch.setattr(VerificationSession, "verify_producer", verify)
+    monkeypatch.setattr(
+        "viper._artifact_selection.resolve_run_reference",
+        lambda run, *, root: pointer.run,
+    )
+    monkeypatch.chdir(tmp_path)
+    run_id = producer.plan.run.run_id
+    approval = "https://example.com/project.git"
+    expected = artifact(
+        run_id,
+        "model",
+        stage="train",
+        trusted_source_repositories=frozenset({approval}),
+    ).pointer
+    assert export_pointer(run=run_id, name="model", stage="train") == expected
+
+    for selector in ([], ["model"], ["train.model"]):
+        verify.reset_mock()
+        assert main(["export", "pointer", run_id, *selector, "--trust", approval]) == 0
+        result = ArtifactPointer.model_validate_json(capsys.readouterr().out)
+        assert result == expected
+        verify.assert_called_once_with(pointer.run)
+
+    assert main(["--json", "export", "pointer", run_id, "train.model"]) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope["operation"] == "export_pointer"
+    assert ArtifactPointer.model_validate(envelope["result"]) == expected
+
+    producer.resolved_stages["alternative"] = producer.resolved_stages["train"]
+    with pytest.raises(ValueError, match="ambiguous"):
+        artifact(run_id, "model")
+    for selector in ("model", "missing", "train.missing", "train."):
+        assert main(["export", "pointer", run_id, selector]) == 1
+        output = capsys.readouterr()
+        assert output.out == "" and "Error:" in output.err
+
+    verify.side_effect = VerificationError("invalid producer")
+    with pytest.raises(VerificationError):
+        artifact(run_id, "model", stage="train")
+    assert main(["--json", "export", "pointer", run_id, "train.model"]) == 1
+    assert json.loads(capsys.readouterr().out)["code"] == "verification_failed"

@@ -800,6 +800,10 @@ selection = json.loads(path.read_text())
 model = artifact(ArtifactPointer.model_validate(selection["primary"]))
 ```
 
+The equivalent CLI export is `viper export pointer RUN_ID train.model`. Both
+call `artifact()` and emit the same native pointer. See the
+[CLI pointer export](cli.md#export-an-artifact-pointer).
+
 The pointer preserves the producer identity. VIPER verifies it again on
 selection and retrieves the payload on demand. Use saved cloud run references
 for cross-workspace retrieval.
@@ -1065,6 +1069,7 @@ which Python computes on access.
 | `workspace_status` | `workspace_status.request` | `WorkspaceStatusSuccess` | `workspace summary` |
 | `artifact_policy` | `artifact_policy.request` | `ArtifactPolicySuccess` | `catalog retention` |
 | `artifact_status` | `artifact_status.request` | `ArtifactStatusSuccess` | `catalog locate` |
+| `export_pointer` | `export_pointer.request` | `ExportPointerSuccess` | `export pointer` |
 | `plan_diff` | `plan_diff.request` | `PlanDiffSuccess` | `plan diff` |
 | `lineage` | `lineage.request` | `LineageSuccess` | `run trace` |
 | `status` | `status.request` | `StatusSuccess` | `run progress` |

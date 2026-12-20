@@ -34,6 +34,7 @@ from .api import (
     CatalogSyncSuccess,
     CompareRunsSuccess,
     EnvDoctorSuccess,
+    ExportPointerSuccess,
     InitWorkspaceSuccess,
     LineageSuccess,
     OperationName,
@@ -111,6 +112,7 @@ _COMMAND_GROUPS = (
             "compare-runs",
             "plan-diff",
             "lineage",
+            "export-pointer",
             "export-run",
             "catalog-refresh",
         ),
@@ -147,6 +149,7 @@ _COMMAND_PATHS = {
     ("run", "compare"): ("compare-runs",),
     ("plan", "diff"): ("plan-diff",),
     ("run", "export"): ("export-run",),
+    ("export", "pointer"): ("export-pointer",),
     ("run", "finalize"): ("finalize-run",),
     ("verify", "run"): ("verify-run",),
     ("validate", "run"): ("validate-run",),
@@ -600,6 +603,8 @@ def build_parser() -> ArgumentParser:
                     if name == "lineage"
                     else "full run ID, resolved run YAML path, or viper:// run URI"
                     if run_selector
+                    else "artifact pointer JSON or YAML path"
+                    if name == "verify-pointer"
                     else "saved publication operation JSON path"
                     if path == "operation_path"
                     else f"{path.replace('_', ' ')} YAML path"
@@ -1070,6 +1075,27 @@ def build_parser() -> ArgumentParser:
                 help="focus the graph on one artifact",
             )
 
+    export_pointer = rooted(
+        "export-pointer",
+        "export an authenticated artifact pointer",
+        infer=True,
+        trust="optional",
+    )
+    export_pointer.add_argument(
+        "run", help="full run ID, resolved run YAML path, or viper:// run URI"
+    )
+    export_pointer.add_argument(
+        "selector",
+        nargs="?",
+        metavar="[STAGE.]ARTIFACT",
+        help="unique output name or qualified stage and output (default: estimator)",
+    )
+    export_pointer.epilog = (
+        "Writes native ArtifactPointer JSON to stdout. "
+        "Use --json for the typed response envelope.\n"
+        "Example: viper export pointer RUN_ID train.model > config/model.json"
+    )
+
     schema = commands.add_parser("schema", help="return one public JSON Schema")
     schema.add_argument("name", help="public schema name listed by viper capabilities")
     commands.add_parser("capabilities", help="list installed VIPER capabilities")
@@ -1242,6 +1268,16 @@ def _operation_and_payload(
     if command == "catalog":
         command = _catalog_command(values)
     operation = CLI_OPERATION_REGISTRY[command]
+    if operation == "export_pointer":
+        selector = values.pop("selector")
+        if selector is not None:
+            try:
+                if "." in selector:
+                    values["stage"], values["name"] = parse_artifact_selector(selector)
+                else:
+                    values["name"] = selector
+            except argparse.ArgumentTypeError as error:
+                raise CliParseError(str(error)) from error
     if operation == "restore":
         reference = values.pop("run_reference")
         values["run_reference"] = (
@@ -1420,6 +1456,8 @@ def _render(
             print(f"  {key}: {value}", file=sys.stderr)
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
+    elif isinstance(result, ExportPointerSuccess):
+        print(result.result.model_dump_json(indent=2))
     elif isinstance(result, EnvDoctorSuccess):
         print(render_environment(result.result))
     elif isinstance(
@@ -1683,8 +1721,8 @@ def main(argv: list[str] | None = None) -> int:
                 json_output=parsed.json_output,
             )
     with machine_output(parsed.json_output):
-        if parsed.command == "paper":
-            # Bindings may print diagnostics. Reserve stdout for the PDF path or JSON.
+        if parsed.command in {"paper", "export-pointer"}:
+            # Bindings may print diagnostics. Reserve stdout for the requested object.
             with redirect_stdout(sys.stderr):
                 result = dispatch(operation, payload)
         else:
