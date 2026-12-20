@@ -221,6 +221,8 @@ from viper.storage import (
 from viper.verification import verify_run_result
 from viper.workspace import (
     AttemptWorkspace,
+    RunWorkspaceLock,
+    WorkspaceError,
     captured_input_path,
     captured_input_snapshot_path,
     workspace_policy,
@@ -1743,6 +1745,122 @@ def _freeze_retry_plan(
     run_git(root, "add", "experiments/retry")
     run_git(root, "commit", "--quiet", "-m", "plan")
     return frozen
+
+
+@pytest.mark.parametrize(
+    ("cloud_native", "provisional_terminal"),
+    [(False, False), (False, True), (True, False)],
+)
+def test_finalize_persisted_success_without_reexecution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cloud_native: bool,
+    provisional_terminal: bool,
+) -> None:
+    """Recover a lost coordinator after it persisted a successful attempt."""
+    root = tmp_path / "project"
+    provider: InMemoryViperCloudProvider | None = None
+    if cloud_native:
+        root.mkdir()
+        provider = InMemoryViperCloudProvider(root)
+        install_in_memory_cloud(monkeypatch, root, provider)
+    frozen = _freeze_retry_plan(root, cloud_native=cloud_native)
+    (root / "embed_failures_remaining.txt").write_text("0\n", encoding="utf-8")
+
+    class CoordinatorLost(BaseException):
+        """Simulate process loss outside ordinary exception handling."""
+
+    provisional: bytes | None = None
+
+    def lose_coordinator(
+        root: Path,
+        destination: object,
+        terminal_path: Path,
+        attempt_terminal: Path,
+        raw: bytes,
+        *,
+        succeeded: bool,
+        replace_existing: bool,
+    ) -> None:
+        """Interrupt before terminal publication, optionally after writing its bytes."""
+        nonlocal provisional
+        if provisional_terminal:
+            terminal_path.write_bytes(raw)
+            attempt_terminal.write_bytes(raw)
+            provisional = raw
+        raise CoordinatorLost
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(_attempt, "publish_terminal_result", lose_coordinator)
+        with pytest.raises(CoordinatorLost):
+            execute_run(frozen.files[-1], root=root)
+
+    terminal = frozen.files[-1].with_name("resolved.yaml")
+    assert terminal.exists() == provisional_terminal
+    recovery_root = root
+    if provider is not None:
+        # Publish only the evidence left by the interrupted coordinator.
+        _drain_native_publication(monkeypatch, root, provider, frozen.publication_path)
+        recovery_root = tmp_path / "recover"
+        run_git(tmp_path, "clone", "--quiet", str(root), str(recovery_root))
+        run_git(recovery_root, "remote", "set-url", "origin", REPOSITORY)
+        install_in_memory_cloud(monkeypatch, recovery_root, provider)
+
+        def for_target(
+            cls: type[ViperCloud], selected_root: Path, target: PublicationTarget
+        ) -> ViperCloud:
+            assert selected_root == recovery_root
+            return ViperCloud(selected_root, target.repository, provider=provider)
+
+        monkeypatch.setattr(ViperCloud, "for_target", classmethod(for_target))
+        terminal = recovery_root / terminal.relative_to(root)
+
+    attempt_path = terminal.parent / "attempts/1/resolved.yaml"
+    stored = ArtifactStore(recovery_root).reference(attempt_path)
+    reference = AttemptFile.at(
+        sha256=stored.sha256, bytes=stored.bytes, stored_at=stored.stored_at
+    )
+
+    def forbidden_execution(*args: object, **kwargs: object) -> None:
+        """Reject any attempted stage execution during finalization."""
+        pytest.fail("terminal recovery invoked a scientific stage")
+
+    monkeypatch.setattr(_attempt, "execute_stage_process", forbidden_execution)
+    lock = RunWorkspaceLock.for_run(
+        recovery_root / ".viper/workspaces", frozen.run.run_id
+    )
+    with lock, pytest.raises(WorkspaceError, match="active owner"):
+        execution_module.finalize((reference,), root=recovery_root)
+    assert terminal.exists() == provisional_terminal
+
+    corrupt = reference.model_copy(update={"sha256": "0" * 64})
+    with pytest.raises(VerificationError):
+        execution_module.finalize((corrupt,), root=recovery_root)
+    assert terminal.exists() == provisional_terminal
+
+    result = execution_module.finalize((reference,), root=recovery_root)
+    assert result.status == "succeeded"
+    assert result.run_id == frozen.run.run_id
+    assert result.record.attempts == (reference,)
+    assert result.record.spec == frozen.reference
+    if provisional is not None:
+        assert terminal.read_bytes() == provisional
+    assert result.output.read_bytes() == b"features"
+    assert (root / "build_calls.txt").read_text() == "1\n"
+    assert (root / "embed_calls.txt").read_text() == "1\n"
+
+    repeated = execution_module.finalize((reference,), root=recovery_root)
+    assert repeated.reference == result.reference
+    assert repeated.record == result.record
+    if provider is not None:
+        _drain_native_publication(
+            monkeypatch,
+            recovery_root,
+            provider,
+            result.publication_path,
+            repeated.publication_path,
+        )
+    assert runs.resolve(terminal, root=recovery_root) == result.reference
 
 
 def test_cloud_native_run_returns_and_persists_one_terminal_reference(

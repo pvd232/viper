@@ -152,6 +152,23 @@
 | <nobr><code>ARE-VR-03</code></nobr> | <nobr><code>ARE-REQ-03</code></nobr> | Exporting one successful run and one failed run copies every reachable record and payload, records each relative path with its byte count and digest, and passes verification after the source checkout and store are unavailable. | [test_export_run_verifies_offline](../tests/test_export.py) | [test_export_verifier_rejects_missing_or_changed_file](../tests/test_export.py) |
 <!-- contract-protocol:generated:end -->
 
+### Terminal recovery extension
+
+**ARE-REQ-04 (initial scope):** Independently finalize a complete, immutable
+ordinary attempt history ending in a persisted successful attempt, without
+invoking a stage. Use the ordinary run ownership lock, verifier and publication
+path. Repeated finalization must retain the same authenticated terminal
+reference. Reject corrupt, incomplete or conflicting evidence and active owners.
+
+**ARE-VR-04:** Interrupt ordinary execution between attempt persistence and
+terminal publication. Recover the terminal from the persisted attempt, verify
+its estimator and unchanged stage-call counts, reject invalid references and
+concurrent owners, and repeat recovery without changing terminal identity.
+See [test_finalize_persisted_success_without_reexecution](../tests/test_run_execution.py).
+
+This extension covers successful orphan recovery. Recovery of failed-only
+histories and a CLI adapter remain separate changes.
+
 ### Current CLI observers
 
 The completed gate commands and plan files retain their original acceptance

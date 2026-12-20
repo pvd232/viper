@@ -2171,7 +2171,7 @@ private def m_execution___attempt : Module :=
       ⟨"workspace", .storage, (.name "AttemptWorkspace"), none⟩,
       ⟨"journal", .context, (.name "DurableJournal"), none⟩
     ], []⟩
-  ], ["_index_completed_run", "_allocate_attempt", "execute_attempt", "execute_attempt", "execute_attempt"]⟩
+  ], ["_allocate_attempt", "execute_attempt", "execute_attempt", "execute_attempt"]⟩
 
 private def m_execution___batch : Module :=
   ⟨"execution/_batch.py", [
@@ -2256,7 +2256,7 @@ private def m_execution___promotion_worker : Module :=
 private def m_execution___publication : Module :=
   ⟨"execution/_publication.py", [
 
-  ], ["terminal_record", "persist_terminal_reference", "publish_attempt_files", "write_attempt_document", "publish_invocation_receipt", "publish_terminal_result"]⟩
+  ], ["index_completed_run", "terminal_record", "persist_terminal_reference", "publish_attempt_files", "write_attempt_document", "publish_invocation_receipt", "publish_terminal_result"]⟩
 
 private def m_execution___recovery : Module :=
   ⟨"execution/_recovery.py", [
@@ -2269,7 +2269,7 @@ private def m_execution___recovery : Module :=
       ⟨"plan", .definition, (.name "PlanFile"), none⟩,
       ⟨"attempt", .producer, (.either (.name "RunAttempt") (.name "None")), none⟩
     ], []⟩
-  ], ["_allocation", "read_abandoned_attempts", "reconcile_abandoned_attempts"]⟩
+  ], ["_allocation", "read_abandoned_attempts", "reconcile_abandoned_attempts", "_attempt_plan", "_existing_terminal", "_provisional_terminal", "finalize"]⟩
 
 private def m_execution___resolution : Module :=
   ⟨"execution/_resolution.py", [

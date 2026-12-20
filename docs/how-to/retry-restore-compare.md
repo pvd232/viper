@@ -31,6 +31,38 @@ The plan is saved before its
 stages execute. The [execution guide](execution.md#handle-a-failed-operation)
 explains failure handling.
 
+## Finalize a persisted successful attempt
+
+If a coordinator disappears after saving the successful attempt, recover its
+terminal run without another stage invocation. Supply the complete ordered
+history of immutable attempt references. For a run with one attempt, resolve its
+canonical attempt record through the store:
+
+```python
+from pathlib import Path
+
+from viper import execution
+from viper.runs import AttemptFile
+from viper.storage import ArtifactStore
+
+root = Path.cwd()
+path = "experiments/example/runs/baseline/RUN_ID/attempts/1/resolved.yaml"
+stored = ArtifactStore(root).reference(path)
+attempt = AttemptFile.at(
+    sha256=stored.sha256, bytes=stored.bytes, stored_at=stored.stored_at
+)
+recovered = execution.finalize((attempt,), root=root)
+print(recovered.run_id, recovered.publication_path)
+```
+
+For a successful retry, pass all ordinary attempt references in increasing
+allocation order. The frozen plan is authenticated through the attempt journals.
+The ordinary verifier checks the persisted evidence before publishing. A matching
+existing terminal keeps its original reference; conflicting or incomplete
+histories are rejected. The verifier can read artifacts and verify metrics, but
+the scientific stages are never invoked. This recovery interface requires a
+persisted successful final attempt.
+
 ## Restore verified artifacts
 
 Use the `result:` path printed by the CPU quickstart:

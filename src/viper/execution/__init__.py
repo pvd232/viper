@@ -12,6 +12,7 @@ from ._attempt import execute_attempt as _run
 from ._batch import run_many as _run_many
 from ._benchmark import benchmark as _benchmark
 from ._export import export as export
+from ._recovery import finalize as finalize
 from ._restore import restore
 from .results import (
     BenchmarkExecutionResult,
@@ -180,4 +181,13 @@ def run_many(
     )
 
 
-__all__ = ["benchmark", "export", "retry", "restore", "run", "run_many", "stage"]
+__all__ = [
+    "benchmark",
+    "export",
+    "finalize",
+    "retry",
+    "restore",
+    "run",
+    "run_many",
+    "stage",
+]

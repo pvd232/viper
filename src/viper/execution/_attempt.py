@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import signal
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -21,7 +20,7 @@ from .._terminal import read_local_run_terminal
 from .._verification.paths import experiment_spec_path, stage_invocation_path
 from .._verification.paths import run_root as canonical_run_root
 from ..artifact_values import StageArtifactRef, artifact_members
-from ..catalog import Catalog, CatalogRunSource
+from ..catalog import Catalog
 from ..evidence import (
     VerificationError,
     VerificationPolicy,
@@ -112,6 +111,7 @@ from ._materialization import (
 )
 from ._metric import MetricExecutionError, run_after_stage_metrics
 from ._publication import (
+    index_completed_run,
     publish_attempt_files,
     publish_invocation_receipt,
     publish_terminal_result,
@@ -133,25 +133,6 @@ from ._stage import (
 )
 from .errors import RestoreError, RunAdmissionError, RunError
 from .results import ConfirmationRunResult, RunExecutionResult, _RunOutputs
-
-_LOGGER = logging.getLogger(__name__)
-
-
-def _index_completed_run(
-    root: Path, reference: RunFile, verified: VerifiedRunResult
-) -> None:
-    """Index reusable stages after closure while preserving the saved run."""
-    try:
-        Catalog(root).register_run(CatalogRunSource.from_verified(reference, verified))
-    except (Exception, KeyboardInterrupt) as exc:
-        # The saved run is authoritative; a derived-index failure must never
-        # invalidate completed measurements or require another worker execution.
-        _LOGGER.warning(
-            "Completed run %s could not enter the reuse catalog: %s. "
-            "Use catalog_refresh to index the saved result.",
-            verified.plan.run.run_id,
-            exc,
-        )
 
 
 @dataclass(frozen=True)
@@ -1049,7 +1030,7 @@ def execute_attempt(
                     )
                 ),
             )
-            _index_completed_run(root, result.reference, verified_run)
+            index_completed_run(root, result.reference, verified_run)
             capture_completed_journal(root, result.reference, verified_run)
             if progress:
                 progress.stage(

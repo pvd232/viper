@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +10,8 @@ from pathlib import Path
 from .._measurement import citations, metric_evidence, metric_evidence_path
 from .._offload import current_session
 from .._terminal import terminal_reference_path
+from ..catalog import Catalog, CatalogRunSource
+from ..evidence import VerifiedRunResult
 from ..journal import DurableJournal
 from ..metrics import RecordedMetric, stage_recording
 from ..references import (
@@ -28,6 +31,25 @@ from ..serialization import (
 from ..stages import StageInvocationReceipt
 from ..storage import ArtifactStore, StorageDestination
 from .errors import RunError
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def index_completed_run(
+    root: Path, reference: RunFile, verified: VerifiedRunResult
+) -> None:
+    """Index reusable stages after closure while preserving the saved run."""
+    try:
+        Catalog(root).register_run(CatalogRunSource.from_verified(reference, verified))
+    except (Exception, KeyboardInterrupt) as exc:
+        # The saved run is authoritative; a derived-index failure must never
+        # invalidate completed measurements or require another worker execution.
+        _LOGGER.warning(
+            "Completed run %s could not enter the reuse catalog: %s. "
+            "Use catalog_refresh to index the saved result.",
+            verified.plan.run.run_id,
+            exc,
+        )
 
 
 def terminal_record(
