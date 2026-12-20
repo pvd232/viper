@@ -53,6 +53,7 @@ from viper._verification.attempt import (
     verify_attempt_stages,
     verify_external_inputs,
 )
+from viper._verified_cache import VerifiedObjectCache
 from viper._workers.stages import _planned_stage_context
 from viper.artifact_values import (
     ArtifactPointer,
@@ -2730,7 +2731,23 @@ def test_download_source_closure_visits_shared_ancestry_once(
     assert sum(edge.relation == "future" for edge in receipt.edges) == 2 * depth + 1
 
 
-def test_external_input_identity_survives_execution() -> None:
+class _PathOnlyInputReader:
+    """Resolve checked files without allowing an in-memory payload read."""
+
+    def __init__(self, path: Path) -> None:
+        self.local_path = path
+
+    def __call__(self, location: StorageRef) -> bytes:
+        pytest.fail(f"unexpected in-memory input read: {location}")
+
+    def path(self, reference: ResolvedFileRef) -> Path:
+        return VerifiedObjectCache.verify_path(reference, self.local_path)
+
+
+@pytest.mark.parametrize("path_backed", [False, True])
+def test_external_input_identity_survives_execution(
+    tmp_path: Path, path_backed: bool
+) -> None:
     """Accept captured bytes when plan, receipt path, and snapshot agree."""
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
     attempt_id = 1
@@ -2761,6 +2778,9 @@ def test_external_input_identity_survives_execution() -> None:
     store = DocumentStore()
     snapshot_commit = "7" * 40
     store.put(hf_file(snapshot_commit, captured_path), raw)
+    local_path = tmp_path / "dataset.bin"
+    local_path.write_bytes(raw)
+    fetcher = _PathOnlyInputReader(local_path) if path_backed else store.fetch
 
     verified = verify_external_inputs(
         RunAttempt.model_construct(attempt_id=attempt_id),
@@ -2769,17 +2789,26 @@ def test_external_input_identity_survives_execution() -> None:
         resolved,
         TrainApplication.model_construct(inputs={"dataset": declared}),
         snapshot(snapshot_commit),
-        fetcher=store.fetch,
+        fetcher=fetcher,
     )
     assert verified["dataset"].files[0].reference == captured
     resolved_input = resolved.inputs["dataset"]
     assert isinstance(resolved_input, ResolvedExternalInputRef)
     assert resolved_input.source == source
-    assert verified["dataset"].files[0].content == raw
+    file = verified["dataset"].files[0]
+    if path_backed:
+        assert file.local_path == local_path
+        assert file.content is None
+    else:
+        assert file.local_path is None
+        assert file.content == raw
     assert store.fetch(hf_file(snapshot_commit, captured_path)) == raw
 
 
-def test_external_input_identity_rejects_tampering() -> None:
+@pytest.mark.parametrize("path_backed", [False, True])
+def test_external_input_identity_rejects_tampering(
+    tmp_path: Path, path_backed: bool
+) -> None:
     """Reject snapshot bytes that differ from the captured input identity."""
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
     attempt_id = 1
@@ -2809,6 +2838,9 @@ def test_external_input_identity_rejects_tampering() -> None:
     store = DocumentStore()
     snapshot_commit = "7" * 40
     store.put(hf_file(snapshot_commit, captured_path), b"tampered")
+    local_path = tmp_path / "dataset.bin"
+    local_path.write_bytes(b"tampered")
+    fetcher = _PathOnlyInputReader(local_path) if path_backed else store.fetch
 
     with pytest.raises(VerificationError, match="input.local.identity"):
         verify_external_inputs(
@@ -2818,7 +2850,7 @@ def test_external_input_identity_rejects_tampering() -> None:
             resolved,
             TrainApplication.model_construct(inputs={"dataset": declared}),
             snapshot(snapshot_commit),
-            fetcher=store.fetch,
+            fetcher=fetcher,
         )
 
 

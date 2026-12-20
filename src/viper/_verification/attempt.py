@@ -28,7 +28,6 @@ from ..evidence import (
     VerificationError,
     VerificationPolicy,
     VerifiedArtifact,
-    VerifiedSnapshotFile,
 )
 from ..experiments import ExperimentSpec
 from ..http import (
@@ -1028,7 +1027,7 @@ def verify_external_inputs(
         if resolved_input.file.path != expected_path:
             raise VerificationError("input.local.identity: path differs")
         try:
-            content = storage.read_snapshot_file(
+            file = storage.verify_snapshot_file(
                 snapshot, resolved_input.file, fetcher=fetcher
             )
         except VerificationError as exc:
@@ -1041,12 +1040,7 @@ def verify_external_inputs(
                 relative_path=planned_input.source,
                 file=resolved_input.file,
             ),
-            files=(
-                VerifiedSnapshotFile(
-                    reference=resolved_input.file,
-                    content=content,
-                ),
-            ),
+            files=(file,),
             references=(resolve_snapshot_file_ref(snapshot, resolved_input.file),),
         )
     return verified

@@ -489,6 +489,33 @@ def snapshot_artifact_files(
     return references
 
 
+def verify_snapshot_file(
+    snapshot: StageResultSnapshotRef,
+    reference: SnapshotFileRef,
+    *,
+    fetcher: StorageFetcher | None = None,
+) -> VerifiedSnapshotFile:
+    """Verify a file without loading its payload when a checked path is available."""
+    if isinstance(fetcher, _FilePathReader):
+        observer = getattr(fetcher, "observe_snapshot", None)
+        if observer is not None:
+            observer(snapshot, reference)
+        try:
+            path = fetcher.path(resolve_snapshot_file_ref(snapshot, reference))
+        except VerificationError:
+            raise
+        except Exception as exc:
+            raise VerificationError(
+                "artifact.representation: snapshot file is unavailable: "
+                f"{reference.path}"
+            ) from exc
+        return VerifiedSnapshotFile(reference=reference, local_path=path)
+    return VerifiedSnapshotFile(
+        reference=reference,
+        content=read_snapshot_file(snapshot, reference, fetcher=fetcher),
+    )
+
+
 def verify_snapshot_artifact(
     stage: StageResultRef,
     artifact: ResolvedArtifact,
@@ -502,33 +529,10 @@ def verify_snapshot_artifact(
     resolved_references = tuple(
         resolve_snapshot_file_ref(stage.snapshot, reference) for reference in references
     )
-    if isinstance(fetcher, _FilePathReader):
-        observer = getattr(fetcher, "observe_snapshot", None)
-        files = []
-        for reference, resolved_reference in zip(
-            references, resolved_references, strict=True
-        ):
-            if observer is not None:
-                observer(stage.snapshot, reference)
-            files.append(
-                VerifiedSnapshotFile(
-                    reference=reference,
-                    local_path=fetcher.path(resolved_reference),
-                )
-            )
-        verified_files = tuple(files)
-    else:
-        verified_files = tuple(
-            VerifiedSnapshotFile(
-                reference=reference,
-                content=read_snapshot_file(
-                    stage.snapshot,
-                    reference,
-                    fetcher=fetcher,
-                ),
-            )
-            for reference in references
-        )
+    verified_files = tuple(
+        verify_snapshot_file(stage.snapshot, reference, fetcher=fetcher)
+        for reference in references
+    )
     return VerifiedArtifact(
         artifact=artifact,
         files=verified_files,
