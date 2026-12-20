@@ -95,6 +95,7 @@ _COMMAND_GROUPS = (
             "stage",
             "run-many",
             "retry",
+            "finalize-run",
             "status",
             "preflight",
             "freeze-stage-plan",
@@ -146,6 +147,7 @@ _COMMAND_PATHS = {
     ("run", "compare"): ("compare-runs",),
     ("plan", "diff"): ("plan-diff",),
     ("run", "export"): ("export-run",),
+    ("run", "finalize"): ("finalize-run",),
     ("verify", "run"): ("verify-run",),
     ("validate", "run"): ("validate-run",),
     ("stage", "freeze"): ("freeze-stage-plan",),
@@ -661,6 +663,19 @@ def build_parser() -> ArgumentParser:
             help="positive time limit for each stage or metric worker "
             "(default: wait without a time limit)",
         )
+
+    finalize = rooted(
+        "finalize-run",
+        "recover a persisted successful attempt without executing stages",
+        trust="optional",
+    )
+    finalize.add_argument(
+        "attempts",
+        nargs="+",
+        type=json.loads,
+        metavar="ATTEMPT_JSON",
+        help="immutable AttemptFile JSON references in allocation order",
+    )
 
     run_many = rooted(
         "run-many",

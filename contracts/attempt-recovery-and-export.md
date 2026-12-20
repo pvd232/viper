@@ -166,8 +166,9 @@ its estimator and unchanged stage-call counts, reject invalid references and
 concurrent owners, and repeat recovery without changing terminal identity.
 See [test_finalize_persisted_success_without_reexecution](../tests/test_run_execution.py).
 
-This extension covers successful orphan recovery. Recovery of failed-only
-histories and a CLI adapter remain separate changes.
+This extension covers successful orphan recovery through `execution.finalize()`
+and the `viper run finalize` command. Both use the same verifier and publication
+path. Recovery of failed-only histories remains deferred.
 
 ### Current CLI observers
 

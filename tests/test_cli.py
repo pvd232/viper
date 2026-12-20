@@ -880,6 +880,18 @@ def test_artifact_status_rejects_invalid_exact_selector(capsys) -> None:
     assert json.loads(capsys.readouterr().out)["origin"] == "cli"
 
 
+def test_finalize_cli_rejects_missing_or_invalid_attempt_reference(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Reject missing history and malformed references before any recovery."""
+    assert main(["--json", "run", "finalize"]) == 1
+    assert json.loads(capsys.readouterr().out)["origin"] == "cli"
+    assert main(["--json", "run", "finalize", "{}"]) == 1
+    failure = json.loads(capsys.readouterr().out)
+    assert failure["operation"] == "finalize_run"
+    assert failure["code"] == "invalid_request"
+
+
 def test_every_cli_argument_has_explanatory_help() -> None:
     """Keep every exposed operand and option discoverable through command help."""
     pending = [build_parser()]

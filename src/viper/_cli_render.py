@@ -11,6 +11,7 @@ from urllib.parse import quote
 from ._cloud import gcs_file_key
 from ._progress import size as _size
 from .api import (
+    FinalizeRunSuccess,
     PublicationStatus,
     Response,
     RetrySuccess,
@@ -291,6 +292,7 @@ ExecutionReceipt = (
     RunCompletion[Literal["run"]]
     | RunCompletion[Literal["execute_stage"]]
     | RetrySuccess
+    | FinalizeRunSuccess
     | StatusSuccess
     | Response[Literal["publication_status"], PublicationStatus]
     | Response[Literal["retry_publication"], PublicationStatus]

@@ -1754,6 +1754,7 @@ def _freeze_retry_plan(
 def test_finalize_persisted_success_without_reexecution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     cloud_native: bool,
     provisional_terminal: bool,
 ) -> None:
@@ -1838,7 +1839,28 @@ def test_finalize_persisted_success_without_reexecution(
         execution_module.finalize((corrupt,), root=recovery_root)
     assert terminal.exists() == provisional_terminal
 
+    # Exercise the public CLI against the original attempt evidence.
+    capsys.readouterr()
+    assert (
+        cli_main(
+            [
+                "--json",
+                "run",
+                "finalize",
+                reference.model_dump_json(),
+                "--root",
+                str(recovery_root),
+            ]
+        )
+        == 0
+    )
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["operation"] == "finalize_run"
+    assert receipt["run_id"] == frozen.run.run_id
+    assert receipt["attempt_id"] == 1
+
     result = execution_module.finalize((reference,), root=recovery_root)
+    assert receipt["reference"] == result.reference.model_dump(mode="json")
     assert result.status == "succeeded"
     assert result.run_id == frozen.run.run_id
     assert result.record.attempts == (reference,)
@@ -1849,16 +1871,13 @@ def test_finalize_persisted_success_without_reexecution(
     assert (root / "build_calls.txt").read_text() == "1\n"
     assert (root / "embed_calls.txt").read_text() == "1\n"
 
-    repeated = execution_module.finalize((reference,), root=recovery_root)
-    assert repeated.reference == result.reference
-    assert repeated.record == result.record
     if provider is not None:
         _drain_native_publication(
             monkeypatch,
             recovery_root,
             provider,
             result.publication_path,
-            repeated.publication_path,
+            Path(receipt["publication_path"]),
         )
     assert runs.resolve(terminal, root=recovery_root) == result.reference
 

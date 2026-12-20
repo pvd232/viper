@@ -352,7 +352,7 @@ Continue from a saved plan or run result:
 | Execute one saved stage independently | `viper.execution.stage()` | [Independent stage execution](docs/how-to/execution.md#execute-one-stage-independently) |
 | Execute a batch and handle failures | `viper.execution.run_many()` | [Execution outcomes](docs/how-to/execution.md) |
 | Retry a failed run | `viper.execution.retry()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
-| Finalize a persisted successful attempt | `viper.execution.finalize()` | [Terminal recovery](docs/how-to/retry-restore-compare.md#finalize-a-persisted-successful-attempt) |
+| Finalize a persisted successful attempt | `viper.execution.finalize()`, `viper run finalize` | [Terminal recovery](docs/how-to/retry-restore-compare.md#finalize-a-persisted-successful-attempt) |
 | Confirm a benchmark | `viper.execution.benchmark()` | [Metrics and benchmarks](docs/how-to/metrics-and-benchmarks.md) |
 | Restore verified artifacts | `viper.execution.restore()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |
 | Resolve a saved run | `viper.runs.resolve()` | [Retry, restore, and compare](docs/how-to/retry-restore-compare.md) |

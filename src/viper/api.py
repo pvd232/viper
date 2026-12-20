@@ -88,6 +88,7 @@ from .evidence import (
     VerifiedRunResult,
 )
 from .execution import export as execute_run_export
+from .execution import finalize as recover_terminal
 from .execution import stage as execute_stage_run
 from .execution._attempt import execute_attempt as execute_run
 from .execution._batch import run_many as execute_many
@@ -155,6 +156,7 @@ from .restoration import (
 )
 from .retention import RetentionPreference, set_artifact_policy
 from .runs import (
+    AttemptFile,
     RunPlan,
     RunResult,
 )
@@ -198,6 +200,7 @@ OperationName = Literal[
     "run",
     "run_many",
     "retry",
+    "finalize_run",
     "execute_benchmark",
     "export_run",
     "build_paper",
@@ -385,7 +388,7 @@ class RunCompletion(SuccessModel, Generic[_Op]):
     @model_validator(mode="after")
     def check_attempt(self) -> Self:
         """A retry follows a previous attempt."""
-        if self.operation not in {"run", "execute_stage", "retry"} or (
+        if self.operation not in {"run", "execute_stage", "retry", "finalize_run"} or (
             self.operation == "retry" and self.attempt_id < 2
         ):
             raise ValueError("expected a terminal execution with a valid attempt")
@@ -553,6 +556,7 @@ RetryPublicationSuccess = Response[Literal["retry_publication"], PublicationStat
 RunManySuccess = Response[Literal["run_many"], ExperimentExecutionResult]
 RunSuccess = RunCompletion[Literal["run"]]
 RetrySuccess = RunCompletion[Literal["retry"]]
+FinalizeRunSuccess = RunCompletion[Literal["finalize_run"]]
 SearchArtifactsSuccess = Response[
     Literal["search_artifacts"], CatalogPage[CatalogArtifact]
 ]
@@ -1167,6 +1171,35 @@ def retry_request(
         trusted_source_repositories=trusted_source_repositories,
     )
     return RetrySuccess.from_execution("retry", result)
+
+
+@_operation("finalize_run", "execute")
+def finalize_run(
+    *,
+    attempts: Annotated[
+        tuple[AttemptFile, ...],
+        Field(min_length=1, description="Complete ordered immutable attempt history."),
+    ],
+    root: Path | None = None,
+    trusted_source_repositories: Annotated[
+        frozenset[str],
+        Field(description="Additional repository URLs approved to supply code."),
+    ] = frozenset(),
+) -> FinalizeRunSuccess:
+    """Verify and publish a persisted successful attempt without running stages.
+
+    Supply every ordinary attempt reference in allocation order. The ordinary
+    verifier authenticates the frozen plan, evidence, and artifacts before
+    finalization. A matching existing terminal retains its identity.
+    """
+    repository_root = _root(root, "finalize_run")
+    with _errors("finalize_run"):
+        result = recover_terminal(
+            attempts,
+            root=repository_root,
+            trusted_source_repositories=trusted_source_repositories,
+        )
+    return FinalizeRunSuccess.from_execution("finalize_run", result)
 
 
 @_operation("execute_benchmark", "execute")

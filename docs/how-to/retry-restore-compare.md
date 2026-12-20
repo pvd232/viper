@@ -63,6 +63,18 @@ histories are rejected. The verifier can read artifacts and verify metrics, but
 the scientific stages are never invoked. This recovery interface requires a
 persisted successful final attempt.
 
+The CLI takes the same immutable references as JSON operands, in increasing
+attempt order. Export each reference with `AttemptFile.model_dump_json()`.
+For example, if the first attempt reference is saved in `attempt-1.json`:
+
+```bash
+viper run finalize "$(cat attempt-1.json)"
+```
+
+For a retry, pass one JSON operand per attempt. The finalization receipt includes
+the terminal reference and publication operation; publication completion
+remains separate from the successful recovery.
+
 ## Restore verified artifacts
 
 Use the `result:` path printed by the CPU quickstart:
