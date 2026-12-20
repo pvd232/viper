@@ -7,6 +7,7 @@ import pytest
 
 from tests.test_offload_workflow import _reference_selection, _workspace
 from viper import Artifact, artifact
+from viper.artifact_values import ArtifactPointer
 from viper.authoring import _stage_inputs, input
 from viper.catalog import CatalogArtifact
 from viper.roles import DataRole
@@ -29,6 +30,23 @@ def test_saved_artifact_selection(
     assert selected.name == "model" and selected.stage_id == "train"
     assert selected.run_id == producer.plan.run.run_id
     assert selected.data_role == DataRole.TRAIN
+    assert selected.pointer == pointer
+    restored = ArtifactPointer.model_validate_json(selected.pointer.model_dump_json())
+    assert artifact(restored) == selected
+    assert artifact(restored).pointer == restored
+    with pytest.raises(ValueError, match="already specifies"):
+        artifact(restored, "model")
+    with pytest.raises(ValueError, match="already specifies"):
+        artifact(restored, stage="train")
+    wrong = restored.model_copy(
+        update={
+            "artifact": restored.artifact.model_copy(
+                update={"artifact_name": "missing"}
+            )
+        }
+    )
+    with pytest.raises(ValueError, match="undeclared artifact"):
+        artifact(wrong)
     assert selected == artifact(pointer.run)
     assert _stage_inputs((selected,)) == {"model": selected._input}
     assert _stage_inputs({"alias": selected}) == {"alias": selected._input}

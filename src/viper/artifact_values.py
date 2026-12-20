@@ -194,6 +194,15 @@ class Artifact:
     _value: InputValue = field(repr=False, compare=False)
 
     @property
+    def pointer(self) -> ArtifactPointer:
+        """Return the verified selection for serialization and later retrieval."""
+        return ArtifactPointer(
+            run=self._input.run,
+            artifact=self._input.artifact,
+            benchmark_result=self._input.benchmark_result,
+        )
+
+    @property
     def name(self) -> ArtifactName:
         """Output name declared by the producer."""
         return self._input.artifact.artifact_name

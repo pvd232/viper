@@ -18,7 +18,7 @@ from ._storage_registry import (
     StorageRegistry,
     StorageRegistryError,
 )
-from .artifact_values import Artifact, StageArtifactRef
+from .artifact_values import Artifact, ArtifactPointer, StageArtifactRef
 from .catalog import CatalogArtifact, CatalogFile
 from .execution._materialization import (
     bind_artifact,
@@ -227,7 +227,7 @@ def artifact_storage_many(
 
 
 def artifact(
-    run: RunKey | CatalogArtifact,
+    run: RunKey | CatalogArtifact | ArtifactPointer,
     name: ArtifactName | None = None,
     *,
     stage: StageId | None = None,
@@ -237,11 +237,19 @@ def artifact(
 ) -> Artifact:
     """Select a saved output for reading or reuse in a new stage.
 
-    Supply a manifest, run ID, cloud URI, immutable run reference or catalog row.
+    Supply a manifest, run ID, cloud URI, immutable run reference, catalog row,
+    or an ArtifactPointer exported by a previous selection.
     Omit the name for the declared estimator. A name selects a unique output.
-    Qualify repeated names with stage=. A catalog row carries its own selection.
-    Verification precedes binding. Only reading retrieves the selected payload.
+    Qualify repeated names with stage=. A catalog row or pointer carries its
+    own selection. Verification precedes binding. Reading retrieves the payload.
     """
+    if isinstance(run, ArtifactPointer):
+        if name is not None or stage is not None or benchmark_result is not None:
+            raise ValueError("artifact pointer already specifies the selection")
+        name = run.artifact.artifact_name
+        stage = run.artifact.stage_id
+        benchmark_result = run.benchmark_result
+        run = run.run
     with saved_artifact_selection(run, stage, name, root) as (
         root,
         reference,

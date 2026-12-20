@@ -751,7 +751,8 @@ stage with `inputs={"model": model}`. VIPER selects the output without loading
 its contents.
 
 `artifact()` accepts the same run keys as `runs.resolve()`, plus a selected
-catalog row. The type alias `viper.references.RunKey` covers these run keys.
+catalog row or an `ArtifactPointer`. The type alias `viper.references.RunKey`
+covers the run keys.
 
 | Run key | How VIPER finds the result |
 | --- | --- |
@@ -771,6 +772,7 @@ looks like an ID.
 | `result.outputs["resume_state"]` or `artifact(result.path, "resume_state")` | The unique output with that name. |
 | `artifact(result.run_id, "model", stage="train")` | The model from the training stage. |
 | `artifact(selected_catalog_row)` | The exact output identified by a catalog row. |
+| `artifact(model.pointer)` | The exact output identified by a saved pointer. |
 
 If a name occurs in several stages, specify `stage=` to disambiguate it.
 The output's `.name`, `.stage_id`, `.run_id` and `.data_role` come from the saved
@@ -779,6 +781,28 @@ For a single file, use `model.open()` as a context manager or read its
 contents with `model.read_bytes()` or `model.read_text()`. For a bundle, open
 an exact member with `bundle.members["weights.bin"].open()`. VIPER restores
 missing payloads when the reader opens them.
+
+For a named, Git-versioned selection, serialize the verified pointer in a
+project configuration file. Reload the native type when selecting the output:
+
+```python
+import json
+from pathlib import Path
+
+from viper import artifact
+from viper.artifact_values import ArtifactPointer
+
+path = Path("config/models.json")
+model = artifact(run_id, "model", stage="train")
+path.write_text(json.dumps({"primary": model.pointer.model_dump(mode="json")}, indent=2))
+
+selection = json.loads(path.read_text())
+model = artifact(ArtifactPointer.model_validate(selection["primary"]))
+```
+
+The pointer preserves the producer identity. VIPER verifies it again on
+selection and retrieves the payload on demand. Use saved cloud run references
+for cross-workspace retrieval.
 
 A benchmarked estimator requires passed benchmark evidence. VIPER discovers
 the registered canonical result when available. You can also supply its exact
