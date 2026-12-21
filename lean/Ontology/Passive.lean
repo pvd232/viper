@@ -21,6 +21,7 @@ def owner (key : Qualified) : Qualified :=
 fixed, named operation can supply the interpretation of its payload. -/
 def direct (source : Layout) : List String :=
   match source.1 with
+  | ("catalog.py", "ArtifactQuery") => ["stage_ids", "artifact_names", "data_roles", "sha256", "path", "kind", "source_commit"]
   | ("catalog.py", "CatalogBenchmarkSource") => ["result", "run", "benchmark_id", "status", "metrics"]
   | ("experiments.py", "ReplicateSpec") => ["schema_version", "experiment_id", "factors", "variant_ids", "replicates", "metrics"]
   | ("http.py", "HttpResult") => ["body", "response"]

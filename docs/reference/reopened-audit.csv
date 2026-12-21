@@ -2,6 +2,7 @@ module,current,concept,passive sources,decision,question or next obligation
 _array_formula.py,_Formula,representation,,independent observation,Reject elementwise operations on reordered coordinate axes via _axis
 _batch_publication.py,Publication,execution,,independent observation,Bind a summary to the verification of its own batch via verification
 _cloud.py,ViperCloudError,failure,,independent observation,Handle a provider failure separately from invalid local input via @exception
+_cloud.py,MissingGcsPayload,failure,,independent observation,Restage missing payloads only on a recoverable miss via @exception
 _cloud.py,CloudRateLimitError,failure,,independent observation,Permit the first retry at five seconds when the provider delay has elapsed via __init__
 _cloud.py,ViperCloudDestination,locator,ViperCloudDestination,independent observation,Route the run to the requested logical workspace via workspace
 _cloud.py,GcsRepository,locator,GcsRepository,independent observation,Select the configured bucket before constructing a cloud key via bucket
@@ -35,6 +36,7 @@ _entity_resolution.py,_Table,implementation,,independent observation,Check origi
 _entity_resolution.py,_Index,implementation,,independent observation,Require the observed key at the witness row independently of the requested key via read_metric_input
 _entity_resolution.py,EntityWorker,implementation,,independent observation,Resolve the requested key only in the current authenticated index via resolve
 _gcs_progress.py,GcsProgressEvent,observation,GcsProgressEvent,independent observation,Count a transfer once when its upload finishes via phase
+_generation_cache.py,GenerationProof,implementation,,independent observation,Reuse a proof only for the observed generation via matches
 _git_proof.py,GitFileProof,evidence,,independent observation,Require the next Git directory object on a two-component path via tree_objects
 _graph.py,_ReadBudget,implementation,,independent observation,Fail discovery once the read budget is exceeded via check
 _graph.py,PromotionInventory,evidence,PromotionInventory,independent observation,Ensure all dependencies are present at publication via required_files
@@ -87,6 +89,8 @@ _ontology.py,_Result,result,Result,wire distinction witnessed,Authenticate the r
 _ontology.py,Result,result,,wire distinction witnessed,Select the named score
 _ontology.py,VerificationResult,result,,wire distinction witnessed,Identify the verdict's producing call
 _ontology.py,History,representation,History,wire distinction witnessed,Follow a previously published owner
+_ontology_cloud.py,Coverage,evidence,,independent observation,Reject a conflicting digest for an existing binding via bindings
+_ontology_pack.py,PackIndex,representation,,independent observation,Authenticate the address of the indexed pack via payload
 _packed_diagnostics.py,Grouping,selector,,independent observation,Use a complement for a strict majority of four observations via __init__
 _portable_bank.py,Demand,authorization,Demand,independent observation,Verify a disclosure against the independently retained bank root via root
 _portable_batch.py,Call,application,Call,independent observation,Deliver a result to its original caller across a physical reorder via ordinal
@@ -213,6 +217,9 @@ _workers/diagnostic.py,_Call,application,,independent observation,Reuse a previo
 _workers/file_access.py,StageFileAccessError,failure,,independent observation,Abort a worker for access outside the authorized stage files via @exception
 _workers/file_access.py,StageFileAccessObserver,implementation,,independent observation,Require every declared input to have a successful read-open via require_every_input
 _workers/objects.py,LiveOutputObjects,implementation,,independent observation,Observe current output bytes when the metric selects them via __getitem__
+_workspace_save.py,SaveResult,result,,independent observation,Report whether workspace publication completed via status
+_workspace_save.py,WorkspaceStatus,observation,,independent observation,Identify resident snapshots still awaiting publication via unsaved
+_workspace_save.py,_SavePlan,execution,,independent observation,Wait for an existing operation before finalizing save via pending
 api.py,APIModel,representation,,independent observation,Encode response bytes using the API base64 policy via @base
 api.py,ViperFailure,failure,,independent observation,Suppress secret values while retaining public identifiers via redact_details
 api.py,ViperError,failure,,independent observation,Propagate an API error carrying its original failure code via __init__
@@ -231,6 +238,7 @@ api.py,CapabilitiesSuccess,result,CapabilitiesSuccess,projection witnessed,Read 
 api.py,InitWorkspaceSuccess,result,InitWorkspaceSuccess,projection witnessed,Identify files actually initialized via files
 api.py,LocalRunPath,locator,LocalRunPath,projection witnessed,Confine a local run under the workspace via path
 api.py,ViperCloudRunReference,locator,ViperCloudRunReference,projection witnessed,Resolve a sealed remote document via uri
+api.py,IndexedRunReference,reference,,projection witnessed,Resolve one indexed run via run_id
 api.py,ArtifactPolicySuccess,result,ArtifactPolicySuccess,projection witnessed,Recover the chosen policy for an exact artifact via preference
 api.py,_Operation,signature,,independent observation,Unwrap a single response payload for Python while preserving a structured success via __call__
 artifact_loaders.py,ArtifactLoaderError,failure,,independent observation,Report loader failure separately from a source lookup miss via @exception

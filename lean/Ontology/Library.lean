@@ -48,11 +48,12 @@ private def m__binaries : Module :=
 private def m__cli_render : Module :=
   ⟨"_cli_render.py", [
 
-  ], ["_text", "_page", "_remote_location", "_table", "render_artifacts", "_remote_summary", "_local_summary", "_status_paths", "render_artifact_status", "render_execution"]⟩
+  ], ["_text", "_page", "_experiment_path", "_remote_location", "_table", "render_artifacts", "_remote_summary", "_local_summary", "_status_paths", "render_artifact_status", "render_execution", "render_environment", "render_catalog_page"]⟩
 
 private def m__cloud : Module :=
   ⟨"_cloud.py", [
     ⟨"ViperCloudError", .failure, ["RuntimeError"], [], []⟩,
+    ⟨"MissingGcsPayload", .failure, ["ViperCloudError"], [], []⟩,
     ⟨"CloudRateLimitError", .failure, ["ViperCloudError"], [], ["__init__"]⟩,
     ⟨"ViperCloudDestination", .locator, ["ProtocolModel"], [
       ⟨"kind", .context, (.specialize "Literal" [(.name "'viper_cloud'")]), (some "Field(default='viper_cloud', description='Discriminator selecting ViperCloud publication.')")⟩,
@@ -98,7 +99,7 @@ private def m__cloud : Module :=
       ⟨"previous_head", .storage, (.either (.name "str") (.name "None")), (some "Field(description='Destination commit observed before copying.')")⟩,
       ⟨"published", .storage, (.either (.name "CloudStageResultSnapshotRef") (.name "None")), (some "Field(default=None, description='Verified destination snapshot, once available.')")⟩
     ], []⟩,
-    ⟨"ViperCloudProvider", .implementation, ["ABC"], [], ["__init__", "publish", "configure_fetch", "configure_offload", "configure_transfer", "publication_head", "recover_publication", "write_discovery", "read_discovery", "iter_discovery", "publish_revision", "fetch", "fetch_to_path", "read_manifest", "list_files", "file_version", "verify_file"]⟩
+    ⟨"ViperCloudProvider", .implementation, ["ABC"], [], ["__init__", "publish", "configure_fetch", "configure_offload", "configure_transfer", "publication_head", "recover_publication", "write_discovery", "read_discovery", "iter_discovery", "publish_revision", "fetch", "fetch_to_path", "read_manifest", "list_files", "file_version", "verify_reusable_file", "verify_file"]⟩
   ], ["gcs_file_key", "restore_path", "discovery_root", "manifest_revision", "validate_snapshot_inventory", "validate_snapshot_copy", "canonical_json_bytes", "copy_version_digest", "resolve_publication_source", "source_file"]⟩
 
 private def m__config____init__ : Module :=
@@ -269,6 +270,11 @@ private def m__gcs_progress : Module :=
       ⟨"file_count", .fields, (.either (.name "int") (.name "None")), (some "Field(default=None, description='Number of manifest members when the operation handles a seal.')")⟩
     ], []⟩
   ], ["format_gcs_progress_event", "stderr_gcs_progress"]⟩
+
+private def m__generation_cache : Module :=
+  ⟨"_generation_cache.py", [
+    ⟨"GenerationProof", .implementation, [], [], ["__init__", "matches", "save"]⟩
+  ], ["private_cache"]⟩
 
 private def m__git_proof : Module :=
   ⟨"_git_proof.py", [
@@ -508,7 +514,7 @@ private def m__metric_numpy : Module :=
 private def m__metric_records : Module :=
   ⟨"_metric_records.py", [
 
-  ], ["require_workspace", "_records", "stage_results", "upstream_result", "_coordinates", "_recording", "issue_stage_batch", "_issued_call", "_verified_run", "verification_session", "_membership", "require_stage_membership", "_specification_record", "selected_parent", "_certificate", "publish_stage_batch", "_native_observation", "validate_recording", "_verdict", "publish", "native", "native", "native", "_check", "_bind", "load", "audit", "read_references", "expression", "checked_fields"]⟩
+  ], ["require_workspace", "_records", "stage_results", "upstream_result", "_coordinates", "_recording", "issue_stage_batch", "_issued_call", "_verified_run", "verification_session", "_membership", "require_stage_membership", "_specification_record", "selected_parent", "_certificate", "publish_stage_batch", "_native_observation", "validate_recording", "_verdict", "publish", "native", "_check", "_bind", "load", "audit", "read_references", "expression", "checked_fields"]⟩
 
 private def m__metric_signature : Module :=
   ⟨"_metric_signature.py", [
@@ -650,6 +656,23 @@ private def m__ontology : Module :=
     ], []⟩
   ], []⟩
 
+private def m__ontology_cloud : Module :=
+  ⟨"_ontology_cloud.py", [
+    ⟨"Coverage", .evidence, [], [
+      ⟨"records", .evidence, (.specialize "set" [(.name "str")]), (some "field(default_factory=set)")⟩,
+      ⟨"bindings", .evidence, (.specialize "dict" [(.specialize "tuple" [(.name "str"), (.name "str"), (.name "int")]), (.name "str")]), (some "field(default_factory=dict)")⟩
+    ], ["add", "missing"]⟩
+  ], ["local_state", "contains", "_index_path", "_read_index", "local_coverage", "_discovered_copies", "discover", "_remote_indexes", "prepare", "capture", "restore"]⟩
+
+private def m__ontology_pack : Module :=
+  ⟨"_ontology_pack.py", [
+    ⟨"PackIndex", .representation, [], [
+      ⟨"payload", .fields, (.name "str"), none⟩,
+      ⟨"records", .evidence, (.specialize "tuple" [(.name "str"), (.name "...")]), none⟩,
+      ⟨"bindings", .evidence, (.specialize "tuple" [(.name "Binding"), (.name "...")]), none⟩
+    ], ["encode", "decode"]⟩
+  ], ["encode", "is_digest", "pack_members"]⟩
+
 private def m__packed_diagnostics : Module :=
   ⟨"_packed_diagnostics.py", [
     ⟨"Grouping", .selector, [], [
@@ -663,7 +686,7 @@ private def m__packed_diagnostics : Module :=
 private def m__paper_build : Module :=
   ⟨"_paper_build.py", [
 
-  ], ["_digest", "_paths", "_inputs", "_receipt", "_publish", "build", "verify"]⟩
+  ], ["_digest", "_paths", "_inputs", "_evidence", "_prepare", "_check_metadata", "_receipt", "_publish", "build", "verify"]⟩
 
 private def m__plan_formulas : Module :=
   ⟨"_plan_formulas.py", [
@@ -1463,7 +1486,7 @@ private def m__storage_locks : Module :=
 private def m__storage_registry : Module :=
   ⟨"_storage_registry.py", [
     ⟨"StorageRegistryError", .failure, ["RuntimeError"], [], []⟩,
-    ⟨"StorageRegistry", .implementation, [], [], ["__init__", "_transaction", "_location", "_inventory", "snapshot", "references_at", "register_frozen_plan", "frozen_plan", "_prepare", "_bind", "register_snapshot", "record_materialization", "register_artifact", "retire_materialization", "_retention", "retention", "artifact_policy", "set_retention", "artifact_files", "_artifact_files", "offload_permitted", "persist_backing", "register_backing", "_proof_bytes", "backings", "pin_source", "unpin_source", "source_is_pending", "binding", "register_verified_file", "register_git_file", "_register_file_proof", "git_file_proof", "git_file_proof_by_key", "file_backings", "locations"]⟩
+    ⟨"StorageRegistry", .implementation, [], [], ["__init__", "_transaction", "_location", "_inventory", "inventories", "snapshot", "references_at", "register_frozen_plan", "frozen_plan", "_prepare", "_bind", "register_snapshot", "record_materialization", "register_artifact", "retire_materialization", "_retention", "retention", "artifact_policy", "set_retention", "artifact_files", "_artifact_files", "offload_permitted", "persist_backing", "register_backing", "_proof_bytes", "backings", "pin_source", "unpin_source", "source_is_pending", "binding", "register_verified_file", "register_git_file", "_register_file_proof", "git_file_proof", "git_file_proof_by_key", "file_backings", "locations"]⟩
   ], ["_artifact_key"]⟩
 
 private def m__subprocess : Module :=
@@ -1572,6 +1595,41 @@ private def m__workers__stages : Module :=
 
   ], ["_activate_workspace_modules", "_frozen_python_sources", "_workspace_paths", "_write_result", "_stage_metric_handles", "main"]⟩
 
+private def m__workspace_save : Module :=
+  ⟨"_workspace_save.py", [
+    ⟨"SaveResult", .result, ["ProtocolModel"], [
+      ⟨"status", .value, (.specialize "Literal" [(.name "'plan'"), (.name "'complete'"), (.name "'incomplete'")]), none⟩,
+      ⟨"resident", .fields, (.name "int"), none⟩,
+      ⟨"unsaved", .fields, (.name "int"), none⟩,
+      ⟨"queued", .fields, (.name "int"), none⟩,
+      ⟨"pending_operations", .fields, (.name "int"), none⟩,
+      ⟨"incomplete_operations", .storage, (.specialize "tuple" [(.name "Path"), (.name "...")]), none⟩,
+      ⟨"ontology_records", .fields, (.name "int"), (some "0")⟩,
+      ⟨"ontology_bindings", .fields, (.name "int"), (some "0")⟩
+    ], []⟩,
+    ⟨"WorkspaceStatus", .observation, ["ProtocolModel"], [
+      ⟨"root", .storage, (.name "Path"), none⟩,
+      ⟨"destination", .storage, (.name "str"), none⟩,
+      ⟨"snapshots", .fields, (.name "int"), none⟩,
+      ⟨"resident", .fields, (.name "int"), none⟩,
+      ⟨"unsaved", .fields, (.name "int"), none⟩,
+      ⟨"active_operations", .fields, (.name "int"), none⟩,
+      ⟨"pending_operations", .fields, (.name "int"), none⟩,
+      ⟨"failed_operations", .fields, (.name "int"), none⟩,
+      ⟨"ontology_records", .fields, (.name "int"), (some "0")⟩,
+      ⟨"ontology_bindings", .fields, (.name "int"), (some "0")⟩,
+      ⟨"ontology_unsaved_records", .fields, (.name "int"), (some "0")⟩,
+      ⟨"ontology_unsaved_bindings", .fields, (.name "int"), (some "0")⟩
+    ], []⟩,
+    ⟨"_SavePlan", .execution, [], [
+      ⟨"resident", .fields, (.name "int"), none⟩,
+      ⟨"unsaved", .fields, (.name "int"), none⟩,
+      ⟨"snapshots", .fields, (.specialize "tuple" [(.name "SnapshotInventory"), (.name "...")]), none⟩,
+      ⟨"pending", .fields, (.specialize "tuple" [(.name "Path"), (.name "...")]), none⟩,
+      ⟨"local_terminals", .fields, (.specialize "tuple" [(.name "Operation"), (.name "...")]), none⟩
+    ], []⟩
+  ], ["workspace_status", "_operations", "_plan", "_wait", "save_workspace"]⟩
+
 private def m_api : Module :=
   ⟨"api.py", [
     ⟨"APIModel", .representation, ["BaseModel"], [], []⟩,
@@ -1676,13 +1734,17 @@ private def m_api : Module :=
       ⟨"kind", .context, (.specialize "Literal" [(.name "'viper_cloud_uri'")]), (some "'viper_cloud_uri'")⟩,
       ⟨"uri", .storage, (.name "ViperCloudRunUri"), none⟩
     ], []⟩,
+    ⟨"IndexedRunReference", .reference, ["APIModel"], [
+      ⟨"kind", .selector, (.specialize "Literal" [(.name "'run_id'")]), (some "'run_id'")⟩,
+      ⟨"run_id", .selector, (.name "RunId"), none⟩
+    ], []⟩,
     ⟨"ArtifactPolicySuccess", .result, ["SuccessModel"], [
       ⟨"operation", .definition, (.specialize "Literal" [(.name "'artifact_policy'")]), (some "'artifact_policy'")⟩,
       ⟨"artifact", .source, (.name "StageArtifactRef"), none⟩,
       ⟨"preference", .fields, (.name "RetentionPreference"), none⟩
     ], []⟩,
     ⟨"_Operation", .signature, ["Protocol"], [], ["__call__", "__call__"]⟩
-  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "finalize_run", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "export_run", "_paper", "build_paper", "verify_paper", "_policy", "_verify_document", "_verify_run", "verify_run", "lineage", "compare_runs", "verify_benchmark", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
+  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "finalize_run", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "workspace_status", "save", "export_run", "_paper", "build_paper", "verify_paper", "_policy", "_verify_document", "_verify_run", "verify_run", "lineage", "compare_runs", "verify_benchmark", "export_pointer", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
 
 private def m_artifact_loaders : Module :=
   ⟨"artifact_loaders.py", [
@@ -1729,7 +1791,7 @@ private def m_artifact_values : Module :=
       ⟨"_input", .source, (.name "benchmark._SavedInput"), (some "field(repr=False)")⟩,
       ⟨"_run_id", .producer, (.name "RunId"), (some "field(repr=False)")⟩,
       ⟨"_value", .value, (.name "InputValue"), (some "field(repr=False, compare=False)")⟩
-    ], ["name", "stage_id", "run_id", "data_role", "members", "open", "read_bytes", "read_text", "__repr__"]⟩,
+    ], ["pointer", "name", "stage_id", "run_id", "data_role", "members", "open", "read_bytes", "read_text", "__repr__"]⟩,
     ⟨"_Reader", .view, [], [
       ⟨"_file", .source, (.name "_FileObject"), (some "field(repr=False)")⟩
     ], ["open", "read_bytes", "read_text"]⟩,
@@ -1962,6 +2024,9 @@ private def m_catalog : Module :=
       ⟨"experiment_id", .context, (.either (.name "ExperimentId") (.name "None")), (some "None")⟩,
       ⟨"variant_ids", .context, (.specialize "tuple" [(.name "VariantId"), (.name "...")]), (some "()")⟩,
       ⟨"run_ids", .context, (.specialize "tuple" [(.name "RunId"), (.name "...")]), (some "Field(default=(), exclude_if=lambda value: not value)")⟩,
+      ⟨"completed_after", .constraints, (.either (.name "AwareDatetime") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
+      ⟨"newest_first", .selector, (.name "bool"), (some "Field(default=False, exclude_if=lambda value: not value)")⟩,
+      ⟨"run_path", .fields, (.either (.name "RelPath") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
       ⟨"limit", .context, (.name "int"), (some "Field(default=50, ge=1, le=500)")⟩,
       ⟨"cursor", .context, (.either (.name "str") (.name "None")), (some "None")⟩
     ], []⟩,
@@ -1980,6 +2045,8 @@ private def m_catalog : Module :=
       ⟨"artifact_names", .arguments, (.specialize "tuple" [(.name "ArtifactName"), (.name "...")]), (some "()")⟩,
       ⟨"data_roles", .arguments, (.specialize "tuple" [(.name "DataRole"), (.name "...")]), (some "()")⟩,
       ⟨"sha256", .source, (.either (.name "SHA256") (.name "None")), (some "None")⟩,
+      ⟨"path", .fields, (.either (.name "RelPath") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
+      ⟨"kind", .selector, (.either (.specialize "Literal" [(.name "'file'"), (.name "'bundle'")]) (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
       ⟨"source_commit", .arguments, (.either (.name "GitCommit") (.name "None")), (some "None")⟩
     ], []⟩,
     ⟨"MeasurementQuery", .application, ["_RunQueryContext"], [
@@ -2023,9 +2090,9 @@ private def m_catalog : Module :=
 private def m_cli : Module :=
   ⟨"cli.py", [
     ⟨"CliParseError", .failure, ["ValueError"], [], []⟩,
-    ⟨"ViperArgumentParser", .implementation, ["ArgumentParser"], [], ["error"]⟩,
+    ⟨"ViperArgumentParser", .implementation, ["ArgumentParser"], [], ["__init__", "parse_args", "error"]⟩,
     ⟨"_StageInputAction", .implementation, ["argparse.Action"], [], ["__call__"]⟩
-  ], ["add_root", "_add_source_trust", "parse_artifact_selector", "parse_retention_selector", "parse_query", "_compare_runs_summary", "_write_json_sidecar", "_add_artifact_filters", "build_parser", "_operation_and_payload", "_artifact_completion_times", "_render", "main"]⟩
+  ], ["_command_path", "_command_help", "_help_parser", "add_root", "_add_source_trust", "parse_artifact_selector", "parse_retention_selector", "parse_query", "_compare_runs_summary", "_write_json_sidecar", "_add_catalog_filters", "build_parser", "_catalog_window", "_catalog_logical_path", "_catalog_command", "_operation_and_payload", "_artifact_completion_times", "_render_lineage", "_render", "main"]⟩
 
 private def m_cloud : Module :=
   ⟨"cloud.py", [
@@ -2441,7 +2508,7 @@ private def m_experiments : Module :=
 private def m_gcs : Module :=
   ⟨"gcs.py", [
     ⟨"_DigestWriter", .implementation, [], [], ["__init__", "write"]⟩,
-    ⟨"GcsProvider", .implementation, ["ViperCloudProvider"], [], ["__init__", "for_identity", "configure_transfer", "_emit_progress", "_run_parallel", "_revision_prefix", "_file_key", "_manifest_key", "write_discovery", "read_discovery", "iter_discovery", "_upload_exact", "_matches", "_verified_generation", "_load_manifest", "publish_revision", "_member", "_event", "fetch", "fetch_to_path", "_download", "_download_python_to_path", "_download_sliced_to_path", "read_manifest", "file_version", "verify_file"]⟩
+    ⟨"GcsProvider", .implementation, ["ViperCloudProvider"], [], ["__init__", "for_identity", "configure_transfer", "_emit_progress", "_run_parallel", "_revision_prefix", "_file_key", "_manifest_key", "write_discovery", "read_discovery", "iter_discovery", "_check_source", "_upload_exact", "_matches", "_verified_generation", "_generation_proof", "_load_manifest", "publish_revision", "_member", "_event", "fetch", "fetch_to_path", "_download", "_download_python_to_path", "_download_sliced_to_path", "read_manifest", "file_version", "verify_reusable_file", "verify_file"]⟩
   ], []⟩
 
 private def m_http : Module :=
@@ -2636,7 +2703,8 @@ private def m_inspection : Module :=
       ⟨"path", .storage, (.either (.name "str") (.name "None")), (some "None")⟩,
       ⟨"reuse_key_sha256", .evidence, (.either (.name "SHA256") (.name "None")), (some "None")⟩,
       ⟨"metric_id", .definition, (.either (.name "MetricId") (.name "None")), (some "None")⟩,
-      ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "None")⟩
+      ⟨"citation", .source, (.either (.name "ArtifactRef") (.name "None")), (some "None")⟩,
+      ⟨"implementation", .fields, (.either (.name "CallableRef") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩
     ], []⟩,
     ⟨"LineageEdge", .provenance, ["BaseModel"], [
       ⟨"source", .source, (.name "str"), none⟩,
@@ -2688,7 +2756,7 @@ private def m_journals : Module :=
       ⟨"values", .fields, (.specialize "tuple" [(.specialize "tuple" [(.name "float"), (.name "...")]), (.name "...")]), (some "Field(description='Normalized vectors in the exact input passage order.')")⟩,
       ⟨"encodings", .fields, (.specialize "tuple" [(.name "JournalEncoding"), (.name "...")]), (some "Field(description='Input digests and token counts in the same passage order.')")⟩
     ], []⟩
-  ], ["load_journal_settings", "_fence_state", "parse_journal", "encode_journal", "publish_completed_journal", "publish_run_journal", "capture_completed_journal"]⟩
+  ], ["load_journal_settings", "_fence_state", "parse_journal", "_has_methods", "validate_journal_document", "encode_journal", "publish_completed_journal", "publish_run_journal", "capture_completed_journal"]⟩
 
 private def m_keys : Module :=
   ⟨"keys.py", [
@@ -2832,6 +2900,11 @@ private def m_knowledge : Module :=
     ⟨"KnowledgeStore", .implementation, [], [], ["__init__", "_previous", "publish"]⟩
   ], ["knowledge"]⟩
 
+private def m_markdown_math : Module :=
+  ⟨"markdown_math.py", [
+
+  ], ["_validate_tex_structure", "_mask_literal_code", "_validate_inline_emphasis", "validate_markdown_math", "main"]⟩
+
 private def m_mcp : Module :=
   ⟨"mcp.py", [
     ⟨"MCPAdapter", .implementation, [], [], ["__init__", "list_tools", "call_tool"]⟩
@@ -2911,12 +2984,12 @@ private def m_metrics : Module :=
       ⟨"metric_id", .definition, (.name "MetricId"), none⟩,
       ⟨"direction", .definition, (.name "ObjectiveDirection"), none⟩
     ], []⟩
-  ], ["_validate_metric_lifecycle", "validate_dependencies", "_finite", "stage_recording", "recorded_id", "recorded_value", "recorded_observation", "check_recording", "observation", "observation", "observation", "metric", "_declare", "load_metric_object", "_load_metric_source", "load_metric", "metric_definition", "_constructor_kind", "_proof_binding", "_compile_specification", "verify_metric_projects", "freeze_signature", "validate_assignments", "validate_metric_definition", "_stage_declaration", "_validated_metric", "validate_metric_definitions", "_load_declaration", "_with_config", "bind_stage_metric", "bind_stage_metrics", "_bind_validated_metric", "compare_metric_values", "recording_coordinates", "measure", "is_recomputed_metric", "min", "max", "invoke_metric", "compile", "compile_many", "evaluate", "load", "audit", "select_rows"]⟩
+  ], ["_validate_metric_lifecycle", "validate_dependencies", "_finite", "stage_recording", "recorded_id", "recorded_value", "recorded_observation", "check_recording", "metric", "metric", "metric", "_declare", "load_metric_object", "_load_metric_source", "load_metric", "metric_definition", "_constructor_kind", "_proof_binding", "_compile_specification", "verify_metric_projects", "freeze_signature", "validate_assignments", "validate_metric_definition", "_stage_declaration", "_validated_metric", "validate_metric_definitions", "_load_declaration", "_with_config", "bind_stage_metric", "bind_stage_metrics", "_bind_validated_metric", "compare_metric_values", "recording_coordinates", "measure", "is_recomputed_metric", "min", "max", "invoke_metric", "compile", "compile_many", "evaluate", "load", "audit", "select_rows"]⟩
 
 private def m_ontology : Module :=
   ⟨"ontology.py", [
     ⟨"PublicationError", .failure, ["RuntimeError"], [], []⟩,
-    ⟨"Records", .implementation, [], [], ["__init__", "transaction", "retain", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "_validate_call", "publish", "begin_call", "issue", "start", "_validate", "complete", "seal", "_archive", "_seal"]⟩
+    ⟨"Records", .implementation, [], [], ["__init__", "transaction", "retain", "restore_document", "restore_binding", "validate_restored", "lookup", "_register", "attach", "link_check", "checks", "_owner", "resolve", "read", "_validate_call", "publish", "begin_call", "issue", "start", "_validate", "complete", "seal", "_archive", "_seal"]⟩
   ], ["_digest", "_encode", "_decode", "reference", "_check", "_unique", "_layout", "_shape", "project", "recover"]⟩
 
 private def m_outputs : Module :=
@@ -3597,7 +3670,7 @@ private def m_storage : Module :=
       ⟨"cache_bytes", .constraints, (.name "int"), (some "Field(gt=0, strict=True, description=\"Maximum bytes kept in the copy's download cache.\")")⟩,
       ⟨"connections", .constraints, (.name "int"), (some "Field(gt=0, strict=True, description='Maximum active connections used by a transfer client.')")⟩
     ], []⟩,
-    ⟨"ArtifactStore", .implementation, [], [], ["__init__", "transaction", "read_record", "publish", "discovery_clients", "discover_terminal", "discover_snapshot", "_matches_committed_version", "_discovered_remotes", "_check_remote_member", "discover_git", "write", "_publish", "capture", "hold", "record_path", "adopt_verified_reference", "_observe", "snapshot", "resolved_files", "_local_snapshot", "_register_snapshot", "_snapshot_record", "snapshot_files", "list_snapshot_files", "reference", "resolve", "read", "read_resolved", "_check_git_reference", "cache_verified_bytes", "_download", "_resolve", "_target", "_cloud"]⟩
+    ⟨"ArtifactStore", .implementation, [], [], ["__init__", "transaction", "read_record", "ensure_ontology", "discover_ontology_copies", "restore_ontology", "publish", "discovery_clients", "discover_terminal", "discover_snapshot", "_matches_committed_version", "_discovered_remotes", "_check_remote_member", "discover_git", "write", "_publish", "capture", "hold", "record_path", "adopt_verified_reference", "_observe", "snapshot", "resolved_files", "_local_snapshot", "_register_snapshot", "_snapshot_record", "snapshot_files", "list_snapshot_files", "reference", "resolve", "read", "read_resolved", "_check_git_reference", "cache_verified_bytes", "_download", "_resolve", "_target", "_cloud"]⟩
   ], ["content_revision", "storage_root", "local_artifact_store", "_parse_storage_destination", "load_storage_settings", "_check_destination", "workflow", "_publish_git_sources", "_restore_holds", "import_publication_copies", "_import_git_file_proofs", "read_publication_source", "viper_cloud", "_gcs_progress_sink", "bind_run_destination", "snapshot_file"]⟩
 
 private def m_test_impact : Module :=
@@ -3683,6 +3756,7 @@ def library : List Module := [
   m__file_identity,
   m__framework,
   m__gcs_progress,
+  m__generation_cache,
   m__git_proof,
   m__graph,
   m__jax_runtime,
@@ -3703,6 +3777,8 @@ def library : List Module := [
   m__occurrence,
   m__offload,
   m__ontology,
+  m__ontology_cloud,
+  m__ontology_pack,
   m__packed_diagnostics,
   m__paper_build,
   m__plan_formulas,
@@ -3768,6 +3844,7 @@ def library : List Module := [
   m__workers__metrics,
   m__workers__objects,
   m__workers__stages,
+  m__workspace_save,
   m_api,
   m_artifact_loaders,
   m_artifact_values,
@@ -3814,6 +3891,7 @@ def library : List Module := [
   m_journals,
   m_keys,
   m_knowledge,
+  m_markdown_math,
   m_mcp,
   m_methods,
   m_metrics,

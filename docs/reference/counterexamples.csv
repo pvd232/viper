@@ -42,6 +42,7 @@ api,VerifyBenchmarkSuccess,confirmation_attempt_id,Identify which attempt confir
 api,SchemaSuccess,json_schema,Read the selected validation contract,vary json_schema,{type:string},{type:integer}
 api,CapabilitiesSuccess,operations,Read capabilities granted to this connection,vary operations,[status],"[status,run]"
 api,InitWorkspaceSuccess,files,Identify files actually initialized,vary files,[a.py],"[a.py,b.py]"
+api,IndexedRunReference,run_id,Resolve one indexed run,vary run_id,01ARZ3NDEKTSV4RRFFQ69G5FAV,01ARZ3NDEKTSV4RRFFQ69G5FAW
 api,LocalRunPath,path,Confine a local run under the workspace,vary path,left.yaml,right.yaml
 api,ViperCloudRunReference,uri,Resolve a sealed remote document,vary uri,viper://a/b@0000000000000000000000000000000000000000000000000000000000000000/left.yaml,viper://a/b@0000000000000000000000000000000000000000000000000000000000000000/right.yaml
 api,ArtifactPolicySuccess,preference,Recover the chosen policy for an exact artifact,vary preference,keep,offload
@@ -558,3 +559,10 @@ behavior,_result.Selected,ref,Retain the producing result when two selections ag
 behavior,_metric_numpy._RegisteredCall,name,Select the intended registered method for the same input packet,"""mse"" / ""silhouette""",True,False
 behavior,_metric_numpy._RegisteredReply,job,Reject a registered service reply from another invocation,"""expected"" / ""other""",True,False
 behavior,_registered.RegisteredPlan,identity,Bind a registered evaluator to the selected implementation,"""expected"" / ""changed""",True,False
+behavior,_cloud.MissingGcsPayload,@exception,Restage missing payloads only on a recoverable miss,"""missing"" / ""corrupt""",True,False
+behavior,_generation_cache.GenerationProof,matches,Reuse a proof only for the observed generation,7 / 8,True,False
+behavior,_ontology_cloud.Coverage,bindings,Reject a conflicting digest for an existing binding,"""previous"" / ""changed""",True,False
+behavior,_ontology_pack.PackIndex,payload,Authenticate the address of the indexed pack,"""expected"" / ""other""",True,False
+behavior,_workspace_save.SaveResult,status,Report whether workspace publication completed,"""complete"" / ""incomplete""",True,False
+behavior,_workspace_save.WorkspaceStatus,unsaved,Identify resident snapshots still awaiting publication,0 / 1,True,False
+behavior,_workspace_save._SavePlan,pending,Wait for an existing operation before finalizing save,1 / 0,True,False
