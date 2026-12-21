@@ -28,7 +28,6 @@ from ..evidence import (
     VerificationError,
     VerificationPolicy,
     VerifiedArtifact,
-    VerifiedSnapshotFile,
 )
 from ..experiments import ExperimentSpec
 from ..http import (
@@ -56,11 +55,9 @@ from ..references import (
     PlanFile,
     ResolvedFileRef,
     StageResultRef,
-    StageResultSnapshotRef,
     StoredFile,
     is_local_file,
     mismatch,
-    resolve_snapshot_file_ref,
     same_git_repository,
 )
 from ..reuse import ExecutedStageCompletion, ReusedStageCompletion
@@ -999,7 +996,7 @@ def verify_external_inputs(
     stage_id: StageId,
     resolved: ComputationResult,
     stage: ComputationApplication,
-    snapshot: StageResultSnapshotRef,
+    stage_ref: StageResultRef,
     *,
     fetcher: StorageFetcher | None,
 ) -> dict[InputName, VerifiedArtifact]:
@@ -1027,26 +1024,20 @@ def verify_external_inputs(
         )
         if resolved_input.file.path != expected_path:
             raise VerificationError("input.local.identity: path differs")
+        # Retain a verified path when available. Several stages can read the
+        # same large source without keeping its full payload in memory per stage.
         try:
-            content = storage.read_snapshot_file(
-                snapshot, resolved_input.file, fetcher=fetcher
+            verified[input_name] = storage.verify_snapshot_artifact(
+                stage_ref,
+                ResolvedSingleFileArtifact(
+                    relative_path=planned_input.source,
+                    file=resolved_input.file,
+                ),
+                data_role=planned_input.data_role,
+                fetcher=fetcher,
             )
         except VerificationError as exc:
             raise VerificationError(
                 f"input.local.identity: captured input {input_name!r} differs"
             ) from exc
-        verified[input_name] = VerifiedArtifact(
-            data_role=planned_input.data_role,
-            artifact=ResolvedSingleFileArtifact(
-                relative_path=planned_input.source,
-                file=resolved_input.file,
-            ),
-            files=(
-                VerifiedSnapshotFile(
-                    reference=resolved_input.file,
-                    content=content,
-                ),
-            ),
-            references=(resolve_snapshot_file_ref(snapshot, resolved_input.file),),
-        )
     return verified

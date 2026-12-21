@@ -1768,7 +1768,7 @@ def _verify_attempt_evidence(
             stage_id,
             resolved_stage,
             stage,
-            stage_references[stage_id].snapshot,
+            stage_references[stage_id],
             fetcher=fetcher,
         )
         if verified_external:
