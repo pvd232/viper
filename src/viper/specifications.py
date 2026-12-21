@@ -6,12 +6,12 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 from . import _lean_replay
+from . import _subprocess as subprocess
 from ._file_identity import FileObservation, file_observation
 from ._storage_locks import file_lock
 
