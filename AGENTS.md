@@ -8,6 +8,9 @@ For agents using VIPER to run or inspect experiments, start with the
 
 ## Repository orientation
 
+- Record deferred proposals in [Future work](contracts/future-work.md). Reuse
+  an existing entry when it covers the same decision. Link the implementation
+  contract there when work begins.
 - Read `README.md`, `pyproject.toml`, and the nearest relevant documentation and
   tests before changing implementation behavior.
 - Treat package code, tests, examples, user documentation, and release evidence
