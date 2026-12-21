@@ -1871,7 +1871,7 @@ def test_named_inputs_preserve_paths_roles_and_reject_name_conflicts() -> None:
     )
     arguments = {
         "outputs": example_training.spec.outputs,
-        "metrics": example_training.spec.metrics,
+        "computations": example_training.spec.metrics,
         "objective": example_training.spec.objective,
     }
     selected = stage(
@@ -1941,7 +1941,7 @@ def test_stage_defaults_to_verified_reuse_with_explicit_opt_out() -> None:
     arguments = {
         "inputs": _quickstart_inputs(),
         "outputs": example_training.spec.outputs,
-        "metrics": example_training.spec.metrics,
+        "computations": example_training.spec.metrics,
         "objective": example_training.spec.objective,
     }
     selected = stage(example_training.spec.implementation, **arguments)
@@ -1963,7 +1963,7 @@ def test_upstream_input_tuples_preserve_producers_and_allow_aliases() -> None:
     alias = external_input("dataset", source=model)
     arguments = {
         "outputs": example_training.spec.outputs,
-        "metrics": example_training.spec.metrics,
+        "computations": example_training.spec.metrics,
         "objective": example_training.spec.objective,
     }
     consumer = stage(
