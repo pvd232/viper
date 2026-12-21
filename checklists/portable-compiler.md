@@ -6,6 +6,17 @@ The owner approved compiler revision `e5bc4457`. [Commit evidence](../evidence/p
 
 [Compiler decisions, numerical checking and comparison protocol](../docs/explanation/portable-compiler-decisions.md)
 
+## Implemented and tested
+
+These boxes record the scope tested at the linked revisions. The generated
+table below tracks formal acceptance.
+
+- [x] GPU-01 and GPU-02 · [Batch semantics, scheduling and reuse](../evidence/portable-compiler/owner-acceptance/README.md).
+- [x] GPU-03 and RAT-03 · [CPU plan selection and rational replay](../evidence/portable-compiler/W1-PB-06/cpu-89bc0527/README.md).
+- [x] FE-01 through FE-06 · [Capture, translation and cross-framework agreement](../evidence/portable-compiler/W1-PB-15/20261217-b89460ee/verification.md) for the admitted CPU subset.
+- [x] ROUTE-02 · [CPU rejection and retry](#frontend-and-routing-review-progress) and [opt-in L4 moment checks](../evidence/portable-compiler/W1-PB-08/20261217-ce339f5d/verification.md).
+- [ ] Verify managed device dispatch and saved-run replay for the full GPU path.
+
 ## Review history and baseline procedure
 
 The original review sequence below applied to v4. For the v4.1 certification amendment, the owner selected six independent subagents only. Bind all six verdicts to the same new snapshot. Preserve the v4 decisions separately. This exception applies only to review of this amendment.

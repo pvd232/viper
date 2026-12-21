@@ -2,6 +2,12 @@
 
 This checklist governs VIPER execution behavior where declared artifact paths, storage destinations, cloud publication, metrics, verification, and retention meet. It is repository-level infrastructure work, not a CleaRx-specific repair.
 
+## Implemented reuse paths
+
+- [x] Discover verified stages through [automatic catalog registration](../contracts/stage-reuse-pointer-first.md#implemented-increment-and-remaining-draft). The [recorded CPU tests](../evidence/lean-ontology/cpu-tests.csv) cover refresh, opt-out, a different seed and index failure.
+- [x] [Reuse a verified local payload](../tests/test_run_execution.py) without a second input copy.
+- [ ] Discover a matching stage from producer references alone with an empty catalog. Verify the remaining reference-only cases under SRPF-REQ-01 through SRPF-REQ-05.
+
 <!-- contract-protocol:generated:start -->
 ### Phase 1: Preserve execution paths across storage destinations
 
