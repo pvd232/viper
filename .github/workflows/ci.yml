@@ -185,8 +185,8 @@ jobs:
           python -I -c "from viper.api import get_capabilities; result = get_capabilities(); assert 'run' in result.operations and 'init_workspace' in result.operations and 'RunPlan' in result.schemas"
           viper --json capabilities
           viper init --help
-          viper status --help
-          viper compare-runs --help
+          viper run progress --help
+          viper run compare --help
       - name: Verify exact NumPy checkpoint continuation without optional frameworks
         run: |
           python -m venv "$RUNNER_TEMP/numpy-only"
