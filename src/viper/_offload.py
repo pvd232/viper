@@ -27,7 +27,7 @@ from ._cloud import (
     validate_snapshot_copy,
 )
 from ._file_identity import VerifiedFiles, verification_scope
-from ._progress import reporting, size
+from ._progress import size
 from ._schema import SHA256, AbsolutePath, ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from ._storage_registry import StorageRegistry
@@ -588,7 +588,7 @@ def _status(
 
 
 def _wake_if_idle(operation: Operation) -> None:
-    """Observation starts a stopped drainer or uses the running drainer."""
+    """Restart an idle publication worker during workspace save."""
     path = resolve_path(
         operation.root,
         ".viper/publications/.worker.lock",
@@ -654,37 +654,11 @@ def _publication_detail(
     return summary
 
 
-def read_publication_status(
-    operation_path: Path,
-    *,
-    wait: bool = False,
-    timeout_seconds: float | None = None,
-) -> PublicationStatus:
-    """Return publication status; waiting is always an explicit caller choice."""
+def read_publication_status(operation_path: Path) -> PublicationStatus:
+    """Inspect the current publication once, including open workflows."""
     path = operation_path.absolute()
-    waiter = _PublicationWait(timeout_seconds)
-    with reporting("Checking publication", enabled=wait) as progress:
-        while True:
-            operation = load_operation(path)
-            if wait and operation.status == "running":
-                raise PublicationError(
-                    "workflow is still open; observe a snapshot instead"
-                )
-            jobs = _jobs(path, operation)
-            result = _status(path, operation, jobs)
-            if progress:
-                summary = (
-                    _publication_detail(result, jobs)
-                    if operation.targets
-                    else "Local artifacts only"
-                )
-                if result.status == "pending":
-                    progress.update(summary)
-                else:
-                    progress.stage(f"Publication {result.status}", summary)
-            if not wait or result.status != "pending":
-                return result
-            waiter.pause(operation, "publication is still pending", result.completed)
+    operation = load_operation(path)
+    return _status(path, operation, _jobs(path, operation))
 
 
 def read_publication_copies(

@@ -1379,7 +1379,7 @@ def publication_status(
     """
     path = _publication_path(operation_path, root, "publication_status")
     with _errors("publication_status", operation_path=path):
-        result = observe_publication(path, wait=False)
+        result = observe_publication(path)
     # Provider errors may contain endpoint or credential material. The original
     # record remains available to the workspace owner for investigation.
     result = _public_publication_status(result)

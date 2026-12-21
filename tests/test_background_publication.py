@@ -199,8 +199,7 @@ def test_snapshot_copies_complete_while_the_workflow_remains_open(
         assert copies[0].source == record.inventory.source
         assert copies[0].source_files == record.inventory.source_files
         assert read_publication_status(session.operation_path).status == "pending"
-        with pytest.raises(PublicationError, match="still open"):
-            read_publication_status(session.operation_path, wait=True)
+        assert not _workspace_save._wait(session.operation_path, deadline=None)
         key = (
             f"snapshots/{document_digest(record.inventory.source)}/copies/"
             f"{document_digest(copies[0])}.json"

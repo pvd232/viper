@@ -13,6 +13,7 @@ import pytest
 import torch
 
 import viper._offload as offload
+import viper._workspace_save as workspace_save
 import viper.artifacts as artifact_access
 import viper.execution as execution
 import viper.execution._batch as batch
@@ -928,8 +929,10 @@ def test_publication_wait_respects_deadline_and_changes(monkeypatch, tmp_path, c
     clock.sleep.side_effect = sleeps.append
     monkeypatch.setattr(offload, "time", clock)
     monkeypatch.setenv("VIPER_PROGRESS", "1")
-    with pytest.raises(TimeoutError, match="publication is still pending"):
-        publication_status(path, wait=True, timeout_seconds=6)
+    monkeypatch.setattr(workspace_save, "time", clock)
+    assert publication_status(path).status == "pending"
+    assert sleeps == []
+    assert not workspace_save._wait(path, deadline=6)
     assert sleeps == pytest.approx([0.1, 0.2, 0.4, 0.8, 1.6, 2.0, 0.9])
     assert "Checking publication" in capsys.readouterr().err
     sleeps.clear()
