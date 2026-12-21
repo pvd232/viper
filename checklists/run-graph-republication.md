@@ -15,12 +15,9 @@ measurements, and observed VIPER merges.
 
 ## Current outcome
 
-Reduce repeated publication hashing, manifest reads, directory traversal, and
-RICO request reads while preserving the completed migration's guarantees.
-PB-09–14 are implemented and locally validated. PB-12–14 add bounded cache
-retention, streaming metric hashing, and benchmark verification reuse. Their
-VIPER PRs are integrated. The [impact analysis](../contracts/run-graph-republication-optimization-impact.md)
-records measured operation counts, memory use, exact owners, and remaining timing limits.
+- [x] PB-09 through PB-14 · [Implementation and local validation](../contracts/run-graph-republication.md#pr-review-and-integration) are complete.
+- [x] VIPER integration · [Cache retention, streaming hashes and verification reuse](../contracts/run-graph-republication-optimization-impact.md#implemented-follow-ups-pb-1214) are merged.
+- [ ] RICO integration · Review [#26](https://github.com/pvd232/rico-rebuild/pull/26) and [#27](https://github.com/pvd232/rico-rebuild/pull/27) in order.
 
 <details>
 <summary>Historical compiler snapshot; current PR-backed completion is above</summary>

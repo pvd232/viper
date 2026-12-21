@@ -193,6 +193,9 @@ retains scientific edges alone. The Lean theorems `same_stream_prior`,
 `stage_schedule`, `reject_stage_cycle` and `interleaved_cycle` document
 the resulting obligations in [CheckDependency.lean](../lean/Methods/CheckDependency.lean).
 
+- [x] FP-T01 through FP-T17 · The [paired preview](../evidence/field-provenance/FP-07/review-1218/results.json) maps 49 targeted tests to the 17 cases above.
+- [ ] Close the [remaining proof obligations](../contracts/field-provenance.md) and record formal acceptance.
+
 ## Remaining evidence
 
 Each row has targeted evidence and remains open for formal acceptance.

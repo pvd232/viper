@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from . import storage
 from ._cloud import SnapshotCopy, validate_snapshot_copy
+from ._deferred import storage
 from ._discovery import read_records
 from ._offload import copy_matches_target
 from ._ontology_pack import (

@@ -793,112 +793,85 @@ def _verify_stage_dependencies(
         raise VerificationError("cyclic stage result dependencies") from exc
 
 
-def verify_attempt_files(
+def _read_measurements(
+    reference: ResolvedFileRef,
     attempt: RunAttempt,
     run: RunPlan,
     stage_specs: Mapping[StageId, StageApplication],
-    *,
-    resolved_stages: Mapping[StageId, StageResult],
-    metric_specs: tuple[MetricSpec, ...],
-    fetcher: StorageFetcher | None = None,
-    measurement_references: list[ResolvedFileRef] | None = None,
-) -> tuple[RecordedMetric, ...]:
-    """Verify an attempt's measurements and logs against their file identities."""
-    completed_stage_ids = {stage.stage_id for stage in attempt.resolved_stages}
-    planned_stage_ids = tuple(stage.stage_id for stage in run.stages)
-    permitted_log_stage_ids = set(completed_stage_ids)
-    if attempt.status != "succeeded" and len(completed_stage_ids) < len(
-        planned_stage_ids
-    ):
-        permitted_log_stage_ids.add(planned_stage_ids[len(completed_stage_ids)])
-    measurements: list[RecordedMetric] = []
-    counts: dict[tuple[StageId, MetricId], int] = {}
-    metrics = {metric.metric_id: metric for metric in metric_specs}
-    root = run_root(run)
-    for reference in attempt.measurement_files:
-        if not isinstance(reference.stored_at, StoredFile):
-            raise VerificationError(
-                "measurement files must use immutable artifact storage"
-            )
-        measurement_root = f"{root}/attempts/{attempt.attempt_id}/measurements"
-        if not str(reference.stored_at.path).startswith(f"{measurement_root}/"):
-            raise VerificationError(
-                "measurement file is outside the canonical run path"
-            )
+    completed_stage_ids: set[StageId],
+    root: str,
+    fetcher: StorageFetcher | None,
+) -> tuple[StoredFile, tuple[RecordedMetric, ...]]:
+    """Read one immutable stream and match every row to its attempt and stage."""
+    if not isinstance(reference.stored_at, StoredFile):
+        raise VerificationError("measurement files must use immutable artifact storage")
+    measurement_root = f"{root}/attempts/{attempt.attempt_id}/measurements"
+    if not str(reference.stored_at.path).startswith(f"{measurement_root}/"):
+        raise VerificationError("measurement file is outside the canonical run path")
 
-        raw = storage.read_resolved_file(reference, fetcher=fetcher)
+    raw = storage.read_resolved_file(reference, fetcher=fetcher)
+    try:
+        lines = raw.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise VerificationError("measurement file is not valid UTF-8") from exc
+
+    stream: list[RecordedMetric] = []
+    for line in lines:
+        if not line.strip():
+            continue
         try:
-            lines = raw.decode("utf-8").splitlines()
-        except UnicodeDecodeError as exc:
-            raise VerificationError("measurement file is not valid UTF-8") from exc
-
-        stream: list[RecordedMetric] = []
-        for line in lines:
-            if not line.strip():
-                continue
-            try:
-                measurement = RecordedMetric.model_validate(
-                    json.loads(line, object_pairs_hook=unique_json_object)
-                )
-            except ValueError as exc:
-                raise VerificationError(
-                    "measurement file contains an invalid RecordedMetric row"
-                ) from exc
-
-            if measurement.producer.run_id != run.run_id:
-                raise VerificationError("measurement run ID does not match the run")
-            if measurement.producer.attempt_id != attempt.attempt_id:
-                raise VerificationError(
-                    "measurement attempt ID does not match its containing attempt"
-                )
-            if measurement.producer.stage_id not in completed_stage_ids:
-                raise VerificationError(
-                    "measurement stage is absent from its containing attempt"
-                )
-            stage_spec = stage_specs[measurement.producer.stage_id]
-            metric_id = recorded_id(measurement)
-            if metric_id not in stage_spec.metric_ids:
-                raise VerificationError(
-                    "measurement metric is absent from its stage spec"
-                )
-            expected_path = (
-                f"{measurement_root}/{measurement.producer.stage_id}.{metric_id}.jsonl"
+            measurement = RecordedMetric.model_validate(
+                json.loads(line, object_pairs_hook=unique_json_object)
             )
-            if reference.stored_at.path != expected_path:
-                raise VerificationError(
-                    "measurement file path does not match its stage and metric"
-                )
-            if not (
-                attempt.started_at
-                <= measurement.producer.measured_at
-                <= attempt.completed_at
-            ):
-                raise VerificationError(
-                    "measurement timestamp falls outside its containing attempt"
-                )
-            stream.append(measurement)
+        except ValueError as exc:
+            raise VerificationError(
+                "measurement file contains an invalid RecordedMetric row"
+            ) from exc
 
-        if not stream:
-            raise VerificationError("empty measurement file")
-        metric = metrics.get(recorded_id(stream[0]))
-        if metric is None:
-            raise VerificationError("measurement metric has no definition")
-        stage_id = stream[0].producer.stage_id
-        if isinstance(
-            getattr(resolved_stages.get(stage_id), "completion", None),
-            ReusedStageCompletion,
+        if measurement.producer.run_id != run.run_id:
+            raise VerificationError("measurement run ID does not match the run")
+        if measurement.producer.attempt_id != attempt.attempt_id:
+            raise VerificationError(
+                "measurement attempt ID does not match its containing attempt"
+            )
+        if measurement.producer.stage_id not in completed_stage_ids:
+            raise VerificationError(
+                "measurement stage is absent from its containing attempt"
+            )
+        stage_spec = stage_specs[measurement.producer.stage_id]
+        metric_id = recorded_id(measurement)
+        if metric_id not in stage_spec.metric_ids:
+            raise VerificationError("measurement metric is absent from its stage spec")
+        expected_path = (
+            f"{measurement_root}/{measurement.producer.stage_id}.{metric_id}.jsonl"
+        )
+        if reference.stored_at.path != expected_path:
+            raise VerificationError(
+                "measurement file path does not match its stage and metric"
+            )
+        if not (
+            attempt.started_at
+            <= measurement.producer.measured_at
+            <= attempt.completed_at
         ):
-            raise VerificationError("reused stage cannot record fresh measurements")
-        key = (stage_id, metric.metric_id)
-        if key in counts:
-            raise VerificationError("duplicate stage measurement stream")
-        _verify_measurement_stream(tuple(stream), metric, reference.stored_at, fetcher)
-        counts[key] = len(stream)
-        measurements.extend(stream)
-        # Keep a source per row, only after authenticating the complete stream.
-        if measurement_references is not None:
-            measurement_references.extend([reference] * len(stream))
+            raise VerificationError(
+                "measurement timestamp falls outside its containing attempt"
+            )
+        stream.append(measurement)
 
+    if not stream:
+        raise VerificationError("empty measurement file")
+    return reference.stored_at, tuple(stream)
+
+
+def _stage_links(
+    planned_stage_ids: tuple[StageId, ...],
+    permitted_log_stage_ids: set[StageId],
+    stage_specs: Mapping[StageId, StageApplication],
+    completed_stage_ids: set[StageId],
+    resolved_stages: Mapping[StageId, StageResult],
+) -> frozenset[tuple[StageId, StageId]]:
+    """Derive permitted metric dependencies from the frozen stage prefix."""
     # Rebuild permissions from the frozen plan and completed prefix. Never
     # take a claim about the producing stage from a consumer's evidence.
     earlier: set[StageId] = set()
@@ -920,8 +893,17 @@ def verify_attempt_files(
             ReusedStageCompletion,
         ):
             earlier.add(child)
-    _verify_stage_dependencies(measurements, frozenset(links))
+    return frozenset(links)
 
+
+def _verify_completeness(
+    attempt: RunAttempt,
+    stage_specs: Mapping[StageId, StageApplication],
+    resolved_stages: Mapping[StageId, StageResult],
+    metrics: Mapping[MetricId, MetricSpec],
+    counts: Mapping[tuple[StageId, MetricId], int],
+) -> None:
+    """Require the declared measurements of every completed non-reused stage."""
     # Completed stages can supply reuse evidence even when a later stage failed.
     # Reuse receipts and independent recomputation have their own verifiers.
     for completed in attempt.resolved_stages:
@@ -945,6 +927,14 @@ def verify_attempt_files(
             required[metric_id] = counts.get((stage_id, metric_id), 0)
         require_stage_measurements(stage_id, stage_spec, required)
 
+
+def _verify_logs(
+    attempt: RunAttempt,
+    root: str,
+    permitted_log_stage_ids: set[StageId],
+    fetcher: StorageFetcher | None,
+) -> None:
+    """Authenticate log contents and require their canonical attempt paths."""
     for reference in attempt.log_files:
         if not isinstance(reference.stored_at, StoredFile):
             raise VerificationError("log files must use immutable artifact storage")
@@ -959,6 +949,66 @@ def verify_attempt_files(
             )
         storage.read_resolved_file(reference, fetcher=fetcher)
 
+
+def verify_attempt_files(
+    attempt: RunAttempt,
+    run: RunPlan,
+    stage_specs: Mapping[StageId, StageApplication],
+    *,
+    resolved_stages: Mapping[StageId, StageResult],
+    metric_specs: tuple[MetricSpec, ...],
+    fetcher: StorageFetcher | None = None,
+    measurement_references: list[ResolvedFileRef] | None = None,
+) -> tuple[RecordedMetric, ...]:
+    """Verify an attempt's measurements and logs against their file identities."""
+    completed_stage_ids = {stage.stage_id for stage in attempt.resolved_stages}
+    planned_stage_ids = tuple(stage.stage_id for stage in run.stages)
+    permitted_log_stage_ids = set(completed_stage_ids)
+    if attempt.status != "succeeded" and len(completed_stage_ids) < len(
+        planned_stage_ids
+    ):
+        permitted_log_stage_ids.add(planned_stage_ids[len(completed_stage_ids)])
+    measurements: list[RecordedMetric] = []
+    counts: dict[tuple[StageId, MetricId], int] = {}
+    metrics = {metric.metric_id: metric for metric in metric_specs}
+    root = run_root(run)
+    for reference in attempt.measurement_files:
+        location, stream = _read_measurements(
+            reference, attempt, run, stage_specs, completed_stage_ids, root, fetcher
+        )
+        metric = metrics.get(recorded_id(stream[0]))
+        if metric is None:
+            raise VerificationError("measurement metric has no definition")
+        stage_id = stream[0].producer.stage_id
+        if isinstance(
+            getattr(resolved_stages.get(stage_id), "completion", None),
+            ReusedStageCompletion,
+        ):
+            raise VerificationError("reused stage cannot record fresh measurements")
+        key = (stage_id, metric.metric_id)
+        if key in counts:
+            raise VerificationError("duplicate stage measurement stream")
+        _verify_measurement_stream(stream, metric, location, fetcher)
+        counts[key] = len(stream)
+        measurements.extend(stream)
+        # Keep a source per row, only after authenticating the complete stream.
+        if measurement_references is not None:
+            measurement_references.extend([reference] * len(stream))
+
+    _verify_stage_dependencies(
+        measurements,
+        _stage_links(
+            planned_stage_ids,
+            permitted_log_stage_ids,
+            stage_specs,
+            completed_stage_ids,
+            resolved_stages,
+        ),
+    )
+
+    _verify_completeness(attempt, stage_specs, resolved_stages, metrics, counts)
+
+    _verify_logs(attempt, root, permitted_log_stage_ids, fetcher)
     return tuple(measurements)
 
 

@@ -1512,7 +1512,7 @@ private def m__verification____init__ : Module :=
 private def m__verification__attempt : Module :=
   ⟨"_verification/attempt.py", [
 
-  ], ["_verify_effective_env", "_verify_declared_file_access", "_verify_invocations", "verify_download_retrieval", "verify_download_identities", "verify_input_application", "verify_producer_binding", "verify_stage_application", "verify_attempt_stages", "verify_attempt_journal", "interrupted_metric_stage", "stage_metric_records", "_verify_measurement_stream", "require_stage_measurements", "_verify_stage_dependencies", "verify_attempt_files", "verify_measurement_stage_times", "verify_external_inputs"]⟩
+  ], ["_verify_effective_env", "_verify_declared_file_access", "_verify_invocations", "verify_download_retrieval", "verify_download_identities", "verify_input_application", "verify_producer_binding", "verify_stage_application", "verify_attempt_stages", "verify_attempt_journal", "interrupted_metric_stage", "stage_metric_records", "_verify_measurement_stream", "require_stage_measurements", "_verify_stage_dependencies", "_read_measurements", "_stage_links", "_verify_completeness", "_verify_logs", "verify_attempt_files", "verify_measurement_stage_times", "verify_external_inputs"]⟩
 
 private def m__verification__diagnostic : Module :=
   ⟨"_verification/diagnostic.py", [
@@ -1593,7 +1593,7 @@ private def m__workers__objects : Module :=
 private def m__workers__stages : Module :=
   ⟨"_workers/stages.py", [
 
-  ], ["_activate_workspace_modules", "_frozen_python_sources", "_workspace_paths", "_write_result", "_stage_metric_handles", "main"]⟩
+  ], ["_activate_workspace_modules", "_frozen_python_sources", "_workspace_paths", "_write_result", "_stage_metric_handles", "_load_plan", "_bind_context", "_bind_upstream", "main"]⟩
 
 private def m__workspace_save : Module :=
   ⟨"_workspace_save.py", [
@@ -2323,7 +2323,7 @@ private def m_execution___promotion_worker : Module :=
 private def m_execution___publication : Module :=
   ⟨"execution/_publication.py", [
 
-  ], ["index_completed_run", "terminal_record", "persist_terminal_reference", "publish_attempt_files", "write_attempt_document", "publish_invocation_receipt", "publish_terminal_result"]⟩
+  ], ["publish_stage", "bind_evidence", "index_completed_run", "terminal_record", "persist_terminal_reference", "publish_attempt_files", "write_attempt_document", "publish_invocation_receipt", "publish_terminal_result"]⟩
 
 private def m_execution___recovery : Module :=
   ⟨"execution/_recovery.py", [

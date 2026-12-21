@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 from fractions import Fraction
 from io import BytesIO
+from typing import Any, cast
 
 import jax.numpy as jnp
 import numpy as np
@@ -151,7 +152,7 @@ def test_exact_scalar_operators():
     assert root["left"]["exponent"] == -2
     assert root["right"]["left"]["left"]["value"] == {"numerator": 1, "denominator": 2}
     with pytest.raises(TypeError, match="Fraction"):
-        compiler.literal(json.loads("0.5"))
+        compiler.literal(cast(Any, 0.5))
 
 
 def test_public_metric_round_trip(tmp_path, monkeypatch):

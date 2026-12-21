@@ -3062,6 +3062,7 @@ dependencies = [
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "typing-extensions" },
 ]
 
 [package.optional-dependencies]
@@ -3143,6 +3144,7 @@ requires-dist = [
     { name = "transformers", marker = "extra == 'journal'", specifier = ">=4.57.1,<6" },
     { name = "twine", marker = "extra == 'release'", specifier = ">=6,<7" },
     { name = "types-pyyaml", marker = "extra == 'test'", specifier = ">=6.0.12.20261122" },
+    { name = "typing-extensions", specifier = ">=4.12,<5" },
     { name = "viper-provenance", extras = ["gcs", "hf", "journal", "resume", "jax"], marker = "extra == 'test'" },
     { name = "viper-provenance", extras = ["torch"], marker = "extra == 'journal'" },
     { name = "viper-provenance", extras = ["torch"], marker = "extra == 'resume'" },

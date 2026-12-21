@@ -23,7 +23,7 @@ from .._storage_locks import PayloadLocks, WorkflowReaders
 from .._verification.attempt import require_stage_measurements
 from .._verification.paths import experiment_spec_path, run_root
 from ..artifact_values import StageArtifactRef, _ArtifactObject
-from ..config import MetricConfig
+from ..config import Config, MetricConfig
 from ..execution._stage import StageWorkerContext, StageWorkerResult
 from ..experiments import ExperimentSpec
 from ..metrics import (
@@ -40,6 +40,7 @@ from ..repository import read_source, resolve_path
 from ..runs import RunPlan
 from ..runtime import (
     ProcessStartupReceipt,
+    RuntimeInitialization,
     apply_reproducibility,
     autocast_context,
     backend_kind,
@@ -53,6 +54,7 @@ from ..serialization import (
 )
 from ..stages import (
     ComputationApplication,
+    ComputationApplicationUnion,
     StageContext,
     StageContextBinding,
     StageInvocationReceipt,
@@ -199,6 +201,115 @@ def _stage_metric_handles(
     return handles
 
 
+def _load_plan(
+    root: Path, worker_context: StageWorkerContext
+) -> tuple[RunPlan, ExperimentSpec, ComputationApplicationUnion]:
+    """Read the frozen plan and authenticate the worker's selected binding."""
+    binding = worker_context.binding
+    plan_raw = worker_context.run_spec_path.read_bytes()
+    if mismatch(
+        plan_raw,
+        worker_context.plan_identity.bytes,
+        worker_context.plan_identity.sha256,
+    ):
+        raise ValueError("startup.plan: run plan identity differs")
+    run = RunPlan.model_validate(parse_yaml_bytes(plan_raw))
+    run_directory = run_root(run)
+    if worker_context.run_spec_path.resolve() != root / run_directory / "spec.yaml":
+        raise ValueError("startup.plan: run plan path differs")
+    if not same_git_repository(read_source(root).repository, run.source.repository):
+        raise ValueError("startup.plan: workspace origin differs")
+    experiment_raw = (root / experiment_spec_path(run.experiment_id)).read_bytes()
+    if mismatch(
+        experiment_raw,
+        worker_context.experiment_identity.bytes,
+        worker_context.experiment_identity.sha256,
+    ):
+        raise ValueError("startup.plan: experiment identity differs")
+    experiment = ExperimentSpec.model_validate(parse_yaml_bytes(experiment_raw))
+    if experiment.experiment_id != run.experiment_id:
+        raise ValueError("startup.plan: experiment ID differs from RunPlan")
+    stage, expected_binding = _planned_stage_context(
+        root, run, binding.stage_id, binding.attempt_id
+    )
+    if stage.implementation != worker_context.implementation:
+        raise ValueError("startup.plan: selected implementation differs")
+    if binding != expected_binding:
+        raise ValueError("startup.context: binding differs from the frozen plan")
+    return run, experiment, stage
+
+
+def _bind_context(
+    root: Path,
+    run: RunPlan,
+    experiment: ExperimentSpec,
+    stage: ComputationApplication,
+    binding: StageContextBinding,
+    config: Config,
+    input_objects: Mapping[str, _ArtifactObject],
+    initialization: RuntimeInitialization,
+    function: Callable[..., None],
+) -> StageContext[Config]:
+    """Bind declared outputs, metrics and generators to the stage context."""
+    output_paths = {
+        name: resolve_path(root, path, operation="write")
+        for name, path in attempt_output_paths(
+            run.run_id,
+            binding.attempt_id,
+            binding.stage_id,
+            stage.outputs,
+        ).items()
+    }
+    for output_path in output_paths.values():
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+    return StageContext(
+        config=config,
+        inputs=input_objects,
+        outputs=MappingProxyType(output_paths),
+        metrics=MappingProxyType(
+            _stage_metric_handles(
+                root,
+                run,
+                experiment,
+                stage,
+                binding,
+                input_objects,
+                output_paths,
+                function,
+            )
+        ),
+        numpy_generators=MappingProxyType(initialization.numpy_generators),
+        jax_keys=MappingProxyType(initialization.jax_keys),
+    )
+
+
+def _bind_upstream(
+    root: Path,
+    experiment: ExperimentSpec,
+    stage: ComputationApplication,
+    result_streams: Mapping[str, Mapping[str, tuple[str, ...]]],
+    function: Callable[..., None],
+) -> dict[str, tuple[str, dict[DecoratedMetric, tuple[str, ...]]]]:
+    """Bind upstream metric callables to the selected immutable result streams."""
+    ids = {key for streams in result_streams.values() for key in streams}
+    specs = [spec for spec in experiment.metrics if spec.metric_id in ids]
+    declarations = validate_metric_definitions(root, *specs, stage_function=function)
+    functions = {
+        spec.metric_id: fn for spec, fn in zip(specs, declarations, strict=True)
+    }
+    return {
+        name: (
+            source.stage_id,
+            {
+                functions[key]: refs
+                for key, refs in result_streams[source.stage_id].items()
+            },
+        )
+        for name, source in stage.inputs.items()
+        if isinstance(source, StageArtifactRef) and source.stage_id in result_streams
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     """Apply controls, construct the typed context, and invoke one callable."""
     arguments = list(sys.argv[1:] if argv is None else argv)
@@ -247,36 +358,7 @@ def main(argv: list[str] | None = None) -> int:
         for identity in worker_context.input_identities:
             for reference in identity.files:
                 readers.hold(reference)
-        plan_raw = worker_context.run_spec_path.read_bytes()
-        if mismatch(
-            plan_raw,
-            worker_context.plan_identity.bytes,
-            worker_context.plan_identity.sha256,
-        ):
-            raise ValueError("startup.plan: run plan identity differs")
-        run = RunPlan.model_validate(parse_yaml_bytes(plan_raw))
-        run_directory = run_root(run)
-        if worker_context.run_spec_path.resolve() != root / run_directory / "spec.yaml":
-            raise ValueError("startup.plan: run plan path differs")
-        if not same_git_repository(read_source(root).repository, run.source.repository):
-            raise ValueError("startup.plan: workspace origin differs")
-        experiment_raw = (root / experiment_spec_path(run.experiment_id)).read_bytes()
-        if mismatch(
-            experiment_raw,
-            worker_context.experiment_identity.bytes,
-            worker_context.experiment_identity.sha256,
-        ):
-            raise ValueError("startup.plan: experiment identity differs")
-        experiment = ExperimentSpec.model_validate(parse_yaml_bytes(experiment_raw))
-        if experiment.experiment_id != run.experiment_id:
-            raise ValueError("startup.plan: experiment ID differs from RunPlan")
-        stage, expected_binding = _planned_stage_context(
-            root, run, binding.stage_id, binding.attempt_id
-        )
-        if stage.implementation != worker_context.implementation:
-            raise ValueError("startup.plan: selected implementation differs")
-        if binding != expected_binding:
-            raise ValueError("startup.context: binding differs from the frozen plan")
+        run, experiment, stage = _load_plan(root, worker_context)
 
         effective_environment = stage.env or run.env
         initialization = apply_reproducibility(run.seed, run.reproducibility)
@@ -342,35 +424,16 @@ def main(argv: list[str] | None = None) -> int:
                 }
             )
         input_objects = MappingProxyType(values)
-        output_paths = {
-            name: resolve_path(root, path, operation="write")
-            for name, path in attempt_output_paths(
-                run.run_id,
-                binding.attempt_id,
-                binding.stage_id,
-                stage.outputs,
-            ).items()
-        }
-        for output_path in output_paths.values():
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-        context = StageContext(
-            config=config,
-            inputs=input_objects,
-            outputs=MappingProxyType(output_paths),
-            metrics=MappingProxyType(
-                _stage_metric_handles(
-                    root,
-                    run,
-                    experiment,
-                    stage,
-                    binding,
-                    input_objects,
-                    output_paths,
-                    function,
-                )
-            ),
-            numpy_generators=MappingProxyType(initialization.numpy_generators),
-            jax_keys=MappingProxyType(initialization.jax_keys),
+        context = _bind_context(
+            root,
+            run,
+            experiment,
+            stage,
+            binding,
+            config,
+            input_objects,
+            initialization,
+            function,
         )
         runtime_temp_path = Path(os.environ["TMPDIR"]).resolve()
         if not runtime_temp_path.is_relative_to(root):
@@ -421,32 +484,9 @@ def main(argv: list[str] | None = None) -> int:
                 for h in context.metrics.values()
                 if isinstance(h._proof, RegisteredPlan)
             }
-            ids = {
-                key
-                for streams in worker_context.result_streams.values()
-                for key in streams
-            }
-            specs = [spec for spec in experiment.metrics if spec.metric_id in ids]
-            declarations = validate_metric_definitions(
-                root, *specs, stage_function=function
+            upstream = _bind_upstream(
+                root, experiment, stage, worker_context.result_streams, function
             )
-            functions = {
-                spec.metric_id: fn for spec, fn in zip(specs, declarations, strict=True)
-            }
-            upstream = {
-                name: (
-                    source.stage_id,
-                    {
-                        functions[key]: refs
-                        for key, refs in worker_context.result_streams[
-                            source.stage_id
-                        ].items()
-                    },
-                )
-                for name, source in stage.inputs.items()
-                if isinstance(source, StageArtifactRef)
-                and source.stage_id in worker_context.result_streams
-            }
             try:
                 with stage_results(
                     root,
