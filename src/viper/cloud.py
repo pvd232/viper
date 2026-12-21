@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from typing import overload
 
@@ -280,14 +281,33 @@ class ViperCloud:
             )
             raise ViperCloudError(f"snapshot copy {detail} differs")
 
-        versions: dict[RelPath, str] = {}
-        for member in copy.expected.files:
-            reference = resolve_snapshot_file_ref(snapshot, member)
-            version = self.verify_file(reference)
-            if version is not None:
-                versions[member.path] = version
+        files = copy.expected.files
+        # Validate the seal first. Each worker owns one slot, including aliases.
+        # Only the caller assembles the version map after all checks succeed.
+        results: list[str | None] = [None] * len(files)
 
-        if len(versions) != len(copy.expected.files):
+        def verify(index: int) -> None:
+            reference = resolve_snapshot_file_ref(snapshot, files[index])
+            results[index] = self.verify_file(reference)
+
+        if (
+            len(files) > 1
+            and isinstance(snapshot, GcsStageResultSnapshotRef)
+            and isinstance(self.provider, _gcs_type())
+        ):
+            self.provider._run_parallel(
+                [partial(verify, i) for i in range(len(files))], limit=4
+            )
+        else:
+            for i in range(len(files)):
+                verify(i)
+
+        versions = {
+            member.path: version
+            for member, version in zip(files, results, strict=True)
+            if version is not None
+        }
+        if len(versions) != len(files):
             return copy, None
 
         return copy, versions

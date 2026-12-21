@@ -184,13 +184,17 @@ class GcsProvider(ViperCloudProvider):
             )
         )
 
-    def _run_parallel(self, operations: list[Callable[[], None]]) -> None:
-        """Run independent GCS operations with bounded parallelism."""
-        if len(operations) <= 1 or self.max_workers == 1:
+    def _run_parallel(
+        self, operations: list[Callable[[], None]], *, limit: int | None = None
+    ) -> None:
+        """Respect both provider capacity and the operation's concurrency cap."""
+        workers = min(self.max_workers, len(operations))
+        if limit is not None:
+            workers = min(workers, limit)
+        if workers <= 1:
             for operation in operations:
                 operation()
             return
-        workers = min(self.max_workers, len(operations))
         with ThreadPoolExecutor(max_workers=workers) as executor:
             futures = [executor.submit(copy_context().run, op) for op in operations]
             for future in futures:

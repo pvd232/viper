@@ -7,7 +7,7 @@ import hashlib
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Lock
+from threading import Barrier, Lock, get_ident
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -46,6 +46,7 @@ from viper.gcs import (
 )
 from viper.references import (
     GcsStageResultSnapshotRef,
+    ResolvedFileRef,
     SnapshotFileRef,
     StoredFile,
     resolve_snapshot_file_ref,
@@ -1164,3 +1165,47 @@ def test_gcs_worker_reuses_one_client_per_operation_and_target(
         assert status.status == "complete"
         assert calls == [*targets, *targets]
         calls.clear()
+
+
+@pytest.mark.parametrize("capacity", [1, 2, 8])
+def test_verification_preserves_versions_and_limits_concurrency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capacity: int
+) -> None:
+    """Exercise aliases, ordered version coverage and a failed member."""
+    provider, fake = _client(tmp_path)
+    repository = GcsRepository(bucket="mantra-fixture")
+    cloud = ViperCloud(tmp_path, repository, provider=provider)
+    destination = ViperCloudDestination(owner="machina", workspace="mantra")
+    data = {f"{i}.bin": bytes([i // 2]) for i in range(8)}
+    snapshot, members = cloud.publish(destination, data)
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    copy = SnapshotCopy(
+        source=ArtifactStore(tmp_path).snapshot(data),
+        source_files=members,
+        expected=provider.read_manifest(snapshot),
+        dependencies_sha256="0" * 64,
+        previous_head=None,
+        published=snapshot,
+    )
+    provider.max_workers = 1
+    _, expected = cloud.verify_copy_with_versions(copy)
+    assert expected is not None
+    provider.max_workers = capacity
+    verify = cloud.verify_file
+    barrier = Barrier(min(capacity, 4), timeout=10)
+    threads: set[int] = set()
+
+    def check(reference: ResolvedFileRef) -> str | None:
+        threads.add(get_ident())
+        barrier.wait()
+        return verify(reference)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(cloud, "verify_file", check)
+        _, versions = cloud.verify_copy_with_versions(copy)
+    assert len(threads) == min(capacity, 4)
+    assert versions is not None
+    assert list(versions.items()) == list(expected.items())
+    del fake.value.objects[f"viper/machina/mantra/blobs/{members[-1].sha256}"]
+    with pytest.raises(ViperCloudError, match="missing"):
+        cloud.verify_copy_with_versions(copy)
