@@ -8,9 +8,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING
 
 from ._cloud import SnapshotCopy, validate_snapshot_copy
+from ._deferred import storage
 from ._discovery import read_records
 from ._offload import copy_matches_target
 from ._ontology_pack import (
@@ -31,9 +31,6 @@ from .references import (
 )
 from .repository import resolve_path
 from .serialization import document_digest, synchronize_directory, write_synchronized
-
-if TYPE_CHECKING:
-    from .storage import ArtifactStore
 
 
 @dataclass
@@ -63,7 +60,7 @@ class Coverage:
         return local.records - self.records, tuple(sorted(bindings))
 
 
-def local_state(store: ArtifactStore) -> Coverage:
+def local_state(store: storage.ArtifactStore) -> Coverage:
     """Take a consistent inventory of the standalone ontology tables."""
     if not store.registry.path.exists():
         return Coverage()
@@ -84,7 +81,7 @@ def local_state(store: ArtifactStore) -> Coverage:
         )
 
 
-def contains(store: ArtifactStore, digest: str) -> bool:
+def contains(store: storage.ArtifactStore, digest: str) -> bool:
     """Check one owner without enumerating all records or contacting cloud."""
     if not store.registry.path.exists():
         return False
@@ -97,7 +94,7 @@ def contains(store: ArtifactStore, digest: str) -> bool:
         )
 
 
-def _index_path(store: ArtifactStore, member: SnapshotFileRef) -> Path:
+def _index_path(store: storage.ArtifactStore, member: SnapshotFileRef) -> Path:
     return resolve_path(
         store.repository_root,
         f"{store.store}/ontology-indexes/{member.sha256}.json",
@@ -106,7 +103,7 @@ def _index_path(store: ArtifactStore, member: SnapshotFileRef) -> Path:
 
 
 def _read_index(
-    store: ArtifactStore,
+    store: storage.ArtifactStore,
     source: StageResultSnapshotRef,
     payload: SnapshotFileRef,
     member: SnapshotFileRef,
@@ -130,7 +127,7 @@ def _read_index(
     return index
 
 
-def local_coverage(store: ArtifactStore, *, allow_fetch: bool) -> Coverage:
+def local_coverage(store: storage.ArtifactStore, *, allow_fetch: bool) -> Coverage:
     """Include locally enrolled packs so interrupted saves never repack a delta."""
     covered = Coverage()
     for inventory in store.registry.inventories():
@@ -148,7 +145,7 @@ def local_coverage(store: ArtifactStore, *, allow_fetch: bool) -> Coverage:
     return covered
 
 
-def _discovered_copies(store: ArtifactStore):
+def _discovered_copies(store: storage.ArtifactStore):
     """List authenticated pack descriptors without transferring their payloads."""
     seen: set[SnapshotCopy] = set()
     for target, cloud in store.discovery_clients():
@@ -165,12 +162,14 @@ def _discovered_copies(store: ArtifactStore):
                 yield cloud, copy
 
 
-def discover(store: ArtifactStore) -> tuple[SnapshotCopy, ...]:
+def discover(store: storage.ArtifactStore) -> tuple[SnapshotCopy, ...]:
     """List authenticated descriptors without transferring their payloads."""
     return tuple(copy for _, copy in _discovered_copies(store))
 
 
-def _remote_indexes(store: ArtifactStore, copies: Sequence[SnapshotCopy] | None = None):
+def _remote_indexes(
+    store: storage.ArtifactStore, copies: Sequence[SnapshotCopy] | None = None
+):
     """Read indices, optionally restricted to an already verified hydration set."""
     selected = (
         _discovered_copies(store)
@@ -212,7 +211,7 @@ def _remote_indexes(store: ArtifactStore, copies: Sequence[SnapshotCopy] | None 
         yield copy, payload, index
 
 
-def prepare(store: ArtifactStore) -> tuple[set[str], tuple[Binding, ...]]:
+def prepare(store: storage.ArtifactStore) -> tuple[set[str], tuple[Binding, ...]]:
     """Compare local identities with locally enrolled and remote verified packs."""
     local = local_state(store)
     if not (local.records or local.bindings):
@@ -227,7 +226,7 @@ def prepare(store: ArtifactStore) -> tuple[set[str], tuple[Binding, ...]]:
 
 
 def capture(
-    store: ArtifactStore, digests: set[str], bindings: tuple[Binding, ...]
+    store: storage.ArtifactStore, digests: set[str], bindings: tuple[Binding, ...]
 ) -> None:
     """Stream the delta to an immutable file and admit it to the current workflow."""
     if not (digests or bindings):
@@ -281,7 +280,9 @@ def capture(
                 path.unlink(missing_ok=True)
 
 
-def restore(store: ArtifactStore, copies: Sequence[SnapshotCopy] | None = None) -> int:
+def restore(
+    store: storage.ArtifactStore, copies: Sequence[SnapshotCopy] | None = None
+) -> int:
     """Merge missing immutable rows atomically, preserving every original address."""
     local = local_state(store)
     covered = Coverage()
