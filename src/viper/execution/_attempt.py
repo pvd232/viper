@@ -19,7 +19,7 @@ from .._source import RunFetcher, resolve_git_file
 from .._terminal import read_local_run_terminal
 from .._verification.paths import experiment_spec_path, stage_invocation_path
 from .._verification.paths import run_root as canonical_run_root
-from ..artifact_values import StageArtifactRef, artifact_members
+from ..artifact_values import StageArtifactRef
 from ..catalog import Catalog
 from ..evidence import (
     VerificationError,
@@ -29,7 +29,7 @@ from ..evidence import (
     build_stage_reuse_key,
 )
 from ..experiments import ExperimentSpec
-from ..http import HttpRetrievalError, ResolvedHttpRetrieval
+from ..http import HttpRetrievalError
 from ..ids import InputName, StageId
 from ..inputs import (
     DownloadSourceClosureReceipt,
@@ -50,8 +50,6 @@ from ..references import (
     SnapshotFileRef,
     StageResultRef,
     _FileIdentity,
-    is_local_file,
-    resolve_snapshot_file_ref,
     same_git_repository,
     snapshot_for,
     storage_file,
@@ -90,8 +88,6 @@ from ..storage import (
     StorageDestination,
     bind_run_destination,
     load_storage_settings,
-    local_artifact_store,
-    snapshot_file,
     workflow,
 )
 from ..verification import verify_download_source_closure, verify_run_result
@@ -107,13 +103,14 @@ from ..workspace import (
 from ._materialization import (
     resolve_inputs,
     retrieve_download_inputs,
-    verify_captured_inputs,
 )
 from ._metric import MetricExecutionError, run_after_stage_metrics
 from ._publication import (
+    bind_evidence,
     index_completed_run,
     publish_attempt_files,
     publish_invocation_receipt,
+    publish_stage,
     publish_terminal_result,
     terminal_record,
     write_attempt_document,
@@ -132,7 +129,7 @@ from ._stage import (
     execute_stage_process,
 )
 from .errors import RestoreError, RunAdmissionError, RunError
-from .results import ConfirmationRunResult, RunExecutionResult, _RunOutputs
+from .results import ConfirmationRunResult, RunExecutionResult
 
 
 @dataclass(frozen=True)
@@ -636,9 +633,6 @@ def execute_attempt(
                 loaded_stages[stage_reference.stage_id] = stage
                 effective_environment = stage.env or run.env
                 resolved_inputs: dict[InputName, ResolvedInputRef] | None = None
-                resolved_retrievals: dict[InputName, ResolvedHttpRetrieval] | None = (
-                    None
-                )
                 captured_inputs: dict[InputName, SnapshotFileRef] = {}
                 producer_input_references: dict[
                     InputName, tuple[ResolvedFileRef, ...]
@@ -859,7 +853,6 @@ def execute_attempt(
                         download_source_closure=download_source_closure,
                         completed_at=stage_completed,
                     )
-                    resolved_artifacts = process.artifacts
                     for metric_id in stage.metric_ids:
                         if is_recomputed_metric(metric_specs[metric_id]):
                             continue
@@ -898,60 +891,20 @@ def execute_attempt(
                     f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}"
                     f"/stages/{stage_reference.stage_id}/resolved.yaml"
                 )
-                resolved_raw = serialize_document(resolved)
-                verify_captured_inputs(captured_inputs, input_paths)
-                snapshot_paths: dict[str, Path] = {
-                    reference.path: input_paths[input_name]
-                    for input_name, reference in captured_inputs.items()
-                }
-                if resolved_retrievals is not None:
-                    for input_name, retrieval in resolved_retrievals.items():
-                        retrieval_path = retrieval.body.path
-                        snapshot_paths[retrieval_path] = input_paths[input_name]
-                artifact_publication_sources = (
-                    process.publication_sources if process is not None else {}
-                )
-                for artifact in resolved_artifacts.values():
-                    for reference in artifact_members(artifact).values():
-                        snapshot_paths[reference.path] = (
-                            artifact_publication_sources.get(
-                                reference.path,
-                                snapshot_paths.get(
-                                    reference.path, root / reference.path
-                                ),
-                            )
-                        )
-                journal.append(
-                    "publishing_stage",
-                    "stage snapshot publication started",
-                    recorded_at=datetime.now(UTC),
-                    details={"stage_id": stage_reference.stage_id},
-                )
-                if progress:
-                    progress.update("Saving snapshot")
-                snapshot, published_files = store.capture(
-                    {resolved_path: resolved_raw, **snapshot_paths},
-                    path_custody="output",
-                )
-                register_stage_artifacts(
-                    store,
-                    stage_reference.stage_id,
-                    snapshot,
-                    resolved_artifacts,
-                    captured_inputs,
-                )
-                published = {file.path: file for file in published_files}
-                for path, source_path in snapshot_paths.items():
-                    reference = resolve_snapshot_file_ref(snapshot, published[path])
-                    if is_local_file(reference.stored_at):
-                        source_path = local_artifact_store(reference.stored_at).resolve(
-                            reference.stored_at
-                        )
-                    fetcher.remember_path(reference, source_path)
-                resolved_stage_ref = StageResultRef(
+                resolved_stage_ref = publish_stage(
+                    root=root,
+                    store=store,
+                    fetcher=fetcher,
                     stage_id=stage_reference.stage_id,
-                    snapshot=snapshot,
-                    resolved_spec=snapshot_file(resolved_path, resolved_raw),
+                    resolved=resolved,
+                    resolved_path=resolved_path,
+                    captured_inputs=captured_inputs,
+                    input_paths=input_paths,
+                    artifact_publication_sources=(
+                        process.publication_sources if process is not None else {}
+                    ),
+                    journal=journal,
+                    progress=progress,
                 )
                 record_completion(resolved_stage_ref, resolved)
                 if isinstance(resolved, ComputationResult):
@@ -1017,19 +970,7 @@ def execute_attempt(
                 resolved_run, policy=policy, fetcher=fetcher
             )
             result = publish_terminal(resolved_run, attempt, terminal_raw)
-            result._run_id = verified_run.plan.run.run_id
-            result._outputs = _RunOutputs(
-                result.reference,
-                root,
-                trusted_source_repositories,
-                tuple(
-                    dict.fromkeys(
-                        name
-                        for completed in verified_run.resolved_stages.values()
-                        for name in completed.artifacts
-                    )
-                ),
-            )
+            bind_evidence(result, verified_run, root, trusted_source_repositories)
             index_completed_run(root, result.reference, verified_run)
             capture_completed_journal(root, result.reference, verified_run)
             if progress:

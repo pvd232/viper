@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
+from .._graph import register_stage_artifacts
 from .._measurement import citations, metric_evidence, metric_evidence_path
 from .._offload import current_session
+from .._progress import Reporter
+from .._source import RunFetcher
 from .._terminal import terminal_reference_path
+from ..artifact_values import artifact_members
 from ..catalog import Catalog, CatalogRunSource
 from ..evidence import VerifiedRunResult
+from ..ids import InputName, StageId
 from ..journal import DurableJournal
 from ..metrics import RecordedMetric, stage_recording
 from ..references import (
@@ -20,7 +25,11 @@ from ..references import (
     PlanFile,
     ResolvedFileRef,
     RunFile,
+    SnapshotFileRef,
+    StageResultRef,
     is_cloud_file,
+    is_local_file,
+    resolve_snapshot_file_ref,
 )
 from ..runs import AttemptFile, JournalFile, RunAttempt, RunResult
 from ..serialization import (
@@ -28,11 +37,105 @@ from ..serialization import (
     serialize_document,
     write_synchronized,
 )
-from ..stages import StageInvocationReceipt
-from ..storage import ArtifactStore, StorageDestination
+from ..stages import DownloadResult, StageInvocationReceipt, StageResult
+from ..storage import (
+    ArtifactStore,
+    StorageDestination,
+    local_artifact_store,
+    snapshot_file,
+)
+from ._materialization import verify_captured_inputs
 from .errors import RunError
+from .results import RunExecutionResult, _RunOutputs
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def publish_stage(
+    *,
+    root: Path,
+    store: ArtifactStore,
+    fetcher: RunFetcher,
+    stage_id: StageId,
+    resolved: StageResult,
+    resolved_path: str,
+    captured_inputs: Mapping[InputName, SnapshotFileRef],
+    input_paths: Mapping[str, Path],
+    artifact_publication_sources: Mapping[str, Path],
+    journal: DurableJournal,
+    progress: Reporter | None,
+) -> StageResultRef:
+    """Publish one resolved stage and authenticate all its snapshot members."""
+    resolved_raw = serialize_document(resolved)
+    verify_captured_inputs(captured_inputs, input_paths)
+    snapshot_paths: dict[str, Path] = {
+        reference.path: input_paths[input_name]
+        for input_name, reference in captured_inputs.items()
+    }
+    if isinstance(resolved, DownloadResult):
+        for input_name, retrieval in resolved.retrievals.items():
+            retrieval_path = retrieval.body.path
+            snapshot_paths[retrieval_path] = input_paths[input_name]
+    for artifact in resolved.artifacts.values():
+        for reference in artifact_members(artifact).values():
+            snapshot_paths[reference.path] = artifact_publication_sources.get(
+                reference.path,
+                snapshot_paths.get(reference.path, root / reference.path),
+            )
+    journal.append(
+        "publishing_stage",
+        "stage snapshot publication started",
+        recorded_at=datetime.now(UTC),
+        details={"stage_id": stage_id},
+    )
+    if progress:
+        progress.update("Saving snapshot")
+    snapshot, published_files = store.capture(
+        {resolved_path: resolved_raw, **snapshot_paths},
+        path_custody="output",
+    )
+    register_stage_artifacts(
+        store,
+        stage_id,
+        snapshot,
+        resolved.artifacts,
+        captured_inputs,
+    )
+    published = {file.path: file for file in published_files}
+    for path, source_path in snapshot_paths.items():
+        reference = resolve_snapshot_file_ref(snapshot, published[path])
+        if is_local_file(reference.stored_at):
+            source_path = local_artifact_store(reference.stored_at).resolve(
+                reference.stored_at
+            )
+        fetcher.remember_path(reference, source_path)
+    return StageResultRef(
+        stage_id=stage_id,
+        snapshot=snapshot,
+        resolved_spec=snapshot_file(resolved_path, resolved_raw),
+    )
+
+
+def bind_evidence(
+    result: RunExecutionResult,
+    verified: VerifiedRunResult,
+    root: Path,
+    trusted_source_repositories: frozenset[str],
+) -> None:
+    """Bind verified identity and output selection to an in-process result."""
+    result._run_id = verified.plan.run.run_id
+    result._outputs = _RunOutputs(
+        result.reference,
+        root,
+        trusted_source_repositories,
+        tuple(
+            dict.fromkeys(
+                name
+                for completed in verified.resolved_stages.values()
+                for name in completed.artifacts
+            )
+        ),
+    )
 
 
 def index_completed_run(
