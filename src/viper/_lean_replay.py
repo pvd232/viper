@@ -3,11 +3,11 @@
 import json
 import os
 import re
-import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
+from . import _subprocess as subprocess
 from ._binaries import packaged
 
 

@@ -9,7 +9,6 @@ import json
 import os
 import re
 import struct
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -19,6 +18,7 @@ from typing import Any
 
 from . import _ontology as o
 from . import _result
+from . import _subprocess as subprocess
 from ._binaries import proof_modules
 from ._deferred import _metric_numpy, _portable_checker, metrics
 from ._deferred import _metric_records as store
