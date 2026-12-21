@@ -996,7 +996,7 @@ def index(modules: list[Module], schema: Schema, evidence: Evidence) -> str:
 
 
 def emit(output: Path, generated: dict[str, str]) -> None:
-    """Install a fresh import tree including typing stubs and native kernel sources."""
+    """Install a fresh import tree with typing stubs, paper assets and kernel sources."""
     destination = output / "viper"
     if destination.exists():
         raise ValueError("choose a fresh output directory")
@@ -1005,7 +1005,12 @@ def emit(output: Path, generated: dict[str, str]) -> None:
         target = destination / path
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_text(content)
-    for p in [PACKAGE / "py.typed", *PACKAGE.glob("*.c"), *PACKAGE.glob("*.cu")]:
+    for p in [
+        PACKAGE / "py.typed",
+        PACKAGE / "_viper_coil.pdf",
+        *PACKAGE.glob("*.c"),
+        *PACKAGE.glob("*.cu"),
+    ]:
         shutil.copyfile(p, destination / p.name)
     for stub in PACKAGE.rglob("*.pyi"):
         target = destination / stub.relative_to(PACKAGE)
