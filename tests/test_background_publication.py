@@ -17,7 +17,7 @@ import pytest
 
 from tests.fixtures import MemoryHub, hub_http_error
 from tests.test_storage import InMemoryViperCloudProvider, _git_origin
-from viper import _offload
+from viper import _offload, _workspace_save
 from viper import _subprocess as subprocess
 from viper._cloud import (
     GcsRepository,
@@ -743,13 +743,9 @@ def test_completed_observations_and_an_active_worker_do_not_spawn_waiters(
         )
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
-            with pytest.raises(TimeoutError):
-                read_publication_copies(
-                    session.operation_path,
-                    record.inventory.source,
-                    wait=True,
-                    timeout_seconds=0,
-                )
+            assert read_publication_copies(
+                session.operation_path, record.inventory.source
+            ) == ()
         finally:
             os.close(descriptor)
         assert not calls
@@ -758,7 +754,7 @@ def test_completed_observations_and_an_active_worker_do_not_spawn_waiters(
             assert (
                 len(
                     read_publication_copies(
-                        session.operation_path, record.inventory.source, wait=True
+                        session.operation_path, record.inventory.source
                     )
                 )
                 == 1
@@ -1044,7 +1040,7 @@ def test_failed_durable_admission_does_not_accept_or_pin_the_snapshot(
         assert (tmp_path / "weights.bin").read_bytes() == b"weights"
 
 
-def test_explicit_wait_restarts_a_drainer_that_dies_after_the_first_probe(
+def test_workspace_save_restarts_a_drainer_that_dies_after_the_first_probe(
     tmp_path: Path, target: PublicationTarget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Recheck worker liveness while waiting for a real saved job to complete."""
@@ -1065,35 +1061,33 @@ def test_explicit_wait_restarts_a_drainer_that_dies_after_the_first_probe(
             clock[0] += seconds
 
     def restart(root: Path, **kwargs: Any) -> None:
-        """Process the persisted job after the wait API detects the missing worker."""
+        """Process the persisted job after workspace save detects the missing worker."""
         starts.append(root)
         drain_once(root)
 
     with session_scope(tmp_path, targets=(target,)) as session:
         session.admit(record.inventory, locations=record.locations)
-        descriptor = os.open(
-            session.operation_path.parents[1] / ".worker.lock",
-            os.O_CREAT | os.O_RDWR,
-            0o600,
+    descriptor = os.open(
+        session.operation_path.parents[1] / ".worker.lock",
+        os.O_CREAT | os.O_RDWR,
+        0o600,
+    )
+    fcntl.flock(descriptor, fcntl.LOCK_EX)
+    monkeypatch.setattr(_offload.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(_offload.time, "sleep", progress)
+    monkeypatch.setattr(_offload, "start_publication_worker", restart)
+    try:
+        assert _workspace_save._wait(session.operation_path, deadline=20)
+        copies = read_publication_copies(
+            session.operation_path, record.inventory.source
         )
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        monkeypatch.setattr(_offload.time, "monotonic", lambda: clock[0])
-        monkeypatch.setattr(_offload.time, "sleep", progress)
-        monkeypatch.setattr(_offload, "start_publication_worker", restart)
-        try:
-            copies = read_publication_copies(
-                session.operation_path,
-                record.inventory.source,
-                wait=True,
-                timeout_seconds=20,
-            )
-        finally:
-            if descriptor is not None:
-                os.close(descriptor)
-                descriptor = None
-        assert len(copies) == 1 and copies[0].published is not None
-        assert starts == [tmp_path]
-        assert clock[0] >= 5
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+            descriptor = None
+    assert len(copies) == 1 and copies[0].published is not None
+    assert starts == [tmp_path]
+    assert clock[0] >= 5
 
 
 @pytest.mark.parametrize("case", ["managed", "external", "changed"])

@@ -690,28 +690,19 @@ def read_publication_status(
 def read_publication_copies(
     operation_path: Path,
     source: StageResultSnapshotRef | GitSource,
-    *,
-    wait: bool = False,
-    timeout_seconds: float | None = None,
 ) -> tuple[SnapshotCopy, ...]:
-    """Observe verified copies of one snapshot, including during an open workflow."""
+    """Read completed copies once. Pending snapshots have no copies yet."""
     path = operation_path.absolute()
     key = document_digest(source)
-    waiter = _PublicationWait(timeout_seconds)
     operation = load_operation(path)
     if not operation.targets:
         return ()
     if key not in operation.jobs:
         raise PublicationError("snapshot is not enrolled in this workflow")
-    while True:
-        job = load_job(path.parent / "jobs" / f"{key}.json")
-        if job.status == "complete":
-            return job.copies
-        if job.status == "failed":
-            raise PublicationError(job.error or "snapshot publication failed")
-        if not wait:
-            return ()
-        waiter.pause(operation, "snapshot publication is still pending")
+    job = load_job(path.parent / "jobs" / f"{key}.json")
+    if job.status == "failed":
+        raise PublicationError(job.error or "snapshot publication failed")
+    return job.copies if job.status == "complete" else ()
 
 
 def copy_matches_target(copy: SnapshotCopy, target: PublicationTarget) -> bool:
