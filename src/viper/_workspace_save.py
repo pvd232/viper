@@ -209,10 +209,7 @@ def _wait(path: Path, deadline: float | None) -> bool:
                 raise
     # All operations in this save share one deadline. Inspect each poll's
     # inventory once for both the decision and the progress report.
-    remaining = None if deadline is None else deadline - time.monotonic()
-    if remaining is not None and remaining <= 0:
-        return read_publication_status(path).status == "complete"
-    waiter = _offload._PublicationWait(remaining)
+    waiter = _offload._PublicationWait(deadline)
     with reporting("Checking publication") as progress:
         while True:
             operation = load_operation(path)

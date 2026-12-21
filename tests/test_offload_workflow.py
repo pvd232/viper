@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 from dataclasses import replace
 from io import BytesIO
@@ -909,6 +910,35 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
     with RunFetcher(tmp_path, store, str(changed_run.source.repository)) as fetcher:
         with pytest.raises(VerificationError, match="source verification"):
             verify_run_plan(terminal.spec, fetcher=fetcher)
+
+
+def test_save_pause_matches_lean_deadline_witness(monkeypatch, tmp_path):
+    """Replay the two Lean observations against the host backoff policy."""
+    table = Path(__file__).resolve().parents[1] / "docs/reference/counterexamples.csv"
+    with table.open(newline="") as stream:
+        (row,) = (
+            entry
+            for entry in csv.DictReader(stream)
+            if entry["name"] == "_offload._PublicationWait"
+            and entry["role"] == "pause"
+        )
+    assert row["case"] == "9 / 10"
+    clock = Mock()
+    wake = Mock()
+    monkeypatch.setattr(offload, "time", clock)
+    monkeypatch.setattr(offload, "_wake_if_idle", wake)
+    operation = Mock(root=tmp_path)
+    for now, answer in zip((9, 10), ("answer A", "answer B"), strict=True):
+        clock.monotonic.return_value = now
+        clock.sleep.reset_mock()
+        wake.reset_mock()
+        waiter = offload._PublicationWait(deadline=10)
+        try:
+            waiter.pause(operation, "deadline")
+        except TimeoutError:
+            pass
+        assert str(clock.sleep.called) == row[answer]
+        assert str(wake.called) == row[answer]
 
 
 def test_publication_wait_respects_deadline_and_changes(monkeypatch, tmp_path, capsys):

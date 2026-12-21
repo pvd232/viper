@@ -603,16 +603,19 @@ def _wake_if_idle(operation: Operation) -> None:
 class _PublicationWait:
     """Back off while a job is unchanged, respecting the caller's deadline."""
 
-    def __init__(self, timeout: float | None) -> None:
+    def __init__(self, deadline: float | None) -> None:
         """Start with an immediate check that a drainer is available."""
-        self.deadline = None if timeout is None else time.monotonic() + timeout
+        self.deadline = deadline
         self.next_probe = 0.0
         self.delay = 0.1
         self.completed = -1
 
     def pause(self, operation: Operation, message: str, completed: int = 0) -> None:
         """Restart a stopped drainer and wait briefly for the next change."""
-        if time.monotonic() >= self.next_probe:
+        now = time.monotonic()
+        if self.deadline is not None and now >= self.deadline:
+            raise TimeoutError(message)
+        if now >= self.next_probe:
             _wake_if_idle(operation)
             self.next_probe = time.monotonic() + 5.0
         if self.completed != completed:
