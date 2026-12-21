@@ -8,6 +8,7 @@ import importlib.util
 import inspect
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import sys
@@ -30,6 +31,7 @@ from pydantic import ValidationError
 import viper.api as run_api
 import viper.config as current_config
 import viper.execution as execution_module
+from tests._documentation import ROOT, code_blocks
 from tests.fixtures import (
     RECOVERY_PROGRAM,
     MemoryHub,
@@ -1751,6 +1753,10 @@ def _freeze_retry_plan(
     ("cloud_native", "provisional_terminal"),
     [(False, False), (False, True), (True, False)],
 )
+@pytest.mark.documentation(
+    ("docs/how-to/retry-restore-compare.md", "python", (1,)),
+    ("docs/how-to/retry-restore-compare.md", "bash", (0,)),
+)
 def test_finalize_persisted_success_without_reexecution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1839,14 +1845,16 @@ def test_finalize_persisted_success_without_reexecution(
         execution_module.finalize((corrupt,), root=recovery_root)
     assert terminal.exists() == provisional_terminal
 
+    guide = (ROOT / "docs/how-to/retry-restore-compare.md").read_text()
+    command = shlex.split(code_blocks(guide, "bash")[0])
+    assert command.pop() == "$(cat attempt-1.json)"
     # Exercise the public CLI against the original attempt evidence.
     capsys.readouterr()
     assert (
         cli_main(
             [
                 "--json",
-                "run",
-                "finalize",
+                *command[1:],
                 reference.model_dump_json(),
                 "--root",
                 str(recovery_root),
@@ -1859,6 +1867,19 @@ def test_finalize_persisted_success_without_reexecution(
     assert receipt["run_id"] == frozen.run.run_id
     assert receipt["attempt_id"] == 1
 
+    if not cloud_native:
+        program = code_blocks(guide, "python")[1].replace(
+            "experiments/example/runs/baseline/RUN_ID/attempts/1/resolved.yaml",
+            attempt_path.relative_to(recovery_root).as_posix(),
+        )
+        with monkeypatch.context() as workspace:
+            workspace.chdir(recovery_root)
+            namespace: dict[str, Any] = {}
+            exec(program, namespace)
+            assert (
+                namespace["recovered"].reference.model_dump(mode="json")
+                == receipt["reference"]
+            )
     result = execution_module.finalize((reference,), root=recovery_root)
     assert receipt["reference"] == result.reference.model_dump(mode="json")
     assert result.status == "succeeded"
@@ -2450,7 +2471,11 @@ def test_cloud_promotion_stages_verified_neighboring_store(
             verify_only=True,
         )
     assert resumed == copy
-    fetch.assert_not_called()
+    # This provider has no immutable generation ID. Resume authenticates
+    # the published member once without staging the source again.
+    fetch.assert_called_once_with(
+        snapshot_location(copy.published, "artifacts/measurement.bin")
+    )
 
 
 def test_download_source_failure_prevents_consumer_process_start(
@@ -3090,33 +3115,22 @@ def test_stage_runs_are_complete_independent_runs(
         attempt = RunAttempt.model_validate(parse_yaml_bytes(fetcher.read(snapshot)))
     source = attempt.resolved_stages[0].snapshot
     registry = ArtifactStore(root).registry
-    assert (
-        cli_main(
-            ["catalog", "policy", str(build.path), "--artifact", "features", "--keep"]
-        )
-        == 0
-    )
+    assert cli_main(["catalog", "retention", str(build.path), "features", "keep"]) == 0
     assert registry.retention(source, selector) == "keep"
     assert (
         cli_main(
             [
                 "catalog",
-                "policy",
+                "retention",
                 str(build.path),
-                "--artifact",
                 "prepare.features",
-                "--inherit",
+                "inherit",
             ]
         )
         == 0
     )
     assert registry.retention(source, selector) == "inherit"
-    assert (
-        cli_main(
-            ["catalog", "policy", str(build.path), "--artifact", "missing", "--keep"]
-        )
-        != 0
-    )
+    assert cli_main(["catalog", "retention", str(build.path), "missing", "keep"]) != 0
     assert registry.retention(source, selector) == "inherit"
     authored = call_tool(
         root,
