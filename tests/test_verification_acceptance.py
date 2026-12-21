@@ -2788,7 +2788,9 @@ def test_external_input_identity_survives_execution(
         stage_id,
         resolved,
         TrainApplication.model_construct(inputs={"dataset": declared}),
-        snapshot(snapshot_commit),
+        StageResultRef.model_construct(
+            stage_id=stage_id, snapshot=snapshot(snapshot_commit)
+        ),
         fetcher=fetcher,
     )
     assert verified["dataset"].files[0].reference == captured
@@ -2849,7 +2851,9 @@ def test_external_input_identity_rejects_tampering(
             stage_id,
             resolved,
             TrainApplication.model_construct(inputs={"dataset": declared}),
-            snapshot(snapshot_commit),
+            StageResultRef.model_construct(
+                stage_id=stage_id, snapshot=snapshot(snapshot_commit)
+            ),
             fetcher=fetcher,
         )
 
