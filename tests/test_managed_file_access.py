@@ -242,9 +242,7 @@ def test_metric_child_holds_dependency_files_before_validation(
             assert not acquired
         raise ValueError("test validation stop")
 
-    monkeypatch.setattr(
-        metric_worker, "validate_metric_definition", validation_boundary
-    )
+    monkeypatch.setattr(metric_worker, "_validated_metric", validation_boundary)
     assert metric_worker.main([]) == 1
     result = WorkerOutcome[MetricExecutionReceipt].model_validate_json(
         context.result_path.read_bytes()

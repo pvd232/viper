@@ -51,7 +51,9 @@ def test_portable_vector_builders() -> None:
     namespace: dict[str, object] = {}
     exec(compile(program, str(document), "exec"), namespace)
 
-    assert json.loads(namespace["formula"]) == {
+    formula = namespace["formula"]
+    assert isinstance(formula, bytes)
+    assert json.loads(formula) == {
         "version": 2,
         "expression": {
             "op": "squaredDistance",

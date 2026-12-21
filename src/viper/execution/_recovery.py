@@ -41,13 +41,14 @@ from ..workspace import (
     workspace_policy,
 )
 from ._publication import (
+    bind_evidence,
     index_completed_run,
     publish_attempt_files,
     publish_terminal_result,
     terminal_record,
     write_attempt_document,
 )
-from .results import RunExecutionResult, _RunOutputs
+from .results import RunExecutionResult
 
 
 def _allocation(
@@ -415,17 +416,5 @@ def finalize(
                 latest_attempt=latest,
                 publication_path=publication.operation_path,
             )
-            result._run_id = verified.plan.run.run_id
-            result._outputs = _RunOutputs(
-                reference,
-                root,
-                trusted_source_repositories,
-                tuple(
-                    dict.fromkeys(
-                        name
-                        for completed in verified.resolved_stages.values()
-                        for name in completed.artifacts
-                    )
-                ),
-            )
+            bind_evidence(result, verified, root, trusted_source_repositories)
             return result
