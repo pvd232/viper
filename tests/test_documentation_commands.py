@@ -402,14 +402,18 @@ def test_documented_journal_template_preserves_its_scientific_fields() -> None:
     assert [passage.kind for passage in passages] == [
         "hypothesis",
         "note",
+        "note",
         "observation",
         "decision",
     ]
-    observation = passages[2]
+    _, provenance, methods, observation, decision = passages
+    assert provenance.section == "Inputs and provenance"
+    assert provenance.fields["run_id"] and provenance.fields["inputs"]
+    assert methods.fields["baseline"] and methods.fields["candidate"]
     assert observation.fields["id"] == "obs-final-loss"
     assert observation.fields["metric"] == "training_mse"
     assert observation.fields["epoch"] == "20"
-    assert passages[3].fields["supports"] == "obs-final-loss"
+    assert decision.fields["supports"] == observation.fields["id"]
     for passage in passages:
         assert raw[passage.byte_start : passage.byte_end] == passage.text.encode()
 
