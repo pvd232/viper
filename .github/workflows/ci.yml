@@ -34,6 +34,12 @@ jobs:
           ruff format --check setup.py src/viper tests
           pyrefly --version
           pyrefly check --python-interpreter-path "$(command -v python)" 2>&1 | tee "$RUNNER_TEMP/pyrefly.log"
+      - name: Build the Lean checkers required by the tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends elan clang make
+          cd lean
+          lake build verifyPortableOutput verifyScreen verifyColumns32
       - name: Run unit and contract tests
         run: python -m pytest tests -q -m "unit or contract"
       - name: Retain failed type-check report
@@ -61,12 +67,12 @@ jobs:
           cache: pip
       - name: Install project and test dependencies
         run: python -m pip install --upgrade pip && python -m pip install -e ".[test,mcp,gcs]"
-      - name: Install the checker toolchain for integration tests
+      - name: Build the Lean checkers required by the tests
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends elan make
+          sudo apt-get install -y --no-install-recommends elan clang make
           cd lean
-          lake --version
+          lake build verifyPortableOutput verifyScreen verifyColumns32
       - name: Replay affected Lean proofs once
         if: matrix.shard == 1
         run: |
@@ -210,12 +216,16 @@ jobs:
           cache: pip
       - name: Install project and release dependencies
         run: python -m pip install --upgrade pip && python -m pip install -e ".[test,release,mcp,gcs]"
+      - name: Build the Lean checkers required by the tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends elan clang make
+          cd lean
+          lake build verifyPortableOutput verifyScreen verifyColumns32
       - name: Run compatibility tests
         run: python -m pytest tests -q -m "unit or contract"
       - name: Build and inspect distributions
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends elan clang
           python -m build
           python -m twine check dist/*
       - name: Smoke-test the built wheel

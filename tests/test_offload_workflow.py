@@ -919,8 +919,7 @@ def test_save_pause_matches_lean_deadline_witness(monkeypatch, tmp_path):
         (row,) = (
             entry
             for entry in csv.DictReader(stream)
-            if entry["name"] == "_offload._PublicationWait"
-            and entry["role"] == "pause"
+            if entry["name"] == "_offload._PublicationWait" and entry["role"] == "pause"
         )
     assert row["case"] == "9 / 10"
     clock = Mock()

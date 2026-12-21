@@ -742,9 +742,10 @@ def test_completed_observations_and_an_active_worker_do_not_spawn_waiters(
         )
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
-            assert read_publication_copies(
-                session.operation_path, record.inventory.source
-            ) == ()
+            assert (
+                read_publication_copies(session.operation_path, record.inventory.source)
+                == ()
+            )
         finally:
             os.close(descriptor)
         assert not calls

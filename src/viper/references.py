@@ -12,7 +12,6 @@ from typing import (
     Literal,
     Self,
     TypeGuard,
-    TypeVar,
     get_args,
     overload,
 )
@@ -25,6 +24,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from typing_extensions import TypeVar
 
 from ._ontology import (
     ArtifactRef,  # noqa: F401

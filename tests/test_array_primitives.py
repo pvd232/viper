@@ -50,6 +50,7 @@ def test_aligned_arithmetic(convert):
     x, y = _groups(convert)
     result = legacy.evaluate(_mixed, x=x, y=y)
     assert result.status == "certified"
+    assert isinstance(result.evidence, _metric_call.PortableObservation)
     assert result.evidence.exact == tuple(
         zip(
             "abcdefgh",
@@ -95,6 +96,7 @@ def test_group_reductions():
     x, y = _groups(np.asarray)
     a = replace(x, value=np.stack([x.value, y.value]), rows=(0, 1))
     answer = legacy.evaluate(columns, a=a)
+    assert isinstance(answer.evidence, _metric_call.PortableObservation)
     assert answer.evidence.exact == (("value", Fraction(1, 11) + Fraction(1, 9)),)
 
 
@@ -149,7 +151,7 @@ def test_exact_scalar_operators():
     assert root["left"]["exponent"] == -2
     assert root["right"]["left"]["left"]["value"] == {"numerator": 1, "denominator": 2}
     with pytest.raises(TypeError, match="Fraction"):
-        compiler.literal(0.5)
+        compiler.literal(json.loads("0.5"))
 
 
 def test_public_metric_round_trip(tmp_path, monkeypatch):
@@ -191,6 +193,7 @@ def test_variadic_reuse(fn, tmp_path, monkeypatch):
     value = np.asarray([3, 4], dtype="<f4")
     args, kwargs = ((value,), {}) if fn is _positional else ((), {"x": value})
     preview = metrics.compile(fn, *args, **kwargs)
+    assert isinstance(preview, _metric_call._Preview)
     assert not preview.eligible
     direct = metrics.evaluate(fn, *args, **kwargs)
     repeated = metrics.evaluate(preview)
@@ -233,6 +236,7 @@ def test_public_vector_backend(backend, fn, tmp_path, monkeypatch):
         shape="vector",
     )
     preview = metrics.compile(fn, **selected)
+    assert isinstance(preview, _metric_call._Preview)
     assert preview.eligible
     assert metrics.evaluate(preview).exact("value") == Fraction(81, 2)
 
