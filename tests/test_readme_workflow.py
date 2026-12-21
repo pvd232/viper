@@ -181,13 +181,13 @@ def _independent_stage(
     ("docs/tutorials/stages.md", "python", (0,)),
     ("docs/tutorials/knowledge-search.md", "python", (0,)),
     ("docs/how-to/variants-and-replicates.md", "python", (0, 1)),
-    ("docs/how-to/retry-restore-compare.md", "python", (1, 2, 3)),
+    ("docs/how-to/retry-restore-compare.md", "python", (2, 3, 4)),
     ("docs/tutorials/inspect-results.md", "bash", (0,)),
     ("docs/tutorials/stages.md", "bash", (0,)),
     ("docs/tutorials/knowledge-search.md", "bash", (0,)),
     ("docs/how-to/catalog-knowledge-mcp.md", "bash", (0,)),
     ("docs/how-to/journals.md", "bash", (0,)),
-    ("docs/how-to/retry-restore-compare.md", "bash", (0,)),
+    ("docs/how-to/retry-restore-compare.md", "bash", (1,)),
     ("docs/how-to/stages.md", "bash", (0, 1)),
     ("docs/how-to/variants-and-replicates.md", "bash", (0,)),
 )
@@ -256,7 +256,7 @@ def test_extended_examples_execute_complete_workflows(
         "evaluation.py": (("docs/how-to/stages.md", 0),),
         "reuse.py": (("docs/how-to/stages.md", 1),),
         "journal_search.py": (("docs/how-to/journals.md", 0),),
-        "export_run.py": (("docs/how-to/retry-restore-compare.md", 0),),
+        "export_run.py": (("docs/how-to/retry-restore-compare.md", 1),),
     }
     command = (sys.executable, "-m", f"examples.{Path(example).stem}")
     for document, block_index in launchers.get(example, ()):
@@ -366,7 +366,7 @@ def test_extended_examples_execute_complete_workflows(
                     > 0
                 )
         elif example == "journal_search.py":
-            assert "captured passages: 5" in completed.stdout
+            assert "captured passages: 6" in completed.stdout
             assert (
                 "encoder revision: 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
                 in completed.stdout
@@ -564,7 +564,7 @@ def test_extended_examples_execute_complete_workflows(
             model = root / reference.stored_at.path
             model.unlink(missing_ok=True)
             journal = store.resolve(_successful_attempt(root, runs[0]).journal)
-            for index in (1, 2, 3):
+            for index in (2, 3, 4):
                 program = (
                     blocks[index]
                     .replace("<YOUR_RUN_ID>", runs[0].parent.name)
@@ -573,7 +573,7 @@ def test_extended_examples_execute_complete_workflows(
                     .replace("<JOURNAL_PATH>", str(journal))
                 )
                 observed = _run(root, sys.executable, "-c", program)
-                if index == 1:
+                if index == 2:
                     assert "restored" in observed.stdout
                     assert model.read_bytes() == expected_model
 
@@ -976,7 +976,7 @@ def test_documented_http_request_identifies_the_example_file() -> None:
     ) == source.read_text(encoding="utf-8")
 
 
-@pytest.mark.documentation(("docs/how-to/retry-restore-compare.md", "python", (5,)))
+@pytest.mark.documentation(("docs/how-to/retry-restore-compare.md", "python", (6,)))
 def test_documented_checkpoint_round_trip(capsys: pytest.CaptureFixture[str]) -> None:
     """Execute the complete checkpoint example as printed in the recovery guide."""
     blocks = python_blocks(Path("docs/how-to/retry-restore-compare.md").read_text())

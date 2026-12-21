@@ -111,6 +111,10 @@ def test_invocation_checker_rejects_stale_or_incomplete_examples(program: str) -
     assert invocation_errors(program)
 
 
+@pytest.mark.documentation(
+    ("docs/how-to/catalog-knowledge-mcp.md", "bash", (1,)),
+    ("docs/reference/cli.md", "bash", (2,)),
+)
 def test_current_documented_cli_invocations_match_the_parser() -> None:
     """Parse displayed commands without executing workspace mutations."""
     documents = (
@@ -126,7 +130,12 @@ def test_current_documented_cli_invocations_match_the_parser() -> None:
             for line in block.replace("\\\n", " ").splitlines():
                 if not line.startswith("viper "):
                     continue
-                arguments = shlex.split(line)[1:]
+                # Shell substitution and redirection are exercised with real
+                # files in the command tests. Parse the CLI arguments here.
+                arguments = shlex.split(line.partition(" > ")[0])[1:]
+                arguments = [
+                    "{}" if arg == "$(cat attempt-1.json)" else arg for arg in arguments
+                ]
                 if arguments[:1] == ["help"]:
                     assert main(arguments) == 0, (document, line)
                 elif "--help" in arguments:
@@ -304,9 +313,9 @@ def test_documented_test_selection_executes() -> None:
 
 
 @pytest.mark.documentation(
-    ("docs/how-to/catalog-knowledge-mcp.md", "bash", (1,)),
+    ("docs/how-to/catalog-knowledge-mcp.md", "bash", (2,)),
     ("docs/how-to/catalog-knowledge-mcp.md", "python", (3,)),
-    ("docs/reference/cli.md", "bash", (2,)),
+    ("docs/reference/cli.md", "bash", (3,)),
 )
 @pytest.mark.parametrize(
     "document_path,heading",

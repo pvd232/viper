@@ -77,7 +77,7 @@ if __name__ == "__main__":
     rows = index.measurements(MeasurementQuery(run_ids=(draft.run_id,))).items
     components = []
     errors = []
-    for metric_id in ("training_mse", "slope_error"):
+    for metric_id in ("slope_error", "training_mse"):
         selected = max(
             (row for row in rows if row.metric_id == metric_id),
             key=lambda row: (row.step or 0, row.measured_at),
@@ -113,7 +113,7 @@ if __name__ == "__main__":
         JournalAssertion(
             assertion_id=f"slope_{draft.run_id}",
             kind="observation",
-            text=f"The saved model has slope error {components[1].value!r} on y = 2x.",
+            text=f"The saved model has slope error {components[0].value!r} on y = 2x.",
             evidence=(JournalEvidence(kind="diagnostic", reference=signature.record),),
             status="proposed",
             authored_by="experiment_author",
