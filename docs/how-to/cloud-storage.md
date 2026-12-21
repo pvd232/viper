@@ -78,8 +78,7 @@ The experiment ID is `cpu_quickstart`, the variant ID is `baseline`,
 and VIPER assigns a new run ID when `plan()` is called.
 
 Save this complete training driver as `train_cloud.py` at the workspace root.
-It imports the existing committed experiment, executes it, and waits for the
-verified cloud publication. Use the [locked repository environment](../tutorials/getting-started.md#install-the-repository);
+It executes the committed experiment and reports the current publication state. Use the [locked repository environment](../tutorials/getting-started.md#install-the-repository);
 `plan()` captures its source and local environment.
 
 ```python
@@ -97,10 +96,8 @@ if __name__ == "__main__":
     assert result.publication_path is not None
     print("Publication operation:", result.publication_path)
 
-    status = publication_status(
-        result.publication_path, wait=True, timeout_seconds=600
-    )
-    if status.status != "complete":
+    status = publication_status(result.publication_path)
+    if status.status == "failed":
         raise RuntimeError(status.error or status.status)
     print("Publication:", status.status)
 ```
@@ -118,7 +115,11 @@ experiments/cpu_quickstart/runs/baseline/<run-id>/resolved.yaml
 `execution.run()` saves the frozen plan, runs and verifies the computation,
 registers the result in the local catalog, and admits publication to the
 durable worker. The worker uploads the completed outputs and verifies their
-cloud copies. `publication_status(..., wait=True)` waits for that publication.
+cloud copies. `publication_status(path)` returns the current state immediately.
+`publication_copies(path, source)` returns an empty tuple while a snapshot
+is pending. The worker continues after the driver exits. Before removing
+the workspace or retiring its VM, run `viper save` and require `complete`.
+A pending publication can still fail after the experiment exits.
 Physical cleanup can finish afterward. The run's canonical YAML, immutable
 references, and catalog entries remain available.
 
@@ -272,7 +273,7 @@ The [policy operation](../../src/viper/retention.py),
 [CLI dispatch](../../src/viper/cli.py) define this behavior.
 
 Offload and inherit wake the existing detached worker after saving the preference.
-Uploads and eligible cleanup continue there. Foreground publication waits show
+Uploads and eligible cleanup continue there. During `viper save`, progress shows
 the number of complete snapshots and their verified bytes on interactive stderr.
 When custom metadata is absent, a retry
 checks the actual generation against the expected SHA-256 and size. Conflicting
@@ -415,10 +416,8 @@ with workflow() as storage_work:
         {"results/predictions.json": path},
     )
 
-status = publication_status(
-    storage_work.operation_path, wait=True, timeout_seconds=600
-)
-if status.status != "complete":
+status = publication_status(storage_work.operation_path)
+if status.status == "failed":
     raise RuntimeError(status.error or status.status)
 print(references["results/predictions.json"].model_dump_json())
 print(status.status)

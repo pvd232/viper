@@ -680,9 +680,6 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     monkeypatch.setattr(
         "viper._offload.start_publication_worker", lambda *args, **kwargs: None
     )
-    monkeypatch.setattr(
-        "viper._offload._wake_if_idle", lambda operation: drain_once(root)
-    )
 
     guide = (ROOT / "docs/how-to/cloud-storage.md").read_text()
     programs = python_blocks(guide)
@@ -700,8 +697,9 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     )
     result = training["result"]
     assert isinstance(result, RunExecutionResult)
-    assert training["status"].status == "complete"
+    assert training["status"].status == "pending"
     drain_once(root)
+    assert publication_status(training["status"].operation_path).status == "complete"
     assert result.path.is_file()
 
     rows = (
@@ -758,9 +756,11 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
     monkeypatch.setattr("builtins.input", lambda prompt: str(result.path))
     published_predictions: dict[str, Any] = {}
     exec(compile(programs[4], "publish_predictions.py", "exec"), published_predictions)
-    assert published_predictions["status"].status == "complete"
+    assert published_predictions["status"].status == "pending"
     assert published_predictions["stream"].closed
     drain_once(root)
+    operation = published_predictions["status"].operation_path
+    assert publication_status(operation).status == "complete"
     read_predictions: dict[str, Any] = {}
     exec(compile(programs[5], "read_predictions.py", "exec"), read_predictions)
     assert json.loads(read_predictions["data"]) == pytest.approx([8, 10, 12], abs=1e-4)
