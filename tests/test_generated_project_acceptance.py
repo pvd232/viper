@@ -19,6 +19,7 @@ from packaging.tags import sys_tags
 
 import viper
 from tests.git_repository import REPOSITORY, run_git
+from tools.generate_library import _proof_assets
 from viper import _subprocess as subprocess
 from viper.benchmark import (
     BenchmarkResult,
@@ -101,6 +102,18 @@ def _candidate_wheel(tmp_path: Path) -> Path:
                 "LICENSES",
             )
         }
+        # The starter replays project proofs with these shipped Lean modules.
+        # Derive the exact import closure from the source tree, independently
+        # of the wheel contents, and compare the replay sources byte for byte.
+        native.update(_proof_assets(project / "lean"))
+        for source in (
+            "VerifyModules.lean",
+            "Methods/KMeans.lean",
+            "Methods/Metrics.lean",
+        ):
+            member = "viper/_native/" + source
+            assert archive.read(member) == (project / "lean" / source).read_bytes()
+            native.add(member)
         assert {
             name
             for name in archive.namelist()

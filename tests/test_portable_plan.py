@@ -318,7 +318,9 @@ def test_recheck_matching_forgery_on_reload(tmp_path: Path, checker: Path) -> No
                 child["trace"]["purpose"] = "measurement"
         data = json.dumps(obj).encode()
         path.write_bytes(data)
-        forged = ref.model_copy(update={"identity": _FileIdentity._from_bytes(data)})
+        forged = ref.model_copy(
+            update={"record_sha256": _FileIdentity._from_bytes(data).sha256}
+        )
         with pytest.raises(
             VerificationError, match="verification failed|uses|execution"
         ):

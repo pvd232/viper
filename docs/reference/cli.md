@@ -79,7 +79,7 @@ Stage changes print immediately. Changing counters refresh every ten seconds.
 Quiet work gets a heartbeat every 25 seconds, then every minute after two
 minutes. Transfer times are estimates. A complete download still needs its
 integrity check. A verified run can still have pending cloud uploads.
-When Python waits for publication, the display counts completed snapshots
+During `viper save`, the display counts completed snapshots
 and verified payload bytes. A pending snapshot shows its largest file and
 size. The verified count advances only after the snapshot passes its checks.
 

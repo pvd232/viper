@@ -437,8 +437,8 @@ def test_complete_library_has_consumer_evidence() -> None:
     }
     with (directory / "counterexamples.csv").open(newline="", encoding="utf-8") as file:
         cases = [r for r in csv.DictReader(file) if r["scope"] == "behavior"]
-    # Original library, compiler, saved views, specifications, registered computations.
-    assert len(cases) == len({r["name"] for r in cases}) == 242 + 56 + 2 + 10 + 7
+    # Original, compiler, saved views, specs, registered computations, storage.
+    assert len(cases) == len({r["name"] for r in cases}) == 242 + 56 + 2 + 10 + 8 + 7
     assert {
         "_metric_signature.SpecificationBinding",
         "_metric_call.SpecificationObservation",

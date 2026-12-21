@@ -535,13 +535,13 @@ def test_provider_boundaries_dispatch_login_and_pinned_model_requests(
 
 
 @pytest.mark.documentation(
-    ("docs/how-to/retry-restore-compare.md", "bash", (1,)),
+    ("docs/how-to/retry-restore-compare.md", "bash", (2,)),
     ("docs/reference/agents.md", "bash", (0,)),
 )
 @pytest.mark.parametrize(
     "document,index,extra,module",
     (
-        ("docs/how-to/retry-restore-compare.md", 1, "jax", "examples.jax_training"),
+        ("docs/how-to/retry-restore-compare.md", 2, "jax", "examples.jax_training"),
         ("docs/reference/agents.md", 0, "mcp", "viper.mcp"),
     ),
 )

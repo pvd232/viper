@@ -165,6 +165,7 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
     assert {"src/" + stub for stub in stubs} <= set(source_members)
     assert {
         "viper/_portable_moments.cu",
+        "viper/_viper_coil.pdf",
         "viper/_native/energy.so",
         "viper/_native/radix.so",
         "viper/_native/verifyPortableOutput",

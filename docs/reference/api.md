@@ -1059,6 +1059,7 @@ which Python computes on access.
 | `run` | `run.request` | `RunSuccess` | `run` |
 | `run_many` | `run_many.request` | `RunManySuccess` | `run many` |
 | `retry` | `retry.request` | `RetrySuccess` | `retry` |
+| `finalize_run` | `finalize_run.request` | `FinalizeRunSuccess` | `run finalize` |
 | `execute_benchmark` | `execute_benchmark.request` | `ExecuteBenchmarkSuccess` | `benchmark execute` |
 | `export_run` | `export_run.request` | `ExportRunSuccess` | `run export` |
 | `build_paper` | `build_paper.request` | `BuildPaperSuccess` | `paper build` |

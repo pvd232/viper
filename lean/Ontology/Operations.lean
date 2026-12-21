@@ -184,6 +184,37 @@ private def publish_knowledgeInputs : List Operand := [
   ⟨"record", "KnowledgeRecordEnvelope", none⟩
 ]
 
+private def finalize_runInputs : List Operand := [
+  ⟨"attempts", "Annotated[tuple[AttemptFile, ...], Field(min_length=1, description='Complete ordered immutable attempt history.')]", none⟩,
+  ⟨"root", "Path | None", (some "None")⟩,
+  ⟨"trusted_source_repositories", "Annotated[frozenset[str], Field(description='Additional repository URLs approved to supply code.')]", (some "frozenset()")⟩
+]
+
+private def workspace_statusInputs : List Operand := [
+  ⟨"root", "Path | None", (some "None")⟩
+]
+
+private def saveInputs : List Operand := [
+  ⟨"root", "Path | None", (some "None")⟩,
+  ⟨"plan", "Annotated[bool, Field(description='Preview without uploading.')]", (some "False")⟩,
+  ⟨"timeout_seconds", "Annotated[float | None, Field(gt=0, description='Maximum publication wait in seconds.')]", (some "None")⟩,
+  ⟨"expected_target", "Annotated[PublicationTarget | None, Field(description='Require the configured save target to match this target.')]", (some "None")⟩
+]
+
+private def export_pointerInputs : List Operand := [
+  ⟨"run", "RunKey", none⟩,
+  ⟨"name", "ArtifactName | None", (some "None")⟩,
+  ⟨"stage", "StageId | None", (some "None")⟩,
+  ⟨"root", "Path | None", (some "None")⟩,
+  ⟨"trusted_source_repositories", "frozenset[str]", (some "frozenset()")⟩
+]
+
+private def build_paperInputs : List Operand := [
+  ⟨"bindings", "Path", (some "Path('paper/bindings.py')")⟩,
+  ⟨"root", "Path | None", (some "None")⟩,
+  ⟨"logo", "bool", (some "False")⟩
+]
+
 def endpoints : List Endpoint := [
   ⟨"validate_stage", "validate_stage", "excluded", validate_stageInputs, "ValidateStageSuccess"⟩,
   ⟨"validate_resolved_stage", "validate_resolved_stage", "excluded", validate_stageInputs, "ValidateResolvedStageSuccess"⟩,
@@ -194,9 +225,10 @@ def endpoints : List Endpoint := [
   ⟨"run", "run_request", "execute", execute_stageInputs, "RunSuccess"⟩,
   ⟨"run_many", "run_many", "execute", run_manyInputs, "RunManySuccess"⟩,
   ⟨"retry", "retry_request", "execute", execute_stageInputs, "RetrySuccess"⟩,
+  ⟨"finalize_run", "finalize_run", "execute", finalize_runInputs, "FinalizeRunSuccess"⟩,
   ⟨"execute_benchmark", "execute_benchmark", "execute", execute_stageInputs, "ExecuteBenchmarkSuccess"⟩,
   ⟨"export_run", "export_run", "excluded", export_runInputs, "ExportRunSuccess"⟩,
-  ⟨"build_paper", "build_paper", "excluded", paperInputs, "BuildPaperSuccess"⟩,
+  ⟨"build_paper", "build_paper", "excluded", build_paperInputs, "BuildPaperSuccess"⟩,
   ⟨"verify_paper", "verify_paper", "excluded", paperInputs, "VerifyPaperSuccess"⟩,
   ⟨"env_doctor", "env_doctor", "excluded", [], "EnvDoctorSuccess"⟩,
   ⟨"restore", "restore_artifacts", "execute", restore_artifactsInputs, "RestoreSuccess"⟩,
@@ -207,6 +239,9 @@ def endpoints : List Endpoint := [
   ⟨"status", "status", "observe", statusInputs, "StatusSuccess"⟩,
   ⟨"publication_status", "publication_status", "observe", publication_statusInputs, "PublicationStatusSuccess"⟩,
   ⟨"retry_publication", "retry_publication", "execute", publication_statusInputs, "RetryPublicationSuccess"⟩,
+  ⟨"workspace_status", "workspace_status", "observe", workspace_statusInputs, "WorkspaceStatusSuccess"⟩,
+  ⟨"save", "save", "execute", saveInputs, "SaveSuccess"⟩,
+  ⟨"export_pointer", "export_pointer", "read_effect", export_pointerInputs, "ExportPointerSuccess"⟩,
   ⟨"compare_runs", "compare_runs", "read_effect", compare_runsInputs, "CompareRunsSuccess"⟩,
   ⟨"verify_run", "verify_run", "read_effect", lineageInputs, "VerifyRunSuccess"⟩,
   ⟨"verify_benchmark", "verify_benchmark", "read_effect", lineageInputs, "VerifyBenchmarkSuccess"⟩,
@@ -291,6 +326,7 @@ def witnesses : List Witness := [
   ⟨"SchemaSuccess","json_schema","Read the selected validation contract","{type:string}","{type:integer}"⟩,
   ⟨"CapabilitiesSuccess","operations","Read capabilities granted to this connection","[status]","[status,run]"⟩,
   ⟨"InitWorkspaceSuccess","files","Identify files actually initialized","[a.py]","[a.py,b.py]"⟩,
+  ⟨"IndexedRunReference","run_id","Resolve one indexed run","01ARZ3NDEKTSV4RRFFQ69G5FAV","01ARZ3NDEKTSV4RRFFQ69G5FAW"⟩,
   ⟨"LocalRunPath","path","Confine a local run under the workspace","left.yaml","right.yaml"⟩,
   ⟨"ViperCloudRunReference","uri","Resolve a sealed remote document","viper://a/b@0000000000000000000000000000000000000000000000000000000000000000/left.yaml","viper://a/b@0000000000000000000000000000000000000000000000000000000000000000/right.yaml"⟩,
   ⟨"ArtifactPolicySuccess","preference","Recover the chosen policy for an exact artifact","keep","offload"⟩

@@ -302,6 +302,14 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
                     "derived",
                     "Verify the response body once at the retrieval boundary",
                 ),
+                ("catalog.py", "ArtifactQuery"): (
+                    "role_required",
+                    "Select a particular artifact path and distinguish files from bundles",
+                ),
+                ("catalog.py", "_RunQueryContext"): (
+                    "role_required",
+                    "Filter and order runs by completion time",
+                ),
                 ("catalog.py", "CatalogMeasurement"): (
                     "derived",
                     "Keep the original stream position with its result citation",
@@ -893,6 +901,18 @@ def review(
         ("_metric_numpy.py", "_RegisteredReply"),
         ("_registered.py", "RegisteredPlan"),
     }
+    storage_keys = {
+        ("_cloud.py", "MissingGcsPayload"),
+        ("_generation_cache.py", "GenerationProof"),
+        ("_ontology_cloud.py", "Coverage"),
+        ("_ontology_pack.py", "PackIndex"),
+        ("_workspace_save.py", "SaveResult"),
+        ("_workspace_save.py", "WorkspaceStatus"),
+        ("_workspace_save.py", "_SavePlan"),
+    }
+    if {(p, n) for p, n, *_ in behavior[-len(storage_keys) :]} != storage_keys:
+        raise ValueError("changed storage decision coverage")
+    behavior = behavior[: -len(storage_keys)]
     previous = behavior[: -len(specification_keys)]
     if {(p, n) for p, n, *_ in behavior[len(previous) :]} != specification_keys:
         raise ValueError("changed specification decision coverage")
@@ -912,7 +932,9 @@ def review(
     historical = ("benchmark.py", "RunArtifactDraft")
     if not artifact_keys <= extra or historical in extra:
         raise ValueError("changed saved output decision coverage")
-    original = (extra - compiler - specification_keys - artifact_keys) | {historical}
+    original = (
+        extra - compiler - specification_keys - artifact_keys - storage_keys
+    ) | {historical}
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(original))
     expected = "6cc327c4a8ba915a57c28848a55dcfa299e0d1ef88d500226b634a91bf78eb64"
     if hashlib.sha256(reviewed.encode()).hexdigest() != expected:
@@ -974,7 +996,7 @@ def index(modules: list[Module], schema: Schema, evidence: Evidence) -> str:
 
 
 def emit(output: Path, generated: dict[str, str]) -> None:
-    """Install a fresh import tree including typing stubs and native kernel sources."""
+    """Install a fresh import tree with typing stubs, paper assets and kernel sources."""
     destination = output / "viper"
     if destination.exists():
         raise ValueError("choose a fresh output directory")
@@ -983,7 +1005,12 @@ def emit(output: Path, generated: dict[str, str]) -> None:
         target = destination / path
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_text(content)
-    for p in [PACKAGE / "py.typed", *PACKAGE.glob("*.c"), *PACKAGE.glob("*.cu")]:
+    for p in [
+        PACKAGE / "py.typed",
+        PACKAGE / "_viper_coil.pdf",
+        *PACKAGE.glob("*.c"),
+        *PACKAGE.glob("*.cu"),
+    ]:
         shutil.copyfile(p, destination / p.name)
     for stub in PACKAGE.rglob("*.pyi"):
         target = destination / stub.relative_to(PACKAGE)

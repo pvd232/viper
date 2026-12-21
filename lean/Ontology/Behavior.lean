@@ -1034,7 +1034,25 @@ def compiler : List Boundary := [
 theorem compiler_inventory : compiler.map Runtime.key = Reduction.compiler := by
   decide +kernel
 
-def boundaries : List Boundary := group1 ++ group2 ++ group3 ++ group4 ++ compiler
+/-- Distinguishing inputs for cache reuse, publication recovery and workspace save. -/
+def storageDecisions : List Boundary := [
+  ⟨"_cloud.py", "MissingGcsPayload", "@exception", "Restage missing payloads only on a recoverable miss",
+    test "missing" "corrupt" (· == "missing")⟩,
+  ⟨"_generation_cache.py", "GenerationProof", "matches", "Reuse a proof only for the observed generation",
+    test 7 8 (· == 7)⟩,
+  ⟨"_ontology_cloud.py", "Coverage", "bindings", "Reject a conflicting digest for an existing binding",
+    test "previous" "changed" (· == "previous")⟩,
+  ⟨"_ontology_pack.py", "PackIndex", "payload", "Authenticate the address of the indexed pack",
+    test "expected" "other" (· == "expected")⟩,
+  ⟨"_workspace_save.py", "SaveResult", "status", "Report whether workspace publication completed",
+    test "complete" "incomplete" (· == "complete")⟩,
+  ⟨"_workspace_save.py", "WorkspaceStatus", "unsaved", "Identify resident snapshots still awaiting publication",
+    test 0 1 (· == 0)⟩,
+  ⟨"_workspace_save.py", "_SavePlan", "pending", "Wait for an existing operation before finalizing save",
+    test 1 0 (· != 0)⟩
+]
+
+def boundaries : List Boundary := group1 ++ group2 ++ group3 ++ group4 ++ compiler ++ storageDecisions
 
 def linked (b : Boundary) (path : String) (d : Declaration) : Bool :=
   Runtime.key b == (path,d.name) &&

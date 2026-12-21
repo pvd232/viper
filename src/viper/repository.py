@@ -766,12 +766,10 @@ if __name__ == "__main__":
         if confirmation.status != "passed":
             raise RuntimeError("starter benchmark failed")
 
-    status = publication_status(
-        publication.operation_path, wait=True, timeout_seconds=600
-    )
-    if status.status != "complete":
+    status = publication_status(publication.operation_path)
+    if status.status == "failed":
         raise RuntimeError(status.error or status.status)
-    print("Publication:", status.status)
+    print("Publication:", status.status, status.operation_path)
 ''',
         "inspect_model.py": '''"""Read the starter model from its saved run."""
 

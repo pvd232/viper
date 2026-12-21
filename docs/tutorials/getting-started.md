@@ -57,7 +57,7 @@ from viper import execution
 from viper.artifact_values import Readable
 from viper.authoring import experiment, input, plan, replicate, stage, variant
 from viper.config import TrainConfig
-from viper.metrics import measure, min, metric
+from viper.metrics import measure, metric, min
 from viper.outputs import output
 from viper.randomness import capture_main_process_rng
 from viper.resume import (

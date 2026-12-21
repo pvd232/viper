@@ -1882,6 +1882,8 @@ def _annotation_classes(hint: Any) -> set[type]:
 
 def _public_classes(entry: Any) -> set[type]:
     """Inspect fields, overloads, inherited methods and properties."""
+    if get_origin(entry) is not None:
+        return _annotation_classes(entry)
     members = [entry]
     if inspect.isclass(entry):
         for name, member in inspect.getmembers_static(entry):

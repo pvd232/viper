@@ -46,6 +46,10 @@ roots = [
 [[lean_lib]]
 name = "Ontology"
 
+# Build the audit's complete import graph in clean checkouts.
+[[lean_lib]]
+name = "VerifyAxioms"
+
 [[lean_exe]]
 name = "verifyScreen"
 root = "VerifyScreen"

@@ -34,7 +34,8 @@ def main : IO UInt32 := do
   IO.println (Lean.toJson (observations.map Ontology.Passive.target)).compress
   unless baseline.length == 624 && Ontology.Reduction.covers baseline emitted do
     throw (IO.userError "incomplete reduction or retired class in the runtime")
-  let inventory := baseline ++ Ontology.Reduction.compiler
+  let inventory := baseline ++ Ontology.Reduction.compiler ++
+    (Ontology.Behavior.storageDecisions.map Ontology.Runtime.key) ++ [("api.py", "IndexedRunReference")]
   unless decide inventory.Nodup && Ontology.Reduction.closed inventory emitted do
     throw (IO.userError "unaccounted declaration or missing constituent of a reduced layout")
   IO.println (Lean.toJson (Ontology.Reduction.bindings.map (fun (k,t) => (k,render t)))).compress

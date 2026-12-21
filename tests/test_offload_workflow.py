@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 from dataclasses import replace
 from io import BytesIO
@@ -13,6 +14,7 @@ import pytest
 import torch
 
 import viper._offload as offload
+import viper._workspace_save as workspace_save
 import viper.artifacts as artifact_access
 import viper.execution as execution
 import viper.execution._batch as batch
@@ -910,6 +912,34 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
             verify_run_plan(terminal.spec, fetcher=fetcher)
 
 
+def test_save_pause_matches_lean_deadline_witness(monkeypatch, tmp_path):
+    """Replay the two Lean observations against the host backoff policy."""
+    table = Path(__file__).resolve().parents[1] / "docs/reference/counterexamples.csv"
+    with table.open(newline="") as stream:
+        (row,) = (
+            entry
+            for entry in csv.DictReader(stream)
+            if entry["name"] == "_offload._PublicationWait" and entry["role"] == "pause"
+        )
+    assert row["case"] == "9 / 10"
+    clock = Mock()
+    wake = Mock()
+    monkeypatch.setattr(offload, "time", clock)
+    monkeypatch.setattr(offload, "_wake_if_idle", wake)
+    operation = Mock(root=tmp_path)
+    for now, answer in zip((9, 10), ("answer A", "answer B"), strict=True):
+        clock.monotonic.return_value = now
+        clock.sleep.reset_mock()
+        wake.reset_mock()
+        waiter = offload._PublicationWait(deadline=10)
+        try:
+            waiter.pause(operation, "deadline")
+        except TimeoutError:
+            pass
+        assert str(clock.sleep.called) == row[answer]
+        assert str(wake.called) == row[answer]
+
+
 def test_publication_wait_respects_deadline_and_changes(monkeypatch, tmp_path, capsys):
     """Slow down repeated polls and keep bounded waits accurate."""
     _, draft = _compiled_plan(tmp_path)
@@ -928,8 +958,10 @@ def test_publication_wait_respects_deadline_and_changes(monkeypatch, tmp_path, c
     clock.sleep.side_effect = sleeps.append
     monkeypatch.setattr(offload, "time", clock)
     monkeypatch.setenv("VIPER_PROGRESS", "1")
-    with pytest.raises(TimeoutError, match="publication is still pending"):
-        publication_status(path, wait=True, timeout_seconds=6)
+    monkeypatch.setattr(workspace_save, "time", clock)
+    assert publication_status(path).status == "pending"
+    assert sleeps == []
+    assert not workspace_save._wait(path, deadline=6)
     assert sleeps == pytest.approx([0.1, 0.2, 0.4, 0.8, 1.6, 2.0, 0.9])
     assert "Checking publication" in capsys.readouterr().err
     sleeps.clear()

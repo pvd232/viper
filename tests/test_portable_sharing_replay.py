@@ -67,7 +67,9 @@ def test_both_workers_wrong(
     # Update the digest so the numerical check must detect the forgery.
     data = json.dumps(record).encode()
     path.write_bytes(data)
-    forged = ref.model_copy(update={"identity": _FileIdentity._from_bytes(data)})
+    forged = ref.model_copy(
+        update={"record_sha256": _FileIdentity._from_bytes(data).sha256}
+    )
 
     with ProcessPoolExecutor(
         max_workers=1, mp_context=multiprocessing.get_context("spawn")
@@ -193,7 +195,9 @@ def _replace_record(store, reference, record):
     """Let the attacker replace the file and update its editable digest."""
     data = json.dumps(record).encode()
     (store / reference.authorization.origin.file).write_bytes(data)
-    return reference.model_copy(update={"identity": _FileIdentity._from_bytes(data)})
+    return reference.model_copy(
+        update={"record_sha256": _FileIdentity._from_bytes(data).sha256}
+    )
 
 
 def test_untrusted_receipt(saved, tmp_path: Path) -> None:

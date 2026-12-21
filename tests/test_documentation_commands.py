@@ -20,6 +20,7 @@ from mcp.client.stdio import StdioServerParameters
 from tests._documentation import ROOT, code_blocks
 from tests.git_repository import REPOSITORY, run_git
 from viper import Artifact, artifact, execution
+from viper import _subprocess as subprocess
 from viper.artifact_values import ArtifactPointer
 from viper.authoring import experiment, plan, replicate, stage, variant
 from viper.catalog import catalog
@@ -73,7 +74,9 @@ def _cli(arguments: list[str], capsys: pytest.CaptureFixture[str]) -> dict[str, 
         assert stopped.value.code == 0
         assert "usage:" in capsys.readouterr().out
         return {}
-    assert main(arguments) == 0, capsys.readouterr()
+    assert main(arguments if "--json" in arguments else ["--json", *arguments]) == 0, (
+        capsys.readouterr()
+    )
     captured = capsys.readouterr()
     payload = json.loads(captured.out)
     assert payload["status"] == "ok", captured
@@ -154,7 +157,7 @@ def documented_run(
 @pytest.mark.documentation(
     ("docs/how-to/troubleshooting.md", "bash", (1,)),
     ("docs/reference/api.md", "bash", (0,)),
-    ("docs/reference/cli.md", "bash", (1, 4)),
+    ("docs/reference/cli.md", "bash", (1, 7)),
     ("docs/reference/configuration.md", "bash", (1,)),
     ("docs/reference/protocol.md", "bash", (0, 1)),
 )
@@ -166,6 +169,11 @@ def test_documented_discovery_commands_execute(
 ) -> None:
     """Run printed help, schema, capabilities, and knowledge CLI commands."""
     root = _workspace(tmp_path / "discovery")
+    with (root / "viper.toml").open("a") as config:
+        config.write(
+            '[storage]\ndestination = "viper://researcher/model_runs"\n'
+            '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+        )
     monkeypatch.chdir(root)
     for _, _, program in _blocks(request, "bash"):
         for command in _commands(program):
@@ -181,7 +189,7 @@ def test_documented_discovery_commands_execute(
 
 @pytest.mark.documentation(
     ("README.md", "bash", (4,)),
-    ("docs/reference/cli.md", "bash", (0, 3)),
+    ("docs/reference/cli.md", "bash", (0, 6)),
     ("docs/reference/configuration.md", "bash", (2,)),
     ("docs/how-to/cloud-storage.md", "bash", (4,)),
 )
@@ -207,7 +215,9 @@ def test_documented_run_commands_execute(
             if response["operation"] == "verify_run":
                 assert response["run_id"] == result.run_id
             elif response["operation"] == "preflight":
-                assert all(c["status"] != "failure" for c in response["checks"])
+                assert all(
+                    c["status"] != "failure" for c in response["result"]["checks"]
+                )
             elif response["operation"] == "artifact_policy":
                 preference = next(
                     value.removeprefix("--")
@@ -298,8 +308,8 @@ def test_documented_json_requests_use_real_mcp_handlers(
                 "model"
             ]
         elif operation == "status":
-            assert payload["state"] == "terminal"
-            journal_path = Path(payload["path"])
+            assert payload["result"]["state"] == "terminal"
+            journal_path = Path(payload["result"]["path"])
             assert journal_path.is_relative_to(root)
             assert run.run_id in journal_path.parts
             assert journal_path.is_file()
@@ -392,14 +402,18 @@ def test_documented_journal_template_preserves_its_scientific_fields() -> None:
     assert [passage.kind for passage in passages] == [
         "hypothesis",
         "note",
+        "note",
         "observation",
         "decision",
     ]
-    observation = passages[2]
+    _, provenance, methods, observation, decision = passages
+    assert provenance.section == "Inputs and provenance"
+    assert provenance.fields["run_id"] and provenance.fields["inputs"]
+    assert methods.fields["baseline"] and methods.fields["candidate"]
     assert observation.fields["id"] == "obs-final-loss"
     assert observation.fields["metric"] == "training_mse"
     assert observation.fields["epoch"] == "20"
-    assert passages[3].fields["supports"] == "obs-final-loss"
+    assert decision.fields["supports"] == observation.fields["id"]
     for passage in passages:
         assert raw[passage.byte_start : passage.byte_end] == passage.text.encode()
 
@@ -424,27 +438,36 @@ def test_artifact_policy_replaces_the_historical_retain_command(
             assert payload["preference"] == "keep"
 
 
+@pytest.mark.documentation(("docs/reference/cli.md", "bash", (4, 5)))
 def test_export_pointer_round_trip_from_real_run(
     documented_run: tuple[Path, RunExecutionResult],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Export and verify the reference to an actual completed producer."""
     root, run = documented_run
-    command = ["export", "pointer", str(run.path), "download.model"]
+    snippets = code_blocks((ROOT / "docs/reference/cli.md").read_text(), "bash")
+    export, _, destination = snippets[4].partition(" > ")
+    command = shlex.split(
+        export.replace("RUN_ID", str(run.run_id)).replace(
+            "train.model", "download.model"
+        )
+    )[1:]
     assert main(command) == 0
     raw = capsys.readouterr().out
     pointer = ArtifactPointer.model_validate_json(raw)
     original = artifact(run.reference, "model", stage="download")
     assert pointer == original.pointer
-    exported = root / "model.json"
+    exported = root / destination.strip()
+    exported.parent.mkdir(exist_ok=True)
     exported.write_text(raw)
     reloaded = artifact(ArtifactPointer.model_validate_json(exported.read_text()))
     assert reloaded == original
     assert reloaded.read_bytes() == b'{"weight": 2.0}\n'
 
-    assert (
-        main(["--json", "verify", "pointer", str(exported), "--trust", REPOSITORY]) == 0
-    )
+    verify = shlex.split(
+        snippets[5].replace("https://github.com/example/workspace", REPOSITORY)
+    )[1:]
+    assert main(["--json", *verify]) == 0
     assert json.loads(capsys.readouterr().out)["result"] == 1
     data = json.loads(raw)
     data["artifact"]["artifact_name"] = "absent"
@@ -453,3 +476,17 @@ def test_export_pointer_round_trip_from_real_run(
         main(["--json", "verify", "pointer", str(exported), "--trust", REPOSITORY]) == 1
     )
     assert json.loads(capsys.readouterr().out)["code"] == "verification_failed"
+
+
+@pytest.mark.documentation(
+    ("docs/how-to/journals.md", "bash", (2,)),
+    ("docs/how-to/journals.md", "markdown", (1,)),
+)
+def test_documented_journal_math(tmp_path: Path) -> None:
+    """Pass the printed math through the exact documented CLI."""
+    guide = (ROOT / "docs/how-to/journals.md").read_text()
+    command = shlex.split(code_blocks(guide, "bash")[2])
+    path = tmp_path / command[-1]
+    path.parent.mkdir(parents=True)
+    path.write_text(code_blocks(guide, "markdown")[1])
+    subprocess.run([sys.executable, *command[1:]], cwd=tmp_path, check=True)

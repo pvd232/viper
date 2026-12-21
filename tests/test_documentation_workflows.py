@@ -162,7 +162,7 @@ def test_documented_inputs_train_from_local_and_verified_http_bytes(
     ("docs/how-to/inputs.md", "python", (4,)),
     ("docs/how-to/execution.md", "python", (0, 3, 4, 5)),
     ("docs/how-to/metrics-and-benchmarks.md", "python", (3, 4, 5)),
-    ("docs/how-to/retry-restore-compare.md", "python", (0, 4, 6)),
+    ("docs/how-to/retry-restore-compare.md", "python", (0, 5, 7)),
     ("docs/how-to/catalog-knowledge-mcp.md", "python", (0, 2, 4)),
 )
 def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> None:
@@ -247,7 +247,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
             'assert confirmation.status == "passed"',
             metrics[5],
             'assert len(page.items) == 1\nassert page.items[0].status == "passed"',
-            recovery[4],
+            recovery[5],
             "assert tuple(item.output_name for item in "
             'checkpoint_inputs) == ("model", "resume_state")',
             dedent(r"""
@@ -263,7 +263,7 @@ def test_documented_execution_benchmark_recovery_and_catalog(tmp_path: Path) -> 
                     numpy_generators={},
                 )
             """).strip(),
-            recovery[6],
+            recovery[7],
             'assert stream.closed\nassert "loss" in resume_state.optimizer_state',
             "drafts = tuple(plan(experiment=quickstart) for _ in range(2))",
             execution[4],

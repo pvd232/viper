@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from . import _ontology_cloud
+from . import _offload, _ontology_cloud
 from ._cloud import SnapshotInventory, ViperCloudDestination
 from ._offload import (
     Operation,
@@ -21,6 +21,7 @@ from ._offload import (
     retry_publication,
     start_publication_worker,
 )
+from ._progress import reporting
 from ._schema import ProtocolModel
 from ._storage_locks import file_lock
 from ._storage_registry import StorageRegistry, StorageRegistryError
@@ -206,21 +207,27 @@ def _wait(path: Path, deadline: float | None) -> bool:
         except PublicationRetryError:
             if read_publication_status(path).status == "failed":
                 raise
-    try:
-        if deadline is not None and deadline <= time.monotonic():
-            return read_publication_status(path).status == "complete"
-        return (
-            read_publication_status(
-                path,
-                wait=True,
-                timeout_seconds=None
-                if deadline is None
-                else deadline - time.monotonic(),
-            ).status
-            == "complete"
-        )
-    except TimeoutError:
-        return False
+    # All operations in this save share one deadline. Inspect each poll's
+    # inventory once for both the decision and the progress report.
+    waiter = _offload._PublicationWait(deadline)
+    with reporting("Checking publication") as progress:
+        while True:
+            operation = load_operation(path)
+            jobs = _offload._jobs(path, operation)
+            result = _offload._status(path, operation, jobs)
+            if result.status != "pending":
+                if progress:
+                    progress.stage(
+                        f"Publication {result.status}",
+                        _offload._publication_detail(result, jobs),
+                    )
+                return result.status == "complete"
+            if progress:
+                progress.update(_offload._publication_detail(result, jobs))
+            try:
+                waiter.pause(operation, "publication pending", result.completed)
+            except TimeoutError:
+                return False
 
 
 def save_workspace(

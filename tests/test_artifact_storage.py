@@ -449,7 +449,7 @@ def test_storage_rejects_wal_without_changing_files(
                     [
                         "--json",
                         "catalog",
-                        "status",
+                        "locate",
                         "--root",
                         str(tmp_path),
                         "--run",

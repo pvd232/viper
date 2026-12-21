@@ -27,7 +27,7 @@ from ._cloud import (
     validate_snapshot_copy,
 )
 from ._file_identity import VerifiedFiles, verification_scope
-from ._progress import reporting, size
+from ._progress import size
 from ._schema import SHA256, AbsolutePath, ProtocolModel, RelPath
 from ._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from ._storage_registry import StorageRegistry
@@ -588,7 +588,7 @@ def _status(
 
 
 def _wake_if_idle(operation: Operation) -> None:
-    """Observation starts a stopped drainer or uses the running drainer."""
+    """Restart an idle publication worker during workspace save."""
     path = resolve_path(
         operation.root,
         ".viper/publications/.worker.lock",
@@ -603,16 +603,19 @@ def _wake_if_idle(operation: Operation) -> None:
 class _PublicationWait:
     """Back off while a job is unchanged, respecting the caller's deadline."""
 
-    def __init__(self, timeout: float | None) -> None:
+    def __init__(self, deadline: float | None) -> None:
         """Start with an immediate check that a drainer is available."""
-        self.deadline = None if timeout is None else time.monotonic() + timeout
+        self.deadline = deadline
         self.next_probe = 0.0
         self.delay = 0.1
         self.completed = -1
 
     def pause(self, operation: Operation, message: str, completed: int = 0) -> None:
         """Restart a stopped drainer and wait briefly for the next change."""
-        if time.monotonic() >= self.next_probe:
+        now = time.monotonic()
+        if self.deadline is not None and now >= self.deadline:
+            raise TimeoutError(message)
+        if now >= self.next_probe:
             _wake_if_idle(operation)
             self.next_probe = time.monotonic() + 5.0
         if self.completed != completed:
@@ -654,64 +657,29 @@ def _publication_detail(
     return summary
 
 
-def read_publication_status(
-    operation_path: Path,
-    *,
-    wait: bool = False,
-    timeout_seconds: float | None = None,
-) -> PublicationStatus:
-    """Return publication status; waiting is always an explicit caller choice."""
+def read_publication_status(operation_path: Path) -> PublicationStatus:
+    """Inspect the current publication once, including open workflows."""
     path = operation_path.absolute()
-    waiter = _PublicationWait(timeout_seconds)
-    with reporting("Checking publication", enabled=wait) as progress:
-        while True:
-            operation = load_operation(path)
-            if wait and operation.status == "running":
-                raise PublicationError(
-                    "workflow is still open; observe a snapshot instead"
-                )
-            jobs = _jobs(path, operation)
-            result = _status(path, operation, jobs)
-            if progress:
-                summary = (
-                    _publication_detail(result, jobs)
-                    if operation.targets
-                    else "Local artifacts only"
-                )
-                if result.status == "pending":
-                    progress.update(summary)
-                else:
-                    progress.stage(f"Publication {result.status}", summary)
-            if not wait or result.status != "pending":
-                return result
-            waiter.pause(operation, "publication is still pending", result.completed)
+    operation = load_operation(path)
+    return _status(path, operation, _jobs(path, operation))
 
 
 def read_publication_copies(
     operation_path: Path,
     source: StageResultSnapshotRef | GitSource,
-    *,
-    wait: bool = False,
-    timeout_seconds: float | None = None,
 ) -> tuple[SnapshotCopy, ...]:
-    """Observe verified copies of one snapshot, including during an open workflow."""
+    """Read completed copies once. Pending snapshots have no copies yet."""
     path = operation_path.absolute()
     key = document_digest(source)
-    waiter = _PublicationWait(timeout_seconds)
     operation = load_operation(path)
     if not operation.targets:
         return ()
     if key not in operation.jobs:
         raise PublicationError("snapshot is not enrolled in this workflow")
-    while True:
-        job = load_job(path.parent / "jobs" / f"{key}.json")
-        if job.status == "complete":
-            return job.copies
-        if job.status == "failed":
-            raise PublicationError(job.error or "snapshot publication failed")
-        if not wait:
-            return ()
-        waiter.pause(operation, "snapshot publication is still pending")
+    job = load_job(path.parent / "jobs" / f"{key}.json")
+    if job.status == "failed":
+        raise PublicationError(job.error or "snapshot publication failed")
+    return job.copies if job.status == "complete" else ()
 
 
 def copy_matches_target(copy: SnapshotCopy, target: PublicationTarget) -> bool:

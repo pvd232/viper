@@ -7,14 +7,18 @@ import json
 import os
 import shutil
 import sys
+from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock, create_autospec
 
+import numpy as np
 import pytest
 import torch
 
 from tests._documentation import ROOT, python_blocks
-from viper import Artifact, artifact
+from viper import Artifact, api, artifact, methods, metrics, publication
 from viper import _subprocess as subprocess
 from viper.api import OPERATIONS
 from viper.config import TrainConfig
@@ -82,7 +86,7 @@ def _execute_program(root: Path) -> subprocess.CompletedProcess[str]:
     return completed
 
 
-@pytest.mark.documentation(("docs/reference/api.md", "python", (0,)))
+@pytest.mark.documentation(("docs/reference/api.md", "python", (0, 10)))
 def test_api_reference_authors_and_executes_a_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -97,12 +101,18 @@ def test_api_reference_authors_and_executes_a_run(
     assert lines[-2] == "succeeded"
     result_path = root / lines[-1]
     assert result_path.is_file()
+    monkeypatch.chdir(root)
+    (root / "config").mkdir(exist_ok=True)
+    snippet = python_blocks((ROOT / "docs/reference/api.md").read_text())[10]
+    values = {"run_id": result_path.parent.name}
+    exec(snippet, values)
     model = artifact(result_path, root=root)
+    assert values["model"] == model
     assert isinstance(model, Artifact)
     assert json.loads(model.read_text())["weight"] == pytest.approx(2, abs=1e-5)
 
 
-@pytest.mark.documentation(("docs/reference/api.md", "python", (10,)))
+@pytest.mark.documentation(("docs/reference/api.md", "python", (11,)))
 def test_api_reference_validates_a_stage_and_discovers_capabilities(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -110,7 +120,7 @@ def test_api_reference_validates_a_stage_and_discovers_capabilities(
     (tmp_path / "stage").mkdir()
     shutil.copy(ROOT / "tests/data/download_stage.yaml", tmp_path / "stage/spec.yaml")
     monkeypatch.chdir(tmp_path)
-    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[10]
+    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[11]
     namespace: dict[str, Any] = {"__name__": "__main__"}
     exec(compile(program, "docs/reference/api.md", "exec"), namespace)
     result = namespace["result"]
@@ -245,3 +255,134 @@ def test_release_storage_example_writes_and_reads_exact_bytes(
     assert reference.sha256 == hashlib.sha256(b"example").hexdigest()
     assert reference.bytes == len(b"example")
     assert ArtifactStore(root).read(reference) == b"example"
+
+
+@pytest.mark.documentation(
+    ("docs/reference/api.md", "python", (5, 6, 7)),
+    ("docs/engineering/field-provenance.md", "python", (0,)),
+)
+def test_documented_computation_fields() -> None:
+    """Run the registered methods, then follow the selected field across stage calls."""
+    snippets = python_blocks((ROOT / "docs/reference/api.md").read_text())
+    values: dict[str, Any] = {"__name__": __name__}
+    exec(snippets[5], values)
+    exec(snippets[7], values)
+    assert values["prediction_error"](np.array([1, 3]), np.array([0, 2])) == 1
+
+    # Only a stage can issue references. Keep a distinct selected field
+    # on the stage double so copying the raw assignment tuple would fail.
+    context = create_autospec(StageContext, instance=True)
+    fit = context.result.return_value
+    fit.assignments.ref = fit.ref.select.return_value
+    context.evaluate.side_effect = [fit, values["score"], values["score"]]
+    values["context"] = context
+    exec(snippets[6], values)
+    fit.ref.select.assert_called_once_with("assignments")
+    guide = ROOT / "docs/engineering/field-provenance.md"
+    exec(python_blocks(guide.read_text())[0], values)
+    context.result.assert_called_once_with("model", methods.kmeans)
+    context.evaluate.assert_called_with(
+        metrics.silhouette_score, values["points"], fit.assignments
+    )
+
+
+@pytest.mark.documentation(("docs/reference/api.md", "python", (1, 2, 3, 4)))
+def test_documented_project_rate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise the example against an external project and a prior run fixture."""
+    monkeypatch.chdir(tmp_path)
+    snippets = python_blocks((ROOT / "docs/reference/api.md").read_text())
+    spec = metrics.RationalSpec(
+        root=tmp_path,
+        module="Local",
+        definition="PopulationRate.rate",
+        inputs=("kept", "total"),
+        sha256="0" * 64,
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "bami.proofs",
+        SimpleNamespace(PopulationRate=SimpleNamespace(rate=spec)),
+    )
+    context = create_autospec(StageContext, instance=True)
+    sample = context.evaluate.return_value
+    sample.exact.return_value = Fraction(2, 3)
+    node = SimpleNamespace(
+        kind="metric_result", metric_id="population_rate", citation="rate"
+    )
+    monkeypatch.setattr(metrics, "compile", Mock(return_value=spec))
+    monkeypatch.setattr(metrics, "evaluate", Mock(return_value=sample))
+    monkeypatch.setattr(
+        api, "lineage", Mock(return_value=SimpleNamespace(nodes=[node]))
+    )
+    load = Mock(return_value=sample)
+    monkeypatch.setattr(metrics, "load", load)
+    monkeypatch.setattr(publication, "document", Mock(return_value=b"report"))
+    verify = Mock()
+    monkeypatch.setattr(publication, "verify", verify)
+    monkeypatch.setattr(publication, "verify_result", Mock(return_value=sample))
+    values: dict[str, Any] = dict(
+        __name__=__name__,
+        context=context,
+        kept=2,
+        total=3,
+        epoch=1,
+        step=2,
+        run_id="run",
+    )
+    for i in range(1, 5):
+        exec(snippets[i], values)
+    rate = values["population_rate"]
+    assert rate(Fraction(2), Fraction(3)) == values["ratio"] == Fraction(2, 3)
+    context.evaluate.assert_called_once_with(
+        rate, 2, 3, epoch=1, step=2, require_certified=True
+    )
+    load.assert_called_with("rate")
+    verify.assert_called_once_with(b"report", computation=rate, result=sample)
+
+
+@pytest.mark.documentation(
+    ("docs/engineering/metric-api-preview.md", "python", (0, 1, 2))
+)
+def test_documented_external_panel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run the pair formula and exercise the BAMI adapter without a production bank."""
+    blocks = python_blocks(
+        (ROOT / "docs/engineering/metric-api-preview.md").read_text()
+    )
+    groups = {"x": np.array([[1, 2]]), "y": np.array([[3, 4]])}
+    context = create_autospec(StageContext, instance=True)
+    values: dict[str, Any] = dict(__name__=__name__, context=context, groups=groups)
+    exec(blocks[0], values)
+    score = values["pair_score"]
+    assert score(**groups) == {"dot": 11, "distance2": 8}
+    exec(blocks[1], values)
+    context.evaluate.assert_called_once_with(score, **groups, epoch=1, step=2)
+    panel = Mock()
+    panel.restart_groups.return_value = groups
+    monkeypatch.setenv("BAMI_PORTABLE_INPUTS", str(tmp_path))
+    monkeypatch.setitem(
+        sys.modules,
+        "bami.diagnostics.compiled_restart",
+        SimpleNamespace(restart_metric=score),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "bami.diagnostics.restart_panel",
+        SimpleNamespace(recover_panel=lambda path: panel),
+    )
+    preview = Mock(eligible=True)
+    result = Mock()
+    monkeypatch.setattr(metrics, "compile", Mock(return_value=preview))
+    monkeypatch.setattr(metrics, "evaluate", Mock(return_value=result))
+    check = SimpleNamespace(
+        subject=result.ref, fields=SimpleNamespace(decision="passed")
+    )
+    audit = Mock(return_value=check)
+    monkeypatch.setattr(metrics, "audit", audit)
+    exec(blocks[2], values)
+    panel.restart_groups.assert_called_once_with(programs=(13, 15), restarts=(5, 6))
+    result.exact.assert_called_once_with("same_minus_swapped")
+    audit.assert_called_once_with(result.ref)

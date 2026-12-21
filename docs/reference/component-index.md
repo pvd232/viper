@@ -73,6 +73,14 @@ Both need to decide which 64-bit number is closest to an exact answer.
 
 | File | Responsibility |
 | --- | --- |
+| [CheckDependency.lean](../../lean/Methods/CheckDependency.lean) | Check dependencies between individual computation fields. |
+| [CheckMetrics.lean](../../lean/Methods/CheckMetrics.lean) | Check registered metric evaluations. |
+| [CheckResult.lean](../../lean/Methods/CheckResult.lean) | Check selected result fields. |
+| [KMeans.lean](../../lean/Methods/KMeans.lean) | Define K-means updates and assignments. |
+| [KMeansJSON.lean](../../lean/Methods/KMeansJSON.lean) | Decode K-means inputs and encode its results. |
+| [Metrics.lean](../../lean/Methods/Metrics.lean) | Define the registered metric functions. |
+| [MetricsJSON.lean](../../lean/Methods/MetricsJSON.lean) | Decode metric requests and encode checked answers. |
+| [Specification.lean](../../lean/Portable/Certification/Specification.lean) | Certify the evaluation of project specifications. |
 | [Portable/Binary32.lean](../../lean/Portable/Binary32.lean) | Convert a finite 32-bit number to an integer count of steps of size 2⁻¹⁴⁹ and recover its exact fraction. |
 | [Portable/Rounding.lean](../../lean/Portable/Rounding.lean) | Decide which of two neighboring numbers is closer. Prove that the tie rule selects one answer. |
 | [Portable/Cosine.lean](../../lean/Portable/Cosine.lean) | Check a cosine using integer dot products and squared lengths. Handle zero vectors and prove the loop agrees with the formula. |
@@ -236,6 +244,20 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 
 | File | Responsibility |
 | --- | --- |
+| [_deferred.py](../../src/viper/_deferred.py) | Resolve modules used across import boundaries. |
+| [_generation_cache.py](../../src/viper/_generation_cache.py) | Check cached evidence for a specific object generation. |
+| [_lean_replay.py](../../src/viper/_lean_replay.py) | Build and replay project Lean checks. |
+| [_methods.py](../../src/viper/_methods.py) | Dispatch requests to registered Lean evaluators. |
+| [_mse.py](../../src/viper/_mse.py) | Evaluate mean squared error. |
+| [_rate_compiler.py](../../src/viper/_rate_compiler.py) | Compile Boolean rates for evaluation. |
+| [_rational_spec.py](../../src/viper/_rational_spec.py) | Evaluate project rational specifications. |
+| [_registered.py](../../src/viper/_registered.py) | Bind compiled plans to registered evaluators. |
+| [_result.py](../../src/viper/_result.py) | Preserve field selection on computation results. |
+| [_spec_compiler.py](../../src/viper/_spec_compiler.py) | Compile project metric specifications. |
+| [computations.py](../../src/viper/computations.py) | Declare computations for use in stages. |
+| [markdown_math.py](../../src/viper/markdown_math.py) | Validate math delimiters in Markdown journals. |
+| [methods.py](../../src/viper/methods.py) | Expose registered computation methods. |
+| [specifications.py](../../src/viper/specifications.py) | Load project Boolean and rational Lean definitions. |
 | [metrics.py](../../src/viper/metrics.py) | Declare a metric, record its argument types, run it and compare the resulting measurements. |
 | [_metric_access.py](../../src/viper/_metric_access.py) | Read scientific values from saved result fields. |
 | [_metric_records.py](../../src/viper/_metric_records.py) | Publish and replay one metric occurrence in the registry. |
@@ -342,6 +364,8 @@ The examples run separately from the library. Their paths are relative to the [e
 
 | File | Responsibility |
 | --- | --- |
+| [benchmark_field_provenance.py](../../tools/benchmark_field_provenance.py) | Measure the overhead of tracing result fields. |
+| [verify_field_provenance.py](../../tools/verify_field_provenance.py) | Check field dependencies against the declared provenance. |
 | [setup.py](../../setup.py) | Prepare versioned package-description links and installation instructions for distribution. |
 | [tools/generate_lean_models.py](../../tools/generate_lean_models.py) | Turn the Lean description into Python classes and a list of operations. Compare them with existing files unless the user requests a rewrite. |
 | [tools/verify_lean.py](../../tools/verify_lean.py) | Build Lean, replay proofs, check the axioms used by the listed theorems and compare the generated files. |
@@ -393,6 +417,8 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 
 | File | Responsibility |
 | --- | --- |
+| [test_historical_metric_signature.py](../../tests/test_historical_metric_signature.py) | Verify historical metric signatures. |
+| [test_markdown_math.py](../../tests/test_markdown_math.py) | Exercise the Markdown math rules. |
 | [test_api.py](../../tests/test_api.py) | Exercise dispatch and validation of typed Python operations. |
 | [test_api_json.py](../../tests/test_api_json.py) | Golden payload tests for the stable API JSON result families. |
 | [test_cli.py](../../tests/test_cli.py) | Check command-line parsing and execution through the public CLI. |
@@ -691,6 +717,8 @@ The files under [plans](../../plans/) belong to individual change proposals. The
 
 | File | Responsibility |
 | --- | --- |
+| [PackedFit.lean](../../benchmarks/packed-fit/PackedFit.lean) | Check the packed fit benchmark. |
+| [benchmark.py](../../benchmarks/packed-fit/benchmark.py) | Run and measure packed fit evaluation. |
 | [check.py](../../evidence/portable-compiler/array-precision-20261217/check.py) | Compare compiler hashes and bitwise results to retained runs. |
 | [summarize.py](../../evidence/portable-compiler/array-precision-20261217/summarize.py) | Aggregate paired sessions and separate first and warm calls. |
 | [audit.py](../../evidence/portable-compiler/array-precision-20261217/suite/audit.py) | Check results with the independent integer oracle. |
