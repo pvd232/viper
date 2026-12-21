@@ -1570,7 +1570,7 @@ private def m__workers__objects : Module :=
 private def m__workers__stages : Module :=
   ⟨"_workers/stages.py", [
 
-  ], ["_activate_workspace_modules", "_frozen_python_sources", "_workspace_paths", "_write_result", "_stage_metric_handles", "main"]⟩
+  ], ["_activate_workspace_modules", "_frozen_python_sources", "_workspace_paths", "_write_result", "_stage_metric_handles", "_load_plan", "_bind_context", "_bind_upstream", "main"]⟩
 
 private def m_api : Module :=
   ⟨"api.py", [
