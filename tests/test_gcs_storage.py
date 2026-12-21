@@ -32,7 +32,12 @@ from viper._discovery import copy_version_path, register_copy
 from viper._source import run_git
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError
-from viper.execution._offload_worker import _finalize, _publish_job, _publish_snapshot
+from viper.execution._offload_worker import (
+    _finalize,
+    _publish_job,
+    _publish_snapshot,
+    drain_once,
+)
 from viper.execution._promotion_journal import PublicationJournal
 from viper.gcs import (
     GCS_OPERATION_TIMEOUT_SECONDS,
@@ -1124,3 +1129,38 @@ def test_import_gcs_copies_share_one_generation_verified_transfer(
     assert fake.value.file_download_calls == [key]
     assert fake.value.stream_download_calls == [key]
     assert fresh.registry.backings(copies[2].source) == ()
+
+
+def test_gcs_worker_reuses_one_client_per_operation_and_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep credentials separate and recheck each target at finalization."""
+    targets = tuple(
+        PublicationTarget(
+            repository=GcsRepository(bucket="mantra-fixture"),
+            destination=ViperCloudDestination(owner="machina", workspace="mantra"),
+            google_project_id="test-project",
+            gcp_service_account=f"{name}@example.org",
+        )
+        for name in ("first", "second")
+    )
+    calls: list[PublicationTarget] = []
+    provider, _ = _client(tmp_path)
+
+    def create(root: Path, target: PublicationTarget) -> ViperCloud:
+        calls.append(target)
+        return ViperCloud(root, target.repository, provider=provider)
+
+    monkeypatch.setattr(ViperCloud, "for_target", staticmethod(create))
+    monkeypatch.setattr(_offload, "start_publication_worker", lambda *a, **kw: None)
+    for prefix in ("a", "b"):
+        with _offload.session_scope(tmp_path, targets=targets) as session:
+            for i in range(2):
+                data = f"{prefix}{i}".encode()
+                record = _snapshot(tmp_path, f"{prefix}{i}.bin", data)
+                session.admit(record.inventory, locations=record.locations)
+        drain_once(tmp_path)
+        status = _offload.read_publication_status(session.operation_path)
+        assert status.status == "complete"
+        assert calls == [*targets, *targets]
+        calls.clear()

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .._cloud import (
     CloudRateLimitError,
+    GcsRepository,
     LocalSource,
     MissingGcsPayload,
     PublicationSource,
@@ -171,6 +172,8 @@ def _publish_snapshot(
     operation: Operation,
     inventory: SnapshotInventory,
     target: PublicationTarget,
+    *,
+    cloud: ViperCloud | None = None,
 ) -> SnapshotCopy:
     """Reuse exact journal progress and persist one immutable verified copy proof."""
     key = document_digest(inventory.source)
@@ -202,7 +205,8 @@ def _publish_snapshot(
     if saved is not None and not isinstance(saved.published, GcsStageResultSnapshotRef):
         registry.persist_backing(saved, relative)
         return saved
-    cloud = ViperCloud.for_target(operation.root, target)
+    if cloud is None:
+        cloud = ViperCloud.for_target(operation.root, target)
     if saved is not None:
         try:
             cloud.verify_copy(saved)
@@ -246,7 +250,13 @@ def _retry_delay(error: BaseException, attempts: int) -> float:
     return float(min(2**attempts, 8))
 
 
-def _publish_job(path: Path, operation: Operation, key: str) -> None:
+def _publish_job(
+    path: Path,
+    operation: Operation,
+    key: str,
+    *,
+    clients: dict[PublicationTarget, ViperCloud] | None = None,
+) -> None:
     """Attempt one ready job; failure schedules only this snapshot for retry."""
     job_path = path.parent / "jobs" / f"{key}.json"
     with operation_lock(path):
@@ -258,8 +268,18 @@ def _publish_job(path: Path, operation: Operation, key: str) -> None:
     try:
         verified = []
         for target in operation.targets:
-            copy = _publish_snapshot(path, operation, job.inventory, target)
-            cloud = ViperCloud.for_target(operation.root, target)
+            # A target includes the attached identity and quota project. Keep
+            # Hub upload settings separate from its discovery client.
+            cloud = clients.get(target) if clients is not None else None
+            if cloud is None and isinstance(target.repository, GcsRepository):
+                cloud = ViperCloud.for_target(operation.root, target)
+                if clients is not None:
+                    clients[target] = cloud
+            copy = _publish_snapshot(
+                path, operation, job.inventory, target, cloud=cloud
+            )
+            if cloud is None:
+                cloud = ViperCloud.for_target(operation.root, target)
             register_copy(cloud, target.destination, copy)
             verified.append(copy)
         copies = tuple(verified)
@@ -444,6 +464,9 @@ def drain_once(
                 cleanup_candidates.append((path, operation, True))
                 continue
             operation = _recover(path)
+            # Limit reuse to this operation and pass. Finalization and retries
+            # open fresh clients to recheck the current remote state.
+            clients: dict[PublicationTarget, ViperCloud] = {}
             registry = StorageRegistry(root, operation.store)
             jobs = []
             for key in operation.jobs:
@@ -458,7 +481,7 @@ def drain_once(
                         registry.unpin_source(source_pin(operation, key))
                         completed[memo_key] = job
                     elif job.status == "pending" and job.ready_at <= time.time():
-                        _publish_job(path, operation, key)
+                        _publish_job(path, operation, key, clients=clients)
                         job = load_job(job_path)
                         if job.status == "complete":
                             completed[memo_key] = job
