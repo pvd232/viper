@@ -16,7 +16,7 @@ roots = ["Wire", "WireProof", "PackedFit", "FrameCodec"]
 
 [[lean_lib]]
 name = "Delivery"
-roots = ["Delivery", "CertifiedEntry", "MetricSignature", "Bridge", "Diagnostic", "Occurrence", "Batch", "StageProvenance", "MetricAddress"]
+roots = ["Delivery", "CertifiedEntry", "MetricSignature", "Bridge", "Diagnostic", "Occurrence", "Batch", "StageProvenance", "MetricAddress", "BenchmarkSelection"]
 
 [[lean_lib]]
 name = "Portable"

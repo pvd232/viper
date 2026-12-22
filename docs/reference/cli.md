@@ -96,6 +96,7 @@ the journal, so a quiet stage can continue to run after the last event.
 | Create and inspect a workspace | `init`, `workspace summary`, `env check`, `capabilities`, `schema` |
 | Author, validate or execute plans | `validate stage`, `validate resolved-stage`, `validate run`, `plan check`, `stage freeze`, `stage`, `run`, `run many`, `retry` |
 | Verify evidence | `verify run`, `verify benchmark`, `verify pointer`, `benchmark execute` |
+| [Select a verified result](../how-to/benchmark-selections.md) | `benchmarks publish`, `benchmarks pin`, `benchmarks current`, `benchmarks history`, `benchmarks verify` |
 | Inspect and recover runs | `run progress RUN_ID`, `run finalize`, `save`, `plan diff`, `run compare`, `run trace`, `catalog restore`, `catalog retention`, `catalog locate`, `export pointer`, `run export`, `publication progress`, `publication retry` |
 | Build and query the catalog | `catalog sync`, `catalog rebuild`, `catalog runs`, `catalog artifacts`, `catalog measurements`, `catalog benchmarks` |
 | Publish and query knowledge | `knowledge rebuild`, `knowledge journal`, `knowledge publish`, `knowledge search` |

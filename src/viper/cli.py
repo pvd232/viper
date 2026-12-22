@@ -13,6 +13,7 @@ from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
+from . import _benchmark_cli
 from ._cli_render import (
     ExecutionReceipt,
     render_artifact_status,
@@ -101,6 +102,7 @@ _COMMAND_GROUPS = (
             "preflight",
             "freeze-stage-plan",
             "execute-benchmark",
+            "benchmarks",
         ),
     ),
     (
@@ -571,6 +573,12 @@ def build_parser() -> ArgumentParser:
         required=True,
         metavar="COMMAND",
         help=argparse.SUPPRESS,
+    )
+
+    _benchmark_cli.configure(
+        commands.add_parser(
+            "benchmarks", help="publish, select and verify benchmark results"
+        )
     )
 
     def rooted(
@@ -1615,10 +1623,17 @@ def main(argv: list[str] | None = None) -> int:
             target.print_help()
             return 0
         expanded = _command_path(help_words)
-        if not json_output and expanded in (["paper"], ["knowledge"], ["env"]):
+        if not json_output and expanded in (
+            ["paper"],
+            ["knowledge"],
+            ["env"],
+            ["benchmarks"],
+        ):
             _help_parser(parser, expanded).print_help()
             return 0
         parsed = parser.parse_args(arguments)
+        if parsed.command == "benchmarks":
+            return _benchmark_cli.run(parsed, machine=json_output)
         request = None if parsed.command == "mcp" else _operation_and_payload(parsed)
     except CliParseError as exc:
         failure = ViperFailure(

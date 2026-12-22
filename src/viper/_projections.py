@@ -18,6 +18,8 @@ RECORDS = ('CREATE TABLE IF NOT EXISTS records ( digest TEXT PRIMARY KEY NOT NUL
 PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._array_formula._Formula': ('representation', (('definition', '_node'), ('constraints', '_axis'))),  # noqa: E501
     'viper._batch_publication.Publication': ('execution', (('storage', '_records'), ('evidence', 'verification'), ('fields', 'measurements'), ('fields', '_results'), ('fields', '_diagnostics'))),  # noqa: E501
+    'viper._benchmark_store.Settings': ('policy', (('storage', 'directory'), ('storage', 'results'), ('storage', 'current'), ('selector', 'name'))),  # noqa: E501
+    'viper._benchmark_store.Store': ('implementation', ()),  # noqa: E501
     'viper._cloud.ViperCloudError': ('failure', ()),  # noqa: E501
     'viper._cloud.MissingGcsPayload': ('failure', ()),  # noqa: E501
     'viper._cloud.CloudRateLimitError': ('failure', ()),  # noqa: E501
@@ -292,6 +294,10 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.benchmark.ArtifactComparisonReceipt': ('verification', (('source', 'artifact'), ('evidence', 'candidate_stage'), ('evidence', 'confirmation_stage'), ('evidence', 'candidate_digest'), ('evidence', 'confirmation_digest'))),  # noqa: E501
     'viper.benchmark.BenchmarkMetricResult': ('result', (('definition', 'metric_id'), ('fields', 'candidate_citation'), ('fields', 'confirmation_citation'), ('fields', 'candidate_verification'), ('fields', 'confirmation_verification'), ('fields', 'candidate_value'), ('fields', 'confirmation_value'), ('fields', 'matched'), ('fields', 'criterion'))),  # noqa: E501
     'viper.benchmark.BenchmarkResult': ('result', (('context', 'schema_version'), ('fields', 'benchmark'), ('producer', 'run'), ('fields', 'confirmation'), ('fields', 'artifacts'), ('fields', 'metrics'), ('fields', 'status'), ('producer', 'completed_at'))),  # noqa: E501
+    'viper.benchmarks.Member': ('evidence', (('producer', 'run_id'), ('context', 'seed'), ('storage', 'receipt'), ('evidence', 'sha256'), ('definition', 'specification'), ('selector', 'benchmark_id'), ('evidence', 'status'), ('value', 'scores'))),  # noqa: E501
+    'viper.benchmarks.Result': ('result', (('evidence', 'members'), ('selector', 'metric'), ('definition', 'reduction'), ('value', 'exact'), ('value', 'value'))),  # noqa: E501
+    'viper.benchmarks.Promotion': ('provenance', (('selector', 'name'), ('source', 'previous'), ('evidence', 'result'))),  # noqa: E501
+    'viper.benchmarks._Audit': ('verification', ()),  # noqa: E501
     'viper.catalog.CatalogRun': ('view', (('producer', 'run'), ('producer', 'run_id'), ('fields', 'experiment_id'), ('fields', 'variant_id'), ('fields', 'replicate_id'), ('fields', 'status'), ('fields', 'source_commit'), ('fields', 'env_sha256'), ('fields', 'reproducibility_sha256'), ('fields', 'benchmark_id'), ('evidence', 'verification'), ('producer', 'completed_at'))),  # noqa: E501
     'viper.catalog.CatalogFile': ('selector', (('source', 'snapshot'), ('storage', 'file'))),  # noqa: E501
     'viper.catalog.CatalogArtifact': ('view', (('producer', 'run'), ('producer', 'run_id'), ('producer', 'stage_id'), ('selector', 'artifact_name'), ('context', 'kind'), ('fields', 'data_role'), ('storage', 'files'), ('source', 'citation'))),  # noqa: E501

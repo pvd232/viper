@@ -1,0 +1,24 @@
+'BenchmarkSelection.admit_iff' depends on axioms: [propext, Quot.sound]
+'BenchmarkSelection.reject_unverified' depends on axioms: [propext, Quot.sound]
+'BenchmarkSelection.reject_incompatible' depends on axioms: [propext, Quot.sound]
+'BenchmarkSelection.aggregate_members' depends on axioms: [propext, Classical.choice, Quot.sound]
+'BenchmarkSelection.mean_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+'BenchmarkSelection.publication_preserves' depends on axioms: [propext]
+'BenchmarkSelection.publish_new' depends on axioms: [propext]
+'BenchmarkSelection.initial_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'BenchmarkSelection.published_stays_valid' depends on axioms: [propext, Classical.choice, Quot.sound]
+'BenchmarkSelection.promote_requires_published' depends on axioms: [propext, Quot.sound]
+'BenchmarkSelection.preserves_history' depends on axioms: [propext]
+'BenchmarkSelection.independent_name' depends on axioms: [propext]
+'BenchmarkSelection.promoted_head' depends on axioms: [propext]
+'BenchmarkSelection.unique_current' does not depend on any axioms
+'BenchmarkSelection.referential_integrity' depends on axioms: [propext, Classical.choice, Quot.sound]
+'BenchmarkSelection.resolve_default' does not depend on any axioms
+'BenchmarkSelection.resolve_override' does not depend on any axioms
+'BenchmarkSelection.dispatch_matches' depends on axioms: [propext, Classical.choice, Quot.sound]
+'BenchmarkSelection.dispatch_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'BenchmarkSelection.resolved_selection' depends on axioms: [propext, Classical.choice, Quot.sound]
+'BenchmarkSelection.refused_substitution' depends on axioms: [propext, Classical.choice, Quot.sound]
+'BenchmarkSelection.interrupted_promotion' depends on axioms: [propext]
+'BenchmarkSelection.layout_defaults' does not depend on any axioms
+'BenchmarkSelection.layout_overrides' does not depend on any axioms

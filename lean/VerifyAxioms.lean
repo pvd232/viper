@@ -69,6 +69,7 @@ import Lean
 import Batch
 import StageProvenance
 import MetricAddress
+import BenchmarkSelection
 import Probe
 import Portable.Decoder
 
@@ -79,6 +80,30 @@ open Lean in
 run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let claims := Methods.CheckDependency.fieldClaims ++ #[
+    ``BenchmarkSelection.admit_iff,
+    ``BenchmarkSelection.reject_unverified,
+    ``BenchmarkSelection.reject_incompatible,
+    ``BenchmarkSelection.aggregate_members,
+    ``BenchmarkSelection.mean_exact,
+    ``BenchmarkSelection.publication_preserves,
+    ``BenchmarkSelection.publish_new,
+    ``BenchmarkSelection.initial_sound,
+    ``BenchmarkSelection.published_stays_valid,
+    ``BenchmarkSelection.promote_requires_published,
+    ``BenchmarkSelection.preserves_history,
+    ``BenchmarkSelection.independent_name,
+    ``BenchmarkSelection.promoted_head,
+    ``BenchmarkSelection.unique_current,
+    ``BenchmarkSelection.referential_integrity,
+    ``BenchmarkSelection.resolve_default,
+    ``BenchmarkSelection.resolve_override,
+    ``BenchmarkSelection.dispatch_matches,
+    ``BenchmarkSelection.dispatch_sound,
+    ``BenchmarkSelection.resolved_selection,
+    ``BenchmarkSelection.refused_substitution,
+    ``BenchmarkSelection.interrupted_promotion,
+    ``BenchmarkSelection.layout_defaults,
+    ``BenchmarkSelection.layout_overrides,
     ``Ontology.Basis.rejects_erasure,
     ``Ontology.Basis.separation_required,
     ``Ontology.Basis.complete,

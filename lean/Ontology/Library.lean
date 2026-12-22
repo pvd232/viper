@@ -40,6 +40,20 @@ private def m__batch_publication : Module :=
     ], ["__post_init__", "summaries", "diagnostic", "report"]⟩
   ], ["_start", "issue", "_complete", "_checked", "publish", "read"]⟩
 
+private def m__benchmark_cli : Module :=
+  ⟨"_benchmark_cli.py", [], ["configure", "_dispatch", "_render", "run"]⟩
+
+private def m__benchmark_store : Module :=
+  ⟨"_benchmark_store.py", [
+    ⟨"Settings", .policy, [], [
+      ⟨"directory", .storage, (.name "str"), (some "'benchmarks'")⟩,
+      ⟨"results", .storage, (.name "str"), (some "'results'")⟩,
+      ⟨"current", .storage, (.name "str"), (some "'current.json'")⟩,
+      ⟨"name", .selector, (.name "str"), (some "'current'")⟩
+    ], ["read"]⟩,
+    ⟨"Store", .implementation, [], [], ["__init__", "path", "result", "spec", "head", "event", "locked"]⟩
+  ], ["encode", "digest", "valid_key", "component", "_sync", "_create_parents", "write"]⟩
+
 private def m__binaries : Module :=
   ⟨"_binaries.py", [
 
@@ -1962,6 +1976,33 @@ private def m_benchmark : Module :=
     ], ["validate_receipt_sets"]⟩
   ], ["_check_metric_bindings", "at_least", "at_most", "benchmark"]⟩
 
+private def m_benchmarks : Module :=
+  ⟨"benchmarks.py", [
+    ⟨"Member", .evidence, [], [
+      ⟨"run_id", .producer, (.name "str"), none⟩,
+      ⟨"seed", .context, (.name "int"), none⟩,
+      ⟨"receipt", .storage, (.name "str"), none⟩,
+      ⟨"sha256", .evidence, (.name "str"), none⟩,
+      ⟨"specification", .definition, (.name "str"), none⟩,
+      ⟨"benchmark_id", .selector, (.name "str"), none⟩,
+      ⟨"status", .evidence, (.name "str"), none⟩,
+      ⟨"scores", .value, (.specialize "tuple" [(.specialize "tuple" [(.name "str"), (.name "float"), (.name "str")]), (.name "...")]), none⟩
+    ], []⟩,
+    ⟨"Result", .result, [], [
+      ⟨"members", .evidence, (.specialize "tuple" [(.name "Member"), (.name "...")]), none⟩,
+      ⟨"metric", .selector, (.either (.name "str") (.name "None")), none⟩,
+      ⟨"reduction", .definition, (.either (.specialize "Literal" [(.name "'mean'")]) (.name "None")), none⟩,
+      ⟨"exact", .value, (.either (.name "str") (.name "None")), none⟩,
+      ⟨"value", .value, (.either (.name "float") (.name "None")), none⟩
+    ], ["id"]⟩,
+    ⟨"Promotion", .provenance, [], [
+      ⟨"name", .selector, (.name "str"), none⟩,
+      ⟨"previous", .source, (.either (.name "str") (.name "None")), none⟩,
+      ⟨"result", .evidence, (.name "Result"), none⟩
+    ], ["id"]⟩,
+    ⟨"_Audit", .verification, [], [], ["__init__", "member", "reconstruct", "published", "select", "chain"]⟩
+  ], ["_bytes", "_event", "_head", "_document", "_combine", "_audit", "_name", "aggregate", "publish", "pin", "current", "history", "verify"]⟩
+
 private def m_bundles : Module :=
   ⟨"bundles.py", [
 
@@ -3741,6 +3782,8 @@ def library : List Module := [
   m__array_formula,
   m__artifact_selection,
   m__batch_publication,
+  m__benchmark_cli,
+  m__benchmark_store,
   m__binaries,
   m__cli_render,
   m__cloud,
@@ -3851,6 +3894,7 @@ def library : List Module := [
   m_artifacts,
   m_authoring,
   m_benchmark,
+  m_benchmarks,
   m_bundles,
   m_catalog,
   m_cli,

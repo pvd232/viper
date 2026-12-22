@@ -1,0 +1,17 @@
+usage: viper benchmarks [-h] {publish,pin,current,history,verify} ...
+
+Parse and dispatch the explicit VIPER benchmark publication commands.
+
+positional arguments:
+  {publish,pin,current,history,verify}
+    publish             Publish one confirmation or a mean of several
+                        confirmations
+    pin                 Select a published result by ID, path or original
+                        receipt
+    current             Read the current selection
+    history             Read previous promotions, newest first
+    verify              Recheck a publication or a selection with its full
+                        history
+
+options:
+  -h, --help            show this help message and exit
