@@ -39,3 +39,10 @@ Checks — Test forged results, damaged evidence, mismatched specifications, con
 Owner — lean/BenchmarkSelection.lean and the Python correspondence checks. Depends on BP-01 through BP-05.
 Acceptance — Prove publication immutability, uniqueness per name, referential integrity, promotion history preservation, membership and arithmetic, and rejection of unverified substitutions. Include accepted and rejected witnesses and audit transitive axioms. Connect the abstract transition rules to real verification, serialization and filesystem tests. Identify assumptions and distinguish proof from empirical evidence.
 Checks — Replay Lean, run the executable correspondence cases and production tests, audit theorems and record the exact revision and outputs. Theorems unique_current, referential_integrity, published_stays_valid and the BP-01 through BP-05 theorems cover this section. Atomic filesystem primitives, authentication of inputs by the existing verifier, digest integrity, decoding and Python execution are tested boundaries, outside the Lean kernel.
+
+## Review amendments
+
+- BP-01 and BP-05 require directory entries to be synced on retry, including entries left by an earlier interrupted operation. A failure after pointer installation reports the installed event ID and uncertain durability. Detecting replacement of a pointer by an older valid pointer requires an external record of the expected event.
+- BP-02 and BP-04 constrain implicit source approval to the active checkout's Git history. Explicit approval lists the origin and each additional repository. Recheck a native receipt through the real verification session.
+- BP-03 keeps per-name addresses stable across changes to the default name. Selection names remain distinct on case-insensitive volumes.
+- BP-06 binds the replay to the selected metric ID and reduction. Verification and promotion check the current evidence for every affected history entry. Receipt verification, filesystem durability and local source access remain runtime obligations.

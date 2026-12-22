@@ -1050,6 +1050,8 @@ def storageDecisions : List Boundary := [
     test 0 1 (· == 0)⟩,
   ⟨"_workspace_save.py", "_SavePlan", "pending", "Wait for an existing operation before finalizing save",
     test 1 0 (· != 0)⟩,
+  ⟨"_benchmark_store.py", "PromotionDurabilityError", "@exception", "Reconcile a visible selection before retrying a failed sync",
+    test "installed" "unchanged" (exactKey "installed")⟩,
   ⟨"_benchmark_store.py", "Settings", "current", "Resolve the configured filename for the default selection",
     test "current.json" "best.json" (· == "current.json")⟩,
   ⟨"_benchmark_store.py", "Store", "head", "Keep the default head separate from named selections",

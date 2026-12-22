@@ -18,6 +18,7 @@ RECORDS = ('CREATE TABLE IF NOT EXISTS records ( digest TEXT PRIMARY KEY NOT NUL
 PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._array_formula._Formula': ('representation', (('definition', '_node'), ('constraints', '_axis'))),  # noqa: E501
     'viper._batch_publication.Publication': ('execution', (('storage', '_records'), ('evidence', 'verification'), ('fields', 'measurements'), ('fields', '_results'), ('fields', '_diagnostics'))),  # noqa: E501
+    'viper._benchmark_store.PromotionDurabilityError': ('failure', ()),  # noqa: E501
     'viper._benchmark_store.Settings': ('policy', (('storage', 'directory'), ('storage', 'results'), ('storage', 'current'), ('selector', 'name'))),  # noqa: E501
     'viper._benchmark_store.Store': ('implementation', ()),  # noqa: E501
     'viper._cloud.ViperCloudError': ('failure', ()),  # noqa: E501

@@ -4,7 +4,9 @@ Use `from viper import benchmarks` to keep an explicit selection alongside exist
 
 ## Publish one result
 
-Run inside a VIPER Git workspace with access to its original evidence and trusted origin.
+Run inside a VIPER Git workspace with access to its original evidence. By default, executable source must be available in the active checkout's local Git history. A missing pinned commit fails verification.
+
+For a different workspace or an external dependency, explicitly approve the origin and every additional source with repeated `--trust REPOSITORY` options after the action. The Python equivalent is `trusted_source_repositories=frozenset({origin, dependency})` on each operation. This allowlist replaces implicit local trust. Approved repositories may supply executable loaders from pinned revisions. Verify the repository identities before granting that permission.
 
 ```python
 from viper import benchmarks, execution
@@ -64,14 +66,17 @@ name = "current"
 | `benchmarks/<benchmark_id>/spec.yaml` | Original VIPER execution rules. Existing runs keep their original paths. |
 | `benchmarks/specifications/<digest>.yaml` | Exact frozen specification bytes, including the test and split references, metric IDs and any criteria. |
 | `benchmarks/results/<digest>.json` | Immutable single or grouped result with its evidence references. |
-| `benchmarks/current.json` | Default selection pointing to one event by digest. |
-| `benchmarks/selections/<name>.json` | Separate head for each additional selection. |
+| `benchmarks/current.json` | Pointer for the name bound when selection storage was initialized. |
+| `benchmarks/selections/<name>.json` | Separate pointer for each additional selection. Names containing uppercase letters use a tilde followed by lowercase Base32, so G and g remain distinct on case-insensitive volumes. |
+| `benchmarks/.selection-owner.json` | Immutable binding of the configured pointer filename to the initial default name. |
 | `benchmarks/history/<digest>.json` | Immutable promotion containing the result ID, selection name and previous event ID. |
 
-Use a relative directory and single-component results, current and name values. Overrides configure the publication tree. The original VIPER execution paths stay fixed. If a project already has a human-maintained `current.json`, choose another filename or a separate name. A conflicting file is rejected. Changing layout settings selects a different location. No records are migrated automatically.
+Use a relative directory and single-component results, current and name values. Overrides configure the publication tree. The original VIPER execution paths stay fixed. If a project already has a human-maintained `current.json`, choose another filename or a separate name. A conflicting file is rejected. Changing `name` chooses which history to read and extend when the caller omits a name. Existing pointers keep their original addresses. Changing the directory or filenames changes the layout. Move the entire store together when relocating it, including the hidden binding file. The lock file is transient and should stay out of version control.
 
 ## Verification and recovery
 
 Each read checks the receipt, its original independent confirmation, the publication digest and the stored specification. Reading the current result checks the head and its selected event. History and selection verification walk the entire chain. To restore an earlier choice, pin the corresponding result from history. Readers can still inspect the intervening promotions. Results are never ranked or promoted automatically.
 
-On a local POSIX filesystem, cooperating writers hold a common advisory lock across selection changes. Data is synced before linking immutable records. A single atomic replacement commits a promotion. Interrupted writes can leave unreferenced objects. Only events reachable from a head count toward history. Preserve the publication tree and backing evidence together. Whole-workspace rollback by an administrator and unauthorized concurrent filesystem manipulation fall outside the model. These local publication commands do not push to Git or deploy checkpoints.
+On a local POSIX filesystem, cooperating writers hold a common advisory lock across selection changes. Data is synced before linking immutable records. A single atomic replacement commits a promotion. Interrupted writes can leave unreferenced objects. Only events reachable from a head count toward history. Preserve the publication tree and backing evidence together. Verification authenticates the chain reachable from the local pointer. Detecting replacement of the pointer with an older valid pointer requires an independently retained event ID. The local store assumes the pointer and its binding are protected against rollback and unauthorized concurrent filesystem manipulation. These local publication commands do not push to Git or deploy checkpoints.
+
+If the pointer was installed but directory sync failed, Python raises `benchmarks.PromotionDurabilityError` with an `event_id`. The CLI returns exit code 2 and status `installed_sync_failed`. Check the named history for that event ID before retrying. If present, the promotion is visible and repeating it would add another decision. After correcting the filesystem problem, check again after recovery. A failure before pointer replacement leaves the previous selection in place.

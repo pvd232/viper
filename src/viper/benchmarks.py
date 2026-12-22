@@ -11,17 +11,25 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
-from ._benchmark_store import Store, component, digest, encode, valid_key, write
-from ._source import RunFetcher
+from ._benchmark_store import (
+    PromotionDurabilityError,
+    Store,
+    component,
+    digest,
+    encode,
+    valid_key,
+    write,
+)
+from ._source import RunFetcher, run_source_policy
 from ._terminal import read_local_benchmark_terminal, read_verified_bytes
 from ._verification.storage import RecordResolver
-from .evidence import VerificationPolicy
 from .execution.results import BenchmarkExecutionResult
 from .repository import read_source, resolve_root
 from .storage import ArtifactStore
 from .verification import VerificationSession
 
 __all__ = [
+    "PromotionDurabilityError",
     "Member",
     "Promotion",
     "Result",
@@ -263,12 +271,24 @@ class _Audit:
 
 
 @contextmanager
-def _audit(root: Path | None) -> Iterator[_Audit]:
-    """Use only the workspace's configured Git origin as source authority."""
-    store = Store(resolve_root(root))
-    repo = str(read_source(store.root).repository)
-    policy = VerificationPolicy(trusted_source_repositories=frozenset({repo}))
-    with RunFetcher(store.root, ArtifactStore(store.root), repo) as fetcher:
+def _audit(
+    root: Path | None, trusted_source_repositories: frozenset[str] | None
+) -> Iterator[_Audit]:
+    """Confine implicit trust to local history in the active workspace."""
+    policy, local = run_source_policy(None, trusted_source_repositories)
+    if local is not None:
+        if root is not None and resolve_root(root) != local:
+            raise ValueError("explicit trust required outside the active workspace")
+        store = Store(local)
+        repo = next(iter(policy.trusted_source_repositories))
+    else:
+        store = Store(resolve_root(root))
+        repo = str(read_source(store.root).repository)
+    if not policy.permits_source(repo):
+        raise ValueError("workspace origin is outside the approved sources")
+    with RunFetcher(
+        store.root, ArtifactStore(store.root), repo, local_source=local
+    ) as fetcher:
         yield _Audit(
             store, fetcher, VerificationSession(policy, RecordResolver(fetcher))
         )
@@ -285,55 +305,78 @@ def aggregate(
     metric: str,
     reduction: str = "mean",
     root: Path | None = None,
+    trusted_source_repositories: frozenset[str] | None = None,
 ) -> Result:
     """Compute a mean in caller order without publishing or selecting it."""
-    with _audit(root) as audit:
+    with _audit(root, trusted_source_repositories) as audit:
         return _combine(
             tuple(audit.member(r) for r in confirmations), metric, reduction
         )
 
 
-def publish(result: Receipt | Result, *, root: Path | None = None) -> Result:
+def publish(
+    result: Receipt | Result,
+    *,
+    root: Path | None = None,
+    trusted_source_repositories: frozenset[str] | None = None,
+) -> Result:
     """Persist a confirmed result and its specification without changing a head."""
-    with _audit(root) as audit:
+    with _audit(root, trusted_source_repositories) as audit:
         checked = (
             audit.reconstruct(_bytes(result))
             if isinstance(result, Result)
             else _combine((audit.member(result),), None, None)
         )
         spec = checked.members[0].specification
-        write(audit.store.spec(spec), audit.specs[spec])
-        write(audit.store.result(checked.id), _bytes(checked))
+        write(audit.store.root, audit.store.spec(spec), audit.specs[spec])
+        write(audit.store.root, audit.store.result(checked.id), _bytes(checked))
         return checked
 
 
 def pin(
-    result: Receipt | Result, *, name: str | None = None, root: Path | None = None
+    result: Receipt | Result,
+    *,
+    name: str | None = None,
+    root: Path | None = None,
+    trusted_source_repositories: frozenset[str] | None = None,
 ) -> Promotion:
     """Select an existing publication explicitly, even when another scores higher."""
-    with _audit(root) as audit:
+    with _audit(root, trusted_source_repositories) as audit:
         selected = _name(audit.store, name)
         with audit.store.locked():
             confirmed = audit.select(result)
             history = tuple(audit.chain(selected))
             entry = Promotion(selected, history[0].id if history else None, confirmed)
-            write(audit.store.event(entry.id), _event(entry))
-            write(audit.store.head(selected), _head(selected, entry.id), replace=True)
+            write(audit.store.root, audit.store.event(entry.id), _event(entry))
+            write(
+                audit.store.root,
+                audit.store.head(selected),
+                _head(selected, entry.id),
+                event_id=entry.id,
+            )
             return entry
 
 
-def current(*, name: str | None = None, root: Path | None = None) -> Result | None:
+def current(
+    *,
+    name: str | None = None,
+    root: Path | None = None,
+    trusted_source_repositories: frozenset[str] | None = None,
+) -> Result | None:
     """Read the selected result, returning None only for an absent selection."""
-    with _audit(root) as audit:
+    with _audit(root, trusted_source_repositories) as audit:
         entry = next(audit.chain(_name(audit.store, name)), None)
         return entry.result if entry else None
 
 
 def history(
-    *, name: str | None = None, root: Path | None = None
+    *,
+    name: str | None = None,
+    root: Path | None = None,
+    trusted_source_repositories: frozenset[str] | None = None,
 ) -> tuple[Promotion, ...]:
     """Return verified promotions newest first, including repeated selections."""
-    with _audit(root) as audit:
+    with _audit(root, trusted_source_repositories) as audit:
         return tuple(audit.chain(_name(audit.store, name)))
 
 
@@ -342,11 +385,12 @@ def verify(
     *,
     name: str | None = None,
     root: Path | None = None,
+    trusted_source_repositories: frozenset[str] | None = None,
 ) -> Result:
     """Recheck a specific publication or the selected result and its full history."""
     if result is not None and name is not None:
         raise ValueError("choose a publication or a named selection")
-    with _audit(root) as audit:
+    with _audit(root, trusted_source_repositories) as audit:
         if result is not None:
             return audit.select(result)
         entries = tuple(audit.chain(_name(audit.store, name)))

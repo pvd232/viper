@@ -13,6 +13,7 @@ from . import benchmarks as api
 
 def configure(parser: argparse.ArgumentParser) -> None:
     """Register benchmark publication and selection on the main CLI parser."""
+    parser.prog = "viper benchmarks"
     commands = parser.add_subparsers(dest="action", required=True)
     for action, detail in (
         ("publish", "Publish one confirmation or a mean of several confirmations"),
@@ -23,6 +24,12 @@ def configure(parser: argparse.ArgumentParser) -> None:
     ):
         command = commands.add_parser(action, help=detail, description=detail)
         command.add_argument("--root", type=Path, help="VIPER workspace path")
+        command.add_argument(
+            "--trust",
+            action="append",
+            metavar="REPOSITORY",
+            help="approve a source URL, repeating for the origin and each dependency",
+        )
         if action == "publish":
             command.add_argument(
                 "receipts",
@@ -48,22 +55,33 @@ def _dispatch(
     a: argparse.Namespace,
 ) -> api.Result | api.Promotion | tuple[api.Promotion, ...] | None:
     """Route all state changes through the public Python operations."""
+    trust = frozenset(a.trust) if a.trust else None
     if a.action == "publish":
         if a.metric is None:
             if len(a.receipts) != 1 or a.reduction is not None:
                 raise ValueError("an aggregate requires --metric")
-            return api.publish(a.receipts[0], root=a.root)
+            return api.publish(
+                a.receipts[0], root=a.root, trusted_source_repositories=trust
+            )
         group = api.aggregate(
-            a.receipts, metric=a.metric, reduction=a.reduction or "mean", root=a.root
+            a.receipts,
+            metric=a.metric,
+            reduction=a.reduction or "mean",
+            root=a.root,
+            trusted_source_repositories=trust,
         )
-        return api.publish(group, root=a.root)
+        return api.publish(group, root=a.root, trusted_source_repositories=trust)
     if a.action == "pin":
-        return api.pin(a.result, name=a.name, root=a.root)
+        return api.pin(
+            a.result, name=a.name, root=a.root, trusted_source_repositories=trust
+        )
     if a.action == "current":
-        return api.current(name=a.name, root=a.root)
+        return api.current(name=a.name, root=a.root, trusted_source_repositories=trust)
     if a.action == "history":
-        return api.history(name=a.name, root=a.root)
-    return api.verify(a.result, name=a.name, root=a.root)
+        return api.history(name=a.name, root=a.root, trusted_source_repositories=trust)
+    return api.verify(
+        a.result, name=a.name, root=a.root, trusted_source_repositories=trust
+    )
 
 
 def _render(value: api.Result | api.Promotion) -> dict[str, object]:
@@ -84,6 +102,18 @@ def run(args: argparse.Namespace, *, machine: bool) -> int:
             value = None if result is None else _render(result)
         print(json.dumps(value, indent=None if machine else 2, allow_nan=False))
         return 0
+    except api.PromotionDurabilityError as exc:
+        print(
+            json.dumps(
+                {
+                    "error": str(exc),
+                    "event_id": exc.event_id,
+                    "status": "installed_sync_failed",
+                }
+            ),
+            file=sys.stdout if machine else sys.stderr,
+        )
+        return 2
     except (OSError, ValueError, RuntimeError, TypeError, KeyError) as exc:
         print(
             json.dumps({"error": str(exc)}), file=sys.stdout if machine else sys.stderr

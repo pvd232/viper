@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -43,6 +44,18 @@ def component(value: str) -> str:
     ):
         raise ValueError("invalid benchmark name or path component")
     return value
+
+
+class PromotionDurabilityError(OSError):
+    """The pointer changed but directory durability could not be confirmed."""
+
+    def __init__(self, event_id: str):
+        """Identify the visible event so callers can reconcile without retrying."""
+        self.event_id = event_id
+        super().__init__(
+            f"Promotion {event_id} was installed but sync failed. "
+            "Check history for the event before retrying."
+        )
 
 
 @dataclass(frozen=True)
@@ -94,21 +107,19 @@ def _sync(directory: Path) -> None:
         os.close(fd)
 
 
-def _create_parents(path: Path) -> None:
-    """Create missing directories and persist each parent entry."""
-    missing = []
-    target = path.parent
-    while not target.exists():
-        missing.append(target)
-        target = target.parent
-    for directory in reversed(missing):
+def _create_parents(root: Path, path: Path) -> None:
+    """Resync each link even if an interrupted writer already made the directory."""
+    parent = root
+    for part in path.parent.relative_to(root).parts:
+        directory = parent / part
         directory.mkdir(exist_ok=True)
-        _sync(directory.parent)
+        _sync(parent)
+        parent = directory
 
 
-def write(path: Path, raw: bytes, *, replace: bool = False) -> None:
-    """Commit a complete object without clobbering a conflicting publication."""
-    _create_parents(path)
+def write(root: Path, path: Path, raw: bytes, *, event_id: str | None = None) -> None:
+    """Link an immutable record or install a pointer with a known event ID."""
+    _create_parents(root, path)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
         temp = Path(stream.name)
         try:
@@ -119,8 +130,13 @@ def write(path: Path, raw: bytes, *, replace: bool = False) -> None:
             temp.unlink(missing_ok=True)
             raise
     try:
-        if replace:
+        if event_id is not None:
             os.replace(temp, path)
+            try:
+                _sync(path.parent)
+            except OSError as exc:
+                raise PromotionDurabilityError(event_id) from exc
+            return
         else:
             try:
                 os.link(temp, path)
@@ -129,9 +145,11 @@ def write(path: Path, raw: bytes, *, replace: bool = False) -> None:
                     raise ValueError(
                         f"conflicting immutable object at {path}"
                     ) from None
-        _sync(path.parent)
+            _sync(path.parent)
     finally:
-        temp.unlink(missing_ok=True)
+        # A successful rename consumes the temporary file.
+        if event_id is None or temp.exists():
+            temp.unlink(missing_ok=True)
 
 
 class Store:
@@ -158,9 +176,21 @@ class Store:
 
     def head(self, name: str) -> Path:
         """Keep the default pointer at its configured filename."""
-        if component(name) == self.cfg.name:
+        binding = self.path(".selection-owner.json")
+        owner = self.cfg.name
+        if binding.exists():
+            raw = binding.read_bytes()
+            owner = component(json.loads(raw)["name"])
+            if raw != encode({"name": owner}):
+                raise ValueError("invalid default pointer binding")
+        if component(name) == owner:
             return self.path(self.cfg.current)
-        return self.path("selections", name + ".json")
+        # The reserved prefix separates encoded names from literal lowercase ones.
+        # Base32 also keeps a 127-character name within the filename limit.
+        key = name
+        if name.lower() != name:
+            key = "~" + base64.b32encode(name.encode()).decode().rstrip("=").lower()
+        return self.path("selections", key + ".json")
 
     def event(self, key: str) -> Path:
         """Follow a previous event by content identity, never by a supplied path."""
@@ -170,6 +200,10 @@ class Store:
     def locked(self) -> Iterator[None]:
         """Serialize conditional updates by cooperating local writers."""
         path = self.path(".promotion.lock")
-        _create_parents(path)
+        _create_parents(self.root, path)
         with file_lock(path):
+            # Changing the default selects a name without moving its history.
+            binding = self.path(".selection-owner.json")
+            if not binding.exists():
+                write(self.root, binding, encode({"name": self.cfg.name}))
             yield

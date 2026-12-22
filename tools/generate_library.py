@@ -903,6 +903,7 @@ def review(
         ("_registered.py", "RegisteredPlan"),
     }
     storage_keys = {
+        ("_benchmark_store.py", "PromotionDurabilityError"),
         ("_benchmark_store.py", "Settings"),
         ("_benchmark_store.py", "Store"),
         ("benchmarks.py", "Member"),

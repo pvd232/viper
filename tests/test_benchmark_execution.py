@@ -1,6 +1,7 @@
 """Tests for benchmark execution models and the typed API operation."""
 
 import hashlib
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,7 @@ from tests.test_verification_acceptance import (
     fetch_attempt,
     loader_ref,
 )
+from viper import benchmarks as selections
 from viper._cloud import (
     GcsRepository,
     SnapshotInventory,
@@ -351,6 +353,64 @@ def test_benchmark_reuses_verified_execution(
 
     assert result.path == candidate_path.with_name("benchmark.result.yaml")
     assert list((tmp_path / "benchmarks").rglob("*.yaml")) == [benchmark_path]
+
+    # Re-open the real terminal and replay both attempts. Only the backing
+    # document reader is synthetic, as in the execution above.
+    run_git(
+        tmp_path,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "fixture",
+    )
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        backend = ArtifactStore(tmp_path)
+        patch.setattr(fetch, "store", backend, raising=False)
+        patch.setattr(fetch, "snapshot_files", backend.snapshot_files, raising=False)
+        reader = Mock(side_effect=lambda *args, **kwargs: nullcontext(fetch))
+        patch.setattr(selections, "RunFetcher", reader)
+        denied = frozenset({"https://github.com/example/unapproved"})
+        with pytest.raises(ValueError, match="approved sources"):
+            selections.publish(result, trusted_source_repositories=denied)
+        reader.assert_not_called()
+        altered = result.model_copy(
+            update={"record": result.record.model_copy(update={"status": "failed"})}
+        )
+        with pytest.raises(ValueError, match="substituted"):
+            selections.publish(altered)
+        published = selections.publish(result)
+        assert reader.call_args.kwargs["local_source"] == tmp_path.resolve()
+        (member,) = published.members
+        assert member.sha256 == result.reference.sha256
+        assert member.scores[0][:2] == (
+            result.record.metrics[0].metric_id,
+            result.record.metrics[0].candidate_value,
+        )
+        verified_run = verification.verify_benchmark_result(
+            result.record, policy=POLICY, fetcher=fetch
+        ).run
+        definition = next(
+            m
+            for m in verified_run.plan.experiment.metrics
+            if m.metric_id == member.scores[0][0]
+        )
+        assert (
+            member.scores[0][2]
+            == hashlib.sha256(canonical_json_bytes(definition)).hexdigest()
+        )
+        assert (
+            selections.verify(
+                published.id,
+                trusted_source_repositories=frozenset({str(SOURCE_REPOSITORY)}),
+            )
+            == published
+        )
+        assert reader.call_args.kwargs["local_source"] is None
     recovered = benchmark(tmp_path, candidate_path)
     assert recovered.record == result.record
     assert recovered.reference == result.reference

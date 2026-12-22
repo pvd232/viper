@@ -566,6 +566,7 @@ behavior,_ontology_pack.PackIndex,payload,Authenticate the address of the indexe
 behavior,_workspace_save.SaveResult,status,Report whether workspace publication completed,"""complete"" / ""incomplete""",True,False
 behavior,_workspace_save.WorkspaceStatus,unsaved,Identify resident snapshots still awaiting publication,0 / 1,True,False
 behavior,_workspace_save._SavePlan,pending,Wait for an existing operation before finalizing save,1 / 0,True,False
+behavior,_benchmark_store.PromotionDurabilityError,@exception,Reconcile a visible selection before retrying a failed sync,"""installed"" / ""unchanged""",True,False
 behavior,_benchmark_store.Settings,current,Resolve the configured filename for the default selection,"""current.json"" / ""best.json""",True,False
 behavior,_benchmark_store.Store,head,Keep the default head separate from named selections,"""current"" / ""alternate""",True,False
 behavior,benchmarks.Member,run_id,Reject a duplicate run even when distinct receipts were supplied,"[""run1"",""run2""] / [""run1"",""run1""]",True,False

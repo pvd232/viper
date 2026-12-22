@@ -187,19 +187,65 @@ inductive Response where
   | events (items : List Nat)
   | checked (ok : Bool)
 
+/-- Recompute membership and the exact score using evidence available now. -/
+def recheck (e : Evidence) (st : State) (i : Nat) : Bool :=
+  match st.objects i with
+  | none => false
+  | some p =>
+    match p.members with
+    | [] => false
+    | m :: ms => decide (aggregate e m.spec m.metric (m :: ms) = some p)
+
+theorem recheck_valid {e : Evidence} {st : State} {i : Nat}
+    (h : recheck e st i = true) : ∃ p, st.objects i = some p ∧ Good e p := by
+  unfold recheck at h
+  split at h
+  · contradiction
+  · rename_i p hp
+    refine ⟨p, hp, ?_⟩
+    split at h
+    · contradiction
+    · rename_i m ms _
+      exact ⟨m.spec, m.metric, m :: ms, of_decide_eq_true h⟩
+
+def verified (e : Evidence) (st : State) (n : String) : Bool :=
+  !(st.log n).isEmpty && (st.log n).all (recheck e st)
+
+theorem verified_history {e : Evidence} {st : State} {n : String}
+    (h : verified e st n = true) (i : Nat) (hi : i ∈ st.log n) :
+    ∃ p, st.objects i = some p ∧ Good e p := by
+  simp only [verified, Bool.and_eq_true, List.all_eq_true] at h
+  exact recheck_valid (h.2 i hi)
+
+def checkedPin (e : Evidence) (st : State) (n : String) (i : Nat) : Option State :=
+  if (i :: st.log n).all (recheck e st) then promote st n i else none
+
+theorem checked_pin_valid {e : Evidence} {st next : State} {n : String} {i : Nat}
+    (h : checkedPin e st n i = some next) :
+    promote st n i = some next ∧ verified e next n = true := by
+  unfold checkedPin at h
+  split at h
+  · rename_i ok
+    obtain ⟨logEq, objEq⟩ := preserves_history h
+    have same : recheck e next = recheck e st := by
+      funext j
+      simp only [recheck, objEq]
+    exact ⟨h, by unfold verified; rw [logEq, same, ok]; rfl⟩
+  · contradiction
+
 def dispatch (e : Evidence) (st : State) : Command → Option Response
   | .publish i xs s k => (aggregate e s k xs).map fun p => .updated (publish st i p)
-  | .pin n i => (promote st n i).map Response.updated
+  | .pin n i => (checkedPin e st n i).map Response.updated
   | .current n => some (.selected (current st n))
   | .history n => some (.events (st.log n))
-  | .verify n => some (.checked (!(st.log n).isEmpty && (st.log n).all fun i => (st.objects i).isSome))
+  | .verify n => some (.checked (verified e st n))
 
 theorem dispatch_matches (e : Evidence) (st : State) (n : String) (i s k : Nat) (xs : List Member) :
     dispatch e st (.publish i xs s k) = (aggregate e s k xs).map (fun p => .updated (publish st i p)) ∧
-    dispatch e st (.pin n i) = (promote st n i).map Response.updated ∧
+    dispatch e st (.pin n i) = (checkedPin e st n i).map Response.updated ∧
     dispatch e st (.current n) = some (.selected (current st n)) ∧
     dispatch e st (.history n) = some (.events (st.log n)) ∧
-    dispatch e st (.verify n) = some (.checked (!(st.log n).isEmpty && (st.log n).all fun j => (st.objects j).isSome)) :=
+    dispatch e st (.verify n) = some (.checked (verified e st n)) :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /- Check that successful commands preserve the invariant, not merely their
@@ -215,12 +261,12 @@ theorem dispatch_sound {e : Evidence} {st next : State} (ok : Sound e st) (c : C
       subst next
       exact published_stays_valid ok i ⟨s,k,xs,ha⟩
   | pin n i =>
-    cases hp : promote st n i with
+    cases hp : checkedPin e st n i with
     | none => simp [dispatch, hp] at h
     | some ns =>
       simp [dispatch, hp] at h
       subst next
-      exact referential_integrity ok hp
+      exact referential_integrity ok (checked_pin_valid hp).1
   | current _ | history _ | verify _ => simp [dispatch] at h
 
 theorem resolved_selection {e : Evidence} {st : State} {n : String} {i : Nat}
@@ -279,6 +325,13 @@ example : aggregate sample 8 3 [first, first] = none := by decide +kernel
 example : aggregate sample 8 3 [{first with value := 1}] = none := by decide +kernel
 example : (promote empty "current" 1).isSome = false := by decide +kernel
 
+def saved : State := ⟨fun _ => some ⟨[first], 1/4⟩, fun _ => [1]⟩
+
+example : verified sample saved "current" = true := by decide +kernel
+example : verified (fun _ => none) saved "current" = false := by decide +kernel
+example : (checkedPin (fun _ => none) saved "current" 1).isSome = false := by decide +kernel
+example : verified sample {saved with objects := fun _ => some ⟨[first], 1⟩} "current" = false := by decide +kernel
+
 end BenchmarkSelection
 
 #print axioms BenchmarkSelection.admit_iff
@@ -298,6 +351,9 @@ end BenchmarkSelection
 #print axioms BenchmarkSelection.referential_integrity
 #print axioms BenchmarkSelection.resolve_default
 #print axioms BenchmarkSelection.resolve_override
+#print axioms BenchmarkSelection.recheck_valid
+#print axioms BenchmarkSelection.verified_history
+#print axioms BenchmarkSelection.checked_pin_valid
 #print axioms BenchmarkSelection.dispatch_matches
 #print axioms BenchmarkSelection.dispatch_sound
 #print axioms BenchmarkSelection.resolved_selection

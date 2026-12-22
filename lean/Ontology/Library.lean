@@ -45,6 +45,7 @@ private def m__benchmark_cli : Module :=
 
 private def m__benchmark_store : Module :=
   ⟨"_benchmark_store.py", [
+    ⟨"PromotionDurabilityError", .failure, ["OSError"], [], ["__init__"]⟩,
     ⟨"Settings", .policy, [], [
       ⟨"directory", .storage, (.name "str"), (some "'benchmarks'")⟩,
       ⟨"results", .storage, (.name "str"), (some "'results'")⟩,

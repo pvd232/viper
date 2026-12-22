@@ -17,9 +17,13 @@ from types import SimpleNamespace
 import pytest
 
 from tests._documentation import ROOT, code_blocks
+from tests.git_repository import REPOSITORY, run_git
+from tools import verify_benchmark_selection as parity
 from viper import _benchmark_store as disk
 from viper import benchmarks as api
 from viper import cli, execution
+from viper._benchmark_cli import _render
+from viper.evidence import VerificationPolicy
 
 
 @pytest.fixture
@@ -27,16 +31,17 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Supply distinct decoded verifier outcomes without a GPU or a training job."""
     root = tmp_path
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    monkeypatch.setattr(api, "resolve_root", lambda _: root)
+    monkeypatch.setattr(api, "resolve_root", lambda *_: root)
+    monkeypatch.setattr(
+        api, "read_source", lambda _: SimpleNamespace(repository=REPOSITORY)
+    )
     monkeypatch.setattr(
         api,
-        "read_source",
-        lambda _: type(
-            "Origin", (), {"repository": "https://github.com/example/test"}
-        )(),
+        "run_source_policy",
+        lambda *args: (VerificationPolicy(frozenset({REPOSITORY})), root),
     )
     monkeypatch.setattr(api, "ArtifactStore", lambda _: None)
-    monkeypatch.setattr(api, "RunFetcher", lambda *_: _Reader())
+    monkeypatch.setattr(api, "RunFetcher", lambda *_, **kwargs: _Reader())
     monkeypatch.setattr(api, "VerificationSession", lambda *_: None)
     monkeypatch.setattr(api._Audit, "member", _verified)
     return root
@@ -401,3 +406,193 @@ def test_nested_help_and_json(
     assert "viper benchmarks pin" in capsys.readouterr().out
     assert cli.main(["benchmarks", "current", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) is None
+
+
+def test_trust_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Restrict local reads and require approval before using another root."""
+    workspace = root = tmp_path
+    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    run_git(root, "init", "--quiet")
+    run_git(root, "remote", "add", "origin", REPOSITORY)
+    run_git(
+        root,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "fixture",
+    )
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(api._Audit, "member", _verified)
+    other = "https://github.com/example/other"
+    with api._audit(None, None) as context:
+        assert context.store.root == workspace.resolve()
+        assert context.fetcher._local_source == workspace.resolve()
+        assert not context.verifier.policy.permits_source(other)
+    monkeypatch.chdir(ROOT)
+    with pytest.raises(ValueError):
+        api.history(root=workspace)
+    with pytest.raises(ValueError, match="approved sources"):
+        api.current(root=workspace, trusted_source_repositories=frozenset({other}))
+    grants = []
+
+    def observe(policy, resolver):
+        """Record the policy handed to each verification session."""
+        grants.append(policy.trusted_source_repositories)
+
+    monkeypatch.setattr(api, "VerificationSession", observe)
+    for action in (
+        ["publish", "high"],
+        ["pin", "high"],
+        ["current"],
+        ["history"],
+        ["verify"],
+    ):
+        assert (
+            cli.main(
+                [
+                    "benchmarks",
+                    *action,
+                    "--root",
+                    str(workspace),
+                    "--trust",
+                    REPOSITORY,
+                    "--trust",
+                    other,
+                    "--json",
+                ]
+            )
+            == 0
+        )
+        assert json.loads(capsys.readouterr().out)
+    assert grants == [frozenset({REPOSITORY, other})] * 5
+
+
+def test_replay_selected_metric(tmp_path: Path) -> None:
+    """Bind the Lean witness to the requested metric regardless of ordering."""
+    path = tmp_path / "published.json"
+
+    def witness(x: float, y: float, *, swap: bool = False) -> str:
+        """Replay a real serialized CLI result with two score columns."""
+        scores = (("first", 3.0, "a"), ("selected", y, "b"))
+        members = (
+            api.Member(
+                "r1",
+                1,
+                "p",
+                "d1",
+                "s",
+                "b",
+                "passed",
+                (("first", 1.0, "a"), ("selected", x, "b")),
+            ),
+            api.Member(
+                "r2", 2, "q", "d2", "s", "b", "passed", scores[::-1] if swap else scores
+            ),
+        )
+        group = api._combine(members, "selected", "mean")
+        path.write_text(json.dumps(_render(group)))
+        return parity._check(0, parity._vectors(path)[-1])
+
+    a = witness(20.0, 40.0)
+    assert "(30 : Rat) / 1" in a
+    assert a == witness(20.0, 40.0, swap=True)
+    assert "(1500 : Rat) / 1" in witness(1000.0, 2000.0)
+
+
+def test_single_replay(workspace: Path) -> None:
+    """A single publication is checked without introducing a reduction."""
+    path = workspace / "publication.json"
+    path.write_text(json.dumps(_render(api.publish("high"))))
+    case = parity._vectors(path)[-1]
+    assert case[2] is None
+    assert "example : admit" in parity._check(0, case)
+
+
+def test_default_switch_and_case(workspace: Path) -> None:
+    """Changing the active name never relocates a saved head."""
+    a, b = api.publish("low"), api.publish("high")
+    api.pin(a)
+    api.pin(b, name="prod")
+    api.pin(a, name="G")
+    api.pin(b, name="g")
+    api.pin(a, name="A" * 127)
+    assert api.current(name="A" * 127) == a
+    assert api.current(name="G") == a
+    assert api.current(name="g") == b
+    with (workspace / "viper.toml").open("a") as config:
+        config.write('[benchmarks]\nname="prod"\n')
+    assert api.current() == b
+    assert api.current(name="current") == a
+    api.pin(a)
+    assert [p.result for p in api.history(name="prod")] == [a, b]
+    assert len(api.history(name="current")) == 1
+
+
+@pytest.mark.parametrize("machine", [True, False])
+def test_installed_sync_failure(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    machine: bool,
+) -> None:
+    """Reconcile the committed event after an error syncing its pointer."""
+    previous = api.pin(api.publish("low"))
+    new = api.publish("high")
+    head = workspace / "benchmarks/current.json"
+    old = head.read_bytes()
+    original = disk._sync
+
+    def fail(parent):
+        """Only fail after a successful pointer replacement."""
+        if parent == head.parent and head.read_bytes() != old:
+            raise OSError("sync failure")
+        original(parent)
+
+    monkeypatch.setattr(disk, "_sync", fail)
+    if machine:
+        assert cli.main(["--json", "benchmarks", "pin", new.id]) == 2
+        response = json.loads(capsys.readouterr().out)
+        assert response["status"] == "installed_sync_failed"
+        event_id = response["event_id"]
+    else:
+        with pytest.raises(api.PromotionDurabilityError) as exc:
+            api.pin(new)
+        event_id = exc.value.event_id
+    latest, earlier = api.history()
+    assert latest.id == event_id and earlier == previous
+    assert api.current() == new
+
+
+@pytest.mark.parametrize(
+    "folder", ["benchmarks", "specifications", "results", "history", "selections"]
+)
+def test_retry_directory_sync(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    """A retry must sync an already-created directory entry before success."""
+    root = workspace / "benchmarks"
+    target = root if folder == "benchmarks" else root / folder
+    calls = []
+    original = disk._sync
+
+    def observe(parent):
+        """Fail once on the parent immediately after the target appears."""
+        if parent == target.parent and target.exists():
+            calls.append(parent)
+            if len(calls) == 1:
+                raise OSError("interrupted directory sync")
+        original(parent)
+
+    monkeypatch.setattr(disk, "_sync", observe)
+    with pytest.raises(OSError, match="directory sync"):
+        api.pin(api.publish("high"), name="prod")
+    assert target.is_dir()
+    api.pin(api.publish("high"), name="prod")
+    assert len(calls) >= 2
+    assert len(api.history(name="prod")) == 1

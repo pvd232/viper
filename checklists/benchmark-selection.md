@@ -36,7 +36,7 @@ The review branch applies the six sections above to VIPER main at `f0c65977cef13
 
 - BP-01 and BP-05 use the existing [workspace file lock](../src/viper/_storage_locks.py). The concurrent writer and failure tests cover this implementation.
 - BP-02 through BP-04 use the [public module](../src/viper/benchmarks.py) and [standard command parser](../src/viper/cli.py). The [guide](../docs/how-to/benchmark-selections.md) has executable examples for Python, the CLI and configuration.
-- BP-06 registers the proof in [Lake](../lean/lakefile.toml) and the [axiom audit](../lean/VerifyAxioms.lean). The [module declarations](../lean/Ontology/Library.lean) and [consumer examples](../lean/Ontology/Behavior.lean) cover all six new Python classes. The [inventory test](../tests/test_portable_ontology_routing.py) checks the corresponding records.
+- BP-06 registers the proof in [Lake](../lean/lakefile.toml) and the [axiom audit](../lean/VerifyAxioms.lean). The [module declarations](../lean/Ontology/Library.lean) and [consumer examples](../lean/Ontology/Behavior.lean) cover the benchmark classes and the durability exception. The [inventory test](../tests/test_portable_ontology_routing.py) checks the corresponding records.
 
 Run these commands from an activated checkout to reproduce the focused checks. The synthetic parity cases use no private data.
 
@@ -48,3 +48,12 @@ python tools/verify_benchmark_selection.py
 python tools/generate_library.py
 pyrefly check --python-interpreter-path "$(command -v python)"
 ```
+
+## Review regressions
+
+The earlier Linux evidence above describes the initial implementation. The review adds the following checks to the upstream branch.
+
+- BP-01 and BP-05 use `test_retry_directory_sync` and `test_installed_sync_failure` for directory initialization, pre-commit failure and the installed-but-unsynced outcome. The latter returns the event ID.
+- BP-02 and BP-04 use `test_trust_boundary` and the [native execution test](../tests/test_benchmark_execution.py) for actual terminal recovery, source approval, rejected substitutions and the verified metric definition.
+- BP-03 uses `test_default_switch_and_case` for renaming the default and separate uppercase and lowercase names.
+- BP-06 uses `test_replay_selected_metric` and `test_single_replay` for replay order and reduction semantics. The three additional theorems `recheck_valid`, `verified_history` and `checked_pin_valid` bind the decoded result and the affected history to current evidence. The standalone replay includes 14 synthetic comparisons and audits 27 named theorems.

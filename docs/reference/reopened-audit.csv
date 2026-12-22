@@ -1,6 +1,7 @@
 module,current,concept,passive sources,decision,question or next obligation
 _array_formula.py,_Formula,representation,,independent observation,Reject elementwise operations on reordered coordinate axes via _axis
 _batch_publication.py,Publication,execution,,independent observation,Bind a summary to the verification of its own batch via verification
+_benchmark_store.py,PromotionDurabilityError,failure,,independent observation,Reconcile a visible selection before retrying a failed sync via @exception
 _benchmark_store.py,Settings,policy,,independent observation,Resolve the configured filename for the default selection via current
 _benchmark_store.py,Store,implementation,,independent observation,Keep the default head separate from named selections via head
 _cloud.py,ViperCloudError,failure,,independent observation,Handle a provider failure separately from invalid local input via @exception
