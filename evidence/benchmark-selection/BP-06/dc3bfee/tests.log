@@ -1,0 +1,45 @@
+============================= test session starts ==============================
+platform linux -- Python 3.13.15, pytest-9.2.0, pluggy-1.7.0 -- <venv>/bin/python
+cachedir: .pytest_cache
+rootdir: <worktree>
+plugins: zarr-3.4.0, fast-array-utils-1.5, anyio-4.15.1
+collecting ... collected 36 items
+
+tests/test_benchmark_selection.py::test_immutable_publication PASSED     [  2%]
+tests/test_benchmark_selection.py::test_exact_group PASSED               [  5%]
+tests/test_benchmark_selection.py::test_reject_group[keys0-score-mean] PASSED [  8%]
+tests/test_benchmark_selection.py::test_reject_group[keys1-score-mean] PASSED [ 11%]
+tests/test_benchmark_selection.py::test_reject_group[keys2-score-mean] PASSED [ 13%]
+tests/test_benchmark_selection.py::test_reject_group[keys3-score-mean] PASSED [ 16%]
+tests/test_benchmark_selection.py::test_reject_group[keys4-score-mean] PASSED [ 19%]
+tests/test_benchmark_selection.py::test_reject_group[keys5-score-mean] PASSED [ 22%]
+tests/test_benchmark_selection.py::test_reject_group[keys6-score-mean] PASSED [ 25%]
+tests/test_benchmark_selection.py::test_reject_group[keys7-absent-mean] PASSED [ 27%]
+tests/test_benchmark_selection.py::test_reject_group[keys8-score-max] PASSED [ 30%]
+tests/test_benchmark_selection.py::test_explicit_selection PASSED        [ 33%]
+tests/test_benchmark_selection.py::test_layout PASSED                    [ 36%]
+tests/test_benchmark_selection.py::test_reject_layout[directory="../outside"] PASSED [ 38%]
+tests/test_benchmark_selection.py::test_reject_layout[results="/absolute"] PASSED [ 41%]
+tests/test_benchmark_selection.py::test_reject_layout[name=".."] PASSED  [ 44%]
+tests/test_benchmark_selection.py::test_reject_layout[directory="a//b"] PASSED [ 47%]
+tests/test_benchmark_selection.py::test_reject_layout[results="history"] PASSED [ 50%]
+tests/test_benchmark_selection.py::test_reject_layout[current="results"] PASSED [ 52%]
+tests/test_benchmark_selection.py::test_reject_layout[verify=false] PASSED [ 55%]
+tests/test_benchmark_selection.py::test_reject_layout[immutable=false] PASSED [ 58%]
+tests/test_benchmark_selection.py::test_reject_layout[retain_history=false] PASSED [ 61%]
+tests/test_benchmark_selection.py::test_paths PASSED                     [ 63%]
+tests/test_benchmark_selection.py::test_tamper[result] PASSED            [ 66%]
+tests/test_benchmark_selection.py::test_tamper[spec] PASSED              [ 69%]
+tests/test_benchmark_selection.py::test_tamper[event] PASSED             [ 72%]
+tests/test_benchmark_selection.py::test_tamper[head] PASSED              [ 75%]
+tests/test_benchmark_selection.py::test_tamper[previous] PASSED          [ 77%]
+tests/test_benchmark_selection.py::test_interruption PASSED              [ 80%]
+tests/test_benchmark_selection.py::test_interrupted_publication PASSED   [ 83%]
+tests/test_benchmark_selection.py::test_concurrent_writers PASSED        [ 86%]
+tests/test_benchmark_selection.py::test_cli PASSED                       [ 88%]
+tests/test_benchmark_selection.py::test_existing_project_selection PASSED [ 91%]
+tests/test_benchmark_selection.py::test_wrong_selection_and_missing_history PASSED [ 94%]
+tests/test_benchmark_selection.py::test_mutated_aggregate_at_new_address PASSED [ 97%]
+tests/test_benchmark_selection.py::test_repeat_selection_is_history PASSED [100%]
+
+============================== 36 passed in 1.98s ==============================

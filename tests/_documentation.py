@@ -17,6 +17,7 @@ import viper.artifact_values as artifact_values
 import viper.artifacts as artifacts
 import viper.authoring as authoring
 import viper.benchmark as benchmark
+import viper.benchmarks as benchmarks
 import viper.bundles as bundles
 import viper.catalog as catalog
 import viper.cloud as cloud
@@ -58,6 +59,7 @@ DOCUMENTED_MODULES = {
         artifact_values,
         authoring,
         benchmark,
+        benchmarks,
         bundles,
         catalog,
         cloud,

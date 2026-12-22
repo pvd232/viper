@@ -1,6 +1,9 @@
 module,current,concept,passive sources,decision,question or next obligation
 _array_formula.py,_Formula,representation,,independent observation,Reject elementwise operations on reordered coordinate axes via _axis
 _batch_publication.py,Publication,execution,,independent observation,Bind a summary to the verification of its own batch via verification
+_benchmark_store.py,PromotionDurabilityError,failure,,independent observation,Reconcile a visible selection before retrying a failed sync via @exception
+_benchmark_store.py,Settings,policy,,independent observation,Resolve the configured filename for the default selection via current
+_benchmark_store.py,Store,implementation,,independent observation,Keep the default head separate from named selections via head
 _cloud.py,ViperCloudError,failure,,independent observation,Handle a provider failure separately from invalid local input via @exception
 _cloud.py,MissingGcsPayload,failure,,independent observation,Restage missing payloads only on a recoverable miss via @exception
 _cloud.py,CloudRateLimitError,failure,,independent observation,Permit the first retry at five seconds when the provider delay has elapsed via __init__
@@ -275,6 +278,10 @@ benchmark.py,BenchmarkSpec,definition,,independent observation,Require one froze
 benchmark.py,ArtifactComparisonReceipt,verification,,independent observation,Detect a different confirmed artifact at the same stage and output via confirmation_digest
 benchmark.py,BenchmarkMetricResult,result,BenchmarkMetricResult,independent observation,Require both candidate 4 and confirmation to meet a lower bound of 3 via confirmation_value
 benchmark.py,BenchmarkResult,result,,independent observation,Check that the frozen metric has a matching receipt via validate_receipt_sets
+benchmarks.py,Member,evidence,,independent observation,Reject a duplicate run even when distinct receipts were supplied via run_id
+benchmarks.py,Result,result,,independent observation,Retain distinct contributing runs even when their means agree via members
+benchmarks.py,Promotion,provenance,,independent observation,Recover the preceding selection after a repeated pin via previous
+benchmarks.py,_Audit,verification,,independent observation,Reject a specification that differs from the verified receipt via published
 catalog.py,CatalogRun,view,,independent observation,Filter catalog hits by replicate via replicate_id
 catalog.py,CatalogFile,selector,,independent observation,Resolve an identically named file in the pinned revision via snapshot
 catalog.py,CatalogArtifact,view,,independent observation,Return the requested stage output via artifact_name

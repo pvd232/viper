@@ -22,6 +22,7 @@ actual measurements and retrieves their diagnostic vectors while retaining index
 | Execute a saved plan and handle outcomes | [Execute a plan and read its result](how-to/execution.md) |
 | Supply files or download data | [Load local and HTTP inputs](how-to/inputs.md) |
 | Record measurements and acceptance criteria | [Define metrics and benchmarks](how-to/metrics-and-benchmarks.md) |
+| Pin a verified result or mean across runs | [Publish and select benchmark results](how-to/benchmark-selections.md) |
 | Generate and execute several runs | [Run variants and replicates](how-to/variants-and-replicates.md) |
 | Recover or inspect completed work | [Retry, restore, and compare runs](how-to/retry-restore-compare.md) |
 | Search evidence and publish observations | [Search runs and publish observations](how-to/catalog-knowledge-mcp.md) |

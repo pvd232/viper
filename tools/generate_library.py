@@ -304,7 +304,8 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
                 ),
                 ("catalog.py", "ArtifactQuery"): (
                     "role_required",
-                    "Select a particular artifact path and distinguish files from bundles",
+                    "Select a particular artifact path and distinguish files "
+                    "from bundles",
                 ),
                 ("catalog.py", "_RunQueryContext"): (
                     "role_required",
@@ -902,6 +903,13 @@ def review(
         ("_registered.py", "RegisteredPlan"),
     }
     storage_keys = {
+        ("_benchmark_store.py", "PromotionDurabilityError"),
+        ("_benchmark_store.py", "Settings"),
+        ("_benchmark_store.py", "Store"),
+        ("benchmarks.py", "Member"),
+        ("benchmarks.py", "Result"),
+        ("benchmarks.py", "Promotion"),
+        ("benchmarks.py", "_Audit"),
         ("_cloud.py", "MissingGcsPayload"),
         ("_generation_cache.py", "GenerationProof"),
         ("_ontology_cloud.py", "Coverage"),
@@ -996,7 +1004,7 @@ def index(modules: list[Module], schema: Schema, evidence: Evidence) -> str:
 
 
 def emit(output: Path, generated: dict[str, str]) -> None:
-    """Install a fresh import tree with typing stubs, paper assets and kernel sources."""
+    """Install an import tree with type stubs, paper assets and kernel sources."""
     destination = output / "viper"
     if destination.exists():
         raise ValueError("choose a fresh output directory")

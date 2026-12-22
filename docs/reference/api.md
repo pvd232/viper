@@ -875,6 +875,7 @@ knowledge records. Journal parsing and encoding belong to publication.
 | `viper.diagnostics` | Diagnostic selection, batch publication and checked results |
 | `viper.visualization` | Saved report views and their diagnostic references |
 | `viper.benchmark` | Benchmark specifications, criteria, comparisons, and results |
+| `viper.benchmarks` | [Publish verified results, aggregate scores and pin a selection](../how-to/benchmark-selections.md) |
 | `viper.http` | Requests, policies, implementations, retrievals, and HTTP context |
 | `viper.runtime` | Environments, startup controls, and observed runtime context |
 | `viper.randomness` | Python, NumPy, PyTorch, and optional JAX randomness state |

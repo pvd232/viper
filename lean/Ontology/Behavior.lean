@@ -1049,7 +1049,21 @@ def storageDecisions : List Boundary := [
   ⟨"_workspace_save.py", "WorkspaceStatus", "unsaved", "Identify resident snapshots still awaiting publication",
     test 0 1 (· == 0)⟩,
   ⟨"_workspace_save.py", "_SavePlan", "pending", "Wait for an existing operation before finalizing save",
-    test 1 0 (· != 0)⟩
+    test 1 0 (· != 0)⟩,
+  ⟨"_benchmark_store.py", "PromotionDurabilityError", "@exception", "Reconcile a visible selection before retrying a failed sync",
+    test "installed" "unchanged" (exactKey "installed")⟩,
+  ⟨"_benchmark_store.py", "Settings", "current", "Resolve the configured filename for the default selection",
+    test "current.json" "best.json" (· == "current.json")⟩,
+  ⟨"_benchmark_store.py", "Store", "head", "Keep the default head separate from named selections",
+    test "current" "alternate" (fun s => (if s == "current" then "current.json" else "selections/" ++ s ++ ".json") == "current.json")⟩,
+  ⟨"benchmarks.py", "Member", "run_id", "Reject a duplicate run even when distinct receipts were supplied",
+    test ["run1","run2"] ["run1","run1"] unique⟩,
+  ⟨"benchmarks.py", "Result", "members", "Retain distinct contributing runs even when their means agree",
+    test ["run1","run2"] ["run1","run3"] (fun runs => runs.contains "run2")⟩,
+  ⟨"benchmarks.py", "Promotion", "previous", "Recover the preceding selection after a repeated pin",
+    test "event1" "event2" (exactKey "event1")⟩,
+  ⟨"benchmarks.py", "_Audit", "published", "Reject a specification that differs from the verified receipt",
+    test "expected" "changed" (exactKey "expected")⟩
 ]
 
 def boundaries : List Boundary := group1 ++ group2 ++ group3 ++ group4 ++ compiler ++ storageDecisions

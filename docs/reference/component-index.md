@@ -62,6 +62,7 @@ records from repeating that call, such as eight separate pairs of results.
 | [Diagnostic.lean](../../lean/Diagnostic.lean) | Define how to compare the workers’ answers after checking that each call used the requested rows. |
 | [Occurrence.lean](../../lean/Occurrence.lean) | Define what one call records. Prove which measurement belongs to a selected output field. |
 | [Batch.lean](../../lean/Batch.lean) | Check that each repetition has its own file and execution IDs. Prove when workers can reuse previous checks. |
+| [BenchmarkSelection.lean](../../lean/BenchmarkSelection.lean) | Prove admission, exact aggregation and selection history properties for verified benchmark results. |
 | [MetricAddress.lean](../../lean/MetricAddress.lean) | Keep the original file and call number when results are filtered or sorted. |
 | [StageProvenance.lean](../../lean/StageProvenance.lean) | Check that each stage uses an earlier output from the same attempt and that the recorded calls match the work completed. |
 
@@ -133,6 +134,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [publication.py](../../src/viper/publication.py) | Replay stage results and bind exact fields to published claims. |
 | [_paper_build.py](../../src/viper/_paper_build.py) | Compile TeX with verified macros and check the resulting publication receipt. |
 | [cli.py](../../src/viper/cli.py) | Expose VIPER API operations through the installed command. |
+| [_benchmark_cli.py](../../src/viper/_benchmark_cli.py) | Register publication and selection commands and render their results. |
 | [_cli_render.py](../../src/viper/_cli_render.py) | Format existing run and file records for the terminal. The caller reads the files. |
 | [mcp.py](../../src/viper/mcp.py) | Expose VIPER's typed API through a local MCP server. |
 | [_local_scope.py](../../src/viper/_local_scope.py) | Confine framework local-storage access during an MCP request. |
@@ -148,6 +150,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_config/validation.py](../../src/viper/_config/validation.py) | Verify workspace config classes and validate frozen config values. |
 | [runs.py](../../src/viper/runs.py) | Describe run plans, attempts and results, resolve saved runs and register them for publication. |
 | [benchmark.py](../../src/viper/benchmark.py) | Define benchmark specifications, criteria, comparisons, and results. |
+| [benchmarks.py](../../src/viper/benchmarks.py) | Recheck original confirmations, aggregate scores and maintain named selections. |
 | [inspection.py](../../src/viper/inspection.py) | Inspect and compare frozen VIPER plan records. |
 | [preflight.py](../../src/viper/preflight.py) | Inspect a complete run plan on its selected execution host. |
 
@@ -168,6 +171,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_file_identity.py](../../src/viper/_file_identity.py) | Share stable file identities within one workflow or publication attempt. |
 | [_graph.py](../../src/viper/_graph.py) | Read saved run dependencies through their original references. |
 | [_terminal.py](../../src/viper/_terminal.py) | Recover original run and benchmark terminal references. |
+| [_benchmark_store.py](../../src/viper/_benchmark_store.py) | Write immutable benchmark records and replace selection pointers atomically. |
 
 ### Execution and workers
 
@@ -369,6 +373,8 @@ The examples run separately from the library. Their paths are relative to the [e
 | [setup.py](../../setup.py) | Prepare versioned package-description links and installation instructions for distribution. |
 | [tools/generate_lean_models.py](../../tools/generate_lean_models.py) | Turn the Lean description into Python classes and a list of operations. Compare them with existing files unless the user requests a rewrite. |
 | [tools/verify_lean.py](../../tools/verify_lean.py) | Build Lean, replay proofs, check the axioms used by the listed theorems and compare the generated files. |
+| [verify_benchmark_receipt.py](../../tools/verify_benchmark_receipt.py) | Exercise one real receipt and reject substitution. |
+| [verify_benchmark_selection.py](../../tools/verify_benchmark_selection.py) | Audit proof assumptions and compare Python aggregation with Lean. |
 | [tools/verify_device_bounds.py](../../tools/verify_device_bounds.py) | Exercise a live CUDA moment kernel and the invalid-launch control. |
 | [tools/verify_portable_output.py](../../tools/verify_portable_output.py) | Run the restart calculation and record the hashes of the source, inputs, executable and results. |
 | [test_impact.py](../../src/viper/test_impact.py) | Select tests from repository-neutral declaration relationships. |
@@ -448,6 +454,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_authoring.py](../../tests/test_authoring.py) | Test writing experiment specifications and saving run plans. |
 | [test_autocast_weight_updates.py](../../tests/test_autocast_weight_updates.py) | Keep updated weights visible throughout worker precision contexts. |
 | [test_benchmark_execution.py](../../tests/test_benchmark_execution.py) | Tests for benchmark execution models and the typed API operation. |
+| [test_benchmark_selection.py](../../tests/test_benchmark_selection.py) | Check benchmark publication, selection, CLI examples and failure recovery. |
 | [test_cloud_execution.py](../../tests/test_cloud_execution.py) | Test recorded Python and Google Compute Engine execution settings. |
 | [test_execution_acceptance.py](../../tests/test_execution_acceptance.py) | Test whether the runner saves and publishes execution attempt records. |
 | [test_execution_policy_acceptance.py](../../tests/test_execution_policy_acceptance.py) | Exercise execution policies in fresh CPU and optional CUDA processes. |
