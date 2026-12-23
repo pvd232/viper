@@ -101,13 +101,18 @@ class CliFormatter:
         lines = lines_for(cells[0])
         if sys.stdout.isatty():
             available = shutil.get_terminal_size().columns
-            if len(lines[0]) > available and rows:
+            if sum(widths) + 2 * (len(widths) - 1) > available and rows:
                 label_width = max(map(len, headers))
                 return "\n\n".join(
                     "\n".join(
-                        f"{label:<{label_width}}  {cell[0]}"
-                        + "".join(
-                            f"\n{' ' * (label_width + 2)}{line}" for line in cell[1:]
+                        (
+                            label + "\n" + "\n".join(f"  {line}" for line in cell)
+                            if max(map(len, cell)) > available - label_width - 2
+                            else f"{label:<{label_width}}  {cell[0]}"
+                            + "".join(
+                                f"\n{' ' * (label_width + 2)}{line}"
+                                for line in cell[1:]
+                            )
                         )
                         for label, cell in zip(headers, row, strict=True)
                     )
@@ -424,8 +429,13 @@ def metric_lines(metric: CatalogMeasurement) -> tuple[str, ...]:
     """Keep named measurements readable without discarding their field identities."""
     name = f"{metric.stage_id}.{metric.metric_id}"
     if isinstance(metric.value, dict):
-        return tuple(
-            f"{name}.{field}={value:.7g}" for field, value in metric.value.items()
+        width = max(map(len, metric.value), default=0)
+        return (
+            name,
+            *(
+                f"  {field:<{width}}  {value:.7g}"
+                for field, value in metric.value.items()
+            ),
         )
     return (f"{name}={metric.value}",)
 

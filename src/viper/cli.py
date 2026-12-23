@@ -1680,6 +1680,54 @@ def _numeric_values(value: Any, path: str) -> list[str]:
     return []
 
 
+def _covered_metric_receipt(value: Any, item: CatalogResult, stage_id: str) -> bool:
+    """Suppress a receipt only when its declared result fields match the metric."""
+    rows = value if isinstance(value, list) else [value]
+    if not rows:
+        return False
+    projected: dict[str, dict[str, float]] = {}
+
+    def fields(obj: Any, prefix: str) -> dict[str, float]:
+        if isinstance(obj, dict):
+            return {
+                key: number
+                for name, child in obj.items()
+                for key, number in fields(
+                    child, f"{prefix}_{name}" if prefix else name
+                ).items()
+            }
+        if type(obj) in (float, int) and math.isfinite(obj):
+            return {prefix: float(obj)}
+        raise ValueError("not a named numeric result")
+
+    try:
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("metric_id"), str):
+                return False
+            if not isinstance(row.get("results"), dict) or not row["results"]:
+                return False
+            prefix = ""
+            if "seed" in row:
+                if type(row["seed"]) is not int:
+                    return False
+                prefix = f"seed_{row['seed']}"
+            named = fields(row["results"], prefix)
+            target = projected.setdefault(row["metric_id"], {})
+            if not named or target.keys() & named.keys():
+                return False
+            target.update(named)
+    except (ValueError, OverflowError, RecursionError):
+        return False
+    native = {
+        metric.metric_id: metric.value
+        for metric in item.latest_measurements
+        if metric.stage_id == stage_id and isinstance(metric.value, dict)
+    }
+    return bool(projected) and all(
+        native.get(name) == values for name, values in projected.items()
+    )
+
+
 def _result_json_output(
     items: tuple[CatalogResult, ...], root: Path | None, *, details: bool
 ) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...]]:
@@ -1713,10 +1761,11 @@ def _result_json_output(
                         sections.append(f"{title}\n  Verified local JSON unavailable.")
                     continue
                 remaining -= len(raw)
-                numbers = _numeric_values(value, name)
-                fields.extend(numbers[:24])
-                if len(numbers) > 24:
-                    fields.append(f"{name}: {len(numbers) - 24} more (--details)")
+                if not _covered_metric_receipt(value, item, artifact.stage_id):
+                    numbers = _numeric_values(value, name)
+                    fields.extend(numbers[:24])
+                    if len(numbers) > 24:
+                        fields.append(f"{name}: {len(numbers) - 24} more (--details)")
                 if details:
                     lines = json.dumps(value, indent=2).splitlines()
                     sections.append(

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Literal
 
 import pytest
@@ -1419,3 +1420,25 @@ def test_selected_results_preview_verified_local_json(tmp_path, capsys, monkeypa
         (tmp_path / location.path).unlink(missing_ok=True)
     assert main([*command, "--details"]) == 0
     assert "Verified local JSON unavailable." in capsys.readouterr().out
+
+
+def test_metric_receipt_only_suppresses_exact_native_duplicate():
+    """The same named values are displayed once; unmatched receipts remain visible."""
+    row = {
+        "metric_id": "pearson_delta",
+        "seed": 1,
+        "results": {"hold": {"model": 0.63}},
+    }
+    item = SimpleNamespace(
+        latest_measurements=(
+            SimpleNamespace(
+                stage_id="score",
+                metric_id="pearson_delta",
+                value={"seed_1_hold_model": 0.63},
+            ),
+        )
+    )
+    assert cli._covered_metric_receipt([row], item, "score")
+    assert not cli._covered_metric_receipt([row], item, "other")
+    row["results"]["hold"]["model"] = 0.64
+    assert not cli._covered_metric_receipt([row], item, "score")

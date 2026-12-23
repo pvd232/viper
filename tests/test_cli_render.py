@@ -1,6 +1,9 @@
 """Render complete recorded artifact addresses without accessing their storage."""
 
+import os
 import re
+import shutil
+import sys
 from pathlib import Path
 from typing import NoReturn
 
@@ -420,3 +423,13 @@ def test_structured_cli_padding_and_section_spacing() -> None:
     formatted = CliFormatter.blocks("Heading\n  value\n", "\nNext section")
     assert formatted == "\nHeading\n  value\n\nNext section\n"
     assert CliFormatter.page("RUN ID\nrun", None) == "\nRUN ID\nrun\n"
+
+
+def test_cli_formatter_counts_full_width_not_just_header(monkeypatch):
+    """Use the width of the widest body row even when the last header is short."""
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(shutil, "get_terminal_size", lambda: os.terminal_size((28, 20)))
+    output = CliFormatter.table(("RUN", "VALUES"), [("id", ("a" * 24, "second"))])
+    assert "─" not in output
+    assert "a" * 24 in output and "second" in output
+    assert max(map(len, output.splitlines())) <= 28

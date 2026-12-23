@@ -19,7 +19,8 @@ a native metric observation.
 The normal results table displays numeric fields from small, locally available,
 checksum-verified JSON artifacts under ARTIFACT VALUES. METRICS shows the last
 recorded native value per stage and metric; the measurements collection shows
-the full history. Empty evidence columns are omitted. Use `--details` for the
+the full history. Empty evidence columns and JSON receipt fields already represented by an exact
+matching named metric are omitted. Use `--details` for the
 original JSON. These values are not converted into native measurements, and the
 preview never downloads remote payloads.
 
