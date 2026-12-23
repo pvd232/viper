@@ -420,6 +420,16 @@ def render_environment(diagnosis: PythonEnvironmentDiagnosis) -> str:
     return "\n".join(lines)
 
 
+def metric_lines(metric: CatalogMeasurement) -> tuple[str, ...]:
+    """Keep named measurements readable without discarding their field identities."""
+    name = f"{metric.stage_id}.{metric.metric_id}"
+    if isinstance(metric.value, dict):
+        return tuple(
+            f"{name}.{field}={value:.7g}" for field, value in metric.value.items()
+        )
+    return (f"{name}={metric.value}",)
+
+
 def render_catalog_page(
     page: CatalogPage[CatalogRun]
     | CatalogPage[CatalogResult]
@@ -490,8 +500,9 @@ def render_catalog_page(
                 *(
                     (
                         tuple(
-                            f"{metric.stage_id}.{metric.metric_id}={metric.value}"
+                            line
                             for metric in item.latest_measurements
+                            for line in metric_lines(metric)
                         )
                         or "-",
                     )
