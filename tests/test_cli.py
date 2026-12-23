@@ -30,6 +30,7 @@ from viper.api import (
     dispatch,
     result_json_bytes,
 )
+from viper.artifact_values import ArtifactPointer
 from viper.catalog import (
     Catalog,
     CatalogArtifact,
@@ -1416,10 +1417,56 @@ def test_selected_results_preview_verified_local_json(tmp_path, capsys, monkeypa
     other.mkdir()
     assert main(["catalog", "results", str(run.run_id), "--root", str(other)]) == 0
     assert "atlas.hold=0.632" in capsys.readouterr().out
+    destination = tmp_path / "evidence"
+    assert main([*command, "--output", str(destination)]) == 0
+    ledger = json.loads((destination / "results.json").read_text())
+    receipt = ledger["results"][0]["citations"][0]["json_members"][0]
+    assert receipt["status"] == "verified_local"
+    assert receipt["content"] == '{"hold":0.632,"tune":0.669}'
+    capsys.readouterr()
     for location in store.registry.locations(member):
         (tmp_path / location.path).unlink(missing_ok=True)
     assert main([*command, "--details"]) == 0
     assert "Verified local JSON unavailable." in capsys.readouterr().out
+
+
+def test_results_export_cites_every_page_without_overwriting(tmp_path, capsys):
+    """Export all indexed runs even with a single-row query page."""
+    first = catalog_artifact(
+        tmp_path, completed_at=datetime.now(UTC) - timedelta(hours=1)
+    )
+    second = catalog_artifact(
+        tmp_path,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        completed_at=datetime.now(UTC) - timedelta(hours=2),
+    )
+    output = tmp_path / "paper" / "evidence"
+    command = [
+        "catalog",
+        "results",
+        "--since",
+        "24h",
+        "--limit",
+        "1",
+        "--root",
+        str(tmp_path),
+        "--output",
+        str(output),
+    ]
+    assert main(command) == 0
+    assert "Exported 2 runs" in capsys.readouterr().out
+    data = (output / "results.json").read_bytes()
+    results = json.loads(data)["results"]
+    assert {row["run"]["run_id"] for row in results} == {first.run_id, second.run_id}
+    for row in results:
+        citation = ArtifactPointer.model_validate(row["citations"][0]["pointer"])
+        assert citation.run.sha256 == row["run"]["run"]["sha256"]
+        assert citation.artifact.artifact_name == row["outputs"][0]["artifact_name"]
+    assert main(command) == 1
+    assert "refusing to replace" in capsys.readouterr().err
+    assert (output / "results.json").read_bytes() == data
+    assert main(["catalog", "runs", "--output", str(output)]) == 1
+    assert "--output requires catalog results" in capsys.readouterr().err
 
 
 def test_metric_receipt_only_suppresses_exact_native_duplicate():

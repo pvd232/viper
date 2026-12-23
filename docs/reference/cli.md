@@ -24,6 +24,17 @@ matching named metric are omitted. Use `--details` for the
 original JSON. These values are not converted into native measurements, and the
 preview never downloads remote payloads.
 
+To cite results for a paper, export the selected cohort with
+`viper catalog results --since 24h --output paper/evidence`.
+
+This writes `paper/evidence/results.json` with every matching indexed run,
+its native metric observations and benchmark references, and an `ArtifactPointer`
+for each output. Small (up to 8 KiB) checksum-verified local JSON members are
+included verbatim; unavailable or oversized members are explicitly labeled.
+No payload is downloaded, no retention policy changes, and different existing
+ledger bytes are never overwritten. Citations identify evidence; named benchmark
+selections additionally retain the history of selection decisions.
+
 Date bounds refer to **run completion**. `--date today` or `--date 2026-12-23`
 selects a local calendar day; `--since yesterday` starts at the previous local
 midnight; `--until` excludes its cutoff. Multiple date and tag filters intersect.

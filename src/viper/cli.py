@@ -63,6 +63,7 @@ from .api import (
     dispatch,
     result_json_bytes,
 )
+from .artifact_values import ArtifactPointer, StageArtifactRef
 from .catalog import (
     ArtifactQuery,
     BenchmarkQuery,
@@ -75,7 +76,7 @@ from .inspection import Change, RunLineage
 from .references import resolve_snapshot_file_ref
 from .repository import RootError, find_root
 from .runtime import PythonEnvironmentDiagnosis
-from .serialization import document_digest
+from .serialization import document_digest, write_synchronized
 from .storage import ArtifactStore
 
 RootArg = Literal["root", "left_root", "right_root"]
@@ -885,6 +886,13 @@ def build_parser() -> ArgumentParser:
         default=argparse.SUPPRESS,
         help="exact artifact path relative to the workspace",
     )
+    catalog.add_argument(
+        "--output",
+        type=Path,
+        dest="results_output",
+        help="export matching results and citations to DIR/results.json",
+        metavar="DIR",
+    )
     _add_catalog_filters(catalog, "catalog")
     catalog.epilog = (
         "Collections: artifacts, runs, results, measurements, benchmarks\n\n"
@@ -1363,6 +1371,14 @@ def _catalog_command(values: dict[str, Any]) -> str:
                 add("path", logical)
             selectors = []
     kind = kind or "artifacts"
+    if values.pop("results_output", None) is not None:
+        if kind != "results":
+            raise CliParseError("--output requires catalog results")
+        if values.get("offset") is not None or query.get("cursor") is not None:
+            raise CliParseError(
+                "--output exports all matching results; omit pagination offsets"
+            )
+        query.setdefault("completed_before", datetime.now(UTC).isoformat())
     if kind in {"runs", "results"} and "run_ids" in values:
         raise CliParseError(f"run IDs are positional in catalog {kind}")
     if selectors:
@@ -1773,6 +1789,87 @@ def _result_json_output(
                     )
         values[document_digest(item.run.run)] = tuple(fields)
     return values, tuple(sections)
+
+
+def _export_results(
+    output: Path, response: SearchResultsSuccess, payload: dict[str, Any]
+) -> SearchResultsSuccess | ViperFailure:
+    """Export indexed evidence and compact local JSON without hydrating payloads."""
+    items = list(response.result.items)
+    warnings = list(response.warnings)
+    cursor = response.result.next_cursor
+    seen = set()
+    while cursor is not None:
+        if cursor in seen:
+            raise ValueError("catalog returned a repeated cursor")
+        seen.add(cursor)
+        page = dispatch(
+            "search_results",
+            {**payload, "query": {**payload["query"], "cursor": cursor}},
+        )
+        if isinstance(page, ViperFailure):
+            return page
+        assert isinstance(page, SearchResultsSuccess)
+        items.extend(page.result.items)
+        warnings.extend(page.warnings)
+        cursor = page.result.next_cursor
+    if len({document_digest(item.run.run) for item in items}) != len(items):
+        raise ValueError("catalog changed during export; retry the query")
+    store = None
+    results = []
+    for item in items:
+        citations = []
+        for artifact in item.outputs:
+            pointer = ArtifactPointer(
+                run=artifact.run,
+                artifact=StageArtifactRef(
+                    stage_id=artifact.stage_id, artifact_name=artifact.artifact_name
+                ),
+            )
+            members = []
+            for member in artifact.files:
+                if not member.file.path.endswith(".json"):
+                    continue
+                record = {"path": member.file.path, "sha256": member.file.sha256}
+                if member.file.bytes > 8 * 1024:
+                    record["status"] = "size_limit"
+                else:
+                    try:
+                        if store is None:
+                            store = ArtifactStore(payload.get("root"))
+                        raw, _ = store.read_local(
+                            resolve_snapshot_file_ref(member.snapshot, member.file)
+                        )
+                        json.loads(raw)
+                        # Retain exact source text without rounding numeric values.
+                        record.update(
+                            status="verified_local", content=raw.decode("utf-8")
+                        )
+                    except (OSError, ValueError, RuntimeError):
+                        record["status"] = "unavailable"
+                members.append(record)
+            citations.append(
+                {"pointer": pointer.model_dump(mode="json"), "json_members": members}
+            )
+        results.append({**item.model_dump(mode="json"), "citations": citations})
+    # A single immutable ledger preserves the selection and exact evidence identities.
+    ledger = {
+        "query": {
+            k: v for k, v in payload["query"].items() if k not in {"cursor", "limit"}
+        },
+        "results": results,
+        "warnings": warnings,
+    }
+    write_synchronized(
+        output / "results.json",
+        (json.dumps(ledger, indent=2, default=str) + "\n").encode(),
+    )
+    return response.model_copy(
+        update={
+            "result": CatalogPage[CatalogResult](items=tuple(items)),
+            "warnings": tuple(warnings),
+        }
+    )
 
 
 def _render(
@@ -2198,6 +2295,25 @@ def main(argv: list[str] | None = None) -> int:
                 result = dispatch(operation, payload)
         else:
             result = dispatch(operation, payload)
+    if (
+        isinstance(result, SearchResultsSuccess)
+        and getattr(parsed, "results_output", None) is not None
+    ):
+        try:
+            result = _export_results(parsed.results_output, result, payload)
+        except (OSError, ValueError, RuntimeError) as exc:
+            result = ViperFailure(
+                operation=operation,
+                origin="cli",
+                code="invalid_request",
+                message=str(exc),
+            )
+        if isinstance(result, SearchResultsSuccess) and not parsed.json_output:
+            print(
+                f"Exported {len(result.result.items)} runs to "
+                f"{parsed.results_output / 'results.json'}"
+            )
+            return 0
     if isinstance(result, CompareRunsSuccess) and parsed.summary_output is not None:
         _write_json_sidecar(parsed.summary_output, _compare_runs_summary(result))
     completion_times = None
