@@ -64,7 +64,7 @@ def _bib_text(text: str) -> str:
 
 def _citation_key(ref: o.ArtifactRef) -> str:
     """Give a compact display key; the full reference remains authoritative."""
-    return f"viper:{document_digest(ref)[:16]}"
+    return f"vp:{document_digest(ref)[:8]}"
 
 
 def _bib_digest(digest: str) -> str:

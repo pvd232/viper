@@ -1552,9 +1552,9 @@ def test_citations_bind_exact_numeric_fields_and_definition(tmp_path, monkeypatc
     assert bib.count(b"@misc{") == 3
     assert b"Value 0.67" in bib and b"Value -0.0" in bib
     assert b"metric definition" in bib
-    assert all(len(key) == 22 and key.startswith("viper:") for key in entries)
+    assert all(len(key) == 11 and key.startswith("vp:") for key in entries)
     monkeypatch.setattr(
-        publication, "_citation_key", lambda ref: "viper:0000000000000000"
+        publication, "_citation_key", lambda ref: "vp:00000000"
     )
     with pytest.raises(VerificationError, match="citation key collision"):
         publication.citations((view,), root=tmp_path)
