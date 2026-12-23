@@ -7,90 +7,66 @@
 **Contract status:** CFO-REQ-11–CFO-REQ-17 and CFO-PB-10–CFO-PB-14 are
 proposed. Existing completion evidence does not establish them.
 
-The owner approved public Hugging Face dataset repositories for registered
-scientific data and selected `vp save` as the lifecycle entrypoint. The design
-extends the existing Cloud Offload owners; it does not introduce another
-artifact queue, inventory, manifest, provider, retry journal, copy receipt,
-resolver, backing registry, status authority or cleanup decision. The
-[change-impact analysis](cloud-offload-hf-continuation-impact.md) fixes one Asia
-GPU scenario, records the current and proposed paths, and owns the exact path
-dispositions.
+`vp save` copies run outputs to a bucket in the worker's region. Viper records
+the final file list, then VP may delete the GPU. A regional CPU worker publishes
+those files to an approved public Hugging Face dataset. Viper deletes only the
+GCS object generations it recorded and verified.
 
-### One-time migration prelude
+- **Staged:** the recorded GCS generations are verified.
+- **Handed off:** the HF operation for the same closed inventory is durable.
+- **Published:** the pinned HF backing is verified.
+- **Cleaned:** the recorded GCS generations were deleted.
 
-1. Inventory every generation in the selected projects/buckets and freeze all
-   authoritative registered Viper roots. Eligible unregistered scientific data
-   must be verified-imported into the same registry or explicitly excluded.
-   Report bytes, objects, locations and a timestamped bounded GCP cost range.
-2. Map eligible roots to deployment-allowlisted public HF dataset owners/repos.
-   Exclude VP recovery, credentials, logs, control journals, temporary and
-   noncurrent data; never infer artifact membership from bucket layout.
-3. Run one canary through the existing `PromotionInventory` → `CopyRequest` →
-   `copy_graphs()` → `PublicationJournal` → `HuggingFaceProvider` path. Verify
-   its existing `SnapshotCopy`, discovery records, `verified.json` and
-   `result.json`.
-4. Cold-restore the canary into a clean Asia workspace with original GCS access
-   blocked. Migrate the remainder in bounded resumable batches only after this
-   passes.
-5. Switch the ordinary resolver to verified pinned HF backings only after a
-   predeclared duration/run-count parity window has zero mismatches and zero
-   required GCS reads. Preserve original references. Physical deletion requires
-   separate exact-generation ownership adjudication.
+These are existing facts plus one cleanup field, not a second status enum.
 
-### Ongoing lifecycle
+### Migrate existing data
 
-Stage A remains `viper.api.save` and native Viper publication, but
-`SaveResult.complete` is not release proof. Stage A writes existing Viper state
-directly to one exclusive durable POSIX volume. After VP's final selected
-inventory stabilizes, one Viper `seal_and_admit_continuation()` transaction
-binds its inventory digest, GCS versions and public HF target, then publishes a
-commit marker. The portable `CopyRequest` uses a semantic publication key that
-excludes mount path and transfer limits. Normal release follows this atomic
-acceptance; CPU startup and final HF completion remain asynchronous.
+1. List every object generation in the selected buckets. Import eligible public
+   scientific data into Viper or record why it is excluded. Report bytes,
+   locations and a bounded GCP transfer-cost estimate.
+2. Copy one canary with the existing `CopyRequest` and `copy_graphs()` path.
+   Restore it in Asia with GCS access blocked.
+3. Copy the remaining registered data in bounded batches. Use pinned HF commits.
+4. Remove a GCS generation only after every selected graph restores from HF and
+   the declared parity window has no mismatches or required GCS reads.
 
-An independent reconciler starts regional CPU compute. Its envelope owns only
-lease/fence/attempt orchestration around the canonical request. Repository-level
-serialization and HF `parent_commit` handle concurrent writers. It invokes the same `copy_graphs()`, `PublicationJournal` and
-`HuggingFaceProvider`. Existing
-`progress.json`, `verified.json`, `result.json`, `SnapshotCopy` and discovery
-records remain authoritative. The controller may not create a second member
-manifest, upload receipt, provider or retry state machine.
+VP recovery archives, credentials, logs and temporary files remain private.
 
-Remote deletion does not exist in the current implementation. The amendment
-extends Viper's single retention decision with the existing journal version map,
-existing publication-source pins and GCS `delete_if_generation_matches`; the controller never deletes.
-Only a newly dedicated staging bucket may disable soft delete/versioning.
-Bucket/prefix deletion, legacy/external data, siblings and blind TTL deletion
-remain forbidden.
+### Save a new run
 
-### Ownership across repositories
+Normal release first quiesces workload writers. One `save(handoff=True)` call
+closes the artifact-registration epoch, publishes and verifies
+it in regional GCS, then durably admits an ordinary HF `Operation` for the same
+inventory. Registration after closure fails until a new save epoch opens. A
+lost response recovers the same operation. VP may then
+release the GPU. This reuses `Operation`, `PublicationJob`,
+`PublicationJournal` and the existing publication worker; live runs never use
+the migration-only `CopyRequest` path.
 
-| Owner | Amendment responsibility |
+VP requests the regional CPU worker only after handoff. Failed startup retries
+from a separate surviving disk and the GCS copy. A zonal disk stays in one zone;
+a regional disk uses a replica zone; either is auto-delete-disabled and transfers
+from the GPU to exactly one CPU writer.
+The worker resumes the HF operation. `HuggingFaceProvider` checks the public dataset target, uses the
+explicit Secret Manager token, serializes writes to each repository and stores
+retry time instead of sleeping on a rate limit. Commit recovery advances a
+stale parent only after confirming that no matching manifest was committed.
+
+Each HF job records the digest of the GCS copy that supplied it. Cleanup follows
+that digest to the saved generation map, then calls
+`GcsProvider.delete(reference, generation)` through the existing retention
+check. A replacement generation, sibling object or external bucket survives.
+`PublicationStatus.cleaned` reports whether cleanup finished.
+
+| Owner | Responsibility |
 | --- | --- |
-| Viper `save_workspace`, `PublicationSession`, `Operation` and `PublicationJob` | Existing artifact admission and exact regional GCS publication. |
-| Viper `CopyRequest`, `copy_graphs`, `PublicationJournal` and `HuggingFaceProvider` | Existing exact GCS-to-HF publication, lost-response recovery and byte verification. |
-| Viper `StorageRegistry`, discovery, `ArtifactStore`, `RunFetcher` and retention worker | Existing backing registration, pinned restoration, status and cleanup eligibility. |
-| VP `save`, `save_one`, `save_before_release`, `manage`, `save_project`, `publications` and `save_viper` | Existing save/release/preemption entrypoint, regional resource orchestration and presentation of Viper state. |
-| Managed regional controller | Proposed disposable compute; lease/fence invocation only. Durable artifact state remains in the persistent Viper workspace. |
+| Viper | Artifact inventory, publication, verification, restore and deletion. |
+| VP | VM lifecycle, regional bucket/disk/worker provisioning and display of Viper status. |
 
-VP recovery tarballs remain private recovery state. They are neither Viper
-artifacts nor inputs to public HF publication.
-
-The [failure analysis](cloud-offload-hf-failure-analysis.md) records only
-source-demonstrable defects and their focused observers. Formal claims are
-deferred until exact propositions and runtime decoders exist.
-
-### Amendment ContractTarget map
-
-| Requirement | PairBlock | Exact planned surface | Planned check | Evidence |
-| --- | --- | --- | --- | --- |
-| CFO-REQ-11 | CFO-PB-10 | `PromotionInventory`, verified import, migration planner | CFO-VR-16 | open |
-| CFO-REQ-12 | CFO-PB-11 | semantic publication key; durable volume; atomic seal/admit | CFO-VR-17 | open |
-| CFO-REQ-13 | CFO-PB-12 | VP final selection, region check and emergency observer | CFO-VR-18 | open |
-| CFO-REQ-14 | CFO-PB-13 | reconciler; `copy_graphs`; HF CAS/rate-limit/credential boundary | CFO-VR-19 | open |
-| CFO-REQ-15 | CFO-PB-13 | existing version map/source pins; generation delete; cleanup flag | CFO-VR-20 | open |
-| CFO-REQ-16 | CFO-PB-14 | pinned-backing resolver, full cold restore and declared parity window | CFO-VR-21 | open |
-| CFO-REQ-17 | CFO-PB-10–14 | Viper/VP ownership inventories | CFO-VR-22 | open |
+The [failure analysis](cloud-offload-hf-failure-analysis.md) maps each planned
+change to a source-level counterexample and focused test. The
+[change-impact analysis](cloud-offload-hf-continuation-impact.md) shows the
+integrated execution path.
 
 ## Claim
 
@@ -202,9 +178,9 @@ The retained [final fast-gate log](../evidence/cloud-offload-implementation-2026
 | CFO-REQ-09 | PB05, PB06, PB07 | Recovery, portable copies and honest completion. |
 | CFO-REQ-10 | PB08, PB09 | Shared storage ownership; measured size increase accepted by the owner. |
 | CFO-REQ-11 | PB10 | Frozen public-data migration inventory, canary and cold restore through the existing cross-host path. |
-| CFO-REQ-12 | PB11 | Durable managed acceptance of the canonical CopyRequest after verified regional publication. |
+| CFO-REQ-12 | PB11 | Ordinary HF Operation admitted after verified regional GCS publication. |
 | CFO-REQ-13 | PB12 | `vp save`, release, scheduled-save and Spot-rescue integration in VP. |
-| CFO-REQ-14 | PB13 | Fenced managed execution through the existing Viper HF publication owners. |
-| CFO-REQ-15 | PB13 | Canonical status, recovery and staging cleanup through existing retention authority. |
+| CFO-REQ-14 | PB13 | Existing publication worker running on regional CPU with hardened HF writes. |
+| CFO-REQ-15 | PB13 | Generation-safe staging cleanup through existing retention. |
 | CFO-REQ-16 | PB14 | Bulk migration, pinned-HF recovery, parity window and GCS cutover. |
 | CFO-REQ-17 | PB11, PB12, PB13 | One lifecycle authority with no duplicate artifact machinery. |

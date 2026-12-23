@@ -13,9 +13,9 @@ The user applied the initial blocks by hand, then authorized autonomous completi
 | PB08 | End-to-end validation and duplicate-owner retirement are recorded; the measured code-size increase is accepted by the owner. PB02–PB07 obsolete preparation mirrors have been retired separately from maintained runtime/test size. |
 | PB09 | JEP native adapter is committed at `e2285b8`, with final dependency pin `d44073e`; 47 CPU cases plus 4 subtests and Pyrefly pass. Cross-repository reduction remains unmet. |
 | PB10 | **Proposed.** Freeze the registered public-data GCS inventory, report transfer cost, and pass an exact-copy public-HF canary plus blocked-GCS cold restore through the existing promotion path. |
-| PB11 | **Proposed.** Durably admit the canonical `CopyRequest` after verified regional GCS publication without adding artifact lifecycle ownership. |
+| PB11 | **Proposed.** Admit an ordinary HF-target Operation after verified regional GCS publication. |
 | PB12 | **Proposed.** Extend the existing VP save/release/scheduled-save/Spot-rescue path to require verified regional persistence and durable continuation acceptance before normal worker deletion. |
-| PB13 | **Proposed.** Run the existing `copy_graphs` payload under a fenced regional lease, verify public HF through existing owners, and route staging cleanup through the existing retention decision. |
+| PB13 | **Proposed.** Run the existing publication worker on regional CPU, harden HF writes, and delete only recorded GCS generations. |
 | PB14 | **Proposed.** Execute bounded bulk migration, pinned-HF cold recovery, dual-read parity and GCS cutover with retained runtime evidence. |
 
 Native integration is committed at `1b8ed60`, its recovery repair at `c869ea6`, cleanup at `95a2420`, consolidation at `59c381d`, Git source verification at `c83af457`, and its final inventory repair at `df10a3e`. The proof uses the existing registry and publisher and adds no public reference or receipt fields. [Viper PR 24](https://github.com/pvd232/viper/pull/24) and [JEP PR 26](https://github.com/pvd232/JEP/pull/26) are drafts. The Viper PR targets `main` at `f659faf`; the JEP PR targets `feature/jep-viper-publication-adapter-20261120` at `c2f9716`.
@@ -28,11 +28,10 @@ The retained [Viper fast-gate log](../../evidence/cloud-offload-implementation-2
 
 ## Acceptance still open
 
-CFO-REQ-11 through CFO-REQ-17 and PB10–PB14 are proposed by the 2026-12-23 public-HF continuation amendment. They have no implementation, proof, runtime acceptance or completion receipt. Existing Cloud Offload evidence does not establish them. Their accepted owner boundary is Viper for artifacts and VP for compute lifecycle; implementation must preserve the existing Stage-A and Stage-B owners and must not add a third artifact queue/journal, alternate manifest, provider, receipt, registry, resolver, status authority or cleanup decision. The first proposed execution plan is [CFO-PB-10](CFO-PB-10/plan.toml); formal loader validation remains open.
+CFO-REQ-11 through CFO-REQ-17 and PB10–PB14 remain proposed. Existing evidence does not establish them. Live runs reuse ordinary Viper Operations and the existing publication worker; `CopyRequest` remains migration-only. Viper owns artifacts and VP owns compute. The first proposed execution plan is [CFO-PB-10](CFO-PB-10/plan.toml); loader validation remains open.
 
 The [source-grounded failure analysis](../../contracts/cloud-offload-hf-failure-analysis.md)
-supersedes speculative controller mechanisms. Implementation is limited to its
-eleven reproducible observers and the corresponding minimal repairs.
+limits implementation to ten reproducible failures and their smallest repairs.
 
 CFO-REQ-10 requires maintained source/test reduction for Viper and JEP separately and combined. The source-hashed count snapshot records combined maintained source/test growth. The original numeric condition remains unmet; the owner exception accepts the size increase and removes it as a release blocker. Removing obsolete planning mirrors cannot make this condition pass. [The retained count report](../../evidence/cloud-offload-implementation-20261125/review-10/README.md) records Viper runtime +5,076 and tests +5,636; JEP runtime -90 and tests +141; combined +10,763 maintained lines. Viper source is frozen at `df10a3e`; JEP counted source matches `e2285b8` and the report records current head `d44073e`. The earlier +9,937 snapshot is historical.
 

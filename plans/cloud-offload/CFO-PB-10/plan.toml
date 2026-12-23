@@ -4,7 +4,7 @@ contract_id = "cloud-offload"
 pair_block_id = "CFO-PB-10"
 status = "proposed"
 baseline_revision = "529134829cf78ec12aec22fea45511b6e290dce5"
-contract_sha256 = "4d3edd47ac9a162c99f245d9042326285cb1b3a7cd14cb3415ce9e2b6f3e3e6a"
+contract_sha256 = "6efd6624cef5ab8e9c81902be797c7e7df8c2bb717bf81bac5248d635929c6e3"
 
 requirement_ids = ["CFO-REQ-11", "CFO-REQ-17"]
 
@@ -25,8 +25,8 @@ planned_symbols = ["CopyRequest", "copy_graphs", "PublicationJournal", "RunFetch
 
 [[gates]]
 id = "structural"
-command = "python -m pytest tests/test_gcp_hf_migration.py tests/test_publication_ownership.py"
-expected = "All CFO-VR-16 and CFO-VR-22 positive and rejection cases pass."
+command = "python -m pytest tests/test_gcp_hf_migration.py"
+expected = "The migration plan, rejection table, canary restore and cutover cases pass."
 
 [[gates]]
 id = "runtime"
