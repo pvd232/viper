@@ -7,7 +7,7 @@ from typing import NoReturn
 import pytest
 
 from tests.fixtures import catalog_artifact
-from viper._cli_render import render_artifact_status, render_execution
+from viper._cli_render import CliFormatter, render_artifact_status, render_execution
 from viper._cloud import LocalSource
 from viper._progress import Reporter, active, machine_output, reporting, transfer
 from viper.api import StatusSuccess
@@ -194,7 +194,7 @@ def test_status_page_preserves_all_run_ids_and_continuation(observed_status) -> 
     assert observed_status.artifact.run_id in rendered
     assert other_run in rendered
     assert rendered.count("Workspace default:") == 1
-    assert rendered.endswith("Next page: --offset 20")
+    assert rendered.startswith("\n") and rendered.endswith("Next page: --offset 20\n")
     assert (
         render_artifact_status(CatalogPage[ArtifactStorageStatus](items=()))
         == "No matching artifacts."
@@ -413,3 +413,10 @@ def test_human_receipt_contains_stage_and_observed_time(tmp_path: Path) -> None:
         and "load" in shown
         and "stage execution started" in shown
     )
+
+
+def test_structured_cli_padding_and_section_spacing() -> None:
+    """Adjacent sections and table edges receive exactly one blank line."""
+    formatted = CliFormatter.blocks("Heading\n  value\n", "\nNext section")
+    assert formatted == "\nHeading\n  value\n\nNext section\n"
+    assert CliFormatter.page("RUN ID\nrun", None) == "\nRUN ID\nrun\n"

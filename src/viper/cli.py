@@ -17,13 +17,13 @@ from typing import Any, Literal, NoReturn
 
 from . import _benchmark_cli
 from ._cli_render import (
+    CliFormatter,
     ExecutionReceipt,
     render_artifact_status,
     render_artifacts,
     render_catalog_page,
     render_environment,
     render_execution,
-    render_fields,
 )
 from ._deferred import mcp
 from ._progress import machine_output
@@ -71,9 +71,11 @@ from .catalog import (
     _query_key,
 )
 from .inspection import Change, RunLineage
+from .references import resolve_snapshot_file_ref
 from .repository import RootError, find_root
 from .runtime import PythonEnvironmentDiagnosis
 from .serialization import document_digest
+from .storage import ArtifactStore
 
 RootArg = Literal["root", "left_root", "right_root"]
 
@@ -1573,7 +1575,7 @@ def _render_lineage(graph: RunLineage, focus: tuple[str, str] | None) -> str:
                 if edge.target == current and edge.source not in selected:
                     selected.add(edge.source)
                     pending.append(edge.source)
-    lines = [render_fields("Verified lineage", ("Run", graph.run_id))]
+    lines = [CliFormatter.fields("Verified lineage", ("Run", graph.run_id))]
     for node in graph.nodes:
         if node.node_id not in selected or node.kind != "stage":
             continue
@@ -1654,6 +1656,37 @@ def _next_catalog_page(
     return shlex.join(result)
 
 
+def _result_json_sections(
+    items: tuple[CatalogResult, ...], root: Path | None
+) -> tuple[str, ...]:
+    """Preview compact local JSON output bytes without downloading artifacts."""
+    sections = []
+    remaining = 32 * 1024
+    for item in items:
+        for artifact in item.outputs:
+            for member in artifact.files:
+                if not member.file.path.endswith(".json"):
+                    continue
+                title = (
+                    f"JSON artifact: {artifact.stage_id}.{artifact.artifact_name}"
+                    f" ({item.run.run_id})"
+                )
+                if member.file.bytes > min(8 * 1024, remaining):
+                    sections.append(f"{title}\n  Preview omitted (size limit).")
+                    continue
+                reference = resolve_snapshot_file_ref(member.snapshot, member.file)
+                try:
+                    raw, _ = ArtifactStore(root).read_local(reference)
+                    value = json.loads(raw)
+                except (OSError, ValueError, RuntimeError):
+                    sections.append(f"{title}\n  Verified local JSON unavailable.")
+                    continue
+                remaining -= len(raw)
+                lines = json.dumps(value, indent=2).splitlines()
+                sections.append(title + "\n" + "\n".join(f"  {line}" for line in lines))
+    return tuple(sections)
+
+
 def _render(
     result: APIModel,
     *,
@@ -1661,6 +1694,7 @@ def _render(
     completion_times: dict[str, datetime] | None = None,
     show_paths: bool = False,
     next_page: str | None = None,
+    sections: tuple[str, ...] = (),
 ) -> int:
     """Write one result to its declared channel and return an exit status."""
     if json_output:
@@ -1689,7 +1723,9 @@ def _render(
         | SearchMeasurementsSuccess
         | SearchBenchmarksSuccess,
     ):
-        print(render_catalog_page(result.result, next_page=next_page))
+        print(
+            render_catalog_page(result.result, next_page=next_page, sections=sections)
+        )
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
     elif isinstance(result, (CatalogTagsSuccess, CatalogTagSuccess)):
@@ -1697,7 +1733,7 @@ def _render(
             print("No tags")
         else:
             print(
-                render_fields(
+                CliFormatter.fields(
                     "Tags",
                     *(
                         (name, f"{len(ids)} {'run' if len(ids) == 1 else 'runs'}")
@@ -1707,7 +1743,7 @@ def _render(
             )
     elif isinstance(result, ArtifactPolicySuccess):
         print(
-            render_fields(
+            CliFormatter.fields(
                 "Artifact policy",
                 (
                     "Artifact",
@@ -1725,31 +1761,29 @@ def _render(
         result, CatalogPullSuccess | CatalogRebuildSuccess | CatalogScanSuccess
     ):
         catalog = result.result
-        print(
-            render_fields(
+        receipt = [
+            CliFormatter.fields(
                 "Catalog",
                 ("Accepted", catalog.accepted),
                 ("Rejected", catalog.rejected),
                 ("Database", catalog.database),
             )
-        )
+        ]
         if isinstance(result, CatalogScanSuccess):
             scan = result.result
-            print()
-            print(
-                render_fields(
-                    "Journal references",
-                    ("Total", scan.journal_references),
-                    ("Already indexed", scan.already_indexed),
-                )
-            )
-            print()
-            print(
-                render_fields(
-                    "Local terminals",
-                    ("Total", scan.terminal_files),
-                    ("Without inventory", len(scan.unregistered)),
-                    ("Without journal reference", len(scan.unjournaled)),
+            receipt.extend(
+                (
+                    CliFormatter.fields(
+                        "Journal references",
+                        ("Total", scan.journal_references),
+                        ("Already indexed", scan.already_indexed),
+                    ),
+                    CliFormatter.fields(
+                        "Local terminals",
+                        ("Total", scan.terminal_files),
+                        ("Without inventory", len(scan.unregistered)),
+                        ("Without journal reference", len(scan.unjournaled)),
+                    ),
                 )
             )
             if show_paths:
@@ -1758,14 +1792,15 @@ def _render(
                     ("Without journal reference", scan.unjournaled),
                 ):
                     if paths:
-                        print(f"\n{label}")
-                        for path in paths:
-                            print(f"  {path}")
+                        receipt.append(
+                            "\n".join((label, *(f"  {path}" for path in paths)))
+                        )
+        print(CliFormatter.blocks(*receipt))
     elif isinstance(result, RunManySuccess):
         batch = result.result
         for entry in batch.runs:
             print(
-                render_fields(
+                CliFormatter.fields(
                     str(entry.run_id),
                     ("Variant", entry.variant_id),
                     ("Replicate", entry.replicate_id),
@@ -1786,7 +1821,7 @@ def _render(
                 print(f"  {check.status}: {check.target}\n    {check.message}")
     elif isinstance(result, VerifyRunSuccess):
         print(
-            render_fields(
+            CliFormatter.fields(
                 "Verified run",
                 ("Run", result.run_id),
                 ("Status", result.run_status),
@@ -1796,7 +1831,7 @@ def _render(
         )
     elif isinstance(result, VerifyBenchmarkSuccess):
         print(
-            render_fields(
+            CliFormatter.fields(
                 "Verified benchmark",
                 ("Benchmark", result.benchmark_id),
                 ("Status", result.benchmark_status),
@@ -1809,39 +1844,30 @@ def _render(
             print(f"  {file}")
     elif isinstance(result, WorkspaceStatusSuccess):
         status = result.result
-        print(
-            render_fields(
+        receipt = [
+            CliFormatter.fields(
                 "Workspace", ("Root", status.root), ("Destination", status.destination)
-            )
-        )
-        print()
-        print(
-            render_fields(
+            ),
+            CliFormatter.fields(
                 "Snapshots",
                 ("Tracked", status.snapshots),
                 ("Cloud-backed", status.resident),
                 ("Unsaved", status.unsaved),
-            )
-        )
-        print()
-        print(
-            render_fields(
+            ),
+            CliFormatter.fields(
                 "Publication",
                 ("Active", status.active_operations),
                 ("Pending", status.pending_operations),
                 ("Failed", status.failed_operations),
-            )
-        )
-        print()
-        print(
-            render_fields(
+            ),
+            CliFormatter.fields(
                 "Ontology",
                 ("Records", status.ontology_records),
                 ("Bindings", status.ontology_bindings),
                 ("Unpacked records", status.ontology_unsaved_records),
                 ("Unpacked bindings", status.ontology_unsaved_bindings),
-            )
-        )
+            ),
+        ]
         if (
             status.unsaved
             or status.pending_operations
@@ -1849,30 +1875,36 @@ def _render(
             or status.ontology_unsaved_records
             or status.ontology_unsaved_bindings
         ):
-            print("Run viper save to publish pending artifacts.")
+            receipt.append("Run viper save to publish pending artifacts.")
+        print(CliFormatter.blocks(*receipt))
     elif isinstance(result, SaveSuccess):
         saved = result.result
-        print(
-            render_fields(
+        receipt = [
+            CliFormatter.fields(
                 "Save",
                 ("Status", saved.status),
                 ("Already resident", saved.resident),
                 ("Snapshots needing save", saved.unsaved),
                 ("Pending publications", saved.pending_operations),
-            )
-        )
-        print()
-        print(
-            render_fields(
+            ),
+            CliFormatter.fields(
                 "Ontology delta",
                 ("Records", saved.ontology_records),
                 ("Bindings", saved.ontology_bindings),
+            ),
+        ]
+        if saved.incomplete_operations:
+            receipt.append(
+                "\n".join(
+                    (
+                        "Incomplete",
+                        *(f"  {path}" for path in saved.incomplete_operations),
+                    )
+                )
             )
-        )
-        for path in saved.incomplete_operations:
-            print(f"  Incomplete: {path}")
         if saved.status == "plan":
-            print("Preview only. Run viper save to publish.")
+            receipt.append("Preview only. Run viper save to publish.")
+        print(CliFormatter.blocks(*receipt))
     elif isinstance(result, Response) and result.operation in {
         "build_paper",
         "verify_paper",
@@ -2147,6 +2179,13 @@ def main(argv: list[str] | None = None) -> int:
                             f"\n  manifest sha256: {item.run.sha256}"
                         )
                         print(f"  environment sha256:{item.env_sha256}")
+    sections = (
+        _result_json_sections(result.result.items, payload.get("root"))
+        if not parsed.json_output
+        and isinstance(result, SearchResultsSuccess)
+        and (payload["query"].get("run_ids") or getattr(parsed, "show_paths", False))
+        else ()
+    )
     next_page = (
         _next_catalog_page(arguments, payload["query"], result.result.next_cursor)
         if not parsed.json_output
@@ -2168,6 +2207,7 @@ def main(argv: list[str] | None = None) -> int:
         completion_times=completion_times,
         show_paths=getattr(parsed, "show_paths", False),
         next_page=next_page,
+        sections=sections,
     )
 
 

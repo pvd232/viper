@@ -862,6 +862,29 @@ class ArtifactStore:
         """Read the selected file and verify its byte count and SHA-256."""
         return self.read_resolved(reference, cloud=cloud)[0]
 
+    def read_local(self, reference: ResolvedFileRef) -> tuple[bytes, Path]:
+        """Read verified bytes and their path without fetching remote payloads."""
+        try:
+            resolved = self._resolve(
+                reference, as_bytes=True, cloud=None, local_only=True
+            )
+        except LocalStoreError:
+            source = snapshot_for(reference.stored_at)
+            if (
+                not self.allow_foreign_local
+                or not isinstance(source, LocalStageResultSnapshotRef)
+                or (
+                    source.workspace == self.repository_root
+                    and source.store == self.store
+                )
+            ):
+                raise
+            return local_artifact_store(source, targets=self.targets).read_local(
+                reference
+            )
+        assert isinstance(resolved, tuple)
+        return resolved
+
     def read_resolved(
         self,
         reference: ResolvedFileRef | StorageRef | str | Path,

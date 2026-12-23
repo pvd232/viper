@@ -16,6 +16,9 @@ line; list commands retain their tabular layout. JSON output is unchanged.
 metric per stage and metric ID, and benchmark evidence. Use `catalog measurements`
 for the full measurement history. An output file with scores is an artifact, not
 a native metric observation.
+Selecting run IDs or adding `--details` also displays small, locally available,
+checksum-verified JSON artifact values below the table. These are not converted
+into native measurements; the preview never downloads remote payloads.
 
 Date bounds refer to **run completion**. `--date today` or `--date 2026-12-23`
 selects a local calendar day; `--since yesterday` starts at the previous local

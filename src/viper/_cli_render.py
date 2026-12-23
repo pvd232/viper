@@ -44,28 +44,80 @@ def _text(value: str) -> str:
     return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in value)
 
 
-def render_fields(title: str, *fields: tuple[str, object]) -> str:
-    """Display a receipt section with one aligned field per line."""
-    width = max(len(label) for label, _ in fields)
-    return "\n".join(
-        [
-            title,
-            *(f"  {label:<{width}}  {_text(str(value))}" for label, value in fields),
+class CliFormatter:
+    """Compose human CLI sections with consistent whitespace and alignment."""
+
+    @staticmethod
+    def blocks(*sections: str, padded: bool = True) -> str:
+        """Separate nonempty blocks and pad structured output at both edges."""
+        content = "\n\n".join(
+            section.strip("\n") for section in sections if section.strip("\n")
+        )
+        return f"\n{content}\n" if padded and content else content
+
+    @staticmethod
+    def fields(title: str, *fields: tuple[str, object]) -> str:
+        """Display a receipt section with one aligned field per line."""
+        width = max(len(label) for label, _ in fields)
+        return "\n".join(
+            [
+                title,
+                *(
+                    f"  {label:<{width}}  {_text(str(value))}"
+                    for label, value in fields
+                ),
+            ]
+        )
+
+    @staticmethod
+    def table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
+        """Align complete values while keeping control characters inside their cells."""
+        cells = [tuple(_text(value) for value in row) for row in (headers, *rows)]
+        widths = [max(map(len, column)) for column in zip(*cells, strict=True)]
+        lines = [
+            "  ".join(
+                value.ljust(width) for value, width in zip(row, widths, strict=True)
+            ).rstrip()
+            for row in cells
         ]
-    )
+        if sys.stdout.isatty():
+            available = shutil.get_terminal_size().columns
+            if len(lines[0]) > available and rows:
+                # Keep every identity copyable; narrow terminals use labeled rows
+                # rather than clipping identifiers or wrapping table columns.
+                label_width = max(map(len, headers))
+                return "\n\n".join(
+                    "\n".join(
+                        f"{label:<{label_width}}  {value}"
+                        for label, value in zip(cells[0], row, strict=True)
+                    )
+                    for row in cells[1:]
+                )
+            lines.insert(1, "  ".join("─" * width for width in widths))
+        return "\n".join(lines)
 
-
-def _page(output: str, cursor: str | None, command: str | None = None) -> str:
-    """Append the shared continuation instruction to a human-readable page."""
-    if command is not None:
-        output += f"\n\nNext page: {command}"
-    elif cursor is not None:
-        offset = cursor.rpartition(":")[2]
-        if offset.isascii() and offset.isdecimal():
-            output += f"\n\nNext page: --offset {offset}"
-        else:
-            output += "\n\nMore results available; see JSON for the continuation."
-    return output
+    @classmethod
+    def page(
+        cls,
+        body: str,
+        cursor: str | None,
+        command: str | None = None,
+        *,
+        sections: tuple[str, ...] = (),
+        padded: bool = True,
+    ) -> str:
+        """Keep the continuation after all content and apply page spacing."""
+        footer = ""
+        if command is not None:
+            footer = f"Next page: {command}"
+        elif cursor is not None:
+            offset = cursor.rpartition(":")[2]
+            footer = (
+                f"Next page: --offset {offset}"
+                if offset.isascii() and offset.isdecimal()
+                else "More results available; see JSON for the continuation."
+            )
+        return cls.blocks(body, *sections, footer, padded=padded)
 
 
 def _experiment_path(run: RunFile) -> str:
@@ -105,33 +157,6 @@ def _remote_location(reference: ResolvedFileRef) -> str:
     )
 
 
-def _table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
-    """Align complete values while keeping control characters inside their cells."""
-    cells = [tuple(_text(value) for value in row) for row in (headers, *rows)]
-    widths = [max(map(len, column)) for column in zip(*cells, strict=True)]
-    lines = [
-        "  ".join(
-            value.ljust(width) for value, width in zip(row, widths, strict=True)
-        ).rstrip()
-        for row in cells
-    ]
-    if sys.stdout.isatty():
-        available = shutil.get_terminal_size().columns
-        if len(lines[0]) > available and rows:
-            # Keep every identity copyable; narrow terminals use labeled rows
-            # rather than clipping identifiers or wrapping table columns.
-            label_width = max(map(len, headers))
-            return "\n\n".join(
-                "\n".join(
-                    f"{label:<{label_width}}  {value}"
-                    for label, value in zip(cells[0], row, strict=True)
-                )
-                for row in cells[1:]
-            )
-        lines.insert(1, "  ".join("─" * width for width in widths))
-    return "\n".join(lines)
-
-
 def render_artifacts(
     page: CatalogPage[CatalogArtifact],
     completed_at: Mapping[str, datetime],
@@ -157,14 +182,14 @@ def render_artifacts(
             )
         )
     output = (
-        _table(
+        CliFormatter.table(
             ("ARTIFACT", "STAGE", "RUN", "EXPERIMENT PATH", "SIZE", "COMPLETED (UTC)"),
             rows,
         )
         if rows
         else "No matching artifacts."
     )
-    return _page("\n" + output if rows else output, page.next_cursor, next_page)
+    return CliFormatter.page(output, page.next_cursor, next_page, padded=bool(rows))
 
 
 def _remote_summary(status: ArtifactStorageStatus) -> str:
@@ -259,7 +284,9 @@ def render_artifact_status(
     statuses = status.items if isinstance(status, CatalogPage) else (status,)
     cursor = status.next_cursor if isinstance(status, CatalogPage) else None
     if not statuses:
-        return _page("No matching artifacts.", cursor, next_page)
+        return CliFormatter.page(
+            "No matching artifacts.", cursor, next_page, padded=False
+        )
     workspace = statuses[0].workspace
     default = "offload" if statuses[0].default_offload else "keep"
     lines = [
@@ -286,7 +313,7 @@ def render_artifact_status(
         ]
         lines.extend(
             (
-                _table(
+                CliFormatter.table(
                     (
                         "ARTIFACT",
                         "STAGE",
@@ -303,7 +330,7 @@ def render_artifact_status(
                 "",
             )
         )
-    return _page("\n".join(lines).rstrip(), cursor, next_page)
+    return CliFormatter.page("\n".join(lines).rstrip(), cursor, next_page)
 
 
 ExecutionReceipt = (
@@ -350,7 +377,7 @@ def render_execution(result: ExecutionReceipt) -> str:
         ]
         if result.publication_path:
             rows.append(("Publication", str(result.publication_path)))
-    return _table(("VIPER", "STATUS"), rows)
+    return CliFormatter.blocks(CliFormatter.table(("VIPER", "STATUS"), rows))
 
 
 def render_environment(diagnosis: PythonEnvironmentDiagnosis) -> str:
@@ -376,10 +403,13 @@ def render_catalog_page(
     | CatalogPage[CatalogBenchmark],
     *,
     next_page: str | None = None,
+    sections: tuple[str, ...] = (),
 ) -> str:
     """Give each scientific catalog a compact table with full immutable identifiers."""
     if not page.items:
-        return _page("No matching results.", page.next_cursor, next_page)
+        return CliFormatter.page(
+            "No matching results.", page.next_cursor, next_page, padded=False
+        )
     first = page.items[0]
     if isinstance(first, CatalogRun):
         headers = (
@@ -486,4 +516,9 @@ def render_catalog_page(
             if isinstance(item, CatalogBenchmark)
             for metric in item.metrics
         ]
-    return _page("\n" + _table(headers, rows), page.next_cursor, next_page)
+    return CliFormatter.page(
+        CliFormatter.table(headers, rows),
+        page.next_cursor,
+        next_page,
+        sections=sections,
+    )

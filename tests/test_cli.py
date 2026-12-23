@@ -32,7 +32,9 @@ from viper.api import (
 from viper.catalog import (
     Catalog,
     CatalogArtifact,
+    CatalogFile,
     CatalogPage,
+    CatalogResult,
     CatalogRun,
     CatalogScanResult,
 )
@@ -49,6 +51,7 @@ from viper.mcp import tool_registry
 from viper.publication import Paper
 from viper.references import CallableRef
 from viper.serialization import document_digest
+from viper.storage import ArtifactStore
 
 
 class _Distribution:
@@ -1370,3 +1373,45 @@ def test_catalog_continuation_preserves_advanced_filters_and_replaces_cursor(
     assert repeated is not None
     assert repeated.count("--offset") == 1
     assert repeated.endswith("--offset 5")
+
+
+def test_selected_results_preview_verified_local_json(tmp_path, capsys, monkeypatch):
+    """Inspect small JSON outputs without turning their values into measurements."""
+    artifact = catalog_artifact(tmp_path)
+    store = ArtifactStore(tmp_path)
+    snapshot = store.snapshot({"artifacts/scores.json": b'{"hold":0.632,"tune":0.669}'})
+    (member,) = store.snapshot_files(snapshot)
+    artifact = artifact.model_copy(
+        update={"files": (CatalogFile(snapshot=snapshot, file=member),)}
+    )
+    run = Catalog(tmp_path).runs().items[0]
+    result = CatalogResult(
+        run=run,
+        outputs=(artifact,),
+        latest_measurements=(),
+        measurement_count=0,
+        benchmarks=(),
+    )
+    response = cli.SearchResultsSuccess(
+        operation="search_results", result=CatalogPage[CatalogResult](items=(result,))
+    )
+    monkeypatch.setattr(cli, "dispatch", lambda operation, payload: response)
+    command = ["catalog", "results", "--root", str(tmp_path)]
+    assert main([*command, "--details"]) == 0
+    output = capsys.readouterr().out
+    assert "JSON artifact:" in output and '"hold": 0.632' in output
+    assert output.endswith("\n\n")
+    assert main([*command, "--json"]) == 0
+    assert capsys.readouterr().out.encode() == result_json_bytes(response)
+    assert main(command) == 0
+    assert "JSON artifact:" not in capsys.readouterr().out
+    assert main(["catalog", "results", str(run.run_id), "--root", str(tmp_path)]) == 0
+    assert '"hold": 0.632' in capsys.readouterr().out
+    other = tmp_path / "indexed"
+    other.mkdir()
+    assert main(["catalog", "results", str(run.run_id), "--root", str(other)]) == 0
+    assert '"hold": 0.632' in capsys.readouterr().out
+    for location in store.registry.locations(member):
+        (tmp_path / location.path).unlink(missing_ok=True)
+    assert main([*command, "--details"]) == 0
+    assert "Verified local JSON unavailable." in capsys.readouterr().out
