@@ -1404,13 +1404,17 @@ def test_selected_results_preview_verified_local_json(tmp_path, capsys, monkeypa
     assert main([*command, "--json"]) == 0
     assert capsys.readouterr().out.encode() == result_json_bytes(response)
     assert main(command) == 0
-    assert "JSON artifact:" not in capsys.readouterr().out
+    default = capsys.readouterr().out
+    assert "JSON artifact:" not in default
+    assert "ARTIFACT VALUES" in default and "atlas.hold=0.632" in default
+    assert "MEASUREMENTS" not in default and "LATEST METRICS" not in default
+    assert "BENCHMARK" not in default
     assert main(["catalog", "results", str(run.run_id), "--root", str(tmp_path)]) == 0
-    assert '"hold": 0.632' in capsys.readouterr().out
+    assert "atlas.hold=0.632" in capsys.readouterr().out
     other = tmp_path / "indexed"
     other.mkdir()
     assert main(["catalog", "results", str(run.run_id), "--root", str(other)]) == 0
-    assert '"hold": 0.632' in capsys.readouterr().out
+    assert "atlas.hold=0.632" in capsys.readouterr().out
     for location in store.registry.locations(member):
         (tmp_path / location.path).unlink(missing_ok=True)
     assert main([*command, "--details"]) == 0

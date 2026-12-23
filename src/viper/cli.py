@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import shlex
 import sys
@@ -1656,35 +1657,73 @@ def _next_catalog_page(
     return shlex.join(result)
 
 
-def _result_json_sections(
-    items: tuple[CatalogResult, ...], root: Path | None
-) -> tuple[str, ...]:
-    """Preview compact local JSON output bytes without downloading artifacts."""
+def _numeric_values(value: Any, path: str) -> list[str]:
+    """Extract labeled finite numeric JSON leaves, preserving their field paths."""
+    if isinstance(value, dict):
+        return [
+            leaf
+            for key, child in value.items()
+            for leaf in _numeric_values(child, f"{path}.{key}")
+        ]
+    if isinstance(value, list):
+        return [
+            leaf
+            for index, child in enumerate(value)
+            for leaf in _numeric_values(child, f"{path}[{index}]")
+        ]
+    if isinstance(value, bool):
+        return []
+    if isinstance(value, int):
+        return [f"{path}={value}"]
+    if isinstance(value, float) and math.isfinite(value):
+        return [f"{path}={value:.7g}"]
+    return []
+
+
+def _result_json_output(
+    items: tuple[CatalogResult, ...], root: Path | None, *, details: bool
+) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...]]:
+    """Extract compact local JSON result values; details retain the full JSON."""
+    values = {}
     sections = []
-    remaining = 32 * 1024
+    remaining = 128 * 1024
+    store = None
     for item in items:
+        fields = []
         for artifact in item.outputs:
             for member in artifact.files:
                 if not member.file.path.endswith(".json"):
                     continue
-                title = (
-                    f"JSON artifact: {artifact.stage_id}.{artifact.artifact_name}"
-                    f" ({item.run.run_id})"
-                )
+                name = artifact.artifact_name
+                title = f"JSON artifact: {artifact.stage_id}.{name} ({item.run.run_id})"
                 if member.file.bytes > min(8 * 1024, remaining):
-                    sections.append(f"{title}\n  Preview omitted (size limit).")
+                    fields.append(f"{name}: size limit")
+                    if details:
+                        sections.append(f"{title}\n  Preview omitted (size limit).")
                     continue
                 reference = resolve_snapshot_file_ref(member.snapshot, member.file)
                 try:
-                    raw, _ = ArtifactStore(root).read_local(reference)
+                    if store is None:
+                        store = ArtifactStore(root)
+                    raw, _ = store.read_local(reference)
                     value = json.loads(raw)
                 except (OSError, ValueError, RuntimeError):
-                    sections.append(f"{title}\n  Verified local JSON unavailable.")
+                    fields.append(f"{name}: local JSON unavailable")
+                    if details:
+                        sections.append(f"{title}\n  Verified local JSON unavailable.")
                     continue
                 remaining -= len(raw)
-                lines = json.dumps(value, indent=2).splitlines()
-                sections.append(title + "\n" + "\n".join(f"  {line}" for line in lines))
-    return tuple(sections)
+                numbers = _numeric_values(value, name)
+                fields.extend(numbers[:24])
+                if len(numbers) > 24:
+                    fields.append(f"{name}: {len(numbers) - 24} more (--details)")
+                if details:
+                    lines = json.dumps(value, indent=2).splitlines()
+                    sections.append(
+                        title + "\n" + "\n".join(f"  {line}" for line in lines)
+                    )
+        values[document_digest(item.run.run)] = tuple(fields)
+    return values, tuple(sections)
 
 
 def _render(
@@ -1695,6 +1734,7 @@ def _render(
     show_paths: bool = False,
     next_page: str | None = None,
     sections: tuple[str, ...] = (),
+    artifact_values: dict[str, tuple[str, ...]] | None = None,
 ) -> int:
     """Write one result to its declared channel and return an exit status."""
     if json_output:
@@ -1724,7 +1764,12 @@ def _render(
         | SearchBenchmarksSuccess,
     ):
         print(
-            render_catalog_page(result.result, next_page=next_page, sections=sections)
+            render_catalog_page(
+                result.result,
+                next_page=next_page,
+                sections=sections,
+                artifact_values=artifact_values,
+            )
         )
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
@@ -2179,12 +2224,14 @@ def main(argv: list[str] | None = None) -> int:
                             f"\n  manifest sha256: {item.run.sha256}"
                         )
                         print(f"  environment sha256:{item.env_sha256}")
-    sections = (
-        _result_json_sections(result.result.items, payload.get("root"))
-        if not parsed.json_output
-        and isinstance(result, SearchResultsSuccess)
-        and (payload["query"].get("run_ids") or getattr(parsed, "show_paths", False))
-        else ()
+    artifact_values, sections = (
+        _result_json_output(
+            result.result.items,
+            payload.get("root"),
+            details=getattr(parsed, "show_paths", False),
+        )
+        if not parsed.json_output and isinstance(result, SearchResultsSuccess)
+        else ({}, ())
     )
     next_page = (
         _next_catalog_page(arguments, payload["query"], result.result.next_cursor)
@@ -2208,6 +2255,7 @@ def main(argv: list[str] | None = None) -> int:
         show_paths=getattr(parsed, "show_paths", False),
         next_page=next_page,
         sections=sections,
+        artifact_values=artifact_values,
     )
 
 

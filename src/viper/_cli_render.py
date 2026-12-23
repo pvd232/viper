@@ -70,30 +70,54 @@ class CliFormatter:
         )
 
     @staticmethod
-    def table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
-        """Align complete values while keeping control characters inside their cells."""
-        cells = [tuple(_text(value) for value in row) for row in (headers, *rows)]
-        widths = [max(map(len, column)) for column in zip(*cells, strict=True)]
-        lines = [
-            "  ".join(
-                value.ljust(width) for value, width in zip(row, widths, strict=True)
-            ).rstrip()
-            for row in cells
+    def table(
+        headers: tuple[str, ...], rows: Sequence[tuple[str | tuple[str, ...], ...]]
+    ) -> str:
+        """Align cells and preserve deliberately multiline result values."""
+        cells = [
+            tuple(
+                tuple(
+                    _text(line)
+                    for line in (value if isinstance(value, tuple) else (value,))
+                )
+                for value in row
+            )
+            for row in (headers, *rows)
         ]
+        widths = [
+            max(len(line) for cell in column for line in cell)
+            for column in zip(*cells, strict=True)
+        ]
+
+        def lines_for(row: tuple[tuple[str, ...], ...]) -> list[str]:
+            return [
+                "  ".join(
+                    (cell[index] if index < len(cell) else "").ljust(width)
+                    for cell, width in zip(row, widths, strict=True)
+                ).rstrip()
+                for index in range(max(map(len, row)))
+            ]
+
+        lines = lines_for(cells[0])
         if sys.stdout.isatty():
             available = shutil.get_terminal_size().columns
             if len(lines[0]) > available and rows:
-                # Keep every identity copyable; narrow terminals use labeled rows
-                # rather than clipping identifiers or wrapping table columns.
                 label_width = max(map(len, headers))
                 return "\n\n".join(
                     "\n".join(
-                        f"{label:<{label_width}}  {value}"
-                        for label, value in zip(cells[0], row, strict=True)
+                        f"{label:<{label_width}}  {cell[0]}"
+                        + "".join(
+                            f"\n{' ' * (label_width + 2)}{line}" for line in cell[1:]
+                        )
+                        for label, cell in zip(headers, row, strict=True)
                     )
                     for row in cells[1:]
                 )
-            lines.insert(1, "  ".join("─" * width for width in widths))
+            lines.append("  ".join("─" * width for width in widths))
+        for index, row in enumerate(cells[1:]):
+            if index and (max(map(len, row)) > 1 or max(map(len, cells[index])) > 1):
+                lines.append("")
+            lines.extend(lines_for(row))
         return "\n".join(lines)
 
     @classmethod
@@ -404,6 +428,7 @@ def render_catalog_page(
     *,
     next_page: str | None = None,
     sections: tuple[str, ...] = (),
+    artifact_values: Mapping[str, tuple[str, ...]] | None = None,
 ) -> str:
     """Give each scientific catalog a compact table with full immutable identifiers."""
     if not page.items:
@@ -435,39 +460,62 @@ def render_catalog_page(
             if isinstance(item, CatalogRun)
         ]
     elif isinstance(first, CatalogResult):
+        results = tuple(item for item in page.items if isinstance(item, CatalogResult))
+        values = artifact_values or {}
+        counts = any(item.measurement_count for item in results)
+        metrics = any(item.latest_measurements for item in results)
+        artifacts = any(values.get(document_digest(item.run.run)) for item in results)
+        benchmarks = any(item.benchmarks for item in results)
         headers = (
             "RUN ID",
             "EXPERIMENT",
             "STATUS",
             "OUTPUTS",
-            "MEASUREMENTS",
-            "LATEST METRICS",
-            "BENCHMARK",
+            *(("MEASUREMENTS",) if counts else ()),
+            *(("METRICS",) if metrics else ()),
+            *(("ARTIFACT VALUES",) if artifacts else ()),
+            *(("BENCHMARK",) if benchmarks else ()),
         )
         rows = [
             (
                 str(item.run.run_id),
                 item.run.experiment_id,
                 item.run.status,
-                ", ".join(
+                tuple(
                     f"{artifact.stage_id}.{artifact.artifact_name}"
                     for artifact in item.outputs
                 )
                 or "-",
-                str(item.measurement_count),
-                ", ".join(
-                    f"{metric.stage_id}.{metric.metric_id}={metric.value}"
-                    for metric in item.latest_measurements
-                )
-                or "-",
-                ", ".join(
-                    f"{benchmark.benchmark_id}: {benchmark.status}"
-                    for benchmark in item.benchmarks
-                )
-                or "-",
+                *((str(item.measurement_count),) if counts else ()),
+                *(
+                    (
+                        tuple(
+                            f"{metric.stage_id}.{metric.metric_id}={metric.value}"
+                            for metric in item.latest_measurements
+                        )
+                        or "-",
+                    )
+                    if metrics
+                    else ()
+                ),
+                *(
+                    (values.get(document_digest(item.run.run)) or "-",)
+                    if artifacts
+                    else ()
+                ),
+                *(
+                    (
+                        tuple(
+                            f"{benchmark.benchmark_id}: {benchmark.status}"
+                            for benchmark in item.benchmarks
+                        )
+                        or "-",
+                    )
+                    if benchmarks
+                    else ()
+                ),
             )
-            for item in page.items
-            if isinstance(item, CatalogResult)
+            for item in results
         ]
     elif isinstance(first, CatalogMeasurement):
         headers = (
