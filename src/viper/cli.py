@@ -9,7 +9,6 @@ import re
 import shlex
 import sys
 from argparse import ArgumentParser
-from collections import Counter
 from contextlib import redirect_stdout
 from datetime import UTC, date, datetime, time, timedelta
 from difflib import get_close_matches
@@ -18,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal, NoReturn
 
 from . import _benchmark_cli
+from . import ontology as o
 from ._cli_render import (
     CliFormatter,
     ExecutionReceipt,
@@ -69,12 +69,12 @@ from .catalog import (
     ArtifactQuery,
     BenchmarkQuery,
     CatalogResult,
-    CatalogRun,
     MeasurementQuery,
     RunQuery,
     _query_key,
 )
 from .inspection import Change, RunLineage
+from .publication import MetricCitation, ResultCitation, _citation_value
 from .references import resolve_snapshot_file_ref
 from .repository import RootError, find_root
 from .runtime import PythonEnvironmentDiagnosis
@@ -1793,26 +1793,111 @@ def _result_json_output(
     return values, tuple(sections)
 
 
-def _results_bibtex(runs: tuple[CatalogRun, ...]) -> bytes:
-    """Render run citations as standard BibTeX records with immutable identities."""
-    counts = Counter(run.run_id for run in runs)
-    entries = []
-    for run in runs:
-        key = f"viper:{run.run_id}"
-        if counts[run.run_id] > 1:
-            key += f":{document_digest(run.run)}"
-        title = run.experiment_id.replace("_", " ")
-        entries.append(
-            f"@misc{{{key},\n"
-            f"  title = {{{{{title}}}}},\n"
-            f"  year = {{{run.completed_at.year}}},\n"
-            f"  key = {{VIPER {run.run_id}}},\n"
-            "  howpublished = {VIPER experiment record},\n"
-            f"  note = {{Run {run.run_id}; manifest SHA-256 {run.run.sha256}; "
-            f"source commit {run.source_commit}}}\n"
-            "}\n"
-        )
-    return "\n".join(entries).encode("utf-8")
+def _citation_fields(
+    records: o.Records, ref: o.ArtifactRef, expected: float | dict[str, float]
+) -> tuple[o.ArtifactRef, o.Definition, tuple[tuple[str, float], ...]]:
+    """Authenticate the original result and its definition; reject changed values."""
+    result = records.read(ref, o.Result)
+    call = records.read(result.producer, o.Application)
+    definition = records.read(call.definition, o.Definition)
+    if definition.purpose != "metric" or call.definition.selector:
+        raise ValueError("citation does not identify a metric definition")
+    fields = tuple(name for name, _ in result.fields)
+    if len(set(fields)) != len(fields) or not fields:
+        raise ValueError("ambiguous metric fields")
+    if isinstance(expected, dict):
+        if set(expected) != set(fields):
+            raise ValueError("cited fields differ from the original result")
+        values = tuple((name, expected[name]) for name in fields)
+    elif len(fields) == 1:
+        values = ((fields[0], expected),)
+    else:
+        raise ValueError("select a named metric field")
+    for name, value in values:
+        _citation_value(result, name, value)
+    return call.definition, definition, values
+
+
+def _citation_records(
+    items: tuple[CatalogResult, ...], root: Path | None
+) -> dict[str, MetricCitation | ResultCitation]:
+    """Project authenticated numeric observations and their existing definitions."""
+    entries: dict[str, MetricCitation | ResultCitation] = {}
+    if not any(item.latest_measurements or item.benchmarks for item in items):
+        return entries
+    with ArtifactStore(root).transaction() as records:
+        for item in items:
+            observations = [
+                (
+                    m.metric_id,
+                    m.citation,
+                    m.value,
+                    "certified"
+                    if m.observation and m.observation.status == "certified"
+                    else "recorded",
+                )
+                for m in item.latest_measurements
+            ]
+            for benchmark in item.benchmarks:
+                for metric in benchmark.metrics:
+                    observations.extend(
+                        (
+                            (
+                                metric.metric_id,
+                                metric.candidate_citation,
+                                metric.candidate_value,
+                                "benchmark",
+                            ),
+                            (
+                                metric.metric_id,
+                                metric.confirmation_citation,
+                                metric.confirmation_value,
+                                "benchmark",
+                            ),
+                        )
+                    )
+            for metric_id, ref, value, status in observations:
+                definition_ref, definition, fields = _citation_fields(
+                    records, ref, value
+                )
+                method = MetricCitation(
+                    metric_id=metric_id,
+                    reference=definition_ref,
+                    definition=definition,
+                    year=item.run.completed_at.year,
+                )
+                entries.setdefault(method.key, method)
+                for name, number in fields:
+                    citation = ResultCitation(
+                        metric_id=metric_id,
+                        field=name,
+                        reference=ref.select(name),
+                        value=number,
+                        definition=definition_ref,
+                        run_id=item.run.run_id,
+                        source_commit=item.run.source_commit,
+                        year=item.run.completed_at.year,
+                        evidence_status=status,
+                    )
+                    entries.setdefault(citation.key, citation)
+    return entries
+
+
+def _citation_files(
+    entries: dict[str, MetricCitation | ResultCitation],
+) -> dict[str, bytes]:
+    """Serialize the same typed citations to JSON and standard BibTeX."""
+    return {
+        "citations.json": (
+            json.dumps(
+                {key: v.model_dump(mode="json") for key, v in entries.items()},
+                indent=2,
+                allow_nan=False,
+            )
+            + "\n"
+        ).encode(),
+        "evidence.bib": "\n".join(v.bibtex() for v in entries.values()).encode(),
+    }
 
 
 def _export_results(
@@ -1884,15 +1969,15 @@ def _export_results(
         "results": results,
         "warnings": warnings,
     }
-    bibliography = _results_bibtex(tuple(item.run for item in items))
-    bib_path = output / "evidence.bib"
-    if bib_path.exists() and bib_path.read_bytes() != bibliography:
-        raise FileExistsError(f"refusing to replace different bytes at {bib_path}")
-    write_synchronized(
-        output / "results.json",
-        (json.dumps(ledger, indent=2, default=str) + "\n").encode(),
-    )
-    write_synchronized(bib_path, bibliography)
+    entries = _citation_records(tuple(items), payload.get("root"))
+    files = _citation_files(entries)
+    files["results.json"] = (json.dumps(ledger, indent=2, default=str) + "\n").encode()
+    for name, raw in files.items():
+        path = output / name
+        if path.exists() and path.read_bytes() != raw:
+            raise FileExistsError(f"refusing to replace different bytes at {path}")
+    for name, raw in files.items():
+        write_synchronized(output / name, raw)
     return response.model_copy(
         update={
             "result": CatalogPage[CatalogResult](items=tuple(items)),

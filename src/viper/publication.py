@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,7 +10,9 @@ from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import Field, field_validator, model_validator
 
 from . import _methods, _metric_records, _paper_build, _registered, _result, metrics
 from . import ontology as o
@@ -18,9 +21,195 @@ from ._ontology import Result
 from ._rate_compiler import RatePlan
 from ._rational_spec import RationalPlan
 from ._registered import RegisteredPlan
+from ._schema import GitCommit, NonEmptyStr, ProtocolModel
 from .evidence import VerificationError
+from .ids import MetricId, RunId
+from .serialization import document_digest
 
-__all__ = ["Paper", "document", "figure", "method", "table", "verify", "verify_result"]
+__all__ = [
+    "MetricCitation",
+    "ResultCitation",
+    "Paper",
+    "document",
+    "figure",
+    "method",
+    "table",
+    "verify",
+    "verify_result",
+]
+
+
+def _bib_text(text: str) -> str:
+    """Escape literal names for standard BibTeX/LaTeX."""
+    return text.replace("\n", " ").translate(
+        str.maketrans(
+            {
+                "\\": r"\textbackslash{}",
+                "{": r"\{",
+                "}": r"\}",
+                "#": r"\#",
+                "$": r"\$",
+                "%": r"\%",
+                "&": r"\&",
+                "_": r"\_",
+                "^": r"\textasciicircum{}",
+                "~": r"\textasciitilde{}",
+            }
+        )
+    )
+
+
+def _bib_digest(digest: str) -> str:
+    """Retain all hexadecimal characters while allowing LaTeX line breaks."""
+    return r"\allowbreak{}".join(digest[i : i + 16] for i in range(0, len(digest), 16))
+
+
+def _bibtex(key: str, metric: MetricId, year: int, title: str, note: str) -> str:
+    return (
+        f"@misc{{{key},\n"
+        f"  title = {{{{{title}}}}},\n"
+        f"  year = {{{year}}},\n"
+        f"  key = {{VIPER {_bib_text(metric)}}},\n"
+        "  howpublished = {VIPER evidence record},\n"
+        f"  note = {{{note}}}\n"
+        "}\n"
+    )
+
+
+class MetricCitation(ProtocolModel):
+    """Serialize an original metric definition for a methods citation."""
+
+    kind: Literal["metric"] = "metric"
+    metric_id: MetricId
+    reference: o.ArtifactRef
+    definition: o.Definition
+    year: int = Field(strict=True, ge=1)
+
+    @model_validator(mode="after")
+    def check_identity(self) -> "MetricCitation":
+        """Match the reference to its immutable metric definition."""
+        if self.definition.purpose != "metric" or self.reference != o.reference(
+            self.definition
+        ):
+            raise ValueError("citation does not identify its metric definition")
+        return self
+
+    @property
+    def key(self) -> str:
+        """Derive a stable BibTeX key from the immutable reference."""
+        return f"viper:metric:{document_digest(self.reference)}"
+
+    def verify(self, records: o.Records) -> None:
+        """Authenticate the referenced record in the original registry."""
+        if records.read(self.reference, o.Definition) != self.definition:
+            raise VerificationError("changed metric definition")
+
+    def bibtex(self) -> str:
+        """Serialize this citation as a standard BibTeX entry."""
+        return _bibtex(
+            self.key,
+            self.metric_id,
+            self.year,
+            f"{_bib_text(self.metric_id)} (metric definition)",
+            f"Definition {_bib_digest(self.reference.digest)}; "
+            f"implementation {_bib_digest(self.definition.implementation)}",
+        )
+
+
+def _citation_value(result: Result, name: str, value: float) -> None:
+    """Require the selected finite binary64 word, including the sign of zero."""
+    original = result[name]
+    if type(value) is int:
+        matches = value == original
+    else:
+        matches = (
+            type(value) is float
+            and original is not None
+            and value.hex() == original.hex()
+        )
+    if original is None or not math.isfinite(original) or not matches:
+        raise ValueError(f"nonfinite or changed cited value: {name}")
+
+
+class ResultCitation(ProtocolModel):
+    """Serialize exactly one numerical field of an existing metric result."""
+
+    kind: Literal["result"] = "result"
+    metric_id: MetricId
+    field: NonEmptyStr
+    reference: o.ArtifactRef
+    value: float = Field(strict=True, allow_inf_nan=False)
+    definition: o.ArtifactRef
+    run_id: RunId
+    source_commit: GitCommit
+    year: int = Field(strict=True, ge=1)
+    evidence_status: Literal["recorded", "certified", "benchmark"]
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def check_numeric(cls, value: object) -> object:
+        """Reject booleans and integers that cannot be represented exactly."""
+        if type(value) is int:
+            try:
+                if float(value) == value:
+                    return value
+            except OverflowError:
+                pass
+        elif type(value) is float and math.isfinite(value):
+            return value
+        raise ValueError("citation requires one finite binary64 value")
+
+    @model_validator(mode="after")
+    def check_selection(self) -> "ResultCitation":
+        """Require exactly one field and a whole producer definition."""
+        if (
+            not self.reference.selector
+            or self.reference.selector[-1] != self.field
+            or self.definition.selector
+        ):
+            raise ValueError(
+                "citation must select one numerical field and a whole definition"
+            )
+        return self
+
+    @property
+    def key(self) -> str:
+        """Derive a stable BibTeX key from the immutable reference."""
+        return f"viper:result:{document_digest(self.reference)}"
+
+    @property
+    def definition_key(self) -> str:
+        """Derive the corresponding method citation key."""
+        return f"viper:metric:{document_digest(self.definition)}"
+
+    def verify(self, records: o.Records) -> None:
+        """Check value and producer identity, without recertifying the computation."""
+        result = records.read(
+            o.ArtifactRef(
+                digest=self.reference.digest, selector=self.reference.selector[:-1]
+            ),
+            Result,
+        )
+        call = records.read(result.producer, o.Application)
+        if (
+            call.definition != self.definition
+            or records.read(self.definition, o.Definition).purpose != "metric"
+        ):
+            raise VerificationError("changed citation definition")
+        _citation_value(result, self.field, self.value)
+
+    def bibtex(self) -> str:
+        """Serialize this citation as a standard BibTeX entry."""
+        return _bibtex(
+            self.key,
+            self.metric_id,
+            self.year,
+            f"{_bib_text(self.metric_id)}: {_bib_text(self.field)}",
+            f"Value {self.value!r} ({self.evidence_status}); run {self.run_id}; "
+            f"evidence {_bib_digest(self.reference.digest)}; "
+            f"selector {_bib_text(json.dumps(self.reference.selector))}; "
+            f"source commit {_bib_digest(self.source_commit)}",
+        )
 
 
 @dataclass(frozen=True)

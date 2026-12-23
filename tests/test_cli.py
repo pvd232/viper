@@ -3,6 +3,7 @@
 import argparse
 import json
 import shlex
+import struct
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ import viper.cli as cli
 import viper.runtime as runtime
 from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
+from viper import ontology as o
 from viper.api import (
     REQUEST_REGISTRY,
     ArtifactQuery,
@@ -35,6 +37,7 @@ from viper.catalog import (
     Catalog,
     CatalogArtifact,
     CatalogFile,
+    CatalogMeasurement,
     CatalogPage,
     CatalogResult,
     CatalogRun,
@@ -50,7 +53,7 @@ from viper.cli import (
 from viper.inspection import LineageEdge, LineageNode, RunLineage
 from viper.journal import DurableJournal
 from viper.mcp import tool_registry
-from viper.publication import Paper
+from viper.publication import MetricCitation, Paper, ResultCitation
 from viper.references import CallableRef
 from viper.serialization import document_digest
 from viper.storage import ArtifactStore
@@ -1457,13 +1460,11 @@ def test_results_export_cites_every_page_without_overwriting(tmp_path, capsys):
     assert "Exported 2 runs" in capsys.readouterr().out
     data = (output / "results.json").read_bytes()
     bibliography = (output / "evidence.bib").read_bytes()
-    assert bibliography.count(b"@misc{") == 2
+    assert bibliography == b""
+    assert json.loads((output / "citations.json").read_bytes()) == {}
     results = json.loads(data)["results"]
     assert {row["run"]["run_id"] for row in results} == {first.run_id, second.run_id}
     for row in results:
-        assert f"@misc{{viper:{row['run']['run_id']},".encode() in bibliography
-        assert row["run"]["run"]["sha256"].encode() in bibliography
-        assert row["run"]["source_commit"].encode() in bibliography
         citation = ArtifactPointer.model_validate(row["citations"][0]["pointer"])
         assert citation.run.sha256 == row["run"]["run"]["sha256"]
         assert citation.artifact.artifact_name == row["outputs"][0]["artifact_name"]
@@ -1473,6 +1474,82 @@ def test_results_export_cites_every_page_without_overwriting(tmp_path, capsys):
     assert (output / "evidence.bib").read_bytes() == bibliography
     assert main(["catalog", "runs", "--output", str(output)]) == 1
     assert "--output requires catalog results" in capsys.readouterr().err
+
+
+def test_citations_bind_exact_numeric_fields_and_definition(tmp_path):
+    """Each citation selects an original numeric word, never a run or guessed value."""
+    item = catalog_artifact(tmp_path)
+    run = Catalog(tmp_path).runs().items[0]
+    store = ArtifactStore(tmp_path)
+    expected = {"tune": 0.67, "hold": -0.0}
+    with store.transaction(write=True) as records:
+        data = records.publish(o.Data(format="text", content=b"input"))
+        producer = records.begin_call(
+            "metric", "a" * 64, (("x", data),), tuple(expected)
+        )
+        result = o.Result(
+            producer=producer,
+            fields=tuple(
+                (name, int.from_bytes(struct.pack(">d", value), "big"))
+                for name, value in expected.items()
+            ),
+        )
+        reference = records.complete(result)
+    (measurement,) = store.resolved_files({"measurement.jsonl": b"fixture\n"})
+    row = CatalogMeasurement(
+        run=run.run,
+        run_id=run.run_id,
+        measurement=measurement,
+        citation=reference,
+        attempt_id=1,
+        stage_id="prepare",
+        metric_id="pearson_delta",
+        value=expected,
+        position=0,
+        origin="executed",
+        measured_at=run.completed_at,
+    )
+    view = CatalogResult(
+        run=run,
+        outputs=(item,),
+        latest_measurements=(row,),
+        measurement_count=1,
+        benchmarks=(),
+    )
+    entries = cli._citation_records((view,), tmp_path)
+    assert len(entries) == 3
+    methods = {key: v for key, v in entries.items() if isinstance(v, MetricCitation)}
+    values = [v for v in entries.values() if isinstance(v, ResultCitation)]
+    assert (
+        len(methods) == 1 and "value" not in next(iter(methods.values())).model_dump()
+    )
+    assert {v.field: v.value.hex() for v in values} == {
+        k: v.hex() for k, v in expected.items()
+    }
+    with store.transaction() as records:
+        for v in values:
+            v.verify(records)
+            assert records.resolve(v.reference) == dict(result.fields)[v.field]
+            assert v.definition_key in methods
+            assert ResultCitation.model_validate_json(v.model_dump_json()) == v
+        for method in methods.values():
+            method.verify(records)
+            assert (
+                MetricCitation.model_validate_json(method.model_dump_json()) == method
+            )
+        for invalid in (
+            0.67,
+            {"tune": 0.67},
+            {"tune": True, "hold": -0.0},
+            {"tune": float("nan"), "hold": -0.0},
+            {"tune": 0.67, "hold": 0.0},
+        ):
+            with pytest.raises(ValueError):
+                cli._citation_fields(records, reference, invalid)
+    bib = cli._citation_files(entries)["evidence.bib"]
+    assert bib.count(b"@misc{") == 3
+    assert b"Value 0.67" in bib and b"Value -0.0" in bib
+    assert b"metric definition" in bib
 
 
 def test_metric_receipt_only_suppresses_exact_native_duplicate():
