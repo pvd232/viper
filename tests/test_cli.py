@@ -51,6 +51,7 @@ from viper.cli import (
     build_parser,
     main,
 )
+from viper.evidence import VerificationError
 from viper.inspection import LineageEdge, LineageNode, RunLineage
 from viper.journal import DurableJournal
 from viper.mcp import tool_registry
@@ -1477,7 +1478,7 @@ def test_results_export_cites_every_page_without_overwriting(tmp_path, capsys):
     assert "--output requires catalog results" in capsys.readouterr().err
 
 
-def test_citations_bind_exact_numeric_fields_and_definition(tmp_path):
+def test_citations_bind_exact_numeric_fields_and_definition(tmp_path, monkeypatch):
     """Each citation selects an original numeric word, never a run or guessed value."""
     item = catalog_artifact(tmp_path)
     run = Catalog(tmp_path).runs().items[0]
@@ -1551,6 +1552,12 @@ def test_citations_bind_exact_numeric_fields_and_definition(tmp_path):
     assert bib.count(b"@misc{") == 3
     assert b"Value 0.67" in bib and b"Value -0.0" in bib
     assert b"metric definition" in bib
+    assert all(len(key) == 22 and key.startswith("viper:") for key in entries)
+    monkeypatch.setattr(
+        publication, "_citation_key", lambda ref: "viper:0000000000000000"
+    )
+    with pytest.raises(VerificationError, match="citation key collision"):
+        publication.citations((view,), root=tmp_path)
 
 
 def test_metric_receipt_only_suppresses_exact_native_duplicate():

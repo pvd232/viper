@@ -428,7 +428,9 @@ read the generated file. A successful build publishes `metrics.tex`,
 `main.pdf` and `main.viper.json` beside the source. Reserve these paths for VIPER.
 
 For a bibliography entry, use `\viperitem{KEY}` inside `thebibliography`
-and `\cite{KEY}` in the text. Include `\input{citations.tex}` in the
+and `\cite{KEY}` in the text. Keys use a 16-hex-character prefix derived from
+the complete reference; the compiler rejects collisions rather than choosing
+an ambiguous source. The full reference remains in the evidence ledger. Include `\input{citations.tex}` in the
 preamble. The compiler derives citations from the results ledger at
 `paper/evidence/results.json` (or `Paper(source, results=path)`), verifies
 each requested reference, and renders compact `\bibitem` entries. `Paper.build()`

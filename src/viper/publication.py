@@ -62,6 +62,11 @@ def _bib_text(text: str) -> str:
     )
 
 
+def _citation_key(ref: o.ArtifactRef) -> str:
+    """Give a compact display key; the full reference remains authoritative."""
+    return f"viper:{document_digest(ref)[:16]}"
+
+
 def _bib_digest(digest: str) -> str:
     """Retain all hexadecimal characters while allowing LaTeX line breaks."""
     return r"\allowbreak{}".join(digest[i : i + 16] for i in range(0, len(digest), 16))
@@ -100,7 +105,7 @@ class MetricCitation(ProtocolModel):
     @property
     def key(self) -> str:
         """Derive a stable BibTeX key from the immutable reference."""
-        return f"viper:metric:{document_digest(self.reference)}"
+        return _citation_key(self.reference)
 
     def verify(self, records: o.Records) -> None:
         """Authenticate the referenced record in the original registry."""
@@ -187,12 +192,12 @@ class ResultCitation(ProtocolModel):
     @property
     def key(self) -> str:
         """Derive a stable BibTeX key from the immutable reference."""
-        return f"viper:result:{document_digest(self.reference)}"
+        return _citation_key(self.reference)
 
     @property
     def definition_key(self) -> str:
         """Derive the corresponding method citation key."""
-        return f"viper:metric:{document_digest(self.definition)}"
+        return _citation_key(self.definition)
 
     def verify(self, records: o.Records) -> None:
         """Check value and producer identity, without recertifying the computation."""
@@ -263,6 +268,16 @@ def citations(
 ) -> dict[str, MetricCitation | ResultCitation]:
     """Project authenticated numeric observations and their existing definitions."""
     entries: dict[str, MetricCitation | ResultCitation] = {}
+
+    def add(citation: MetricCitation | ResultCitation) -> None:
+        previous = entries.get(citation.key)
+        if previous is not None and (
+            type(previous) is not type(citation)
+            or previous.reference != citation.reference
+        ):
+            raise VerificationError(f"citation key collision: {citation.key}")
+        entries.setdefault(citation.key, citation)
+
     if not any(item.latest_measurements or item.benchmarks for item in items):
         return entries
     with ArtifactStore(root).transaction() as records:
@@ -309,7 +324,7 @@ def citations(
                     definition=definition,
                     year=item.run.completed_at.year,
                 )
-                entries.setdefault(method.key, method)
+                add(method)
                 for name, number in fields:
                     citation = ResultCitation(
                         metric_id=metric_id,
@@ -322,7 +337,7 @@ def citations(
                         year=item.run.completed_at.year,
                         evidence_status=status,
                     )
-                    entries.setdefault(citation.key, citation)
+                    add(citation)
     return entries
 
 
