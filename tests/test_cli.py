@@ -22,6 +22,7 @@ import viper.runtime as runtime
 from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
 from viper import ontology as o
+from viper import publication
 from viper.api import (
     REQUEST_REGISTRY,
     ArtifactQuery,
@@ -1461,7 +1462,7 @@ def test_results_export_cites_every_page_without_overwriting(tmp_path, capsys):
     data = (output / "results.json").read_bytes()
     bibliography = (output / "evidence.bib").read_bytes()
     assert bibliography == b""
-    assert json.loads((output / "citations.json").read_bytes()) == {}
+    assert not (output / "citations.json").exists()
     results = json.loads(data)["results"]
     assert {row["run"]["run_id"] for row in results} == {first.run_id, second.run_id}
     for row in results:
@@ -1516,7 +1517,7 @@ def test_citations_bind_exact_numeric_fields_and_definition(tmp_path):
         measurement_count=1,
         benchmarks=(),
     )
-    entries = cli._citation_records((view,), tmp_path)
+    entries = publication.citations((view,), root=tmp_path)
     assert len(entries) == 3
     methods = {key: v for key, v in entries.items() if isinstance(v, MetricCitation)}
     values = [v for v in entries.values() if isinstance(v, ResultCitation)]
@@ -1545,8 +1546,8 @@ def test_citations_bind_exact_numeric_fields_and_definition(tmp_path):
             {"tune": 0.67, "hold": 0.0},
         ):
             with pytest.raises(ValueError):
-                cli._citation_fields(records, reference, invalid)
-    bib = cli._citation_files(entries)["evidence.bib"]
+                publication._citation_fields(records, reference, invalid)
+    bib = "\n".join(v.bibtex() for v in entries.values()).encode()
     assert bib.count(b"@misc{") == 3
     assert b"Value 0.67" in bib and b"Value -0.0" in bib
     assert b"metric definition" in bib

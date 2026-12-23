@@ -429,8 +429,8 @@ read the generated file. A successful build publishes `metrics.tex`,
 
 For a bibliography entry, use `\viperitem{KEY}` inside `thebibliography`
 and `\cite{KEY}` in the text. Include `\input{citations.tex}` in the
-preamble. The compiler reads the typed citation ledger at
-`paper/evidence/citations.json` (or `Paper(source, citations=path)`), verifies
+preamble. The compiler derives citations from the results ledger at
+`paper/evidence/results.json` (or `Paper(source, results=path)`), verifies
 each requested reference, and renders compact `\bibitem` entries. `Paper.build()`
 and `Paper.verify()` cover the generated file and selected citation records in
 the PDF receipt. `Paper.compile_citations()` can regenerate `citations.tex`

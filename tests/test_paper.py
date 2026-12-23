@@ -8,10 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixtures import catalog_artifact
 from tests.test_documentation_workflows import run_documented_script
 from tests.test_metric_stage_public import _CLUSTER_STAGE
 from viper import _paper_build, _subprocess, metrics, publication
 from viper import ontology as o
+from viper.catalog import Catalog, CatalogMeasurement, CatalogResult
 from viper.evidence import VerificationError
 from viper.ontology import ArtifactRef
 from viper.storage import ArtifactStore
@@ -172,28 +174,41 @@ def test_paper_compiles_and_verifies_viperitems(tmp_path, monkeypatch) -> None:
             fields=(("value", int.from_bytes(struct.pack(">d", 0.67), "big")),),
         )
         reference = records.complete(result)
-        definition_ref = records.read(producer, o.Application).definition
-        definition = records.read(definition_ref, o.Definition)
-    method = publication.MetricCitation(
-        metric_id="pearson_delta",
-        reference=definition_ref,
-        definition=definition,
-        year=2026,
+    artifact = catalog_artifact(tmp_path)
+    run = Catalog(tmp_path).runs().items[0]
+    (file,) = ArtifactStore(tmp_path).resolved_files(
+        {"measurement.jsonl": b"fixture\n"}
     )
-    citation = publication.ResultCitation(
+    row = CatalogMeasurement(
+        run=run.run,
+        run_id=run.run_id,
+        measurement=file,
+        citation=reference,
+        attempt_id=1,
+        stage_id="prepare",
         metric_id="pearson_delta",
-        field="value",
-        reference=reference.select("value"),
         value=0.67,
-        definition=definition_ref,
-        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
-        source_commit="a" * 40,
-        year=2026,
-        evidence_status="recorded",
+        position=0,
+        origin="executed",
+        measured_at=run.completed_at,
     )
-    ledger = tmp_path / "ledger.json"
-    entries = {v.key: v.model_dump(mode="json") for v in (method, citation)}
-    ledger.write_text(json.dumps(entries))
+    view = CatalogResult(
+        run=run,
+        outputs=(artifact,),
+        latest_measurements=(row,),
+        measurement_count=1,
+        benchmarks=(),
+    )
+    entries = publication.citations((view,), root=tmp_path)
+    method = entries[
+        next(k for k, v in entries.items() if isinstance(v, publication.MetricCitation))
+    ]
+    citation = entries[
+        next(k for k, v in entries.items() if isinstance(v, publication.ResultCitation))
+    ]
+    ledger = tmp_path / "results.json"
+    document = {"results": [view.model_dump(mode="json")]}
+    ledger.write_text(json.dumps(document))
     source = tmp_path / "main.tex"
     source.write_text(
         r"\documentclass{article}\input{metrics.tex}\input{citations.tex}"
@@ -203,7 +218,7 @@ def test_paper_compiles_and_verifies_viperitems(tmp_path, monkeypatch) -> None:
         r"\viperitem{" + citation.key + r"}\viperitem{" + method.key + r"}"
         r"\end{thebibliography}\end{document}"
     )
-    paper = publication.Paper(source, citations=ledger)
+    paper = publication.Paper(source, results=ledger)
     generated = paper.compile_citations()
     assert generated.name == "citations.tex"
     assert "Recorded value: 0.67" in generated.read_text()
@@ -218,8 +233,8 @@ def test_paper_compiles_and_verifies_viperitems(tmp_path, monkeypatch) -> None:
     with pytest.raises(VerificationError, match="citations.tex differs"):
         paper.verify()
     generated.write_bytes(original)
-    entries[citation.key]["value"] = 0.68
-    ledger.write_text(json.dumps(entries))
+    document["results"][0]["latest_measurements"][0]["value"] = 0.68
+    ledger.write_text(json.dumps(document))
     with pytest.raises(VerificationError, match="changed cited value"):
         paper.compile_citations()
     assert generated.read_bytes() == original

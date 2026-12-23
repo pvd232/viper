@@ -29,8 +29,8 @@ To cite results for a paper, export the selected cohort with
 
 This writes `paper/evidence/results.json` with every matching indexed run,
 its native metric observations and benchmark references, and an `ArtifactPointer`
-for each output. `citations.json` maps standard BibTeX keys in `evidence.bib`
-to their existing immutable metric references. A result citation must select
+for each output. `evidence.bib` is derived from the immutable metric references
+in this ledger; no separate citation ledger is required. A result citation must select
 one finite numerical observation field, exactly matching the authenticated
 record; metric-definition citations identify the producing definition without
 a value. `viper.publication.ResultCitation` and `MetricCitation` are frozen

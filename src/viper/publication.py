@@ -10,9 +10,9 @@ from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
 from html import escape
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
-from pydantic import Field, TypeAdapter, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from . import _methods, _metric_records, _paper_build, _registered, _result, metrics
 from . import ontology as o
@@ -22,6 +22,7 @@ from ._rate_compiler import RatePlan
 from ._rational_spec import RationalPlan
 from ._registered import RegisteredPlan
 from ._schema import GitCommit, NonEmptyStr, ProtocolModel
+from .catalog import CatalogResult
 from .evidence import VerificationError
 from .ids import MetricId, RunId
 from .serialization import document_digest, unique_json_object
@@ -31,6 +32,7 @@ __all__ = [
     "MetricCitation",
     "ResultCitation",
     "Paper",
+    "citations",
     "document",
     "figure",
     "method",
@@ -231,9 +233,114 @@ class ResultCitation(ProtocolModel):
         )
 
 
-_CITATIONS = TypeAdapter(
-    dict[str, Annotated[MetricCitation | ResultCitation, Field(discriminator="kind")]]
-)
+def _citation_fields(
+    records: o.Records, ref: o.ArtifactRef, expected: float | dict[str, float]
+) -> tuple[o.ArtifactRef, o.Definition, tuple[tuple[str, float], ...]]:
+    """Authenticate the original result and its definition; reject changed values."""
+    result = records.read(ref, o.Result)
+    call = records.read(result.producer, o.Application)
+    definition = records.read(call.definition, o.Definition)
+    if definition.purpose != "metric" or call.definition.selector:
+        raise ValueError("citation does not identify a metric definition")
+    fields = tuple(name for name, _ in result.fields)
+    if len(set(fields)) != len(fields) or not fields:
+        raise ValueError("ambiguous metric fields")
+    if isinstance(expected, dict):
+        if set(expected) != set(fields):
+            raise ValueError("cited fields differ from the original result")
+        values = tuple((name, expected[name]) for name in fields)
+    elif len(fields) == 1:
+        values = ((fields[0], expected),)
+    else:
+        raise ValueError("select a named metric field")
+    for name, value in values:
+        _citation_value(result, name, value)
+    return call.definition, definition, values
+
+
+def citations(
+    items: tuple[CatalogResult, ...], *, root: Path | None = None
+) -> dict[str, MetricCitation | ResultCitation]:
+    """Project authenticated numeric observations and their existing definitions."""
+    entries: dict[str, MetricCitation | ResultCitation] = {}
+    if not any(item.latest_measurements or item.benchmarks for item in items):
+        return entries
+    with ArtifactStore(root).transaction() as records:
+        for item in items:
+            observations = [
+                (
+                    m.metric_id,
+                    m.citation,
+                    m.value,
+                    "certified"
+                    if m.observation and m.observation.status == "certified"
+                    else "recorded",
+                )
+                for m in item.latest_measurements
+            ]
+            for benchmark in item.benchmarks:
+                for metric in benchmark.metrics:
+                    observations.extend(
+                        (
+                            (
+                                metric.metric_id,
+                                metric.candidate_citation,
+                                metric.candidate_value,
+                                "benchmark",
+                            ),
+                            (
+                                metric.metric_id,
+                                metric.confirmation_citation,
+                                metric.confirmation_value,
+                                "benchmark",
+                            ),
+                        )
+                    )
+            for metric_id, ref, value, status in observations:
+                try:
+                    definition_ref, definition, fields = _citation_fields(
+                        records, ref, value
+                    )
+                except (ValueError, o.PublicationError) as exc:
+                    raise VerificationError(f"invalid cited result: {exc}") from exc
+                method = MetricCitation(
+                    metric_id=metric_id,
+                    reference=definition_ref,
+                    definition=definition,
+                    year=item.run.completed_at.year,
+                )
+                entries.setdefault(method.key, method)
+                for name, number in fields:
+                    citation = ResultCitation(
+                        metric_id=metric_id,
+                        field=name,
+                        reference=ref.select(name),
+                        value=number,
+                        definition=definition_ref,
+                        run_id=item.run.run_id,
+                        source_commit=item.run.source_commit,
+                        year=item.run.completed_at.year,
+                        evidence_status=status,
+                    )
+                    entries.setdefault(citation.key, citation)
+    return entries
+
+
+def _load_citations(ledger: Path) -> dict[str, MetricCitation | ResultCitation]:
+    """Derive citations from the exported catalog results, never a duplicate ledger."""
+    try:
+        rows = json.loads(ledger.read_bytes(), object_pairs_hook=unique_json_object)[
+            "results"
+        ]
+        items = tuple(
+            CatalogResult.model_validate(
+                {k: v for k, v in row.items() if k != "citations"}
+            )
+            for row in rows
+        )
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise VerificationError("invalid results ledger") from exc
+    return citations(items)
 
 
 def _compile_citations(
@@ -248,12 +355,7 @@ def _compile_citations(
         return None
     if len(keys) != len(set(keys)):
         raise VerificationError("duplicate viperitem key")
-    try:
-        entries = _CITATIONS.validate_python(
-            json.loads(ledger.read_bytes(), object_pairs_hook=unique_json_object)
-        )
-    except (OSError, ValueError) as exc:
-        raise VerificationError("invalid citation ledger") from exc
+    entries = _load_citations(ledger)
     commands = [
         r"\newcommand{\viperitem}[1]{%" + "\n"
         r"  \ifcsname viperitem:#1\endcsname%" + "\n"
@@ -263,22 +365,17 @@ def _compile_citations(
         "}\n"
     ]
     bindings = []
-    with ArtifactStore().transaction() as records:
-        for key in keys:
-            citation = entries.get(key)
-            if citation is None or citation.key != key:
-                raise VerificationError(f"unknown or changed citation: {key}")
-            try:
-                citation.verify(records)
-            except (ValueError, o.PublicationError) as exc:
-                raise VerificationError(f"invalid citation {key}: {exc}") from exc
-            commands.append(
-                rf"\expandafter\def\csname viperitem:{key}\endcsname"
-                f"{{{citation.bibitem()}}}" + "\n"
-            )
-            bindings.append(
-                {"kind": "citation", "key": key, "citation": citation.model_dump_json()}
-            )
+    for key in keys:
+        citation = entries.get(key)
+        if citation is None or citation.key != key:
+            raise VerificationError(f"unknown or changed citation: {key}")
+        commands.append(
+            rf"\expandafter\def\csname viperitem:{key}\endcsname"
+            f"{{{citation.bibitem()}}}" + "\n"
+        )
+        bindings.append(
+            {"kind": "citation", "key": key, "citation": citation.model_dump_json()}
+        )
     return "".join(commands).encode("utf-8"), bindings
 
 
@@ -692,7 +789,7 @@ class Paper:
     """Compile verified numerical bindings and authenticated bibliography items."""
 
     def __init__(
-        self, source: str | Path, *, citations: str | Path | None = None
+        self, source: str | Path, *, results: str | Path | None = None
     ) -> None:
         """Select a trusted TeX source that inputs the adjacent metrics.tex."""
         workspace = local_scope_root()
@@ -701,21 +798,21 @@ class Paper:
             workspace.resolve()
         ):
             raise ValueError("paper source must be inside the active workspace")
-        self._citations = (
-            (workspace or Path.cwd()) / citations
-            if citations is not None
+        self._results = (
+            (workspace or Path.cwd()) / results
+            if results is not None
             else (
                 self._source.parent.parent
                 if self._source.parent.name == "latex"
                 else self._source.parent
             )
             / "evidence"
-            / "citations.json"
+            / "results.json"
         )
-        if workspace is not None and not self._citations.resolve().is_relative_to(
+        if workspace is not None and not self._results.resolve().is_relative_to(
             workspace.resolve()
         ):
-            raise ValueError("citation ledger must be inside the active workspace")
+            raise ValueError("results ledger must be inside the active workspace")
         self._bindings: dict[
             str, tuple[Callable[..., Any], o.ArtifactRef, str, str | None]
         ] = {}
@@ -824,7 +921,7 @@ class Paper:
 
     def compile_citations(self) -> Path:
         """Compile selected viperitem entries to the adjacent citations.tex."""
-        compiled = _compile_citations(self._source, self._citations)
+        compiled = _compile_citations(self._source, self._results)
         if compiled is None:
             raise ValueError("paper does not request any viperitem citations")
         output = self._source.with_name("citations.tex")
@@ -839,7 +936,7 @@ class Paper:
 
     def build(self, *, logo: bool = False) -> Path:
         """Replay claims and compile the PDF with an optional last-page coil."""
-        compiled = _compile_citations(self._source, self._citations)
+        compiled = _compile_citations(self._source, self._results)
         return _paper_build.build(
             self._source,
             *self._render(compiled[1] if compiled else None),
@@ -849,7 +946,7 @@ class Paper:
 
     def verify(self) -> Path:
         """Replay the bindings and check the existing paper against its receipt."""
-        compiled = _compile_citations(self._source, self._citations)
+        compiled = _compile_citations(self._source, self._results)
         return _paper_build.verify(
             self._source,
             *self._render(compiled[1] if compiled else None),
