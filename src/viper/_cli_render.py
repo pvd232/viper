@@ -44,6 +44,17 @@ def _text(value: str) -> str:
     return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in value)
 
 
+def render_fields(title: str, *fields: tuple[str, object]) -> str:
+    """Display a receipt section with one aligned field per line."""
+    width = max(len(label) for label, _ in fields)
+    return "\n".join(
+        [
+            title,
+            *(f"  {label:<{width}}  {_text(str(value))}" for label, value in fields),
+        ]
+    )
+
+
 def _page(output: str, cursor: str | None) -> str:
     """Append the shared continuation instruction to a human-readable page."""
     if cursor is not None:
@@ -325,7 +336,9 @@ def render_execution(result: ExecutionReceipt) -> str:
             rows.append(("Error", status.error))
     else:
         rows = [
-            ("Run", f"{result.run_id}  ·  verified  ·  attempt {result.attempt_id}"),
+            ("Run", str(result.run_id)),
+            ("Status", "verified"),
+            ("Attempt", str(result.attempt_id)),
             ("Result", str(result.resolved_run)),
             ("Journal", str(result.journal)),
         ]

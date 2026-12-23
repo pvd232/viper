@@ -9,6 +9,8 @@ Run `viper` or `viper help` for grouped commands and examples. Use
 and `viper catalog help` show the catalog command guide; use `viper catalog artifacts`
 to browse artifacts. Run `viper --version`
 to print the installed package version.
+Human-readable receipts group related counters under headings, one field per
+line; list commands retain their tabular layout. JSON output is unchanged.
 
 `viper catalog results` groups a verified run's output artifacts, latest recorded
 metric per stage and metric ID, and benchmark evidence. Use `catalog measurements`

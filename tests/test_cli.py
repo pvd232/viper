@@ -21,13 +21,20 @@ from viper import _subprocess as subprocess
 from viper.api import (
     REQUEST_REGISTRY,
     ArtifactQuery,
+    CatalogScanSuccess,
     LineageSuccess,
     Response,
     ViperFailure,
     dispatch,
     result_json_bytes,
 )
-from viper.catalog import Catalog, CatalogArtifact, CatalogPage, CatalogRun
+from viper.catalog import (
+    Catalog,
+    CatalogArtifact,
+    CatalogPage,
+    CatalogRun,
+    CatalogScanResult,
+)
 from viper.cli import (
     CLI_OPERATION_REGISTRY,
     CliParseError,
@@ -617,7 +624,7 @@ def test_catalog_dates_and_tag_crud(tmp_path, capsys) -> None:
         == set()
     )
     assert "No tags" in invoke("tags")
-    assert "paper-prep · 1 run" in invoke(
+    assert "paper-prep  1 run" in invoke(
         "tag", "create", "paper-prep", "--date", "today"
     )
     invoke("tag", "add", "paper-prep", later.run_id)
@@ -1182,7 +1189,9 @@ def test_status_defaults_to_workspace_summary(tmp_path, capsys) -> None:
         '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
     )
     assert main(["workspace", "summary", "--root", str(tmp_path)]) == 0
-    assert "0 tracked" in capsys.readouterr().out
+    assert ["Tracked", "0"] in [
+        line.split() for line in capsys.readouterr().out.splitlines()
+    ]
     assert main(["workspace", "summary", "--root", str(tmp_path), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["operation"] == "workspace_status"
@@ -1280,3 +1289,32 @@ def test_catalog_positional_selectors_and_experiment_path(tmp_path, capsys) -> N
         == 1
     )
     assert "nonnegative" in capsys.readouterr().err
+
+
+def test_catalog_scan_renders_multiline_receipt(capsys, tmp_path) -> None:
+    """Separate every scan counter while preserving machine output."""
+    receipt = CatalogScanSuccess(
+        operation="catalog_scan",
+        result=CatalogScanResult(
+            database=tmp_path / "catalog.sqlite3",
+            sha256="a" * 64,
+            accepted=0,
+            rejected=0,
+            journal_references=151,
+            already_indexed=151,
+            terminal_files=170,
+            unregistered=("candidate/resolved.yaml",),
+            unjournaled=("candidate/resolved.yaml",),
+        ),
+    )
+    assert cli._render(receipt, json_output=False, show_paths=True) == 0
+    output = capsys.readouterr().out
+    assert "·" not in output
+    rows = [line.split() for line in output.splitlines()]
+    assert ["Already", "indexed", "151"] in rows
+    assert ["Total", "170"] in rows
+    assert ["Without", "inventory", "1"] in rows
+    assert ["Without", "journal", "reference", "1"] in rows
+    assert "candidate/resolved.yaml" in output
+    assert cli._render(receipt, json_output=True) == 0
+    assert capsys.readouterr().out.encode() == result_json_bytes(receipt)

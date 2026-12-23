@@ -221,6 +221,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_storage_locks.py](../../src/viper/_storage_locks.py) | Prevent Viper from deleting files while workflows still need them. |
 | [_workspace_save.py](../../src/viper/_workspace_save.py) | Inspect registered workspace snapshots and ontology records; resume or enroll missing cloud publications. |
 | [_storage_registry.py](../../src/viper/_storage_registry.py) | Save snapshot file lists and track their known local copies. |
+| [_tags.py](../../src/viper/_tags.py) | Store and edit workspace-local run tags and resolve matching run IDs. |
 | [_verified_cache.py](../../src/viper/_verified_cache.py) | Check file bytes and save checked files in the local cache. |
 | [retention.py](../../src/viper/retention.py) | Keep artifact preferences and remove eligible managed local copies. |
 | [restoration.py](../../src/viper/restoration.py) | Select and report files restored from a verified run. |
@@ -370,6 +371,7 @@ The examples run separately from the library. Their paths are relative to the [e
 | --- | --- |
 | [benchmark_field_provenance.py](../../tools/benchmark_field_provenance.py) | Measure the overhead of tracing result fields. |
 | [verify_field_provenance.py](../../tools/verify_field_provenance.py) | Check field dependencies against the declared provenance. |
+| [repair_catalog.py](../../tools/repair_catalog.py) | Reconcile local terminal evidence with the catalog and record repair coverage. |
 | [setup.py](../../setup.py) | Prepare versioned package-description links and installation instructions for distribution. |
 | [tools/generate_lean_models.py](../../tools/generate_lean_models.py) | Turn the Lean description into Python classes and a list of operations. Compare them with existing files unless the user requests a rewrite. |
 | [tools/verify_lean.py](../../tools/verify_lean.py) | Build Lean, replay proofs, check the axioms used by the listed theorems and compare the generated files. |

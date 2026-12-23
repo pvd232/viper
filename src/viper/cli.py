@@ -22,6 +22,7 @@ from ._cli_render import (
     render_catalog_page,
     render_environment,
     render_execution,
+    render_fields,
 )
 from ._deferred import mcp
 from ._progress import machine_output
@@ -1571,7 +1572,7 @@ def _render_lineage(graph: RunLineage, focus: tuple[str, str] | None) -> str:
                 if edge.target == current and edge.source not in selected:
                     selected.add(edge.source)
                     pending.append(edge.source)
-    lines = [f"Run {graph.run_id} · verified lineage"]
+    lines = [render_fields("Verified lineage", ("Run", graph.run_id))]
     for node in graph.nodes:
         if node.node_id not in selected or node.kind != "stage":
             continue
@@ -1586,19 +1587,21 @@ def _render_lineage(graph: RunLineage, focus: tuple[str, str] | None) -> str:
             if edge.target == node.node_id and edge.source in selected:
                 upstream = nodes[edge.source]
                 lines.append(
-                    f"  {edge.relation}: {upstream.node_id} · {upstream.path or '-'}"
+                    f"  {edge.relation}: {upstream.node_id}"
+                    f"\n    Path: {upstream.path or '-'}"
                 )
                 for parent in graph.edges:
                     if parent.target == upstream.node_id and parent.source in selected:
                         dependency = nodes[parent.source]
                         lines.append(
                             f"    {parent.relation}: {dependency.node_id}"
-                            f" · {dependency.path or '-'}"
+                            f"\n      Path: {dependency.path or '-'}"
                         )
             elif edge.source == node.node_id and edge.target in selected:
                 output = nodes[edge.target]
                 lines.append(
-                    f"  {edge.relation}: {output.node_id} · {output.path or '-'}"
+                    f"  {edge.relation}: {output.node_id}"
+                    f"\n    Path: {output.path or '-'}"
                 )
     return "\n".join(lines)
 
@@ -1643,49 +1646,82 @@ def _render(
     elif isinstance(result, (CatalogTagsSuccess, CatalogTagSuccess)):
         if not result.result:
             print("No tags")
-        for name, run_ids in result.result.items():
-            count = len(run_ids)
-            print(f"{name} · {count} {'run' if count == 1 else 'runs'}")
+        else:
+            print(
+                render_fields(
+                    "Tags",
+                    *(
+                        (name, f"{len(ids)} {'run' if len(ids) == 1 else 'runs'}")
+                        for name, ids in result.result.items()
+                    ),
+                )
+            )
     elif isinstance(result, ArtifactPolicySuccess):
         print(
-            f"Artifact policy: {result.artifact.stage_id}."
-            f"{result.artifact.artifact_name} · {result.preference}"
+            render_fields(
+                "Artifact policy",
+                (
+                    "Artifact",
+                    f"{result.artifact.stage_id}.{result.artifact.artifact_name}",
+                ),
+                ("Preference", result.preference),
+            )
         )
     elif isinstance(result, RestoreSuccess):
         for artifact in result.result.artifacts:
             print(f"{artifact.selector.stage_id}.{artifact.selector.artifact_name}:")
             for file in artifact.files:
-                print(f"  {file.status.replace('_', ' ')} · {file.path}")
+                print(f"  {file.status.replace('_', ' ')}: {file.path}")
     elif isinstance(
         result, CatalogPullSuccess | CatalogRebuildSuccess | CatalogScanSuccess
     ):
         catalog = result.result
-        print(f"Catalog: {catalog.accepted} accepted · {catalog.rejected} rejected")
-        print(f"Database: {catalog.database}")
+        print(
+            render_fields(
+                "Catalog",
+                ("Accepted", catalog.accepted),
+                ("Rejected", catalog.rejected),
+                ("Database", catalog.database),
+            )
+        )
         if isinstance(result, CatalogScanSuccess):
             scan = result.result
+            print()
             print(
-                f"Journal references: {scan.journal_references} · "
-                f"{scan.already_indexed} already indexed"
+                render_fields(
+                    "Journal references",
+                    ("Total", scan.journal_references),
+                    ("Already indexed", scan.already_indexed),
+                )
             )
+            print()
             print(
-                f"Local terminals: {scan.terminal_files} · "
-                f"{len(scan.unregistered)} without inventory · "
-                f"{len(scan.unjournaled)} without journal reference"
+                render_fields(
+                    "Local terminals",
+                    ("Total", scan.terminal_files),
+                    ("Without inventory", len(scan.unregistered)),
+                    ("Without journal reference", len(scan.unjournaled)),
+                )
             )
             if show_paths:
                 for label, paths in (
-                    ("without inventory", scan.unregistered),
-                    ("without journal reference", scan.unjournaled),
+                    ("Without inventory", scan.unregistered),
+                    ("Without journal reference", scan.unjournaled),
                 ):
-                    for path in paths:
-                        print(f"  {label}: {path}")
+                    if paths:
+                        print(f"\n{label}")
+                        for path in paths:
+                            print(f"  {path}")
     elif isinstance(result, RunManySuccess):
         batch = result.result
         for entry in batch.runs:
             print(
-                f"{entry.run_id} · {entry.variant_id}/{entry.replicate_id}"
-                f" · {entry.status}"
+                render_fields(
+                    str(entry.run_id),
+                    ("Variant", entry.variant_id),
+                    ("Replicate", entry.replicate_id),
+                    ("Status", entry.status),
+                )
             )
             if entry.failure:
                 print(f"  {entry.failure.message}")
@@ -1698,17 +1734,25 @@ def _render(
         print(f"Preflight: {'ready' if report.ready else 'blocked'}")
         for check in report.checks:
             if check.status != "pass":
-                print(f"  {check.status}: {check.target} · {check.message}")
+                print(f"  {check.status}: {check.target}\n    {check.message}")
     elif isinstance(result, VerifyRunSuccess):
-        print(f"Verified run {result.run_id} · {result.run_status}")
         print(
-            f"Stages: {len(result.stage_ids)} · "
-            f"Measurements: {result.measurement_count}"
+            render_fields(
+                "Verified run",
+                ("Run", result.run_id),
+                ("Status", result.run_status),
+                ("Stages", len(result.stage_ids)),
+                ("Measurements", result.measurement_count),
+            )
         )
     elif isinstance(result, VerifyBenchmarkSuccess):
         print(
-            f"Verified benchmark {result.benchmark_id} · {result.benchmark_status}"
-            f" · run {result.run_id}"
+            render_fields(
+                "Verified benchmark",
+                ("Benchmark", result.benchmark_id),
+                ("Status", result.benchmark_status),
+                ("Run", result.run_id),
+            )
         )
     elif isinstance(result, InitWorkspaceSuccess):
         print(f"Initialized workspace: {result.repository_root}")
@@ -1716,21 +1760,38 @@ def _render(
             print(f"  {file}")
     elif isinstance(result, WorkspaceStatusSuccess):
         status = result.result
-        print(f"Workspace: {status.root}")
-        print(f"Destination: {status.destination}")
         print(
-            f"Snapshots: {status.snapshots} tracked · {status.resident} cloud-backed "
-            f"· {status.unsaved} unsaved"
+            render_fields(
+                "Workspace", ("Root", status.root), ("Destination", status.destination)
+            )
         )
+        print()
         print(
-            f"Publication: {status.active_operations} active · "
-            f"{status.pending_operations} pending · {status.failed_operations} failed"
+            render_fields(
+                "Snapshots",
+                ("Tracked", status.snapshots),
+                ("Cloud-backed", status.resident),
+                ("Unsaved", status.unsaved),
+            )
         )
+        print()
         print(
-            f"Ontology: {status.ontology_records} records · "
-            f"{status.ontology_bindings} bindings · "
-            f"{status.ontology_unsaved_records} records and "
-            f"{status.ontology_unsaved_bindings} bindings unpacked"
+            render_fields(
+                "Publication",
+                ("Active", status.active_operations),
+                ("Pending", status.pending_operations),
+                ("Failed", status.failed_operations),
+            )
+        )
+        print()
+        print(
+            render_fields(
+                "Ontology",
+                ("Records", status.ontology_records),
+                ("Bindings", status.ontology_bindings),
+                ("Unpacked records", status.ontology_unsaved_records),
+                ("Unpacked bindings", status.ontology_unsaved_bindings),
+            )
         )
         if (
             status.unsaved
@@ -1743,13 +1804,21 @@ def _render(
     elif isinstance(result, SaveSuccess):
         saved = result.result
         print(
-            f"Save: {saved.status} · {saved.resident} already resident · "
-            f"{saved.unsaved} snapshot(s) needed saving · "
-            f"{saved.pending_operations} pending publication(s)"
+            render_fields(
+                "Save",
+                ("Status", saved.status),
+                ("Already resident", saved.resident),
+                ("Snapshots needing save", saved.unsaved),
+                ("Pending publications", saved.pending_operations),
+            )
         )
+        print()
         print(
-            f"Ontology delta: {saved.ontology_records} records · "
-            f"{saved.ontology_bindings} bindings"
+            render_fields(
+                "Ontology delta",
+                ("Records", saved.ontology_records),
+                ("Bindings", saved.ontology_bindings),
+            )
         )
         for path in saved.incomplete_operations:
             print(f"  Incomplete: {path}")
@@ -1991,25 +2060,34 @@ def main(argv: list[str] | None = None) -> int:
             ):
                 for item in result.result.items:
                     if isinstance(item, CatalogArtifact):
-                        print(f"{item.stage_id}.{item.artifact_name} · {item.run_id}")
+                        print(
+                            f"{item.stage_id}.{item.artifact_name}"
+                            f"\n  Run: {item.run_id}"
+                        )
                         print(f"  manifest: {item.run.stored_at.path}")
-                        print(f"  kind: {item.kind} · role: {item.data_role}")
+                        print(f"  kind: {item.kind}\n  role: {item.data_role}")
                         for member in item.files:
-                            print(f"  {member.file.path} · sha256:{member.file.sha256}")
+                            print(
+                                f"  {member.file.path}"
+                                f"\n    sha256: {member.file.sha256}"
+                            )
                     elif isinstance(item, CatalogResult):
-                        print(f"{item.run.run_id} · {item.run.run.stored_at.path}")
+                        print(
+                            f"{item.run.run_id}"
+                            f"\n  Manifest: {item.run.run.stored_at.path}"
+                        )
                         for artifact in item.outputs:
                             print(f"  {artifact.stage_id}.{artifact.artifact_name}")
                             for member in artifact.files:
                                 print(
                                     f"    {member.file.path}"
-                                    f" · sha256:{member.file.sha256}"
+                                    f"\n      sha256: {member.file.sha256}"
                                 )
                     elif operation == "search_runs":
-                        print(f"{item.run_id} · {item.run.stored_at.path}")
+                        print(f"{item.run_id}\n  Manifest: {item.run.stored_at.path}")
                         print(
                             f"  source: {item.source_commit}"
-                            f" · manifest sha256:{item.run.sha256}"
+                            f"\n  manifest sha256: {item.run.sha256}"
                         )
                         print(f"  environment sha256:{item.env_sha256}")
             bounds = " ".join(

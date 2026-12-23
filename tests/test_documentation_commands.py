@@ -159,7 +159,7 @@ def documented_run(
 @pytest.mark.documentation(
     ("docs/how-to/troubleshooting.md", "bash", (1,)),
     ("docs/reference/api.md", "bash", (0,)),
-    ("docs/reference/cli.md", "bash", (1, 7)),
+    ("docs/reference/cli.md", "bash", (8,)),
     ("docs/reference/configuration.md", "bash", (1,)),
     ("docs/reference/protocol.md", "bash", (0, 1)),
 )
@@ -192,7 +192,7 @@ def test_documented_discovery_commands_execute(
 
 @pytest.mark.documentation(
     ("README.md", "bash", (4,)),
-    ("docs/reference/cli.md", "bash", (0, 6)),
+    ("docs/reference/cli.md", "bash", (1, 7)),
     ("docs/reference/configuration.md", "bash", (2,)),
     ("docs/how-to/cloud-storage.md", "bash", (4,)),
 )
@@ -270,7 +270,7 @@ def test_documented_run_commands_execute(
             if "--json" in arguments:
                 assert json.loads(captured.out)["status"] == "ok"
             elif arguments[:2] == ["catalog", "retention"]:
-                assert "Artifact policy:" in captured.out and "atlas" in captured.out
+                assert "Artifact policy" in captured.out and "atlas" in captured.out
             else:
                 assert str(result.run_id) in captured.out
                 assert "atlas" in captured.out
@@ -444,7 +444,7 @@ def test_artifact_policy_replaces_the_historical_retain_command(
             assert payload["preference"] == "keep"
 
 
-@pytest.mark.documentation(("docs/reference/cli.md", "bash", (4, 5)))
+@pytest.mark.documentation(("docs/reference/cli.md", "bash", (5, 6)))
 def test_export_pointer_round_trip_from_real_run(
     documented_run: tuple[Path, RunExecutionResult],
     capsys: pytest.CaptureFixture[str],
@@ -452,7 +452,7 @@ def test_export_pointer_round_trip_from_real_run(
     """Export and verify the reference to an actual completed producer."""
     root, run = documented_run
     snippets = code_blocks((ROOT / "docs/reference/cli.md").read_text(), "bash")
-    export, _, destination = snippets[4].partition(" > ")
+    export, _, destination = snippets[5].partition(" > ")
     command = shlex.split(
         export.replace("RUN_ID", str(run.run_id)).replace(
             "train.model", "download.model"
@@ -471,7 +471,7 @@ def test_export_pointer_round_trip_from_real_run(
     assert reloaded.read_bytes() == b'{"weight": 2.0}\n'
 
     verify = shlex.split(
-        snippets[5].replace("https://github.com/example/workspace", REPOSITORY)
+        snippets[6].replace("https://github.com/example/workspace", REPOSITORY)
     )[1:]
     assert main(["--json", *verify]) == 0
     assert json.loads(capsys.readouterr().out)["result"] == 1
@@ -496,3 +496,26 @@ def test_documented_journal_math(tmp_path: Path) -> None:
     path.parent.mkdir(parents=True)
     path.write_text(code_blocks(guide, "markdown")[1])
     subprocess.run([sys.executable, *command[1:]], cwd=tmp_path, check=True)
+
+
+@pytest.mark.documentation(("docs/reference/cli.md", "bash", (2,)))
+def test_documented_save_plan_executes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Execute the exact printed nonmutating save preview."""
+    (tmp_path / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://owner/models"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+    )
+    monkeypatch.chdir(tmp_path)
+    markdown = (ROOT / "docs/reference/cli.md").read_text()
+    commands = _commands(code_blocks(markdown, "bash")[2])
+    preview = next(
+        command
+        for command in commands
+        if command[:2] == ["viper", "save"] and "--plan" in command
+    )
+    assert main(preview[1:]) == 0
+    assert "Preview only" in capsys.readouterr().out
+    assert not (tmp_path / ".viper").exists()
