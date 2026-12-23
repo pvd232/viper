@@ -55,9 +55,11 @@ def render_fields(title: str, *fields: tuple[str, object]) -> str:
     )
 
 
-def _page(output: str, cursor: str | None) -> str:
+def _page(output: str, cursor: str | None, command: str | None = None) -> str:
     """Append the shared continuation instruction to a human-readable page."""
-    if cursor is not None:
+    if command is not None:
+        output += f"\n\nNext page: {command}"
+    elif cursor is not None:
         offset = cursor.rpartition(":")[2]
         if offset.isascii() and offset.isdecimal():
             output += f"\n\nNext page: --offset {offset}"
@@ -131,7 +133,10 @@ def _table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
 
 
 def render_artifacts(
-    page: CatalogPage[CatalogArtifact], completed_at: Mapping[str, datetime]
+    page: CatalogPage[CatalogArtifact],
+    completed_at: Mapping[str, datetime],
+    *,
+    next_page: str | None = None,
 ) -> str:
     """Render one artifact page while preserving full run identifiers and cursor."""
     rows = []
@@ -159,7 +164,7 @@ def render_artifacts(
         if rows
         else "No matching artifacts."
     )
-    return _page(output, page.next_cursor)
+    return _page("\n" + output if rows else output, page.next_cursor, next_page)
 
 
 def _remote_summary(status: ArtifactStorageStatus) -> str:
@@ -248,12 +253,13 @@ def render_artifact_status(
     status: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
     *,
     show_paths: bool = False,
+    next_page: str | None = None,
 ) -> str:
     """Render compact storage coverage or literal recorded locations."""
     statuses = status.items if isinstance(status, CatalogPage) else (status,)
     cursor = status.next_cursor if isinstance(status, CatalogPage) else None
     if not statuses:
-        return _page("No matching artifacts.", cursor)
+        return _page("No matching artifacts.", cursor, next_page)
     workspace = statuses[0].workspace
     default = "offload" if statuses[0].default_offload else "keep"
     lines = [
@@ -297,7 +303,7 @@ def render_artifact_status(
                 "",
             )
         )
-    return _page("\n".join(lines).rstrip(), cursor)
+    return _page("\n".join(lines).rstrip(), cursor, next_page)
 
 
 ExecutionReceipt = (
@@ -368,10 +374,12 @@ def render_catalog_page(
     | CatalogPage[CatalogResult]
     | CatalogPage[CatalogMeasurement]
     | CatalogPage[CatalogBenchmark],
+    *,
+    next_page: str | None = None,
 ) -> str:
     """Give each scientific catalog a compact table with full immutable identifiers."""
     if not page.items:
-        return _page("No matching results.", page.next_cursor)
+        return _page("No matching results.", page.next_cursor, next_page)
     first = page.items[0]
     if isinstance(first, CatalogRun):
         headers = (
@@ -478,4 +486,4 @@ def render_catalog_page(
             if isinstance(item, CatalogBenchmark)
             for metric in item.metrics
         ]
-    return _page(_table(headers, rows), page.next_cursor)
+    return _page("\n" + _table(headers, rows), page.next_cursor, next_page)

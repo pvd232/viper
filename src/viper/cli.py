@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import sys
 from argparse import ArgumentParser
 from contextlib import redirect_stdout
@@ -1606,12 +1607,60 @@ def _render_lineage(graph: RunLineage, focus: tuple[str, str] | None) -> str:
     return "\n".join(lines)
 
 
+def _next_catalog_page(
+    arguments: list[str], query: dict[str, Any], cursor: str | None
+) -> str | None:
+    """Copy the original query, replacing only pagination and relative dates."""
+    if cursor is None:
+        return None
+    offset = cursor.rpartition(":")[2]
+    if not offset.isascii() or not offset.isdecimal():
+        return None
+    boundary = arguments.index("--") if "--" in arguments else len(arguments)
+    words = arguments[:boundary]
+    dates = {"--date", "--since", "--until"}
+    freeze_dates = any(word.partition("=")[0] in dates for word in words)
+    result = ["viper"]
+    i = 0
+    while i < len(words):
+        word = words[i]
+        flag, equals, value = word.partition("=")
+        if flag in dates | {"--offset", "--query"}:
+            if not equals:
+                i += 1
+                value = words[i]
+            if flag == "--query":
+                advanced = parse_query(value)
+                advanced.pop("cursor", None)
+                if freeze_dates:
+                    advanced.pop("completed_after", None)
+                    advanced.pop("completed_before", None)
+                if advanced:
+                    result.extend(
+                        ("--query", json.dumps(advanced, separators=(",", ":")))
+                    )
+        else:
+            result.append(word)
+        i += 1
+    if freeze_dates:
+        for flag, field in (
+            ("--since", "completed_after"),
+            ("--until", "completed_before"),
+        ):
+            if query.get(field):
+                result.extend((flag, str(query[field])))
+    result.extend(("--offset", offset))
+    result.extend(arguments[boundary:])
+    return shlex.join(result)
+
+
 def _render(
     result: APIModel,
     *,
     json_output: bool,
     completion_times: dict[str, datetime] | None = None,
     show_paths: bool = False,
+    next_page: str | None = None,
 ) -> int:
     """Write one result to its declared channel and return an exit status."""
     if json_output:
@@ -1640,7 +1689,7 @@ def _render(
         | SearchMeasurementsSuccess
         | SearchBenchmarksSuccess,
     ):
-        print(render_catalog_page(result.result))
+        print(render_catalog_page(result.result, next_page=next_page))
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
     elif isinstance(result, (CatalogTagsSuccess, CatalogTagSuccess)):
@@ -1839,9 +1888,17 @@ def _render(
         ],
     ):
         if isinstance(result, Response) and result.operation == "search_artifacts":
-            print(render_artifacts(result.result, completion_times or {}))
+            print(
+                render_artifacts(
+                    result.result, completion_times or {}, next_page=next_page
+                )
+            )
         elif isinstance(result, Response) and result.operation == "artifact_status":
-            print(render_artifact_status(result.result, show_paths=show_paths))
+            print(
+                render_artifact_status(
+                    result.result, show_paths=show_paths, next_page=next_page
+                )
+            )
         else:
             print(render_execution(result))
         for warning in result.warnings:
@@ -2090,21 +2147,27 @@ def main(argv: list[str] | None = None) -> int:
                             f"\n  manifest sha256: {item.run.sha256}"
                         )
                         print(f"  environment sha256:{item.env_sha256}")
-            bounds = " ".join(
-                f"{flag} {payload['query'][field]}"
-                for flag, field in (
-                    ("--since", "completed_after"),
-                    ("--until", "completed_before"),
-                )
-                if payload["query"].get(field)
-            )
-            if bounds and result.result.next_cursor:
-                print(f"Continue using {bounds} and the offset below.")
+    next_page = (
+        _next_catalog_page(arguments, payload["query"], result.result.next_cursor)
+        if not parsed.json_output
+        and operation
+        in {
+            "search_artifacts",
+            "artifact_status",
+            "search_runs",
+            "search_results",
+            "search_measurements",
+            "search_benchmarks",
+        }
+        and isinstance(result, Response)
+        else None
+    )
     return _render(
         result,
         json_output=parsed.json_output,
         completion_times=completion_times,
         show_paths=getattr(parsed, "show_paths", False),
+        next_page=next_page,
     )
 
 

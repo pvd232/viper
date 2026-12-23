@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import shlex
 import sys
 import tempfile
 import unittest
@@ -562,8 +563,9 @@ def test_catalog_browser_recent_exact_and_paginated(tmp_path, capsys) -> None:
     assert main([*command, "--limit", "1"]) == 0
     output = capsys.readouterr().out
     assert str(new.run_id) in output and str(old.run_id) not in output
-    cursor = output.split("--offset ")[1].strip()
-    assert main([*command, "--limit", "1", "--offset", cursor]) == 0
+    continuation = shlex.split(output.split("Next page: ", 1)[1].strip())
+    assert continuation[0] == "viper" and continuation[-2:] == ["--offset", "1"]
+    assert main(continuation[1:]) == 0
     assert str(old.run_id) in capsys.readouterr().out
     assert main([*command, "--since", "2026-01-02T00:00:00Z"]) == 0
     output = capsys.readouterr().out
@@ -658,7 +660,14 @@ def test_catalog_dates_and_tag_crud(tmp_path, capsys) -> None:
         f"--since {start.isoformat()} --until {(end + timedelta(days=1)).isoformat()}"
         in paged
     )
-    assert "Next page" in paged
+    assert paged.startswith("\n")
+    assert paged.count("Next page: ") == 1 and "Continue using" not in paged
+    continuation = shlex.split(paged.split("Next page: ", 1)[1].strip())
+    assert continuation[0] == "viper"
+    assert main(continuation[1:]) == 0
+    next_output = capsys.readouterr().out
+    assert "Next page" not in next_output
+    assert first.run_id in next_output
     assert run_ids("--tag", "paper-prep", "--tag", "mil") == {first.run_id}
     assert run_ids("--tag", "paper-prep", "--date", "today") == {first.run_id}
     assert run_ids("--tag", "unknown") == set()
@@ -815,9 +824,10 @@ def test_artifact_listing_handles_empty_pages_and_pagination(tmp_path, capsys) -
     arguments = ["catalog", "artifacts", "--root", str(tmp_path), "--limit", "1"]
     assert main(arguments) == 0
     first = capsys.readouterr().out
-    cursor = first.split("--offset ")[1].strip()
+    continuation = shlex.split(first.split("Next page: ", 1)[1].strip())
+    assert first.startswith("\n")
     assert "cell_qc" in first and "atlas" not in first
-    assert main([*arguments, "--offset", cursor]) == 0
+    assert main(continuation[1:]) == 0
     second = capsys.readouterr().out
     assert "atlas" in second and "--offset" not in second
     assert (
@@ -979,9 +989,9 @@ def test_artifact_status_filters_show_all_matching_runs_and_cursor(
     assert "cell_qc" not in output
     assert main([*arguments, "--limit", "1"]) == 0
     output = capsys.readouterr().out
-    cursor = output.split("--offset ")[1].strip()
+    continuation = shlex.split(output.split("Next page: ", 1)[1].strip())
     first_name = "slim_atlas" if "slim_atlas" in output else "atlas"
-    assert main([*arguments, "--limit", "1", "--offset", cursor]) == 0
+    assert main(continuation[1:]) == 0
     second_page = capsys.readouterr().out
     assert ("atlas" if first_name == "slim_atlas" else "slim_atlas") in second_page
     assert (
@@ -1318,3 +1328,45 @@ def test_catalog_scan_renders_multiline_receipt(capsys, tmp_path) -> None:
     assert "candidate/resolved.yaml" in output
     assert cli._render(receipt, json_output=True) == 0
     assert capsys.readouterr().out.encode() == result_json_bytes(receipt)
+
+
+def test_catalog_continuation_preserves_advanced_filters_and_replaces_cursor(
+    tmp_path: Path,
+) -> None:
+    """A copied command retains its root, filters, and exact date intersection."""
+    root = tmp_path / "a workspace"
+    args = [
+        "catalog",
+        "runs",
+        "--root",
+        str(root),
+        "--tag",
+        "paper-prep",
+        "--query",
+        json.dumps(
+            {
+                "cursor": "old:1",
+                "source_commit": "a" * 40,
+                "completed_after": "2026-12-22T00:00:00Z",
+            }
+        ),
+        "--since=2026-12-23T00:00:00Z",
+        "--limit=2",
+    ]
+    operation, payload = _operation_and_payload(build_parser().parse_args(args))
+    command = cli._next_catalog_page(args, payload["query"], "page:3")
+    assert command is not None
+    next_operation, next_payload = _operation_and_payload(
+        build_parser().parse_args(shlex.split(command)[1:])
+    )
+    assert operation == next_operation
+    assert next_payload["root"] == root
+    assert next_payload["query"].pop("cursor").endswith(":3")
+    payload["query"].pop("cursor")
+    assert payload["query"] == next_payload["query"]
+    repeated = cli._next_catalog_page(
+        shlex.split(command)[1:], next_payload["query"], "page:5"
+    )
+    assert repeated is not None
+    assert repeated.count("--offset") == 1
+    assert repeated.endswith("--offset 5")

@@ -162,9 +162,20 @@ viper catalog runs --experiment experiment_id --status succeeded
 viper catalog measurements loss --run RUN_ID
 ```
 
-Use `catalog` alone for recent artifacts, or supply the collection as a positional word.
-Catalog searches accept `--run` (except catalog runs, which takes run IDs positionally), `--experiment`, `--variant`,
-`--limit` and `--offset`; other flags depend on the selected evidence type.
+**Catalog naming rule:** a collection command lists that resource; its positional
+operands identify the resource itself. Omit them to list all matching records.
+Do not introduce a separate list verb or a redundant identifier flag.
+
+- `viper catalog runs RUN_ID` and `viper catalog results RUN_ID` select runs by ID.
+- `viper catalog artifacts MODEL_NAME` selects artifacts by name.
+- `viper catalog measurements METRIC_NAME` selects measurements by metric ID.
+- `viper catalog benchmarks BENCHMARK_ID` selects benchmark records.
+
+Use `--run ID` only to restrict artifacts, measurements, or benchmarks to a
+producer run. Other selectors are named filters: experiment, variant, status,
+tag, date, and collection-specific attributes. Multiple positional identities
+are alternatives; different filters intersect. Separate tag filters also
+intersect. Bare `viper catalog` shows the command guide.
 The parser in [`viper.cli`](../../src/viper/cli.py) defines the arguments and defaults.
 
 ## Source trust
@@ -221,7 +232,7 @@ filters intersect. The catalog preserves every matching run and earlier version.
 | `--run ID` | All runs. Each value must be a full run ID; repeat to query several runs. |
 | `--role ROLE` | All roles. Choose `train`, `tune`, `test`, or `benchmark`; repeat as needed. |
 | `--limit N` | `20` per page; accepts `1` through `500`. |
-| `--offset N` | Zero by default; skip N matching results with the same filters. JSON retains the query-bound cursor. |
+| `--offset N` | Zero by default; skip N matching results with the same filters. The next-page command preserves filters and freezes relative date cutoffs. JSON retains the query-bound cursor. |
 | `--query JSON` | `{}`. Supply the typed query fields as one JSON object. Assign each field through JSON or its flag, once; overlap is an error. |
 | `catalog locate --paths` | Off. Expand each member's local states, absolute local paths, and full recorded remote addresses. `--json` continues to return the typed JSON document. |
 
