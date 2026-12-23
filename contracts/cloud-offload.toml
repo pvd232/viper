@@ -62,6 +62,48 @@ claim = "Retain one inventory validator, one ordinary resolver, one retention au
 depends_on = ["CFO-REQ-08", "CFO-REQ-09"]
 verifier_ids = ["CFO-VR-10", "CFO-VR-13"]
 
+[[requirements]]
+id = "CFO-REQ-11"
+claim = "Before changing ongoing publication, inventory every object generation in the selected GCP projects and buckets and freeze the registered public-scientific root set across every retained authoritative Viper workspace. Deduplicate by immutable identity. A registered eligible graph receives a deterministic mapping to an allowlisted public Hugging Face dataset owner/repository; an unregistered public scientific object must be imported through Viper's existing verified-import and registry authority before migration or remain an explicit adjudicated exclusion. VP recovery archives, Git state/proofs not required by the public graph, credentials, signed URLs, logs, control journals, temporary allocations, soft-deleted and noncurrent objects are never inferred as artifacts and remain excluded. CopyRequest remains the one-time migration path; its private publication ID excludes repository_root and TransferLimits. The dry run must report source/destination, generation, bytes, object count and a timestamped bounded cost range with cited GCP locations, SKUs/rates and assumptions. No source is deleted during inventory or preflight."
+depends_on = ["CFO-REQ-01", "CFO-REQ-02", "CFO-REQ-03", "CFO-REQ-07", "CFO-REQ-09"]
+verifier_ids = ["CFO-VR-16", "CFO-VR-21"]
+
+[[requirements]]
+id = "CFO-REQ-12"
+claim = "Make viper.api.save(handoff=True) one transaction. It closes the artifact-registration epoch, completes and verifies the current regional GCS Operation, then durably admits one ordinary Operation for the configured public HF target and that exact inventory before returning. Registration after closure fails until a new save epoch opens. A lost response and retry recover the same target-scoped HF Operation. Each HF PublicationJob records the supplying GCS SnapshotCopy digest so cleanup can resolve that copy's saved generation map. The Operation, PublicationJob records, registry and journals live on one persistent disk that a regional worker can mount after GPU deletion. Extend _plan so enrollment and completion are target-scoped and verified GCS backings can supply the HF Operation; do not route live runs through CopyRequest or copy_graphs. Reject local-only files, incomplete GCS proof, a changed final inventory or a changed target before release."
+depends_on = ["CFO-REQ-01", "CFO-REQ-02", "CFO-REQ-07", "CFO-REQ-09", "CFO-REQ-11"]
+verifier_ids = ["CFO-VR-17"]
+
+[[requirements]]
+id = "CFO-REQ-13"
+claim = "Integrate through save_project, which manual vp save, release, autosave and Spot rescue already share. At GPU launch, VP provisions one empty staging bucket in the worker's exact region and one separate auto-delete-disabled disk, recording the disk identity and compatible regional-worker placement. Normal release quiesces workload writers, calls Viper save(handoff=True) once and keeps the registration epoch closed. After durable HF Operation admission, VP requests the CPU worker and may release the GPU without waiting for worker startup or HF completion. Failed CPU startup is retried from the surviving disk and GCS copy. A zonal disk requires same-zone CPU placement; a regional disk requires a compatible replica zone; attachment transfers from GPU to exactly one CPU writer. VP presents Viper publication_status but never parses Viper journals or selects the HF target. Rescue reports incomplete when preemption occurs before GCS verification or handoff. Partial source recovery, incompatible placement, changed target or failed handoff blocks normal release under the existing discard boundary. Existing vp save status notification behavior remains unchanged."
+depends_on = ["CFO-REQ-12"]
+verifier_ids = ["CFO-VR-18"]
+
+[[requirements]]
+id = "CFO-REQ-14"
+claim = "A regional CPU worker mounts the persistent disk and runs the existing _offload_worker against the admitted HF Operation. Existing Operation, PublicationJob, PublicationJournal, registry and discovery evidence recover after worker loss. Serialize payload and discovery writes per HF repository and pass the journaled parent_commit on every publication commit. Recovery scans from that parent: one matching manifest completes, no match advances the saved parent to the current head before retry, and multiple matches or an unreachable parent fail as ambiguous. A 429 stores the next retry time and releases the worker instead of sleeping on billed compute. Before create_repo or upload, reject a non-dataset, private, wrong-owner, over-limit or unapproved target. Construct HuggingFaceProvider with the repository-scoped Secret Manager token instead of ambient credentials, and never serialize the token. Existing manifest and backing verification alone establish completion."
+depends_on = ["CFO-REQ-12", "CFO-REQ-13"]
+verifier_ids = ["CFO-VR-19"]
+
+[[requirements]]
+id = "CFO-REQ-15"
+claim = "For each HF PublicationJob, resolve its recorded supplying GCS SnapshotCopy digest and read that copy's PublicationJournal.progress.versions as the generation map; use StorageRegistry publication_sources as source pins. Extend GcsProvider.delete with a required generation argument and call it only through Viper's existing retention check after verified HF backing, discovery, successful closure, no reader and no pending source pin. The CPU worker never decides what to delete. Preserve buckets, prefixes, external data, siblings and replacement generations. Only a new empty staging bucket may disable soft delete or versioning. Keep the publication-status enum unchanged; set the existing Operation.cleaned only after staging deletion finishes and expose it as PublicationStatus.cleaned. Worker exit never establishes completion."
+depends_on = ["CFO-REQ-08", "CFO-REQ-09", "CFO-REQ-14"]
+verifier_ids = ["CFO-VR-20"]
+
+[[requirements]]
+id = "CFO-REQ-16"
+claim = "After the canary passes, migrate the frozen inventory in bounded batches through the existing CopyRequest path. Preserve original GCS/source identities and register pinned HF commits as verified backings that the resolver can use when GCS is unavailable. Never rewrite an immutable reference to mutable main. Restore every selected graph and byte in a clean Asia workspace with GCS blocked. Declare the parity window by duration or run count before rollout; cutover requires zero mismatches, zero required GCS reads and complete publication results throughout that window. Delete only recorded owned generations. Preserve buckets, prefixes and excluded or unregistered siblings."
+depends_on = ["CFO-REQ-11", "CFO-REQ-14", "CFO-REQ-15"]
+verifier_ids = ["CFO-VR-21"]
+
+[[requirements]]
+id = "CFO-REQ-17"
+claim = "Use Operation, PublicationJob and PublicationJournal for every new live-run publication, including the HF handoff. Keep CopyRequest and copy_graphs only for the one-time migration. StorageRegistry/discovery owns backing, HuggingFaceProvider owns HF effects and Viper retention owns deletion. The regional worker adds no artifact queue, manifest, receipt, resolver, status or cleanup decision. VP owns VM lifecycle, staging infrastructure, worker compute and presentation of Viper status; VP cannot access HF credentials, inspect artifact bytes, publish commits or delete artifacts."
+depends_on = ["CFO-REQ-11", "CFO-REQ-12", "CFO-REQ-13", "CFO-REQ-14", "CFO-REQ-15", "CFO-REQ-16"]
+verifier_ids = ["CFO-VR-17", "CFO-VR-18", "CFO-VR-19", "CFO-VR-20"]
+
 [[verifiers]]
 id = "CFO-VR-01"
 requirement_ids = ["CFO-REQ-01"]
@@ -256,6 +298,85 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_offload_workflow.py", symbol = "test_queued_input_is_held_before_its_consumer_starts" },
 ]
 
+[[verifiers]]
+id = "CFO-VR-16"
+requirement_ids = ["CFO-REQ-11"]
+acceptance_conditions = [
+  "The bucket-wide dry run freezes every selected generation and authoritative registry root, imports eligible unregistered scientific data or records an explicit exclusion, and maps each eligible identity once to an allowlisted public HF dataset destination.",
+  "Migration identity is stable when repository_root or TransferLimits changes, so retries cannot create a second publication for the same immutable source and destination.",
+  "The timestamped plan reports byte/object totals and a bounded cost range with GCP location, SKU/rate and uncertainty assumptions; private recovery, credentials, logs, control state, temporary and noncurrent objects are excluded before any provider call.",
+]
+success_case = { repository_id = "viper", path = "tests/test_gcp_hf_migration.py", symbol = "test_plan" }
+rejection_cases = [
+  { repository_id = "viper", path = "tests/test_gcp_hf_migration.py", symbol = "test_plan_rejects" },
+]
+
+[[verifiers]]
+id = "CFO-VR-17"
+requirement_ids = ["CFO-REQ-12", "CFO-REQ-17"]
+acceptance_conditions = [
+  "One save(handoff=True) call closes the registration epoch, verifies the regional GCS Operation and durably admits one ordinary target-scoped HF Operation before returning; the same operation reloads after GPU loss or a lost handoff response.",
+  "Registration after closure fails until a new save epoch. Each HF job records its supplying GCS SnapshotCopy digest. Target-scoped planning rejects local-only data, incomplete GCS proof, a changed final inventory or a changed HF target.",
+]
+success_case = { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_handoff" }
+rejection_cases = [
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_handoff_rejects" },
+]
+
+[[verifiers]]
+id = "CFO-VR-18"
+requirement_ids = ["CFO-REQ-13", "CFO-REQ-17"]
+acceptance_conditions = [
+  "Manual save, release, autosave and Spot rescue share save_project. Normal release quiesces writers, makes one Viper save(handoff=True) call, keeps registration closed, requests CPU startup only after durable handoff, and does not wait for startup or HF completion; failed startup retries from durable state.",
+  "VP verifies worker/bucket region equality, compatible disk zone or replica zone, a distinct surviving disk identity with auto-delete disabled, one-writer attachment transfer and empty staging scope. Emergency save never claims handoff when a pointer arrives after inventory closure.",
+]
+success_case = { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_release" }
+rejection_cases = [
+  { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_release_race" },
+  { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_rescue_rechecks" },
+  { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_stage_rejects" },
+]
+
+[[verifiers]]
+id = "CFO-VR-19"
+requirement_ids = ["CFO-REQ-14", "CFO-REQ-17"]
+acceptance_conditions = [
+  "Payload and discovery writes serialize per repository and every publish commit supplies the journaled parent_commit. Recovery accepts one matching manifest, advances a zero-match stale parent before retry, and rejects multiple matches or an unreachable parent as ambiguous.",
+  "A 429 persists a retry deadline without long process sleep. Crashes after commit, journal, backing, discovery, job or operation writes replay the same evidence.",
+  "Explicit Secret Manager credentials are injected into the provider and never enter operation, journal or result bytes; ambient tokens, non-dataset/private/wrong-owner targets, ineligible bytes and repository/file-layout limits are rejected before the first provider write.",
+]
+success_case = { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_publish_recovers" }
+rejection_cases = [
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_publish_replays" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_rate_limit" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_token" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_target_rejects" },
+]
+
+[[verifiers]]
+id = "CFO-VR-20"
+requirement_ids = ["CFO-REQ-15", "CFO-REQ-17"]
+acceptance_conditions = [
+  "Cleanup follows each HF job's recorded GCS SnapshotCopy digest to that copy's PublicationJournal version map and existing publication_sources pins, then removes only the recorded Viper-owned generation after verified HF copy, discovery, successful closure and reader/source release.",
+  "A replacement generation, bucket/prefix, external source, sibling, pending pin or reader survives. The same cleanup test proves PublicationStatus.cleaned remains false until staging deletion finishes, without adding a status enum.",
+]
+success_case = { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_cleanup" }
+rejection_cases = [
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_cleanup_rejects" },
+]
+
+[[verifiers]]
+id = "CFO-VR-21"
+requirement_ids = ["CFO-REQ-11", "CFO-REQ-16"]
+acceptance_conditions = [
+  "A canary and every selected graph restore their full exact inventory and bytes from pinned public HF commits in a clean Asia workspace while original GCS access is blocked.",
+  "A predeclared duration/run-count parity window has zero mismatches and zero required GCS reads; excluded siblings and immutable original identities survive cutover.",
+]
+success_case = { repository_id = "viper", path = "tests/test_gcp_hf_migration.py", symbol = "test_restore" }
+rejection_cases = [
+  { repository_id = "viper", path = "tests/test_gcp_hf_migration.py", symbol = "test_cutover_rejects" },
+]
+
 [[pair_blocks]]
 id = "CFO-PB-01"
 requirement_ids = ["CFO-REQ-01"]
@@ -326,4 +447,44 @@ requirement_ids = ["CFO-REQ-10"]
 depends_on = ["CFO-PB-08"]
 repository_id = "jep"
 requirement_contribution = "Migrate JEP publication callers to native Viper storage and workflow ownership, remove duplicated queue and cleanup orchestration, and complete the measured cross-repository reduction acceptance."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "CFO-PB-10"
+requirement_ids = ["CFO-REQ-11", "CFO-REQ-17"]
+depends_on = ["CFO-PB-08"]
+repository_id = "viper"
+requirement_contribution = "Freeze the registered public-data GCS inventory, cost and target map; execute one exact-copy public HF canary and clean-workspace cold restore through the existing promotion path."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "CFO-PB-11"
+requirement_ids = ["CFO-REQ-12", "CFO-REQ-17"]
+depends_on = ["CFO-PB-08", "CFO-PB-10"]
+repository_id = "viper"
+requirement_contribution = "After verified regional GCS save, admit one ordinary HF-target Operation that the existing publication worker can resume after GPU deletion."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "CFO-PB-12"
+requirement_ids = ["CFO-REQ-13", "CFO-REQ-17"]
+depends_on = ["CFO-PB-11"]
+repository_id = "vp"
+requirement_contribution = "Integrate verified regional handoff and managed-continuation acceptance into the existing vp save, release, scheduled-save and Spot-rescue lifecycle."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "CFO-PB-13"
+requirement_ids = ["CFO-REQ-14", "CFO-REQ-15", "CFO-REQ-17"]
+depends_on = ["CFO-PB-11", "CFO-PB-12"]
+repository_id = "viper"
+requirement_contribution = "Run the existing publication worker on regional CPU, harden HF writes, expose Operation.cleaned, and delete only recorded GCS generations through existing retention."
+completion_evidence = ["implementation_review"]
+
+[[pair_blocks]]
+id = "CFO-PB-14"
+requirement_ids = ["CFO-REQ-16", "CFO-REQ-17"]
+depends_on = ["CFO-PB-10", "CFO-PB-13"]
+repository_id = "viper"
+requirement_contribution = "Bulk-migrate the frozen registered inventory, verify pinned-HF cold recovery and dual-read parity, then retire eligible GCS copies through the existing authority."
 completion_evidence = ["implementation_review"]

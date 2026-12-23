@@ -4,6 +4,12 @@
 
 The [typed workspace](cloud-offload.toml) owns package registration, repository checkouts and requirement placement. The [contract](../contracts/cloud-offload.md) owns the guarantee. The [current work summary](../plans/cloud-offload/QUEUE.md) reports implementation and validation state.
 
+The 2026-12-23 amendment covers one-time GCS migration and new-run HF handoff. CFO-REQ-11–CFO-REQ-17 remain proposed. New runs reuse ordinary Viper Operations and the existing publication worker; `CopyRequest` remains migration-only.
+
+The [failure analysis](../contracts/cloud-offload-hf-failure-analysis.md) limits
+implementation work to reproducible source-level failures and records the
+smallest observer and repair for each.
+
 Native publication, resolution, recovery and cleanup are implemented. The final fast gate passes at `df10a3e`: Ruff checks and formatting, Pyrefly with zero errors, and 805 tests plus 11 subtests, with 4 skips. All 227 selected integration cases pass across retained bounded runs, including all 27 README cases; [the coverage record](../evidence/cloud-offload-integration-20261125/coverage.json) maps each selected case to retained evidence. All seven hosted Viper CI jobs passed at runtime commit `df10a3e`, including integration and Python 3.11–3.13 compatibility. No formal acceptance or completion receipt is asserted.
 
 | Phase | Requirements | Work |
@@ -12,6 +18,8 @@ Native publication, resolution, recovery and cleanup are implemented. The final 
 | 2 | CFO-REQ-03, CFO-REQ-04, CFO-REQ-05 | Shared resolution, preferences and managed readers. |
 | 3 | CFO-REQ-06, CFO-REQ-07 | Native workflow lifetime and background publication. |
 | 4 | CFO-REQ-08, CFO-REQ-09, CFO-REQ-10 | Cleanup, recovery and cross-repository consolidation. |
+| 5 | CFO-REQ-11, CFO-REQ-12, CFO-REQ-13 | Frozen migration inventory, verified regional persistence and `vp save` continuation admission. |
+| 6 | CFO-REQ-14, CFO-REQ-15, CFO-REQ-16, CFO-REQ-17 | Regional HF publication, generation-safe cleanup and migration cutover. |
 
 PB01–PB05 foundations were user-applied at checkpoints `7e7d981` and `1345473`. Later work is autonomous under the user's updated instruction. Source implementations and meaningful tests are active for the native publication/resolution path; PB07 cleanup and its worker observers are active. The final fast gate and all 227 selected integration cases pass. All seven hosted Viper CI jobs passed at runtime commit `df10a3e`.
 

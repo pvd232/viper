@@ -2,11 +2,77 @@
 
 **Owner decision, 2026-11-25:** The user accepted the measured code-size increase and authorized the PyPI release. The net-reduction objective is waived as a release gate; the measured counts and historical verifier findings remain intact. [Approval record](../evidence/revisions/cloud-offload-size-override-20261125.json).
 
+## Current amendment — 2026-12-23: regional continuation to public Hugging Face
+
+**Contract status:** CFO-REQ-11–CFO-REQ-17 and CFO-PB-10–CFO-PB-14 are
+proposed. Existing completion evidence does not establish them.
+
+`vp save` copies run outputs to a bucket in the worker's region. Viper records
+the final file list, then VP may delete the GPU. A regional CPU worker publishes
+those files to an approved public Hugging Face dataset. Viper deletes only the
+GCS object generations it recorded and verified.
+
+- **Staged:** the recorded GCS generations are verified.
+- **Handed off:** the HF operation for the same closed inventory is durable.
+- **Published:** the pinned HF backing is verified.
+- **Cleaned:** the recorded GCS generations were deleted.
+
+These are existing facts plus one cleanup field, not a second status enum.
+
+### Migrate existing data
+
+1. List every object generation in the selected buckets. Import eligible public
+   scientific data into Viper or record why it is excluded. Report bytes,
+   locations and a bounded GCP transfer-cost estimate.
+2. Copy one canary with the existing `CopyRequest` and `copy_graphs()` path.
+   Restore it in Asia with GCS access blocked.
+3. Copy the remaining registered data in bounded batches. Use pinned HF commits.
+4. Remove a GCS generation only after every selected graph restores from HF and
+   the declared parity window has no mismatches or required GCS reads.
+
+VP recovery archives, credentials, logs and temporary files remain private.
+
+### Save a new run
+
+Normal release first quiesces workload writers. One `save(handoff=True)` call
+closes the artifact-registration epoch, publishes and verifies
+it in regional GCS, then durably admits an ordinary HF `Operation` for the same
+inventory. Registration after closure fails until a new save epoch opens. A
+lost response recovers the same operation. VP may then
+release the GPU. This reuses `Operation`, `PublicationJob`,
+`PublicationJournal` and the existing publication worker; live runs never use
+the migration-only `CopyRequest` path.
+
+VP requests the regional CPU worker only after handoff. Failed startup retries
+from a separate surviving disk and the GCS copy. A zonal disk stays in one zone;
+a regional disk uses a replica zone; either is auto-delete-disabled and transfers
+from the GPU to exactly one CPU writer.
+The worker resumes the HF operation. `HuggingFaceProvider` checks the public dataset target, uses the
+explicit Secret Manager token, serializes writes to each repository and stores
+retry time instead of sleeping on a rate limit. Commit recovery advances a
+stale parent only after confirming that no matching manifest was committed.
+
+Each HF job records the digest of the GCS copy that supplied it. Cleanup follows
+that digest to the saved generation map, then calls
+`GcsProvider.delete(reference, generation)` through the existing retention
+check. A replacement generation, sibling object or external bucket survives.
+`PublicationStatus.cleaned` reports whether cleanup finished.
+
+| Owner | Responsibility |
+| --- | --- |
+| Viper | Artifact inventory, publication, verification, restore and deletion. |
+| VP | VM lifecycle, regional bucket/disk/worker provisioning and display of Viper status. |
+
+The [failure analysis](cloud-offload-hf-failure-analysis.md) maps each planned
+change to a source-level counterexample and focused test. The
+[change-impact analysis](cloud-offload-hf-continuation-impact.md) shows the
+integrated execution path.
+
 ## Claim
 
 Viper preserves exact artifact identity while reusing verified local bytes, queueing cloud publication and cleanup outside computation, and deleting only after the complete admitted workflow and current safety conditions permit it.
 
-The [canonical package](cloud-offload.toml) owns the unchanged requirements and acceptance conditions. The [workspace](../checklists/cloud-offload.toml) owns repository bindings and requirement placement. The [binding amendment](../evidence/revisions/cloud-offload-observer-bindings-20261125/README.md) preserves the previous declaration and records the correction from planned test names to actual observing tests.
+The [canonical package](cloud-offload.toml) owns the current requirements and acceptance conditions. Historical evidence applies only to CFO-REQ-01–CFO-REQ-10; CFO-REQ-11–CFO-REQ-17 are new and open. The [workspace](../checklists/cloud-offload.toml) owns repository bindings and requirement placement.
 
 ## Current observer amendment — 2026-12-01
 
@@ -111,3 +177,10 @@ The retained [final fast-gate log](../evidence/cloud-offload-implementation-2026
 | CFO-REQ-08 | PB07 | Same-worker cleanup after successful closure. |
 | CFO-REQ-09 | PB05, PB06, PB07 | Recovery, portable copies and honest completion. |
 | CFO-REQ-10 | PB08, PB09 | Shared storage ownership; measured size increase accepted by the owner. |
+| CFO-REQ-11 | PB10 | Frozen public-data migration inventory, canary and cold restore through the existing cross-host path. |
+| CFO-REQ-12 | PB11 | Ordinary HF Operation admitted after verified regional GCS publication. |
+| CFO-REQ-13 | PB12 | `vp save`, release, scheduled-save and Spot-rescue integration in VP. |
+| CFO-REQ-14 | PB13 | Existing publication worker running on regional CPU with hardened HF writes. |
+| CFO-REQ-15 | PB13 | Generation-safe staging cleanup through existing retention. |
+| CFO-REQ-16 | PB14 | Bulk migration, pinned-HF recovery, parity window and GCS cutover. |
+| CFO-REQ-17 | PB11, PB12, PB13 | One lifecycle authority with no duplicate artifact machinery. |
