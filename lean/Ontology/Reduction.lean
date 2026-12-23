@@ -410,7 +410,9 @@ def bindings : List (Qualified × Term) :=
     [.name "'artifact.loadability'", .name "'artifact.semantic.resume_state'"])] ++
   specializations ++
   [(("api.py", "CatalogScanSuccess"), .name "Response[Literal['catalog_scan'], CatalogScanResult]"),
-    (("api.py", "SearchResultsSuccess"), .name "Response[Literal['search_results'], CatalogPage[CatalogResult]]")] ++
+    (("api.py", "SearchResultsSuccess"), .name "Response[Literal['search_results'], CatalogPage[CatalogResult]]"),
+    (("api.py", "CatalogTagsSuccess"), .name "Response[Literal['catalog_tags'], Tags]"),
+    (("api.py", "CatalogTagSuccess"), .name "Response[Literal['catalog_tag'], Tags]")] ++
   (roles.map fun k =>
     (slot k, .specialize "Document" [.specialize "Literal" [.name (Lean.toJson k).compress]])) ++
   [(("references.py","TerminalFile"), .specialize "Annotated" [

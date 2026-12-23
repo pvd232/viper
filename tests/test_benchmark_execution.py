@@ -29,6 +29,7 @@ from viper._cloud import (
     canonical_json_bytes,
 )
 from viper._source import RunFetcher
+from viper._tags import edit_tags
 from viper._verification.metrics import benchmark_metric_results, benchmark_status
 from viper._verification.plan import (
     _verify_benchmark_numerics,
@@ -49,6 +50,7 @@ from viper.benchmark import (
 )
 from viper.catalog import (
     ArtifactQuery,
+    BenchmarkQuery,
     Catalog,
     CatalogRunSource,
 )
@@ -768,6 +770,9 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     assert summary.run.run == original
     assert summary.outputs == expected.items
     assert summary.benchmarks == (result,)
+    edit_tags(root, "create", "sweep", run_ids=(summary.run.run_id,))
+    assert index.benchmarks(BenchmarkQuery(tags=("sweep",))).items == (result,)
+    assert not index.benchmarks(BenchmarkQuery(tags=("missing",))).items
 
     # Rejected candidate rows may be replaced only as part of a committed write.
     verified = verification.verify_benchmark_result(

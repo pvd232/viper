@@ -10,7 +10,7 @@ import runpy
 import sqlite3
 import warnings
 from collections.abc import Callable, Generator, Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from functools import wraps
 from inspect import Parameter, signature
 from pathlib import Path
@@ -51,6 +51,7 @@ from ._projections import WIRE_NAMES as _WIRE_NAMES
 from ._schema import ArtifactName
 from ._source import RunFetcher, run_git, run_source_policy
 from ._storage_registry import StorageRegistryError
+from ._tags import Tag, TagAction, Tags, edit_tags, read_tags
 from ._terminal import (
     read_local_benchmark_terminal,
     read_local_run_terminal,
@@ -81,6 +82,7 @@ from .catalog import (
     MeasurementQuery,
     RunQuery,
     catalog,
+    connect_catalog_reader,
 )
 from .cloud import PublicationTarget
 from .evidence import (
@@ -229,6 +231,8 @@ OperationName = Literal[
     "catalog_rebuild",
     "catalog_pull",
     "catalog_scan",
+    "catalog_tags",
+    "catalog_tag",
     "search_runs",
     "search_results",
     "search_artifacts",
@@ -573,6 +577,8 @@ SearchBenchmarksSuccess = Response[
 SearchMeasurementsSuccess = Response[
     Literal["search_measurements"], CatalogPage[CatalogMeasurement]
 ]
+CatalogTagsSuccess = Response[Literal["catalog_tags"], Tags]
+CatalogTagSuccess = Response[Literal["catalog_tag"], Tags]
 SearchRunsSuccess = Response[Literal["search_runs"], CatalogPage[CatalogRun]]
 SearchResultsSuccess = Response[Literal["search_results"], CatalogPage[CatalogResult]]
 ValidateResolvedStageSuccess = StageValidation[Literal["validate_resolved_stage"]]
@@ -678,6 +684,8 @@ def requires_git_root(operation: OperationName) -> bool:
         "export_pointer",
         "catalog_pull",
         "catalog_scan",
+        "catalog_tags",
+        "catalog_tag",
         "get_schema",
         "get_capabilities",
     } and not (operation.startswith("search_"))
@@ -2087,6 +2095,52 @@ def catalog_pull(
             trusted_source_repositories=trusted_source_repositories
         )
     return CatalogPullSuccess(operation="catalog_pull", result=result)
+
+
+@_operation("catalog_tags", "observe")
+def catalog_tags(*, root: Path | None = None) -> CatalogTagsSuccess:
+    """List editable labels and their run IDs, including pending runs."""
+    with _errors("catalog_tags"):
+        root = _root(root, "catalog_tags")
+        return CatalogTagsSuccess(operation="catalog_tags", result=read_tags(root))
+
+
+@_operation("catalog_tag", "execute")
+def catalog_tag(
+    *,
+    root: Path | None = None,
+    action: TagAction,
+    name: Tag,
+    run_ids: tuple[RunId, ...] = (),
+    new_name: Tag | None = None,
+    query: RunQuery | None = None,
+) -> CatalogTagSuccess:
+    """Create, rename or delete a label, or change its run membership."""
+    with _errors("catalog_tag"):
+        root = _root(root, "catalog_tag")
+        if query is not None:
+            if action not in {"create", "add", "remove"} or run_ids:
+                raise ValueError(
+                    "a tag query selects members instead of explicit run IDs"
+                )
+            if query.cursor is not None or not query.model_dump(
+                exclude_defaults=True, exclude={"limit", "cursor", "newest_first"}
+            ):
+                raise ValueError(
+                    "a tag query requires an explicit filter, without a cursor"
+                )
+            selection = catalog(root=root)
+            with closing(connect_catalog_reader(selection.path)) as connection:
+                ids = {
+                    item.run_id for item in selection._select_runs(connection, query)
+                }
+            if not ids:
+                raise ValueError("no matching runs for tag query")
+            run_ids = tuple(sorted(ids))
+        return CatalogTagSuccess(
+            operation="catalog_tag",
+            result=edit_tags(root, action, name, run_ids=run_ids, new_name=new_name),
+        )
 
 
 @_operation("search_runs", "observe")

@@ -1509,6 +1509,9 @@ private def m__subprocess : Module :=
     ⟨"Popen", .implementation, ["_stdlib_subprocess.Popen[_Text]"], [], ["__init__"]⟩
   ], ["_use_spawn_bridge", "_command_arguments", "_resolve_executable", "_bridge_command", "run", "__getattr__", "_close_inherited_descriptors", "_exec_bridge"]⟩
 
+private def m__tags : Module :=
+  ⟨"_tags.py", [], ["read_tags", "matching_ids", "edit_tags"]⟩
+
 private def m__terminal : Module :=
   ⟨"_terminal.py", [
     ⟨"RestoreError", .failure, ["RuntimeError"], [], []⟩
@@ -1759,7 +1762,7 @@ private def m_api : Module :=
       ⟨"preference", .fields, (.name "RetentionPreference"), none⟩
     ], []⟩,
     ⟨"_Operation", .signature, ["Protocol"], [], ["__call__", "__call__"]⟩
-  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "finalize_run", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "workspace_status", "save", "export_run", "_paper", "build_paper", "verify_paper", "_policy", "_verify_document", "_verify_run", "verify_run", "lineage", "compare_runs", "verify_benchmark", "export_pointer", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_rebuild", "catalog_scan", "catalog_pull", "search_runs", "search_results", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
+  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "finalize_run", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "workspace_status", "save", "export_run", "_paper", "build_paper", "verify_paper", "_policy", "_verify_document", "_verify_run", "verify_run", "lineage", "compare_runs", "verify_benchmark", "export_pointer", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_rebuild", "catalog_scan", "catalog_pull", "catalog_tags", "catalog_tag", "search_runs", "search_results", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
 
 private def m_artifact_loaders : Module :=
   ⟨"artifact_loaders.py", [
@@ -2011,7 +2014,7 @@ private def m_bundles : Module :=
 
 private def m_catalog : Module :=
   ⟨"catalog.py", [
-    ⟨"CatalogRun", .view, ["BaseModel"], [
+    ⟨"CatalogRun", .view, ["ProtocolModel"], [
       ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"experiment_id", .fields, (.name "ExperimentId"), none⟩,
@@ -2025,11 +2028,11 @@ private def m_catalog : Module :=
       ⟨"verification", .evidence, (.specialize "Literal" [(.name "'verified'")]), (some "'verified'")⟩,
       ⟨"completed_at", .producer, (.name "AwareDatetime"), none⟩
     ], []⟩,
-    ⟨"CatalogFile", .selector, ["BaseModel"], [
+    ⟨"CatalogFile", .selector, ["ProtocolModel"], [
       ⟨"snapshot", .source, (.name "StageResultSnapshotRef"), none⟩,
       ⟨"file", .storage, (.name "SnapshotFileRef"), none⟩
     ], []⟩,
-    ⟨"CatalogArtifact", .view, ["BaseModel"], [
+    ⟨"CatalogArtifact", .view, ["ProtocolModel"], [
       ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"stage_id", .producer, (.name "StageId"), none⟩,
@@ -2039,7 +2042,7 @@ private def m_catalog : Module :=
       ⟨"files", .storage, (.specialize "tuple" [(.name "CatalogFile"), (.name "...")]), (some "Field(min_length=1)")⟩,
       ⟨"citation", .source, (.name "o.ArtifactRef"), none⟩
     ], []⟩,
-    ⟨"CatalogMeasurement", .observation, ["BaseModel"], [
+    ⟨"CatalogMeasurement", .observation, ["ProtocolModel"], [
       ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"measurement", .evidence, (.name "ResolvedFileRef"), none⟩,
       ⟨"citation", .source, (.name "o.ArtifactRef"), none⟩,
@@ -2055,24 +2058,26 @@ private def m_catalog : Module :=
       ⟨"measured_at", .producer, (.name "AwareDatetime"), none⟩,
       ⟨"observation", .evidence, (.either (.name "Observation") (.name "None")), (some "Field(default=None, exclude_if=lambda v: v is None)")⟩
     ], ["model_post_init"]⟩,
-    ⟨"CatalogBenchmark", .view, ["BaseModel"], [
+    ⟨"CatalogBenchmark", .view, ["ProtocolModel"], [
       ⟨"result", .fields, (.name "BenchmarkFile"), none⟩,
       ⟨"run", .producer, (.name "RunFile"), none⟩,
       ⟨"benchmark_id", .fields, (.name "BenchmarkId"), none⟩,
       ⟨"status", .fields, (.name "CatalogBenchmarkStatus"), none⟩,
       ⟨"metrics", .fields, (.specialize "tuple" [(.name "BenchmarkMetricResult"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], []⟩,
-    ⟨"CatalogResult", .view, ["BaseModel"], [
+    ⟨"CatalogResult", .view, ["ProtocolModel"], [
       ⟨"run", .source, (.name "CatalogRun"), none⟩,
       ⟨"outputs", .fields, (.specialize "tuple" [(.name "CatalogArtifact"), (.name "...")]), none⟩,
       ⟨"latest_measurements", .fields, (.specialize "tuple" [(.name "CatalogMeasurement"), (.name "...")]), none⟩,
       ⟨"measurement_count", .fields, (.name "int"), (some "Field(ge=0)")⟩,
       ⟨"benchmarks", .fields, (.specialize "tuple" [(.name "CatalogBenchmark"), (.name "...")]), none⟩
     ], []⟩,
-    ⟨"_RunQueryContext", .execution, ["BaseModel"], [
+    ⟨"_RunQueryContext", .execution, ["ProtocolModel"], [
+      ⟨"tags", .selector, (.specialize "tuple" [(.name "Tag"), (.name "...")]), (some "Field(default=(), exclude_if=lambda value: not value)")⟩,
       ⟨"experiment_id", .context, (.either (.name "ExperimentId") (.name "None")), (some "None")⟩,
       ⟨"variant_ids", .context, (.specialize "tuple" [(.name "VariantId"), (.name "...")]), (some "()")⟩,
       ⟨"run_ids", .context, (.specialize "tuple" [(.name "RunId"), (.name "...")]), (some "Field(default=(), exclude_if=lambda value: not value)")⟩,
+      ⟨"completed_before", .constraints, (.either (.name "AwareDatetime") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
       ⟨"completed_after", .constraints, (.either (.name "AwareDatetime") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
       ⟨"newest_first", .selector, (.name "bool"), (some "Field(default=False, exclude_if=lambda value: not value)")⟩,
       ⟨"run_path", .fields, (.either (.name "RelPath") (.name "None")), (some "Field(default=None, exclude_if=lambda value: value is None)")⟩,
@@ -2117,11 +2122,11 @@ private def m_catalog : Module :=
       ⟨"input_sha256", .arguments, (.either (.name "SHA256") (.name "None")), (some "None")⟩,
       ⟨"artifact_sha256", .arguments, (.either (.name "SHA256") (.name "None")), (some "None")⟩
     ], []⟩,
-    ⟨"CatalogPage", .view, ["BaseModel", "Generic[ItemT]"], [
+    ⟨"CatalogPage", .view, ["ProtocolModel", "Generic[ItemT]"], [
       ⟨"items", .fields, (.specialize "tuple" [(.name "ItemT"), (.name "...")]), none⟩,
       ⟨"next_cursor", .fields, (.either (.name "str") (.name "None")), (some "None")⟩
     ], []⟩,
-    ⟨"CatalogRefreshResult", .result, ["BaseModel"], [
+    ⟨"CatalogRefreshResult", .result, ["ProtocolModel"], [
       ⟨"database", .fields, (.name "Path"), none⟩,
       ⟨"sha256", .source, (.name "SHA256"), (some "Field(description='Observed database bytes; concurrent writes can change the hash.')")⟩,
       ⟨"accepted", .fields, (.name "int"), (some "Field(ge=0)")⟩,
@@ -2140,7 +2145,7 @@ private def m_catalog : Module :=
       ⟨"reuse_candidates", .fields, (.specialize "tuple" [(.name "StageReuseCandidate"), (.name "...")]), (some "()")⟩
     ], ["from_verified"]⟩,
     ⟨"_InvalidCatalog", .failure, ["sqlite3.DatabaseError"], [], []⟩,
-    ⟨"Catalog", .implementation, [], [], ["__init__", "resolve", "rebuild", "_index", "pull", "index_run", "index_benchmark", "refresh_knowledge", "_rebuild", "runs", "_runs", "results", "artifacts", "measurements", "benchmarks", "lineage", "reuse_candidate", "_knowledge_records", "diagnostics", "assertions", "scan", "similar"]⟩
+    ⟨"Catalog", .implementation, [], [], ["__init__", "resolve", "rebuild", "_index", "pull", "index_run", "index_benchmark", "refresh_knowledge", "_rebuild", "runs", "_runs", "_select_runs", "results", "artifacts", "measurements", "benchmarks", "lineage", "reuse_candidate", "_knowledge_records", "diagnostics", "assertions", "scan", "similar"]⟩
   ], ["_source_error", "_digests", "_successful_attempt", "_run_row", "_stage_owner", "_artifact_rows", "_measurement_rows", "_query_key", "_cursor_offset", "_validate_reuse_candidate", "catalog_database_path", "_check_catalog_files", "connect_catalog_reader", "_catalog_writer", "_record_source", "_has_run", "_write_run_source", "_knowledge_bytes", "_knowledge_chain", "_write_benchmark_source", "_payloads", "_run_digests", "_matching_runs", "_page", "catalog"]⟩
 
 private def m_cli : Module :=
@@ -2148,7 +2153,7 @@ private def m_cli : Module :=
     ⟨"CliParseError", .failure, ["ValueError"], [], []⟩,
     ⟨"ViperArgumentParser", .implementation, ["ArgumentParser"], [], ["__init__", "parse_args", "error"]⟩,
     ⟨"_StageInputAction", .implementation, ["argparse.Action"], [], ["__call__"]⟩
-  ], ["_command_path", "_command_help", "_help_parser", "add_root", "_add_source_trust", "parse_artifact_selector", "parse_retention_selector", "parse_query", "_compare_runs_summary", "_write_json_sidecar", "_add_catalog_filters", "build_parser", "_catalog_window", "_catalog_logical_path", "_catalog_command", "_operation_and_payload", "_artifact_completion_times", "_render_lineage", "_render", "main"]⟩
+  ], ["_command_path", "_command_help", "_help_parser", "add_root", "_add_source_trust", "parse_artifact_selector", "parse_retention_selector", "parse_query", "_compare_runs_summary", "_write_json_sidecar", "_add_catalog_filters", "_add_catalog_dates", "build_parser", "_catalog_day", "_midnight", "_catalog_window", "_catalog_logical_path", "_catalog_dates", "_catalog_command", "_operation_and_payload", "_artifact_completion_times", "_render_lineage", "_render", "main"]⟩
 
 private def m_cloud : Module :=
   ⟨"cloud.py", [
@@ -3884,6 +3889,7 @@ def library : List Module := [
   m__storage_locks,
   m__storage_registry,
   m__subprocess,
+  m__tags,
   m__terminal,
   m__torch_runtime,
   m__verification____init__,

@@ -43,8 +43,10 @@ Following those references to other runs requires a separate trace.
 Time windows use the terminal **run completion** timestamp, including for
 artifacts and metrics. Durations accept minutes (`m`), hours (`h`), days
 (`d`), and weeks (`w`). For a paginated relative window, repeat the query
-with the absolute `--since` timestamp printed on the first page and its offset.
-For machine pagination use an absolute timestamp from the start.
+with the absolute `--since` and `--until` bounds printed on the first page,
+retaining the same other filters and offset. `--date today` selects a local
+calendar day; `--since yesterday` starts at the previous local midnight.
+For machine pagination use absolute timestamps from the start.
 Add `--details` for paths and hashes, or `--json` for the full typed API
 response. `--query` accepts all the existing advanced query fields.
 

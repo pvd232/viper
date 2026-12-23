@@ -8,7 +8,7 @@ import re
 import sys
 from argparse import ArgumentParser
 from contextlib import redirect_stdout
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from difflib import get_close_matches
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -35,6 +35,8 @@ from .api import (
     CatalogPullSuccess,
     CatalogRebuildSuccess,
     CatalogScanSuccess,
+    CatalogTagsSuccess,
+    CatalogTagSuccess,
     CompareRunsSuccess,
     EnvDoctorSuccess,
     ExportPointerSuccess,
@@ -90,6 +92,8 @@ _COMMAND_GROUPS = (
             "artifact-policy",
             "restore",
             "catalog-pull",
+            "catalog-tags",
+            "catalog-tag",
             "publication-status",
             "retry-publication",
         ),
@@ -149,6 +153,8 @@ _COMMAND_GROUPS = (
 _COMMAND_PATHS = {
     ("catalog", "pull"): ("catalog-pull",),
     ("catalog", "scan"): ("catalog-scan",),
+    ("catalog", "tags"): ("catalog-tags",),
+    ("catalog", "tag"): ("catalog-tag",),
     ("catalog", "rebuild"): ("catalog-rebuild",),
     ("catalog", "locate"): ("artifact-status",),
     ("catalog", "retention"): ("artifact-policy",),
@@ -534,13 +540,23 @@ _SEARCH_FILTERS = {
 }
 _QUERY_FIELDS = {
     field for filters in _SEARCH_FILTERS.values() for _, field, _ in filters
-} | {"run_ids", "variant_ids", "experiment_id", "limit", "cursor", "kind", "sha256"}
+} | {
+    "run_ids",
+    "variant_ids",
+    "experiment_id",
+    "limit",
+    "cursor",
+    "kind",
+    "sha256",
+    "tags",
+}
 
 
 def _add_catalog_filters(parser: ArgumentParser, command: str) -> None:
     """Expose common selectors without requiring users to construct JSON."""
     for flag, field, meaning in (
         ("run", "run_ids", "full run ID"),
+        ("tag", "tags", "run tag"),
         ("variant", "variant_ids", "variant ID"),
         *_SEARCH_FILTERS[command],
     ):
@@ -569,6 +585,21 @@ def _add_catalog_filters(parser: ArgumentParser, command: str) -> None:
         type=int,
         default=argparse.SUPPRESS,
         help="skip this many matching results (default: 0)",
+    )
+
+
+def _add_catalog_dates(parser: ArgumentParser) -> None:
+    """Expose one date grammar for searches and bulk tag membership."""
+    parser.add_argument(
+        "--since",
+        help="completion since today, yesterday, 30m, 2h, 7d, 1w, "
+        "a local calendar date or an ISO-8601 timestamp",
+    )
+    parser.add_argument(
+        "--until", help="exclusive completion cutoff: local date or ISO-8601 timestamp"
+    )
+    parser.add_argument(
+        "--date", help="completion on a local calendar date, today or yesterday"
     )
 
 
@@ -780,6 +811,37 @@ def build_parser() -> ArgumentParser:
         help="list terminal files without inventory or journal evidence",
     )
 
+    rooted("catalog-tags", "list run tags", infer=True)
+    tag = rooted("catalog-tag", "edit run tags", infer=True)
+    tag.add_argument(
+        "action",
+        choices=("create", "add", "remove", "rename", "delete"),
+        help="tag operation",
+    )
+    tag.add_argument("name", help="tag name")
+    tag.add_argument("members", nargs="*", help="run IDs, or the new name for rename")
+    _add_catalog_dates(tag)
+    tag.add_argument(
+        "--tag",
+        dest="tags",
+        action="append",
+        default=argparse.SUPPRESS,
+        help="select runs already carrying this tag; repeat to intersect",
+    )
+    tag.add_argument(
+        "--experiment",
+        dest="experiment_id",
+        default=argparse.SUPPRESS,
+        help="select runs by exact experiment ID",
+    )
+    tag.add_argument(
+        "--status",
+        dest="statuses",
+        action="append",
+        default=argparse.SUPPRESS,
+        help="select runs by terminal status; repeat to include several statuses",
+    )
+
     catalog = rooted(
         "catalog", "browse recent verified artifacts and provenance", infer=True
     )
@@ -789,11 +851,7 @@ def build_parser() -> ArgumentParser:
         help="optional collection followed by exact artifact names, run IDs, "
         "metric IDs, or benchmark IDs",
     )
-    catalog.add_argument(
-        "--since",
-        help="run completion window: 30m, 2h, 7d, 1w, "
-        "or an absolute ISO-8601 UTC timestamp",
-    )
+    _add_catalog_dates(catalog)
     catalog.add_argument(
         "--query",
         type=parse_query,
@@ -837,6 +895,8 @@ def build_parser() -> ArgumentParser:
         "  catalog pull       Index published results\n"
         "  catalog scan       Index local publication journals\n"
         "  catalog rebuild    Rebuild the verified index\n"
+        "  catalog tags       List editable run tags\n"
+        "  catalog tag        Create, add, remove, rename or delete tags\n"
         "  catalog locate     Inspect storage availability\n"
         "  catalog retention     Set artifact retention\n"
         "  catalog restore    Recover published artifacts\n"
@@ -1177,23 +1237,43 @@ CLI_OPERATION_REGISTRY = {
 }
 
 
-def _catalog_window(value: str) -> str:
-    """Resolve a relative window once, or accept a timezone-aware absolute cutoff."""
+def _catalog_day(value: str) -> date:
+    """Resolve a local calendar date, including today and yesterday."""
+    if value in {"today", "yesterday"}:
+        return date.today() - timedelta(days=value == "yesterday")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError("expected YYYY-MM-DD, today or yesterday")
+    return date.fromisoformat(value)
+
+
+def _midnight(day: date) -> datetime:
+    """Convert local midnight to UTC using the offset on that specific date."""
+    return datetime.combine(day, time.min).astimezone(UTC)
+
+
+def _catalog_window(value: str, *, flag: str = "--since") -> datetime:
+    """Resolve a relative window, local calendar day or absolute cutoff."""
     relative = re.fullmatch(r"([1-9][0-9]*)([mhdw])", value)
     try:
-        if relative:
+        if relative and flag == "--since":
             amount, unit = relative.groups()
             seconds = int(amount) * {"m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
-            cutoff = datetime.now(UTC) - timedelta(seconds=seconds)
-        else:
-            cutoff = datetime.fromisoformat(value)
-            if cutoff.tzinfo is None:
-                raise ValueError("timezone required")
-        return cutoff.astimezone(UTC).isoformat()
+            return datetime.now(UTC) - timedelta(seconds=seconds)
+        if value in {"today", "yesterday"} or re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return _midnight(_catalog_day(value))
+        cutoff = datetime.fromisoformat(value)
+        if cutoff.tzinfo is None:
+            raise ValueError("timezone required")
+        return cutoff.astimezone(UTC)
     except (ValueError, OverflowError) as exc:
         raise CliParseError(
-            "--since requires a positive duration (30m, 2h, 7d, 1w) "
+            f"{flag} requires a local calendar date, today, yesterday, "
             "or a timezone-aware ISO timestamp"
+            + (
+                ", or a positive duration (30m, 2h, 7d, 1w)"
+                if flag == "--since"
+                else ""
+            )
         ) from exc
 
 
@@ -1216,13 +1296,41 @@ def _catalog_logical_path(selector: str, root: Path | None) -> tuple[str, Path]:
         ) from exc
 
 
+def _catalog_dates(values: dict[str, Any], query: dict[str, Any]) -> None:
+    """Intersect calendar dates and explicit completion bounds."""
+    since, until, day = (values.pop(name) for name in ("since", "until", "date"))
+    if since is not None or until is not None or day is not None:
+        starts = []
+        ends = []
+        if since is not None:
+            starts.append(_catalog_window(since))
+        if until is not None:
+            ends.append(_catalog_window(until, flag="--until"))
+        if day is not None:
+            try:
+                selected = _catalog_day(day)
+                starts.append(_midnight(selected))
+                ends.append(_midnight(selected + timedelta(days=1)))
+            except (ValueError, OverflowError) as exc:
+                raise CliParseError(
+                    "--date requires YYYY-MM-DD, today or yesterday"
+                ) from exc
+        for field, bounds, select in (
+            ("completed_after", starts, max),
+            ("completed_before", ends, min),
+        ):
+            if bounds:
+                if field in query and query[field] is not None:
+                    bounds.append(_catalog_window(query.pop(field), flag="--query"))
+                query[field] = select(bounds).isoformat()
+
+
 def _catalog_command(values: dict[str, Any]) -> str:
     """Translate explicit collection operands into the corresponding typed query."""
     selectors = list(values.pop("selectors"))
     kind = (
         selectors.pop(0) if selectors and selectors[0] in _CATALOG_COLLECTIONS else None
     )
-    since = values.pop("since")
     query = values["query"].copy()
 
     def add(field: str, value: Any) -> None:
@@ -1267,8 +1375,7 @@ def _catalog_command(values: dict[str, Any]) -> str:
         logical, root = _catalog_logical_path(values.pop("path"), values["root"])
         values["root"] = root
         add("path", logical)
-    if since is not None:
-        add("completed_after", _catalog_window(since))
+    _catalog_dates(values, query)
     query.setdefault("newest_first", True)
     if "limit" not in query and "limit" not in values:
         query["limit"] = 20
@@ -1310,6 +1417,24 @@ def _operation_and_payload(
             values["path"] = path
     if command == "catalog":
         command = _catalog_command(values)
+    if command == "catalog-tag":
+        members = values.pop("members")
+        query = {
+            key: values.pop(key)
+            for key in ("tags", "experiment_id", "statuses")
+            if key in values
+        }
+        _catalog_dates(values, query)
+        if query:
+            if members:
+                raise CliParseError("use run IDs or tag query filters, not both")
+            values["query"] = query
+        elif values["action"] == "rename":
+            if len(members) != 1:
+                raise CliParseError("rename requires exactly one new tag name")
+            values["new_name"] = members[0]
+        else:
+            values["run_ids"] = members
     operation = CLI_OPERATION_REGISTRY[command]
     if operation == "export_pointer":
         selector = values.pop("selector")
@@ -1515,6 +1640,12 @@ def _render(
         print(render_catalog_page(result.result))
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
+    elif isinstance(result, (CatalogTagsSuccess, CatalogTagSuccess)):
+        if not result.result:
+            print("No tags")
+        for name, run_ids in result.result.items():
+            count = len(run_ids)
+            print(f"{name} · {count} {'run' if count == 1 else 'runs'}")
     elif isinstance(result, ArtifactPolicySuccess):
         print(
             f"Artifact policy: {result.artifact.stage_id}."
@@ -1869,9 +2000,16 @@ def main(argv: list[str] | None = None) -> int:
                             f" · manifest sha256:{item.run.sha256}"
                         )
                         print(f"  environment sha256:{item.env_sha256}")
-            cutoff = payload["query"].get("completed_after")
-            if cutoff and result.result.next_cursor:
-                print(f"Continue using --since {cutoff} and the offset below.")
+            bounds = " ".join(
+                f"{flag} {payload['query'][field]}"
+                for flag, field in (
+                    ("--since", "completed_after"),
+                    ("--until", "completed_before"),
+                )
+                if payload["query"].get(field)
+            )
+            if bounds and result.result.next_cursor:
+                print(f"Continue using {bounds} and the offset below.")
     return _render(
         result,
         json_output=parsed.json_output,

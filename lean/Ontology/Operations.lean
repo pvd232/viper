@@ -143,6 +143,15 @@ private def catalog_pullInputs : List Operand := [
   ⟨"trusted_source_repositories", "frozenset[str]", (some "frozenset()")⟩
 ]
 
+private def catalog_tagInputs : List Operand := [
+  ⟨"root", "Path | None", (some "None")⟩,
+  ⟨"action", "TagAction", none⟩,
+  ⟨"name", "Tag", none⟩,
+  ⟨"run_ids", "tuple[RunId, ...]", (some "()")⟩,
+  ⟨"new_name", "Tag | None", (some "None")⟩,
+  ⟨"query", "RunQuery | None", (some "None")⟩
+]
+
 private def search_runsInputs : List Operand := [
   ⟨"root", "Path | None", (some "None")⟩,
   ⟨"query", "RunQuery | None", (some "None")⟩
@@ -252,6 +261,8 @@ def endpoints : List Endpoint := [
   ⟨"catalog_rebuild", "catalog_rebuild", "execute", catalog_rebuildInputs, "CatalogRebuildSuccess"⟩,
   ⟨"catalog_pull", "catalog_pull", "execute", catalog_pullInputs, "CatalogPullSuccess"⟩,
   ⟨"catalog_scan", "catalog_scan", "execute", catalog_pullInputs, "CatalogScanSuccess"⟩,
+  ⟨"catalog_tags", "catalog_tags", "observe", [⟨"root", "Path | None", (some "None")⟩], "CatalogTagsSuccess"⟩,
+  ⟨"catalog_tag", "catalog_tag", "execute", catalog_tagInputs, "CatalogTagSuccess"⟩,
   ⟨"search_runs", "search_runs", "observe", search_runsInputs, "SearchRunsSuccess"⟩,
   ⟨"search_results", "search_results", "observe", search_runsInputs, "SearchResultsSuccess"⟩,
   ⟨"search_artifacts", "search_artifacts", "observe", search_artifactsInputs, "SearchArtifactsSuccess"⟩,

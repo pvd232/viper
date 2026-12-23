@@ -1087,6 +1087,8 @@ which Python computes on access.
 | `catalog_rebuild` | `catalog_rebuild.request` | `CatalogRebuildSuccess` | `catalog rebuild` |
 | `catalog_pull` | `catalog_pull.request` | `CatalogPullSuccess` | `catalog pull` |
 | `catalog_scan` | `catalog_scan.request` | `CatalogScanSuccess` | `catalog scan` |
+| `catalog_tags` | `catalog_tags.request` | `CatalogTagsSuccess` | `catalog tags` |
+| `catalog_tag` | `catalog_tag.request` | `CatalogTagSuccess` | `catalog tag` |
 | `search_runs` | `search_runs.request` | `SearchRunsSuccess` | `catalog runs` |
 | `search_results` | `search_results.request` | `SearchResultsSuccess` | `catalog results` |
 | `search_artifacts` | `search_artifacts.request` | `SearchArtifactsSuccess` | `catalog artifacts` |

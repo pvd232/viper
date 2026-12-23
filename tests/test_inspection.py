@@ -15,6 +15,7 @@ import pytest
 from tests.fixtures import python_environment, reproducibility
 from viper import ontology as o
 from viper._storage_locks import file_lock
+from viper._tags import edit_tags
 from viper.catalog import (
     ArtifactQuery,
     BenchmarkQuery,
@@ -507,6 +508,14 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
     assert result.measurement_count == 4
     assert result.latest_measurements == (item,)
     assert result.benchmarks == ()
+    edit_tags(tmp_path, "create", "sweep", run_ids=(RUN_ID,))
+    assert (
+        index.measurements(MeasurementQuery(tags=("sweep",))).items
+        == index.measurements().items
+    )
+    assert not index.measurements(MeasurementQuery(tags=("missing",))).items
+    assert index.artifacts(ArtifactQuery(tags=("sweep",))).items == result.outputs
+    assert not index.artifacts(ArtifactQuery(tags=("missing",))).items
     left, right = (r.citation for r in page.items + next_page.items)
     assert left and right and item.citation
     assert left.digest == right.digest != item.citation.digest
@@ -545,6 +554,10 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
     )
     assert index.resolve(left) == original
     assert index.resolve(right) == repeated
+    assert (
+        index.measurements(MeasurementQuery(tags=("sweep",))).items
+        == index.measurements().items
+    )
 
 
 def test_catalog_accepts_existing_unfiltered_cursors(tmp_path: Path) -> None:

@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 from io import StringIO
 from pathlib import Path
@@ -572,8 +572,125 @@ def test_catalog_browser_recent_exact_and_paginated(tmp_path, capsys) -> None:
         assert member.sha256 in output and str(old.run_id) not in output
     assert main([*command, "--kind", "bundle"]) == 0
     assert "No matching artifacts" in capsys.readouterr().out
-    assert main([*command, "--since", "yesterday"]) == 1
+    assert main([*command, "--since", "banana"]) == 1
     assert "--since requires" in capsys.readouterr().err
+
+
+def test_catalog_dates_and_tag_crud(tmp_path, capsys) -> None:
+    """Calendar bounds and tag intersections share the verified run selection."""
+    today = cli._catalog_day("today")
+    start = cli._midnight(today)
+    end = cli._midnight(today + timedelta(days=1))
+    older = catalog_artifact(
+        tmp_path,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        artifact_name="old",
+        completed_at=start - timedelta(seconds=1),
+    )
+    first = catalog_artifact(tmp_path, artifact_name="first", completed_at=start)
+    later = catalog_artifact(
+        tmp_path,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAX",
+        artifact_name="later",
+        completed_at=end,
+    )
+    command = ["catalog"]
+    root = ["--root", str(tmp_path)]
+
+    def invoke(*args: str) -> str:
+        assert main([*command, *args, *root]) == 0
+        return capsys.readouterr().out
+
+    def run_ids(*args: str) -> set[str]:
+        result = invoke("runs", *args, "--json")
+        return {row["run_id"] for row in json.loads(result)["result"]["items"]}
+
+    assert run_ids("--date", "today") == {first.run_id}
+    assert run_ids("--since", "yesterday", "--until", "today") == {older.run_id}
+    assert (
+        run_ids(
+            "--date",
+            today.isoformat(),
+            "--since",
+            (start + timedelta(seconds=1)).isoformat(),
+        )
+        == set()
+    )
+    assert "No tags" in invoke("tags")
+    assert "paper-prep · 1 run" in invoke(
+        "tag", "create", "paper-prep", "--date", "today"
+    )
+    invoke("tag", "add", "paper-prep", later.run_id)
+    invoke("tag", "create", "mil", first.run_id)
+    assert run_ids("--tag", "paper-prep") == {first.run_id, later.run_id}
+    paged = invoke(
+        "runs",
+        "--tag",
+        "paper-prep",
+        "--since",
+        "today",
+        "--until",
+        end.isoformat(),
+        "--limit",
+        "1",
+    )
+    # The upper bound excludes later and therefore there is no second page.
+    assert "Next page" not in paged
+    paged = invoke(
+        "runs",
+        "--tag",
+        "paper-prep",
+        "--since",
+        "today",
+        "--until",
+        (end + timedelta(days=1)).isoformat(),
+        "--limit",
+        "1",
+    )
+    assert (
+        f"--since {start.isoformat()} --until {(end + timedelta(days=1)).isoformat()}"
+        in paged
+    )
+    assert "Next page" in paged
+    assert run_ids("--tag", "paper-prep", "--tag", "mil") == {first.run_id}
+    assert run_ids("--tag", "paper-prep", "--date", "today") == {first.run_id}
+    assert run_ids("--tag", "unknown") == set()
+    result = invoke("results", "--tag", "paper-prep", "--date", "today", "--json")
+    assert [row["run"]["run_id"] for row in json.loads(result)["result"]["items"]] == [
+        first.run_id
+    ]
+    invoke("tag", "rename", "paper-prep", "paper")
+    assert run_ids("--tag", "paper-prep") == set()
+    invoke("tag", "remove", "paper", "--date", "today")
+    assert run_ids("--tag", "paper") == {later.run_id}
+    invoke("tag", "delete", "paper")
+    assert run_ids("--tag", "paper") == set()
+    assert run_ids() == {older.run_id, first.run_id, later.run_id}
+    # The catalog is derived; deleting/recreating it cannot erase editable tags.
+    Catalog(tmp_path).path.unlink()
+    assert first.run_id in invoke("tags", "--json")
+    assert "mil" in invoke("tags")
+
+
+def test_catalog_tag_rejects_invalid_mutations(tmp_path, capsys) -> None:
+    """A failed tag mutation preserves the prior labels and never edits runs."""
+    artifact = catalog_artifact(tmp_path)
+    command = ["catalog", "tag", "--root", str(tmp_path)]
+    assert main([*command, "create", "one", artifact.run_id]) == 0
+    assert main([*command, "create", "two"]) == 0
+    capsys.readouterr()
+    path = tmp_path / ".viper/tags.json"
+    original = path.read_bytes()
+    for args in (
+        ("rename", "one", "two"),
+        ("add", "one", "invalid-id"),
+        ("create", "../invalid"),
+        ("delete", "two", artifact.run_id),
+        ("remove", "one"),
+    ):
+        assert main([*command, *args]) == 1
+        assert path.read_bytes() == original
+    assert Catalog(tmp_path).runs().items[0].run_id == artifact.run_id
 
 
 def test_catalog_trace_member_resolves_immutable_reference(

@@ -13,6 +13,27 @@ metric per stage and metric ID, and benchmark evidence. Use `catalog measurement
 for the full measurement history. An output file with scores is an artifact, not
 a native metric observation.
 
+Date bounds refer to **run completion**. `--date today` or `--date 2026-12-23`
+selects a local calendar day; `--since yesterday` starts at the previous local
+midnight; `--until` excludes its cutoff. Multiple date and tag filters intersect.
+
+```bash
+viper catalog results --date yesterday --tag paper-prep
+viper catalog results --since 24h --tag paper-prep --tag hopfield
+viper catalog tags
+viper catalog tag create paper-prep --since 2026-12-22T17:00:00-05:00
+viper catalog tag add paper-prep RUN_ID
+viper catalog tag remove paper-prep RUN_ID
+viper catalog tag rename paper-prep paper-v1
+viper catalog tag delete paper-v1
+```
+
+Tags are mutable workspace metadata in `.viper/tags.json`, not verified run
+facts. They survive rebuilding or deleting the catalog index. Explicit run IDs
+can label pending runs before completion. Tag mutations never delete runs or
+artifacts. Tags are workspace-local, not automatically published or merged
+across machines.
+
 The catalog searches and `catalog locate` print compact tables. Add `--paths`
 to `catalog locate` for labeled local and recorded cloud locations. `save`,
 `status`, `env check` and the single-run execution and publication commands print

@@ -15,7 +15,6 @@ from typing import Generic, Literal, TypeVar
 from pydantic import (
     AwareDatetime,
     BaseModel,
-    ConfigDict,
     Field,
     FiniteFloat,
     TypeAdapter,
@@ -32,9 +31,11 @@ from ._schema import (
     ArtifactName,
     BenchmarkId,
     GitCommit,
+    ProtocolModel,
     RelPath,
 )
 from ._source import RunFetcher
+from ._tags import Tag, matching_ids
 from ._verification.paths import run_root
 from ._verification.storage import RecordResolver, read_resolved_file
 from .artifact_values import artifact_members
@@ -93,10 +94,8 @@ CatalogBenchmarkStatus = Literal["verified", "passed", "failed"]
 MeasurementOrigin = Literal["executed", "reused"]
 
 
-class CatalogRun(BaseModel):
+class CatalogRun(ProtocolModel):
     """Return one verified run with its immutable terminal reference."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: RunFile
     run_id: RunId
@@ -112,19 +111,15 @@ class CatalogRun(BaseModel):
     completed_at: AwareDatetime
 
 
-class CatalogFile(BaseModel):
+class CatalogFile(ProtocolModel):
     """Identify one file inside a verified stage snapshot."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     snapshot: StageResultSnapshotRef
     file: SnapshotFileRef
 
 
-class CatalogArtifact(BaseModel):
+class CatalogArtifact(ProtocolModel):
     """Select one verified output with artifact(row) or inspect its recorded files."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: RunFile
     run_id: RunId
@@ -136,10 +131,8 @@ class CatalogArtifact(BaseModel):
     citation: o.ArtifactRef
 
 
-class CatalogMeasurement(BaseModel):
+class CatalogMeasurement(ProtocolModel):
     """Identify a scalar or named measurement by its citation and source file."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: RunFile
     measurement: ResolvedFileRef
@@ -170,10 +163,8 @@ class CatalogMeasurement(BaseModel):
                 self.observation.check_scalar(self.value)
 
 
-class CatalogBenchmark(BaseModel):
+class CatalogBenchmark(ProtocolModel):
     """Return one independently verified benchmark result."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     result: BenchmarkFile
     run: RunFile
@@ -182,10 +173,8 @@ class CatalogBenchmark(BaseModel):
     metrics: tuple[BenchmarkMetricResult, ...] = Field(min_length=1)
 
 
-class CatalogResult(BaseModel):
+class CatalogResult(ProtocolModel):
     """Derived run summary joined from existing verified catalog rows."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: CatalogRun
     outputs: tuple[CatalogArtifact, ...]
@@ -194,14 +183,16 @@ class CatalogResult(BaseModel):
     benchmarks: tuple[CatalogBenchmark, ...]
 
 
-class _RunQueryContext(BaseModel):
+class _RunQueryContext(ProtocolModel):
     """Shared workspace run selectors and pagination."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+    tags: tuple[Tag, ...] = Field(default=(), exclude_if=lambda value: not value)
     experiment_id: ExperimentId | None = None
     variant_ids: tuple[VariantId, ...] = ()
     run_ids: tuple[RunId, ...] = Field(default=(), exclude_if=lambda value: not value)
+    completed_before: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     completed_after: AwareDatetime | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -274,19 +265,15 @@ ItemT = TypeVar("ItemT", bound=BaseModel)
 PageT = TypeVar("PageT", bound=BaseModel)
 
 
-class CatalogPage(BaseModel, Generic[ItemT]):
+class CatalogPage(ProtocolModel, Generic[ItemT]):
     """Return one deterministic page from an exact catalog query."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     items: tuple[ItemT, ...]
     next_cursor: str | None = None
 
 
-class CatalogRefreshResult(BaseModel):
+class CatalogRefreshResult(ProtocolModel):
     """Report the sources accepted or rejected by a catalog update."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     database: Path
     sha256: SHA256 = Field(
@@ -836,6 +823,7 @@ def _run_digests(
 def _matching_runs(
     connection: sqlite3.Connection,
     query: RunQuery | ArtifactQuery | MeasurementQuery | BenchmarkQuery,
+    tagged_ids: set[RunId] | None,
 ) -> dict[str, CatalogRun]:
     """Apply shared exact run filters to one catalog snapshot."""
     source = None if isinstance(query, MeasurementQuery) else query.source_commit
@@ -858,9 +846,14 @@ def _matching_runs(
             (query.experiment_id is None or item.experiment_id == query.experiment_id)
             and (not query.variant_ids or item.variant_id in query.variant_ids)
             and (not query.run_ids or item.run_id in query.run_ids)
+            and (tagged_ids is None or item.run_id in tagged_ids)
             and (
                 query.completed_after is None
                 or item.completed_at >= query.completed_after
+            )
+            and (
+                query.completed_before is None
+                or item.completed_at < query.completed_before
             )
             and (query.run_path is None or item.run.stored_at.path == query.run_path)
             and (source is None or item.source_commit == source)
@@ -1123,13 +1116,20 @@ class Catalog:
         with closing(connect_catalog_reader(self.path)) as connection:
             return self._runs(connection, query)
 
-    @staticmethod
     def _runs(
-        connection: sqlite3.Connection, query: RunQuery
+        self, connection: sqlite3.Connection, query: RunQuery
     ) -> CatalogPage[CatalogRun]:
         """Select and page run identities in the caller's reader."""
-        runs = _matching_runs(connection, query)
-        values = sorted(
+        return _page(
+            query, self._select_runs(connection, query), CatalogPage[CatalogRun]
+        )
+
+    def _select_runs(
+        self, connection: sqlite3.Connection, query: RunQuery
+    ) -> list[CatalogRun]:
+        """Select all matching runs once, using one catalog and tag snapshot."""
+        runs = _matching_runs(connection, query, matching_ids(self.root, query.tags))
+        return sorted(
             (
                 item
                 for item in runs.values()
@@ -1151,7 +1151,6 @@ class Catalog:
             ),
             reverse=query.newest_first,
         )
-        return _page(query, values, CatalogPage[CatalogRun])
 
     def results(self, query: RunQuery = RunQuery()) -> CatalogPage[CatalogResult]:
         """Project each run's outputs, latest metric observations, and benchmarks."""
@@ -1225,7 +1224,9 @@ class Catalog:
     ) -> CatalogPage[CatalogArtifact]:
         """Return verified artifacts matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
-            runs = _matching_runs(connection, query)
+            runs = _matching_runs(
+                connection, query, matching_ids(self.root, query.tags)
+            )
             rows = _payloads(connection, "artifacts", CatalogArtifact)
         values = sorted(
             (
@@ -1269,7 +1270,9 @@ class Catalog:
     ) -> CatalogPage[CatalogMeasurement]:
         """Return verified measurements matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
-            runs = _matching_runs(connection, query)
+            runs = _matching_runs(
+                connection, query, matching_ids(self.root, query.tags)
+            )
             rows = _payloads(connection, "measurements", CatalogMeasurement)
         values = sorted(
             (
@@ -1318,7 +1321,9 @@ class Catalog:
     ) -> CatalogPage[CatalogBenchmark]:
         """Return verified benchmark results matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
-            runs = _matching_runs(connection, query)
+            runs = _matching_runs(
+                connection, query, matching_ids(self.root, query.tags)
+            )
             rows = _payloads(connection, "benchmarks", CatalogBenchmark)
         values = sorted(
             (
