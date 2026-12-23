@@ -10,9 +10,9 @@ from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
 from html import escape
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, TypeAdapter, field_validator, model_validator
 
 from . import _methods, _metric_records, _paper_build, _registered, _result, metrics
 from . import ontology as o
@@ -24,7 +24,8 @@ from ._registered import RegisteredPlan
 from ._schema import GitCommit, NonEmptyStr, ProtocolModel
 from .evidence import VerificationError
 from .ids import MetricId, RunId
-from .serialization import document_digest
+from .serialization import document_digest, unique_json_object
+from .storage import ArtifactStore
 
 __all__ = [
     "MetricCitation",
@@ -113,6 +114,15 @@ class MetricCitation(ProtocolModel):
             f"{_bib_text(self.metric_id)} (metric definition)",
             f"Definition {_bib_digest(self.reference.digest)}; "
             f"implementation {_bib_digest(self.definition.implementation)}",
+        )
+
+    def bibitem(self) -> str:
+        """Render a compact bibliography item from the immutable method."""
+        return (
+            rf"\bibitem{{{self.key}}}VIPER. "
+            rf"\emph{{{_bib_text(self.metric_id.replace('_', ' '))} "
+            "(metric definition)}. "
+            f"Metric definition, {self.year}."
         )
 
 
@@ -210,6 +220,66 @@ class ResultCitation(ProtocolModel):
             f"selector {_bib_text(json.dumps(self.reference.selector))}; "
             f"source commit {_bib_digest(self.source_commit)}",
         )
+
+    def bibitem(self) -> str:
+        """Render a compact numeric bibliography entry without dropping evidence."""
+        title = _bib_text(f"{self.metric_id}: {self.field}".replace("_", " "))
+        return (
+            rf"\bibitem{{{self.key}}}VIPER. \emph{{{title}}}. "
+            f"Experiment record, {self.year}. Recorded value: {self.value!r}. "
+            rf"Run \texttt{{{self.run_id}}}."
+        )
+
+
+_CITATIONS = TypeAdapter(
+    dict[str, Annotated[MetricCitation | ResultCitation, Field(discriminator="kind")]]
+)
+
+
+def _compile_citations(
+    source: Path, ledger: Path
+) -> tuple[bytes, list[dict[str, str]]] | None:
+    """Compile requested bibliography keys after registry verification."""
+    if not source.is_file():
+        return None  # Paper build checks the source after binding replay.
+    text = re.sub(r"(?<!\\)%[^\n]*", "", source.read_text())
+    keys = re.findall(r"\\viperitem\s*\{([^{}]+)\}", text)
+    if not keys:
+        return None
+    if len(keys) != len(set(keys)):
+        raise VerificationError("duplicate viperitem key")
+    try:
+        entries = _CITATIONS.validate_python(
+            json.loads(ledger.read_bytes(), object_pairs_hook=unique_json_object)
+        )
+    except (OSError, ValueError) as exc:
+        raise VerificationError("invalid citation ledger") from exc
+    commands = [
+        r"\newcommand{\viperitem}[1]{%" + "\n"
+        r"  \ifcsname viperitem:#1\endcsname%" + "\n"
+        r"    \csname viperitem:#1\endcsname%" + "\n"
+        r"  \else\PackageError{viper}{Unknown citation #1}{Compile citations first}\fi%"
+        + "\n"
+        "}\n"
+    ]
+    bindings = []
+    with ArtifactStore().transaction() as records:
+        for key in keys:
+            citation = entries.get(key)
+            if citation is None or citation.key != key:
+                raise VerificationError(f"unknown or changed citation: {key}")
+            try:
+                citation.verify(records)
+            except (ValueError, o.PublicationError) as exc:
+                raise VerificationError(f"invalid citation {key}: {exc}") from exc
+            commands.append(
+                rf"\expandafter\def\csname viperitem:{key}\endcsname"
+                f"{{{citation.bibitem()}}}" + "\n"
+            )
+            bindings.append(
+                {"kind": "citation", "key": key, "citation": citation.model_dump_json()}
+            )
+    return "".join(commands).encode("utf-8"), bindings
 
 
 @dataclass(frozen=True)
@@ -619,9 +689,11 @@ def verify(content: bytes, *, computation: Callable[..., Any], result: Result) -
 
 
 class Paper:
-    """Bind LaTeX commands to pinned, independently replayed stage results."""
+    """Compile verified numerical bindings and authenticated bibliography items."""
 
-    def __init__(self, source: str | Path) -> None:
+    def __init__(
+        self, source: str | Path, *, citations: str | Path | None = None
+    ) -> None:
         """Select a trusted TeX source that inputs the adjacent metrics.tex."""
         workspace = local_scope_root()
         self._source = (workspace or Path.cwd()) / source
@@ -629,6 +701,21 @@ class Paper:
             workspace.resolve()
         ):
             raise ValueError("paper source must be inside the active workspace")
+        self._citations = (
+            (workspace or Path.cwd()) / citations
+            if citations is not None
+            else (
+                self._source.parent.parent
+                if self._source.parent.name == "latex"
+                else self._source.parent
+            )
+            / "evidence"
+            / "citations.json"
+        )
+        if workspace is not None and not self._citations.resolve().is_relative_to(
+            workspace.resolve()
+        ):
+            raise ValueError("citation ledger must be inside the active workspace")
         self._bindings: dict[
             str, tuple[Callable[..., Any], o.ArtifactRef, str, str | None]
         ] = {}
@@ -690,8 +777,10 @@ class Paper:
         decimal = f".{remainder:0{places}d}" if places else ""
         return f"{sign}{whole}{decimal}" + (r"\%" if percent else "")
 
-    def _render(self) -> tuple[bytes, list[dict[str, str]]]:
-        if not self._bindings:
+    def _render(
+        self, citations: list[dict[str, str]] | None = None
+    ) -> tuple[bytes, list[dict[str, str]]]:
+        if not self._bindings and not citations:
             raise ValueError(
                 "bind at least one result before building or verifying a paper"
             )
@@ -728,12 +817,41 @@ class Paper:
                     "value": str(value),
                 }
             )
-        return "".join(commands).encode("ascii"), bindings
+        return ("".join(commands) or "% VIPER metrics\n").encode("ascii"), [
+            *bindings,
+            *(citations or []),
+        ]
+
+    def compile_citations(self) -> Path:
+        """Compile selected viperitem entries to the adjacent citations.tex."""
+        compiled = _compile_citations(self._source, self._citations)
+        if compiled is None:
+            raise ValueError("paper does not request any viperitem citations")
+        output = self._source.with_name("citations.tex")
+        if (
+            output == self._source
+            or output.is_symlink()
+            or (output.exists() and not output.is_file())
+        ):
+            raise VerificationError("citation output must be a regular file")
+        _paper_build._publish(output, compiled[0])
+        return output
 
     def build(self, *, logo: bool = False) -> Path:
         """Replay claims and compile the PDF with an optional last-page coil."""
-        return _paper_build.build(self._source, *self._render(), logo=logo)
+        compiled = _compile_citations(self._source, self._citations)
+        return _paper_build.build(
+            self._source,
+            *self._render(compiled[1] if compiled else None),
+            logo=logo,
+            citations=compiled[0] if compiled else None,
+        )
 
     def verify(self) -> Path:
         """Replay the bindings and check the existing paper against its receipt."""
-        return _paper_build.verify(self._source, *self._render())
+        compiled = _compile_citations(self._source, self._citations)
+        return _paper_build.verify(
+            self._source,
+            *self._render(compiled[1] if compiled else None),
+            citations=compiled[0] if compiled else None,
+        )

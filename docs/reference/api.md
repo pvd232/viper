@@ -427,6 +427,17 @@ VIPER replays the cited computations, creates the macros and checks that TeX
 read the generated file. A successful build publishes `metrics.tex`,
 `main.pdf` and `main.viper.json` beside the source. Reserve these paths for VIPER.
 
+For a bibliography entry, use `\viperitem{KEY}` inside `thebibliography`
+and `\cite{KEY}` in the text. Include `\input{citations.tex}` in the
+preamble. The compiler reads the typed citation ledger at
+`paper/evidence/citations.json` (or `Paper(source, citations=path)`), verifies
+each requested reference, and renders compact `\bibitem` entries. `Paper.build()`
+and `Paper.verify()` cover the generated file and selected citation records in
+the PDF receipt. `Paper.compile_citations()` can regenerate `citations.tex`
+independently when editing a manuscript; it does not publish a verified PDF.
+The citation check authenticates the recorded value and producer, not a new
+numerical replay.
+
 New builds require Poppler's `pdfinfo` and embed the VIPER version and a
 SHA-256 digest of the ordered result bindings in the PDF information dictionary.
 Use `paper.build(logo=True)` or `viper paper build --logo` to add a 16 mm high

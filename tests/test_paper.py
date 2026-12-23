@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import struct
 from fractions import Fraction
 from pathlib import Path
 
@@ -10,8 +11,10 @@ import pytest
 from tests.test_documentation_workflows import run_documented_script
 from tests.test_metric_stage_public import _CLUSTER_STAGE
 from viper import _paper_build, _subprocess, metrics, publication
+from viper import ontology as o
 from viper.evidence import VerificationError
 from viper.ontology import ArtifactRef
+from viper.storage import ArtifactStore
 
 
 def test_binding_validation_and_rounding() -> None:
@@ -149,3 +152,74 @@ def test_last_page_logo_and_evidence(tmp_path: Path) -> None:
     assert _paper_build.verify(source, commands, bindings) == pdf
     with pytest.raises(VerificationError, match="metadata"):
         _paper_build.verify(source, commands, [{"name": "Score", "value": "8"}])
+
+
+@pytest.mark.skipif(
+    not all(shutil.which(tool) for tool in ("latexmk", "pdflatex", "pdfinfo")),
+    reason="requires TeX and Poppler",
+)
+def test_paper_compiles_and_verifies_viperitems(tmp_path, monkeypatch) -> None:
+    """Compile genuine selected citations and reject value or sidecar drift."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
+    with ArtifactStore(tmp_path).transaction(write=True) as records:
+        data = records.publish(o.Data(format="text", content=b"input"))
+        producer = records.begin_call("metric", "a" * 64, (("x", data),), ("value",))
+        result = o.Result(
+            producer=producer,
+            fields=(("value", int.from_bytes(struct.pack(">d", 0.67), "big")),),
+        )
+        reference = records.complete(result)
+        definition_ref = records.read(producer, o.Application).definition
+        definition = records.read(definition_ref, o.Definition)
+    method = publication.MetricCitation(
+        metric_id="pearson_delta",
+        reference=definition_ref,
+        definition=definition,
+        year=2026,
+    )
+    citation = publication.ResultCitation(
+        metric_id="pearson_delta",
+        field="value",
+        reference=reference.select("value"),
+        value=0.67,
+        definition=definition_ref,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        source_commit="a" * 40,
+        year=2026,
+        evidence_status="recorded",
+    )
+    ledger = tmp_path / "ledger.json"
+    entries = {v.key: v.model_dump(mode="json") for v in (method, citation)}
+    ledger.write_text(json.dumps(entries))
+    source = tmp_path / "main.tex"
+    source.write_text(
+        r"\documentclass{article}\input{metrics.tex}\input{citations.tex}"
+        r"\begin{document}Example \cite{"
+        + citation.key
+        + r"}.\begin{thebibliography}{9}"
+        r"\viperitem{" + citation.key + r"}\viperitem{" + method.key + r"}"
+        r"\end{thebibliography}\end{document}"
+    )
+    paper = publication.Paper(source, citations=ledger)
+    generated = paper.compile_citations()
+    assert generated.name == "citations.tex"
+    assert "Recorded value: 0.67" in generated.read_text()
+    pdf = paper.build()
+    assert paper.verify() == pdf
+    receipt = json.loads(source.with_suffix(".viper.json").read_text())
+    assert receipt["citations_sha256"] and {
+        b["key"] for b in receipt["bindings"]
+    } == set(entries)
+    original = generated.read_bytes()
+    generated.write_bytes(original + b" ")
+    with pytest.raises(VerificationError, match="citations.tex differs"):
+        paper.verify()
+    generated.write_bytes(original)
+    entries[citation.key]["value"] = 0.68
+    ledger.write_text(json.dumps(entries))
+    with pytest.raises(VerificationError, match="changed cited value"):
+        paper.compile_citations()
+    assert generated.read_bytes() == original
