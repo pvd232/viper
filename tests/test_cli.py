@@ -1117,6 +1117,28 @@ def test_version_flag(capsys) -> None:
     assert captured.err == ""
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["catalog"],
+        ["catalog", "help"],
+        ["catalog", "results", "help"],
+        ["help", "catalog"],
+    ],
+)
+def test_catalog_help_without_workspace(
+    arguments, capsys, monkeypatch, tmp_path
+) -> None:
+    """Bare catalog and explicit help expose genuine commands without querying."""
+    monkeypatch.chdir(tmp_path)
+    assert main(arguments) == 0
+    out = capsys.readouterr()
+    assert "Collections: artifacts, runs, results, measurements, benchmarks" in out.out
+    assert "catalog tags" in out.out
+    assert "--date" in out.out
+    assert out.err == ""
+
+
 def test_contextual_help_and_human_errors(capsys) -> None:
     """Navigate nested help and give concise syntax errors and useful suggestions."""
     assert main(["help", "paper", "verify"]) == 0

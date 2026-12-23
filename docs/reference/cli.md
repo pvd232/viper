@@ -5,7 +5,9 @@ The installed `viper` command maps each subcommand to one typed operation.
 ## Output mode
 
 Run `viper` or `viper help` for grouped commands and examples. Use
-`viper help COMMAND` for options, including nested commands. Run `viper --version`
+`viper help COMMAND` for options, including nested commands. `viper catalog`
+and `viper catalog help` show the catalog command guide; use `viper catalog artifacts`
+to browse artifacts. Run `viper --version`
 to print the installed package version.
 
 `viper catalog results` groups a verified run's output artifacts, latest recorded

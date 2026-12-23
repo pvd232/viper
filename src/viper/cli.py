@@ -1807,6 +1807,17 @@ def main(argv: list[str] | None = None) -> int:
     help_words = arguments[1:] if json_output else arguments
     expanded = help_words
     try:
+        if (
+            help_words == ["catalog", "help"]
+            or len(help_words) == 3
+            and help_words[0] == "catalog"
+            and help_words[-1] == "help"
+            and (
+                help_words[1] in _CATALOG_COLLECTIONS
+                or tuple(help_words[:2]) in _COMMAND_PATHS
+            )
+        ):
+            help_words = ["help", *help_words[:-1]]
         if not arguments or help_words[:1] == ["help"]:
             target = _help_parser(
                 parser,
@@ -1816,6 +1827,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         expanded = _command_path(help_words)
         if not json_output and expanded in (
+            ["catalog"],
             ["paper"],
             ["knowledge"],
             ["env"],

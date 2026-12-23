@@ -17,7 +17,8 @@ Run these commands from the workspace, or supply `--root /path/to/workspace`.
 The catalog is the verified local index; browsing does not fetch artifact payloads.
 
 ```bash
-viper catalog
+viper catalog                         # collections, commands and filters
+viper catalog artifacts
 viper catalog --since 24h
 viper catalog control_programs
 viper catalog runs --since 7d
