@@ -29,7 +29,11 @@ To cite results for a paper, export the selected cohort with
 
 This writes `paper/evidence/results.json` with every matching indexed run,
 its native metric observations and benchmark references, and an `ArtifactPointer`
-for each output. Small (up to 8 KiB) checksum-verified local JSON members are
+for each output. It also writes `paper/evidence/evidence.bib` with standard
+BibTeX `@misc` entries keyed by `viper:RUN_ID`, including the manifest digest
+and source commit. If run IDs repeat, the run reference digest disambiguates
+the key. Use `\cite{viper:RUN_ID}` in LaTeX and include `evidence.bib` in the
+bibliography. Small (up to 8 KiB) checksum-verified local JSON members are
 included verbatim; unavailable or oversized members are explicitly labeled.
 No payload is downloaded, no retention policy changes, and different existing
 ledger bytes are never overwritten. Citations identify evidence; named benchmark

@@ -1456,15 +1456,21 @@ def test_results_export_cites_every_page_without_overwriting(tmp_path, capsys):
     assert main(command) == 0
     assert "Exported 2 runs" in capsys.readouterr().out
     data = (output / "results.json").read_bytes()
+    bibliography = (output / "evidence.bib").read_bytes()
+    assert bibliography.count(b"@misc{") == 2
     results = json.loads(data)["results"]
     assert {row["run"]["run_id"] for row in results} == {first.run_id, second.run_id}
     for row in results:
+        assert f"@misc{{viper:{row['run']['run_id']},".encode() in bibliography
+        assert row["run"]["run"]["sha256"].encode() in bibliography
+        assert row["run"]["source_commit"].encode() in bibliography
         citation = ArtifactPointer.model_validate(row["citations"][0]["pointer"])
         assert citation.run.sha256 == row["run"]["run"]["sha256"]
         assert citation.artifact.artifact_name == row["outputs"][0]["artifact_name"]
     assert main(command) == 1
     assert "refusing to replace" in capsys.readouterr().err
     assert (output / "results.json").read_bytes() == data
+    assert (output / "evidence.bib").read_bytes() == bibliography
     assert main(["catalog", "runs", "--output", str(output)]) == 1
     assert "--output requires catalog results" in capsys.readouterr().err
 

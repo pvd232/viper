@@ -9,6 +9,7 @@ import re
 import shlex
 import sys
 from argparse import ArgumentParser
+from collections import Counter
 from contextlib import redirect_stdout
 from datetime import UTC, date, datetime, time, timedelta
 from difflib import get_close_matches
@@ -68,6 +69,7 @@ from .catalog import (
     ArtifactQuery,
     BenchmarkQuery,
     CatalogResult,
+    CatalogRun,
     MeasurementQuery,
     RunQuery,
     _query_key,
@@ -890,7 +892,7 @@ def build_parser() -> ArgumentParser:
         "--output",
         type=Path,
         dest="results_output",
-        help="export matching results and citations to DIR/results.json",
+        help="export matching results and BibTeX citations into DIR",
         metavar="DIR",
     )
     _add_catalog_filters(catalog, "catalog")
@@ -1791,6 +1793,28 @@ def _result_json_output(
     return values, tuple(sections)
 
 
+def _results_bibtex(runs: tuple[CatalogRun, ...]) -> bytes:
+    """Render run citations as standard BibTeX records with immutable identities."""
+    counts = Counter(run.run_id for run in runs)
+    entries = []
+    for run in runs:
+        key = f"viper:{run.run_id}"
+        if counts[run.run_id] > 1:
+            key += f":{document_digest(run.run)}"
+        title = run.experiment_id.replace("_", " ")
+        entries.append(
+            f"@misc{{{key},\n"
+            f"  title = {{{{{title}}}}},\n"
+            f"  year = {{{run.completed_at.year}}},\n"
+            f"  key = {{VIPER {run.run_id}}},\n"
+            "  howpublished = {VIPER experiment record},\n"
+            f"  note = {{Run {run.run_id}; manifest SHA-256 {run.run.sha256}; "
+            f"source commit {run.source_commit}}}\n"
+            "}\n"
+        )
+    return "\n".join(entries).encode("utf-8")
+
+
 def _export_results(
     output: Path, response: SearchResultsSuccess, payload: dict[str, Any]
 ) -> SearchResultsSuccess | ViperFailure:
@@ -1852,7 +1876,7 @@ def _export_results(
                 {"pointer": pointer.model_dump(mode="json"), "json_members": members}
             )
         results.append({**item.model_dump(mode="json"), "citations": citations})
-    # A single immutable ledger preserves the selection and exact evidence identities.
+    # The immutable ledger preserves the selection and exact evidence identities.
     ledger = {
         "query": {
             k: v for k, v in payload["query"].items() if k not in {"cursor", "limit"}
@@ -1860,10 +1884,15 @@ def _export_results(
         "results": results,
         "warnings": warnings,
     }
+    bibliography = _results_bibtex(tuple(item.run for item in items))
+    bib_path = output / "evidence.bib"
+    if bib_path.exists() and bib_path.read_bytes() != bibliography:
+        raise FileExistsError(f"refusing to replace different bytes at {bib_path}")
     write_synchronized(
         output / "results.json",
         (json.dumps(ledger, indent=2, default=str) + "\n").encode(),
     )
+    write_synchronized(bib_path, bibliography)
     return response.model_copy(
         update={
             "result": CatalogPage[CatalogResult](items=tuple(items)),
@@ -2312,6 +2341,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Exported {len(result.result.items)} runs to "
                 f"{parsed.results_output / 'results.json'}"
+                f"\nBibTeX: {parsed.results_output / 'evidence.bib'}"
             )
             return 0
     if isinstance(result, CompareRunsSuccess) and parsed.summary_output is not None:
