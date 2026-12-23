@@ -126,7 +126,9 @@ def _operations(root: Path) -> dict[Path, Operation]:
     if not directory.exists():
         return {}
     return {
-        child / "operation.json": load_operation(child / "operation.json")
+        child / "operation.json": load_operation(
+            child / "operation.json", allow_relocated_local=True
+        )
         for child in sorted(directory.iterdir())
         if not child.is_symlink()
         and child.is_dir()

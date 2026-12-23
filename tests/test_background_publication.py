@@ -33,6 +33,7 @@ from viper._cloud import (
 )
 from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._offload import (
+    Operation,
     PublicationError,
     PublicationJob,
     PublicationRetryError,
@@ -898,6 +899,82 @@ def test_discovery_retries_preserve_verified_payloads(
     assert len(provider.upload_calls) == 1
     key = f"paths/{run_path}/{document_digest(ref)}.json"
     assert provider.read_discovery(target.destination, key) == canonical_json_bytes(ref)
+
+
+def test_save_discovers_relocated_local_terminal(
+    tmp_path: Path, target: PublicationTarget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Publish the original terminal after relocation without rewriting its receipt."""
+    original = tmp_path / "original"
+    original.mkdir()
+    (original / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    run_path = (
+        "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
+    )
+    record = _snapshot(original, run_path, b"terminal")
+    ref = RunFile.model_validate(
+        resolve_snapshot_file_ref(
+            record.inventory.source, record.inventory.source_files[0]
+        ).model_dump()
+    )
+    with session_scope(original) as session:
+        session.admit(record.inventory, locations=record.locations)
+        session.record_terminal(ref)
+    relative = session.operation_path.relative_to(original)
+    original_receipt = session.operation_path.read_bytes()
+
+    root = original.rename(tmp_path / "relocated")
+    path = root / relative
+    (root / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://machina/queue"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+    )
+    provider = _cloud(root, target, monkeypatch)
+    monkeypatch.setattr(_workspace_save, "start_publication_worker", drain_once)
+    with pytest.raises(PublicationError, match="inconsistent coordinates"):
+        load_operation(path)
+    assert _workspace_save.save_workspace(root, plan=True).queued == 1
+    assert not provider.upload_calls
+    assert _workspace_save.save_workspace(root, timeout_seconds=5).status == "complete"
+    key = f"paths/{run_path}/{document_digest(ref)}.json"
+    assert provider.read_discovery(target.destination, key) == canonical_json_bytes(ref)
+    assert path.read_bytes() == original_receipt
+    previous = tuple(provider.upload_calls)
+    assert _workspace_save.save_workspace(root, timeout_seconds=5).status == "complete"
+    assert tuple(provider.upload_calls) == previous
+    assert path.read_bytes() == original_receipt
+    assert (root / run_path).read_bytes() == b"terminal"
+
+
+@pytest.mark.parametrize(
+    "defect", ("running", "pending", "cloud", "jobs", "id", "store")
+)
+def test_relocated_journal_scan_rejects_nonhistorical_records(
+    tmp_path: Path, target: PublicationTarget, defect: str
+) -> None:
+    """Do not turn relocated active work or inconsistent coordinates into receipts."""
+    operation = Operation(
+        id="a" * 32,
+        root=tmp_path / "original",
+        store=".viper/store",
+        targets=(),
+        status="succeeded",
+        published=True,
+    )
+    changes = {
+        "running": {"status": "running"},
+        "pending": {"published": False},
+        "cloud": {"targets": (target,)},
+        "jobs": {"jobs": ("a" * 64,)},
+        "id": {"id": "b" * 32},
+        "store": {"store": ".viper/other"},
+    }
+    path = tmp_path / ".viper" / "publications" / operation.id / "operation.json"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(canonical_json_bytes(operation.model_copy(update=changes[defect])))
+    with pytest.raises(PublicationError, match="inconsistent coordinates"):
+        load_operation(path, allow_relocated_local=True)
 
 
 def test_third_discovery_attempt_stays_pending_until_registration_finishes(

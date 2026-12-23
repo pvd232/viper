@@ -459,7 +459,10 @@ def drain_once(
         if not path.exists() and not path.is_symlink():
             continue
         try:
-            operation = load_operation(path)
+            operation = load_operation(path, allow_relocated_local=True)
+            if operation.root != root:
+                # Historical local receipts may seed a new save, not cleanup.
+                continue
             if operation.published:
                 cleanup_candidates.append((path, operation, True))
                 continue

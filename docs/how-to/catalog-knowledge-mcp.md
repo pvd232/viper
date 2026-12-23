@@ -105,6 +105,14 @@ sync = index.sync(trusted_source_repositories=trusted)
 print(sync.accepted)
 ```
 
+If a workspace was moved after completing local-only workflows, `viper save`
+can read their closed publication receipts to publish the original terminal
+references. It preserves their original snapshot coordinates, checks backing
+evidence through the current registry, and never resumes or cleans up those
+foreign workflows. Relocated active or cloud-targeted journals require recovery
+from their original workspace. Git push alone does not populate the cloud path
+index.
+
 The sync verifies new run and benchmark results from the cloud path index.
 It retains existing catalog entries, including local runs and knowledge.
 The same immutable reference is indexed once; subsequent syncs can discover
