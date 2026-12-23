@@ -437,8 +437,12 @@ each requested reference, and renders compact `\bibitem` entries. `Paper.build()
 and `Paper.verify()` cover the generated file and selected citation records in
 the PDF receipt. `Paper.compile_citations()` can regenerate `citations.tex`
 independently when editing a manuscript; it does not publish a verified PDF.
-The citation check authenticates the recorded value and producer, not a new
-numerical replay.
+In the text, `\vpcite{KEY}{.4f}` renders the authenticated numerical value
+rounded to four decimal places and its ordinary citation. Use `exact` for
+the round-trip recorded value or `.2p` for a percentage. The format and
+rendered value are bound to the receipt; a method citation or missing
+`\viperitem` is rejected. The citation check authenticates the recorded
+value and producer, not a new numerical replay.
 
 New builds require Poppler's `pdfinfo` and embed the VIPER version and a
 SHA-256 digest of the ordered result bindings in the PDF information dictionary.

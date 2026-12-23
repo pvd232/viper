@@ -366,6 +366,11 @@ def _compile_citations(
         return None  # Paper build checks the source after binding replay.
     text = re.sub(r"(?<!\\)%[^\n]*", "", source.read_text())
     keys = re.findall(r"\\viperitem\s*\{([^{}]+)\}", text)
+    values = re.findall(r"\\vpcite\s*\{([^{}]+)\}\s*\{([^{}]+)\}", text)
+    if len(values) != len(re.findall(r"\\vpcite\b", text)):
+        raise VerificationError("vpcite requires a citation key and format")
+    if any(key not in keys for key, _ in values):
+        raise VerificationError("vpcite requires a matching viperitem")
     if not keys:
         return None
     if len(keys) != len(set(keys)):
@@ -379,6 +384,14 @@ def _compile_citations(
         + "\n"
         "}\n"
     ]
+    if values:
+        commands.append(
+            r"\newcommand{\vpcite}[2]{%" + "\n"
+            r"  \ifcsname vpcite:#1:#2\endcsname%" + "\n"
+            r"    \csname vpcite:#1:#2\endcsname~\cite{#1}%" + "\n"
+            r"  \else\PackageError{viper}{Unknown value #1 #2}{Compile first}\fi%"
+            + "\n}\n"
+        )
     bindings = []
     for key in keys:
         citation = entries.get(key)
@@ -390,6 +403,24 @@ def _compile_citations(
         )
         bindings.append(
             {"kind": "citation", "key": key, "citation": citation.model_dump_json()}
+        )
+    for key, spec in dict.fromkeys(values):
+        citation = entries[key]
+        if not isinstance(citation, ResultCitation):
+            raise VerificationError("vpcite requires a numerical result citation")
+        if spec == "exact":
+            value = repr(citation.value)
+        elif re.fullmatch(r"\.[0-9]{1,2}[fp]", spec):
+            # Percent signs are TeX comment markers, so use p in the source.
+            fmt = spec.replace("p", "%")
+            value = Paper._format(Fraction.from_float(citation.value), fmt)
+        else:
+            raise VerificationError("vpcite format must be exact, .4f or .2p")
+        commands.append(
+            rf"\expandafter\def\csname vpcite:{key}:{spec}\endcsname" + f"{{{value}}}\n"
+        )
+        bindings.append(
+            {"kind": "citation_value", "key": key, "format": spec, "value": value}
         )
     return "".join(commands).encode("utf-8"), bindings
 

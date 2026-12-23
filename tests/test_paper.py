@@ -212,9 +212,9 @@ def test_paper_compiles_and_verifies_viperitems(tmp_path, monkeypatch) -> None:
     source = tmp_path / "main.tex"
     source.write_text(
         r"\documentclass{article}\input{metrics.tex}\input{citations.tex}"
-        r"\begin{document}Example \cite{"
+        r"\begin{document}Example \vpcite{"
         + citation.key
-        + r"}.\begin{thebibliography}{9}"
+        + r"}{.4f}.\begin{thebibliography}{9}"
         r"\viperitem{" + citation.key + r"}\viperitem{" + method.key + r"}"
         r"\end{thebibliography}\end{document}"
     )
@@ -222,12 +222,33 @@ def test_paper_compiles_and_verifies_viperitems(tmp_path, monkeypatch) -> None:
     generated = paper.compile_citations()
     assert generated.name == "citations.tex"
     assert "Recorded value: 0.67" in generated.read_text()
+    assert "{0.6700}" in generated.read_text()
     pdf = paper.build()
     assert paper.verify() == pdf
     receipt = json.loads(source.with_suffix(".viper.json").read_text())
     assert receipt["citations_sha256"] and {
         b["key"] for b in receipt["bindings"]
     } == set(entries)
+    assert any(
+        b
+        == {
+            "kind": "citation_value",
+            "key": citation.key,
+            "format": ".4f",
+            "value": "0.6700",
+        }
+        for b in receipt["bindings"]
+    )
+    original_source = source.read_text()
+    source.write_text(
+        original_source.replace(r"\vpcite{" + citation.key, r"\vpcite{" + method.key)
+    )
+    with pytest.raises(VerificationError, match="numerical result citation"):
+        paper.compile_citations()
+    source.write_text(original_source.replace("{.4f}", "{bad}"))
+    with pytest.raises(VerificationError, match="format"):
+        paper.compile_citations()
+    source.write_text(original_source)
     original = generated.read_bytes()
     generated.write_bytes(original + b" ")
     with pytest.raises(VerificationError, match="citations.tex differs"):
