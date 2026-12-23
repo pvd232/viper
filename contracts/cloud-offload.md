@@ -40,27 +40,25 @@ dispositions.
 ### Ongoing lifecycle
 
 Stage A remains `viper.api.save` and native Viper publication, but
-`SaveResult.complete` is not handoff proof. A new Viper handoff-readiness API
-must run after VP's final save stability pass, close one registry generation,
-prove every graph member/supporting root has generation-pinned durable input,
-and create a portable canonical `CopyRequest`. VP provisions a dedicated empty
-staging bucket in the exact worker region. Durable admission bootstraps one
-persistent regional Viper workspace with the existing registry/run context and
-transfers exclusive Stage-B custody. Normal release follows acceptance; CPU
-startup and final HF completion remain asynchronous.
+`SaveResult.complete` is not release proof. Stage A writes existing Viper state
+directly to one exclusive durable POSIX volume. After VP's final selected
+inventory stabilizes, one Viper `seal_and_admit_continuation()` transaction
+binds its inventory digest, GCS versions and public HF target, then publishes a
+commit marker. The portable `CopyRequest` uses a semantic publication key that
+excludes mount path and transfer limits. Normal release follows this atomic
+acceptance; CPU startup and final HF completion remain asynchronous.
 
 An independent reconciler starts regional CPU compute. Its envelope owns only
 lease/fence/attempt orchestration around the canonical request. Repository-level
-serialization and provider preconditions or confirmed predecessor death handle
-stale workers. It invokes the same `copy_graphs()`, `PublicationJournal` and
+serialization and HF `parent_commit` handle concurrent writers. It invokes the same `copy_graphs()`, `PublicationJournal` and
 `HuggingFaceProvider`. Existing
 `progress.json`, `verified.json`, `result.json`, `SnapshotCopy` and discovery
 records remain authoritative. The controller may not create a second member
 manifest, upload receipt, provider or retry state machine.
 
 Remote deletion does not exist in the current implementation. The amendment
-extends Viper's single retention decision and GCS provider with exact-generation
-conditional deletion and durable cross-job pins; the controller never deletes.
+extends Viper's single retention decision with the existing journal version map,
+existing publication-source pins and GCS `delete_if_generation_matches`; the controller never deletes.
 Only a newly dedicated staging bucket may disable soft delete/versioning.
 Bucket/prefix deletion, legacy/external data, siblings and blind TTL deletion
 remain forbidden.
@@ -78,40 +76,21 @@ remain forbidden.
 VP recovery tarballs remain private recovery state. They are neither Viper
 artifacts nor inputs to public HF publication.
 
-### Planned certification
-
-Each new requirement remains open until its planned Lean transition theorem,
-runtime correspondence and positive/rejection tests pass at the same revision.
-Viper will add `lean/Ontology/RegionalHandoff.lean`; VP will extend
-`lean/Release.lean`.
-
-| Requirement | Planned theorem |
-| --- | --- |
-| CFO-REQ-11 | `migrationSelectionPreservesPublicArtifactBoundary` |
-| CFO-REQ-12 | `sealedHandoffPreservesRecoverabilityAfterWorkerRelease` |
-| CFO-REQ-13 | `vpSaveRequiresDurableHandoffBeforeRelease` |
-| CFO-REQ-14 | `controllerRetryIsMonotoneAndIdempotent` |
-| CFO-REQ-15 | `stagingReclaimRequiresVerifiedHfBacking` |
-| CFO-REQ-16 | `migrationCutoverPreservesSnapshotResolution` |
-| CFO-REQ-17 | `singlePublicationAuthorityPrecludesConflictingCleanup` |
-
-These theorem names are placeholders, not proof evidence. Each implementation
-plan must still record the exact proposition, trusted cloud premises,
-decoder/runtime correspondence, replay command, positive/rejection cases and
-retained result. Concrete GCS/HF failures, persisted bytes, live canary and
-cold restore remain required.
+The [failure analysis](cloud-offload-hf-failure-analysis.md) records only
+source-demonstrable defects and their focused observers. Formal claims are
+deferred until exact propositions and runtime decoders exist.
 
 ### Amendment ContractTarget map
 
 | Requirement | PairBlock | Exact planned surface | Planned check | Evidence |
 | --- | --- | --- | --- | --- |
 | CFO-REQ-11 | CFO-PB-10 | `PromotionInventory`, verified import, migration planner | CFO-VR-16 | open |
-| CFO-REQ-12 | CFO-PB-11 | portable `CopyRequest`; public handoff-readiness/admission APIs | CFO-VR-17 | open |
-| CFO-REQ-13 | CFO-PB-12 | VP `save_project` final pass; dedicated regional staging | CFO-VR-18, CFO-VR-24 | open |
-| CFO-REQ-14 | CFO-PB-13 | reconciler; persistent workspace; `copy_graphs`; HF policy/secret boundary | CFO-VR-19, CFO-VR-25 | open |
-| CFO-REQ-15 | CFO-PB-13 | registry cloud custody; GCS exact-generation delete; derived status | CFO-VR-20, CFO-VR-24 | open |
+| CFO-REQ-12 | CFO-PB-11 | semantic publication key; durable volume; atomic seal/admit | CFO-VR-17 | open |
+| CFO-REQ-13 | CFO-PB-12 | VP final selection, region check and emergency observer | CFO-VR-18 | open |
+| CFO-REQ-14 | CFO-PB-13 | reconciler; `copy_graphs`; HF CAS/rate-limit/credential boundary | CFO-VR-19 | open |
+| CFO-REQ-15 | CFO-PB-13 | existing version map/source pins; generation delete; cleanup flag | CFO-VR-20 | open |
 | CFO-REQ-16 | CFO-PB-14 | pinned-backing resolver, full cold restore and declared parity window | CFO-VR-21 | open |
-| CFO-REQ-17 | CFO-PB-10–14 | Viper/VP ownership inventories | CFO-VR-22, CFO-VR-23 | open |
+| CFO-REQ-17 | CFO-PB-10–14 | Viper/VP ownership inventories | CFO-VR-22 | open |
 
 ## Claim
 

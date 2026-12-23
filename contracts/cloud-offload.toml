@@ -70,7 +70,7 @@ verifier_ids = ["CFO-VR-16", "CFO-VR-21"]
 
 [[requirements]]
 id = "CFO-REQ-12"
-claim = "After writers close and the final VP save stability pass, a new Viper public handoff-readiness operation must bind one closed registry generation, the exact PromotionInventory, generation-pinned verified GCS backings and one allowlisted public Hugging Face dataset target. SaveResult.complete alone is insufficient. Admission must prove the complete request closure has no GPU-local-only member, supporting root, repository metadata or proof; bootstrap one durable regional Viper controller workspace containing the existing registry/run records and required immutable repository context. Evolve the canonical CopyRequest to a portable version whose identity binds durable source metadata without an execution-local repository_root, or materialize the identical required workspace path durably; do not introduce a parallel request schema or artifact manifest. Identical request digests idempotently return the same continuation identity. Bind inventory, backing proof and admission to the same closed registry generation; late registration requires a new request. Durable acceptance persists immutable request identity separately from lease/fence/attempt state and transfers exclusive Stage-B custody before normal source-compute release."
+claim = "Before Stage A, mount one durable single-writer POSIX Viper state volume with fsync, flock and SQLite semantics and write the existing registry, journals and result files there directly; do not copy a live workspace into controller storage after publication. After writers close, one Viper seal-and-admit transaction must bind VP's final selected PromotionInventory digest, generation-pinned GCS proof and one allowlisted public Hugging Face dataset target, then publish one commit marker after durable writes. SaveResult.complete alone is insufficient. The canonical CopyRequest must be portable after GPU deletion. Its semantic publication key is derived from immutable inventory, destination host/workspace and verification policy; repository_root, TransferLimits, cache/staging budgets, lease and attempt data are excluded so equivalent execution settings reuse one journal and continuation. Reject a GPU-local-only member, incomplete bootstrap, changed final selection or target rebinding before release."
 depends_on = ["CFO-REQ-01", "CFO-REQ-02", "CFO-REQ-07", "CFO-REQ-09", "CFO-REQ-11"]
 verifier_ids = ["CFO-VR-17"]
 
@@ -78,19 +78,19 @@ verifier_ids = ["CFO-VR-17"]
 id = "CFO-REQ-13"
 claim = "Integrate through the existing save_project lifecycle shared by manual vp save, ordinary release, periodic autosave and Spot rescue. VP provisions a dedicated disposable staging bucket for each exact worker region, distinct from private recovery and persistent data buckets, and records its location and scope at launch. Viper public APIs alone perform handoff readiness, continuation admission, status and retry; VP must not parse Viper journals. Normal release requires the final save stability pass and durable continuation acceptance, not controller startup or HF completion. Periodic staging must begin early enough for Spot runs; rescue can seal only already durable state and reports incomplete continuation honestly when preemption occurs before GCS verification or admission. Partial source recovery, region mismatch, changed target or failed admission blocks normal release under the existing explicit-discard boundary. Existing vp save status notification behavior is preserved; continuation fields are additive text/JSON output."
 depends_on = ["CFO-REQ-12"]
-verifier_ids = ["CFO-VR-18", "CFO-VR-23", "CFO-VR-24"]
+verifier_ids = ["CFO-VR-18", "CFO-VR-22"]
 
 [[requirements]]
 id = "CFO-REQ-14"
-claim = "An independent regional reconciler must discover accepted incomplete continuations and start or resume disposable CPU compute mounting the persistent Viper controller workspace. The runner invokes the existing copy_graphs, PublicationJournal and HuggingFaceProvider implementation; its envelope owns orchestration identity, lease, fence and attempts only and has no published boolean. Existing progress.json, verified.json, result.json, registry and discovery bytes are durably persisted and reloaded after controller boot-disk loss. Repository-scoped serialization and either provider compare-and-swap/parent-commit preconditions or confirmed predecessor death plus grace must prevent stale or distinct claims from racing one HF repository. Provider calls may be at least once, but canonical completion is recovered only from existing manifest equality and verified result evidence. Before create_repo or any write, revalidate the complete public-eligibility closure, dataset type, allowlisted owner, explicit public visibility and immutable target. Use a controller-only repository-scoped HF token from Secret Manager and least-privilege generation-scoped GCS access; no worker, request, log, evidence or public object may contain the credential."
+claim = "An independent regional reconciler must resume accepted continuations on disposable CPU compute with exclusive read-write attachment to the durable Viper volume. The runner invokes existing copy_graphs, PublicationJournal and HuggingFaceProvider; its envelope owns lease/fence/attempt orchestration only. Existing progress.json, verified.json, result.json, registry and discovery evidence reload after controller loss. Repository-scoped serialization and Hugging Face parent_commit preconditions prevent same-repository races; a 409/412 or lost acknowledgement re-enters journal recovery. Managed 429 responses return a durable retry deadline instead of sleeping on billed controller compute. Before create_repo or upload, reject a non-dataset, private, wrong-owner, mutable, over-limit or ineligible public target. Construct HuggingFaceProvider with the controller's explicit repository-scoped Secret Manager token rather than ambient credentials; never serialize it. Provider calls may be at least once, but only existing exact manifest/result verification establishes completion."
 depends_on = ["CFO-REQ-12", "CFO-REQ-13"]
-verifier_ids = ["CFO-VR-19", "CFO-VR-25"]
+verifier_ids = ["CFO-VR-19"]
 
 [[requirements]]
 id = "CFO-REQ-15"
-claim = "Extend Viper's single retention eligibility authority and GCS provider with a staging-owned cloud-binding custody model, durable cross-job source pins, generation-matched conditional deletion, retirement evidence and retry. The controller never deletes. Only exact Viper-owned disposable staging generations may be retired after verified HF backing, discovery, successful closure, no reader, no pending or overlapping source obligation and unchanged generation. Prefix/bucket deletion, external or legacy GCS deletion, unregistered siblings and noncurrent generations are forbidden; historical backings require separate explicit ownership adjudication. Soft delete/versioning may be disabled only on a newly dedicated empty staging bucket, never on recovery, shared, MANTRA or persistent buckets; no blind TTL may delete pending work. Canonical continuation status is derived by Viper from regional proof, durable acceptance, lease/retry state, existing result verification and cleanup eligibility with precedence failed, retryable-pending, complete-cleanup-pending, complete; controller exit and stale envelope state cannot establish success."
+claim = "Reuse PublicationJournal.progress.versions as the admitted per-path GCS generation proof and StorageRegistry publication_sources for durable continuation source pins. Extend the existing GCS provider with delete_if_generation_matches and invoke it only through Viper's existing retention eligibility decision after verified HF backing, discovery, successful closure, no reader and no pending source pin. The controller never deletes. Prefix/bucket deletion, external or legacy GCS deletion, siblings and replacement generations are forbidden. Soft delete/versioning may be disabled only on a newly dedicated empty staging bucket. Reuse PublicationStatus and add only cleanup_pending from Operation.cleaned; do not add another status enum or completion bit, and never infer completion from controller exit."
 depends_on = ["CFO-REQ-08", "CFO-REQ-09", "CFO-REQ-14"]
-verifier_ids = ["CFO-VR-20", "CFO-VR-24"]
+verifier_ids = ["CFO-VR-20"]
 
 [[requirements]]
 id = "CFO-REQ-16"
@@ -102,7 +102,7 @@ verifier_ids = ["CFO-VR-21"]
 id = "CFO-REQ-17"
 claim = "Retain one authoritative owner per existing layer: Operation and PublicationJob for Stage-A admission/publication, CopyRequest and PublicationJournal for Stage-B exact promotion, StorageRegistry/discovery for backing, HuggingFaceProvider for provider effects, and Viper retention for deletion eligibility. The orchestration lease queue is not an artifact queue and may not cache artifact membership or completion. No third artifact queue/journal, alternate manifest, uploader, resolver, receipt, status or cleanup decision is permitted. Custody transfer fences the source from Stage-B mutation/deletion without cloning authority. VP owns only VM lifecycle, dedicated staging infrastructure, reconciler/controller compute and presentation of Viper-derived status; it cannot access HF credentials, public-policy payload scanning, artifact bytes, provider commits or deletion."
 depends_on = ["CFO-REQ-11", "CFO-REQ-12", "CFO-REQ-13", "CFO-REQ-14", "CFO-REQ-15", "CFO-REQ-16"]
-verifier_ids = ["CFO-VR-22", "CFO-VR-23"]
+verifier_ids = ["CFO-VR-22"]
 
 [[verifiers]]
 id = "CFO-VR-01"
@@ -315,38 +315,41 @@ rejection_cases = [
 id = "CFO-VR-17"
 requirement_ids = ["CFO-REQ-12"]
 acceptance_conditions = [
-  "After the final closed-registry save pass, handoff readiness proves every inventory member and supporting root resolvable from generation-pinned GCS or approved immutable sources; the portable request and existing Viper workspace records reload after GPU disk loss.",
-  "Repeated identical admission returns one continuation; changed generation, hidden local dependency, late registration, target rebinding or concurrent custody is rejected before release.",
+  "Stage A writes directly to one exclusive durable POSIX Viper volume; after the final selected inventory is stable, one seal-and-admit transaction publishes its commit marker and reloads after GPU and controller boot-disk loss.",
+  "Equivalent inventory/target/policy with different repository roots or transfer limits has one semantic publication key; hidden local dependencies, partial bootstrap, changed final inventory and target rebinding are rejected.",
 ]
 success_case = { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_regional_handoff_survives_worker_loss" }
 rejection_cases = [
   { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_handoff_rejects_changed_or_missing_member" },
   { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_handoff_rejects_boot_disk_only_supporting_root" },
-  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_handoff_reuses_identical_admission" },
-  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_handoff_rejects_late_registration_or_target_rebinding" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_semantic_publication_key_excludes_root_and_transfer_limits" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_handoff_rejects_partial_bootstrap_or_changed_final_inventory" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_handoff_rejects_second_rw_attachment_or_non_posix_volume" },
 ]
 
 [[verifiers]]
 id = "CFO-VR-18"
 requirement_ids = ["CFO-REQ-13"]
 acceptance_conditions = [
-  "Manual save, release, scheduled save and Spot rescue share save_project; normal release requires the final Viper stability/readiness pass and durable continuation acceptance, but not controller launch or HF completion.",
-  "Preemption before GCS completion or admission reports continuation incomplete and preserves the last verified recovery; failed controller launch after admission remains pending and is healed by reconciliation.",
+  "Manual save, release, scheduled save and Spot rescue share save_project; normal release calls one atomic Viper seal-and-admit after the final selected inventory, before deletion, but does not wait for controller launch or HF completion.",
+  "VP verifies exact worker/bucket/controller region equality and dedicated empty staging scope; a multi-region/shared/protected bucket is rejected. Emergency save performs a bounded final completeness observation and never claims continuation when a pointer arrives after the initial scan.",
 ]
 success_case = { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_save_accepts_handoff_before_release" }
 rejection_cases = [
   { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_release_refuses_missing_or_changed_handoff" },
   { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_spot_rescue_retains_handoff_when_controller_launch_fails" },
   { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_spot_rescue_before_admission_never_claims_handoff" },
+  { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_release_rejects_artifact_registered_between_check_and_delete" },
+  { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_rejects_multiregion_shared_or_protected_bucket" },
 ]
 
 [[verifiers]]
 id = "CFO-VR-19"
 requirement_ids = ["CFO-REQ-14"]
 acceptance_conditions = [
-  "The reconciler heals launch failure; simultaneous claims, lease expiry and stale claimants cannot race one repository because repository-scoped serialization plus provider preconditions or confirmed predecessor death govern reassignment.",
-  "Distinct and equivalent requests targeting one repository serialize; crashes after HF commit, progress, verified or result persistence reload the same durable existing evidence and recover one canonical result.",
-  "Process exit, mutable/private/non-allowlisted target, ineligible bytes, changed digest, mismatched remote bytes or incomplete result evidence cannot report completion.",
+  "Same-repository requests serialize and every publish commit supplies the journaled parent_commit; concurrent-head failure and lost acknowledgement recover through the existing journal without duplicate canonical completion.",
+  "Managed 429 handling persists a retry deadline without long process sleep. Crashes after commit, progress, backing/discovery, verified or result writes replay the same evidence.",
+  "Explicit Secret Manager credentials are injected into the provider; ambient tokens, non-dataset/private/wrong-owner targets, ineligible bytes and repository/file-layout limits are rejected before the first provider write.",
 ]
 success_case = { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_controller_recovers_existing_hf_commit_after_lost_ack" }
 rejection_cases = [
@@ -354,20 +357,22 @@ rejection_cases = [
   { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_controller_rejects_private_or_mismatched_hf_target" },
   { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_stale_claimant_and_same_repo_requests_are_serialized" },
   { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_durable_evidence_survives_controller_disk_loss_at_each_boundary" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_managed_429_records_retry_without_sleeping" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_rejects_ambient_token_and_over_limit_repository_layout" },
 ]
 
 [[verifiers]]
 id = "CFO-VR-20"
 requirement_ids = ["CFO-REQ-15"]
 acceptance_conditions = [
-  "The extended Viper retention decision conditionally removes only exact Viper-owned disposable generations after verified HF copy, discovery, successful closure, reader release and all durable cross-job source pins release.",
-  "Bucket/prefix deletion, external/legacy sources, unregistered siblings, noncurrent generations, overlapping jobs, pending/failed/replaced/reader-held work and blind TTL deletion are rejected; status is derived from durable canonical evidence.",
+  "Cleanup consumes the admitted PublicationJournal version map and existing publication_sources pins, then conditionally removes only the recorded Viper-owned generation after verified HF copy, discovery, successful closure and reader/source release.",
+  "A byte-identical replacement generation, bucket/prefix, external/legacy source, sibling, pending pin or reader survives. Existing complete status exposes cleanup_pending while Operation.cleaned is false.",
 ]
 success_case = { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_staging_cleanup_waits_for_verified_hf_backing" }
 rejection_cases = [
   { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_cleanup_rejects_pending_reader_or_replaced_generation" },
-  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_cleanup_preserves_siblings_external_sources_and_overlapping_jobs" },
-  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_status_precedence_never_infers_success_from_controller_exit" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_cleanup_preserves_replacement_generation_siblings_and_pinned_sources" },
+  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_complete_status_exposes_cleanup_pending" },
 ]
 
 [[verifiers]]
@@ -386,49 +391,13 @@ rejection_cases = [
 id = "CFO-VR-22"
 requirement_ids = ["CFO-REQ-17"]
 acceptance_conditions = [
-  "Managed continuation invokes the existing CopyRequest, copy_graphs, PublicationJournal, HuggingFaceProvider, StorageRegistry and retention owners; no second artifact manifest, uploader, retry journal, resolver, receipt or cleanup decision is present.",
-  "A controller implementation that constructs provider commits, restates member identity or deletes staging outside the canonical Viper owners fails the ownership check.",
+  "Managed continuation invokes existing CopyRequest, copy_graphs, PublicationJournal, HuggingFaceProvider, StorageRegistry and retention owners; VP calls the single Viper seal/admit and status surfaces and owns compute/infrastructure only.",
+  "A controller or VP implementation that owns artifact membership, provider commits, HF credentials, completion, a second queue/journal/receipt/resolver or deletion fails the cross-repository ownership check.",
 ]
 success_case = { repository_id = "viper", path = "tests/test_publication_ownership.py", symbol = "test_managed_handoff_reuses_canonical_publication_owners" }
 rejection_cases = [
   { repository_id = "viper", path = "tests/test_publication_ownership.py", symbol = "test_rejects_parallel_controller_publication_owner" },
-]
-
-[[verifiers]]
-id = "CFO-VR-23"
-requirement_ids = ["CFO-REQ-13", "CFO-REQ-17"]
-acceptance_conditions = [
-  "VP lifecycle code calls Viper's public save, continuation-admission and status operations and owns only VM lifecycle, regional resource provisioning and presentation.",
-  "VP code that accesses HF credentials or artifact-policy bytes, scans payloads, constructs commits, creates an artifact queue, infers completion from controller exit or deletes artifact objects fails the ownership check.",
-]
-success_case = { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_vp_uses_public_viper_api_without_artifact_queue" }
-rejection_cases = [
   { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_vp_rejects_noncanonical_artifact_control" },
-]
-
-[[verifiers]]
-id = "CFO-VR-24"
-requirement_ids = ["CFO-REQ-13", "CFO-REQ-15"]
-acceptance_conditions = [
-  "VP verifies exact equality of worker region, dedicated staging-bucket location and controller region; dual/multi-region does not satisfy a regional worker location.",
-  "Only a newly dedicated empty disposable staging bucket may disable soft deletion/versioning; private recovery, shared, MANTRA and persistent buckets are rejected.",
-]
-success_case = { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_staging_bucket_is_dedicated_and_exactly_regional" }
-rejection_cases = [
-  { repository_id = "vp", path = "tests/test_save_handoff.py", symbol = "test_rejects_multiregion_shared_or_protected_bucket" },
-]
-
-[[verifiers]]
-id = "CFO-VR-25"
-requirement_ids = ["CFO-REQ-14"]
-acceptance_conditions = [
-  "The controller alone resolves a repository-scoped HF token from Secret Manager and generation-scoped GCS permissions; workers and VP never receive or serialize it.",
-  "Wrong owner/principal, private visibility, credential leakage and any ineligible closure member are rejected before create_repo or another provider write.",
-]
-success_case = { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_controller_uses_scoped_secret_without_persisting_token" }
-rejection_cases = [
-  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_rejects_wrong_principal_private_target_or_leaked_secret" },
-  { repository_id = "viper", path = "tests/test_regional_handoff.py", symbol = "test_rejects_ineligible_publication_closure_before_provider_call" },
 ]
 
 [[pair_blocks]]

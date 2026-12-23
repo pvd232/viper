@@ -30,6 +30,10 @@ The retained [Viper fast-gate log](../../evidence/cloud-offload-implementation-2
 
 CFO-REQ-11 through CFO-REQ-17 and PB10–PB14 are proposed by the 2026-12-23 public-HF continuation amendment. They have no implementation, proof, runtime acceptance or completion receipt. Existing Cloud Offload evidence does not establish them. Their accepted owner boundary is Viper for artifacts and VP for compute lifecycle; implementation must preserve the existing Stage-A and Stage-B owners and must not add a third artifact queue/journal, alternate manifest, provider, receipt, registry, resolver, status authority or cleanup decision. The first proposed execution plan is [CFO-PB-10](CFO-PB-10/plan.toml); formal loader validation remains open.
 
+The [source-grounded failure analysis](../../contracts/cloud-offload-hf-failure-analysis.md)
+supersedes speculative controller mechanisms. Implementation is limited to its
+eleven reproducible observers and the corresponding minimal repairs.
+
 CFO-REQ-10 requires maintained source/test reduction for Viper and JEP separately and combined. The source-hashed count snapshot records combined maintained source/test growth. The original numeric condition remains unmet; the owner exception accepts the size increase and removes it as a release blocker. Removing obsolete planning mirrors cannot make this condition pass. [The retained count report](../../evidence/cloud-offload-implementation-20261125/review-10/README.md) records Viper runtime +5,076 and tests +5,636; JEP runtime -90 and tests +141; combined +10,763 maintained lines. Viper source is frozen at `df10a3e`; JEP counted source matches `e2285b8` and the report records current head `d44073e`. The earlier +9,937 snapshot is historical.
 
 Existing standalone cloud-return and explicit complete-keep APIs retain their waits. Within the native workflow, upload and cleanup remain queued independently of scientific results. Pending sources and local data must remain available until verified publication or verified durable handoff.

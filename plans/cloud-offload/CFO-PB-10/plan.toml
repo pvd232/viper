@@ -4,7 +4,7 @@ contract_id = "cloud-offload"
 pair_block_id = "CFO-PB-10"
 status = "proposed"
 baseline_revision = "529134829cf78ec12aec22fea45511b6e290dce5"
-contract_sha256 = "641e0c9427bb10da43095d12775ec4fd5cab27f6a5e33062064865700aeaff0d"
+contract_sha256 = "4d3edd47ac9a162c99f245d9042326285cb1b3a7cd14cb3415ce9e2b6f3e3e6a"
 
 requirement_ids = ["CFO-REQ-11", "CFO-REQ-17"]
 
@@ -29,17 +29,11 @@ command = "python -m pytest tests/test_gcp_hf_migration.py tests/test_publicatio
 expected = "All CFO-VR-16 and CFO-VR-22 positive and rejection cases pass."
 
 [[gates]]
-id = "formal"
-command = "lake env lean lean/Ontology/RegionalHandoff.lean"
-expected = "Exact propositions, trusted cloud premises and runtime-decoder correspondence are retained with the result."
-
-[[gates]]
 id = "runtime"
 command = "vp save --plan"
 expected = "The retained preflight identifies all selected bytes, objects, destinations, exclusions and bounded cost assumptions; no publication or deletion occurs."
 
 [evidence]
 implementation_review = "open"
-formal_replay = "open"
 runtime_canary = "open"
 cold_restore = "open"

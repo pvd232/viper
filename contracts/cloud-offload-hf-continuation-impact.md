@@ -11,6 +11,10 @@ existing `CopyRequest`/`copy_graphs()` path before a disposable worker is
 released. Do not create another artifact queue, manifest, provider, receipt,
 resolver, retry algorithm, registry or deletion authority.
 
+The companion [failure analysis](cloud-offload-hf-failure-analysis.md) narrows
+the proposal to source-demonstrable identity, release, persistence, networking
+and cleanup failures. It is authoritative over earlier speculative mechanisms.
+
 ## Fixed scenario
 
 A Taiwan GPU run has completed and registered one immutable public-eligible Viper run graph.
@@ -36,7 +40,7 @@ flowchart LR
     VP -->|"expected launch target"| SAVE
     SAVE -->|"durable admission"| QUEUE
     QUEUE -->|"publish · verify · discover"| GCS
-    GCS -->|"handoff-readiness proof"| RELEASE
+    GCS -->|"atomic seal/admit proof"| RELEASE
     FOREGROUND -->|"serialized request"| COPY
     COPY -->|"PublicationJournal · HuggingFaceProvider"| HF
 
@@ -56,13 +60,13 @@ path runs as a foreground child process rooted in the source workspace.
 ```mermaid
 flowchart LR
     VERIFIED[("Verified regional GCS copy<br/>existing SnapshotCopy")]
-    WORKSPACE["Persistent Viper workspace (proposed)<br/>registry + portable CopyRequest + existing journal/result bytes"]
+    WORKSPACE["Durable Viper POSIX volume (proposed)<br/>registry + portable CopyRequest + existing journal/result bytes"]
     ENVELOPE["Managed lease envelope (proposed)<br/>request identity + lease/fence/attempt only"]
     RUNNER["Regional CPU runner (proposed)<br/>lease · fence · invoke existing payload"]
     EXISTING["Existing copy payload<br/>copy_graphs · PublicationJournal"]
     RESULT[("Existing publication evidence<br/>progress.json · verified.json · result.json")]
 
-    VERIFIED -->|"closed-registry readiness"| WORKSPACE
+    VERIFIED -->|"direct Stage-A writes"| WORKSPACE
     WORKSPACE -->|"immutable request identity"| ENVELOPE
     ENVELOPE -->|"durable acceptance before release"| RUNNER
     RUNNER -->|"exact request bytes"| EXISTING
@@ -103,7 +107,7 @@ flowchart LR
     USER -->|"one entrypoint"| VPSAVE
     VPSAVE -->|"launch-recorded target"| VSAVE
     VSAVE -->|"publish · verify"| GCS
-    GCS -->|"closed-registry readiness"| JOB
+    GCS -->|"final inventory seal/admit"| JOB
     JOB -->|"durable acceptance permits VM release"| RECONCILER
     RECONCILER -->|"mount workspace"| CONTROLLER
     CONTROLLER -->|"PublicationJournal · HuggingFaceProvider"| HF
@@ -126,9 +130,9 @@ flowchart LR
 
 | Surface | Current | Proposed | Effect |
 | --- | --- | --- | --- |
-| VP entrypoint | Manual and automatic paths share `save_project`; release rejects incomplete saves. | After its final stability pass, VP requires Viper handoff readiness and durable continuation acceptance. | The GPU can terminate without claiming HF completion. |
+| VP entrypoint | Manual and automatic paths share `save_project`; release rejects incomplete saves. | After its final selected inventory, VP calls one Viper atomic seal/admit operation. | The GPU can terminate without a check-to-delete race or claiming HF completion. |
 | Copy execution | `cloud.publish(..., hosts=...)` runs `_promotion_worker` as a foreground child rooted in the workspace. | Make canonical `CopyRequest` portable or durably materialize its required workspace; a reconciled regional CPU invokes the same `copy_graphs()` payload. | Continuation survives source-VM deletion without a second request format. |
-| New persisted state | Promotion journal/results and `repository_root` are local. | One persistent Viper workspace holds existing registry/run/journal/result bytes; a separate envelope holds only identity, lease/fence and attempts. | Existing evidence survives both GPU and controller boot-disk loss. |
+| New persisted state | Promotion journal/results and `repository_root` are local. | Existing state writes directly to one exclusive durable POSIX volume; one final commit marker admits the semantic publication key. | Avoids a new multi-file workspace-copy transaction. |
 | HF visibility | `HuggingFaceProvider.create_repo()` does not require an explicit public flag. | Allowlisted owner, dataset type, explicit public visibility and full eligibility closure are checked before any provider call. | Prevents irreversible disclosure to an ambiguous target. |
 | Publication evidence | Existing `progress.json`, `verified.json`, `result.json`, `SnapshotCopy` and discovery records. | Retained unchanged and authoritative. | No second receipt or manifest. |
 | Cleanup | Current retention handles local managed payloads, not remote GCS deletion. | Extend the same Viper eligibility authority and provider with owned exact-generation deletion and cross-job pins; controller never deletes. | No duplicate cleanup owner or unsafe bucket/prefix deletion. |
@@ -148,7 +152,7 @@ flowchart LR
 | `src/viper/retention.py`, `StorageRegistry`, GCS provider and `_offload_worker.py` | Extend the same eligibility authority with cloud custody, cross-job pins and conditional exact-generation delete. |
 | `vp/lifecycle.py::{save,save_one,save_before_release,manage}` | Extend release gating to require durable continuation acceptance after GCS verification. |
 | `vp/preempt.py::{save_project,publications,save_viper}` | Extend the existing bridge; do not add a second VP save path. |
-| Persistent controller workspace, reconciler and lease executor | Planned addition; workspace persists existing Viper state; envelope/compute own orchestration only. |
+| Durable Viper volume, reconciler and lease executor | Planned addition; volume persists existing state with local filesystem semantics; envelope/compute own orchestration only. |
 
 ## Invariants
 

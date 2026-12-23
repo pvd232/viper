@@ -6,6 +6,10 @@ The [typed workspace](cloud-offload.toml) owns package registration, repository 
 
 The 2026-12-23 amendment proposes Viper and VP work for a one-time GCS-to-public-HF migration and ongoing continuation through the shared `save_project` lifecycle. CFO-REQ-11–CFO-REQ-17 are proposed; prior evidence does not complete them, and formal loader registration remains open. The amendment extends the existing Viper publication, promotion, verification, discovery, resolver and retention owners. Its [impact analysis](../contracts/cloud-offload-hf-continuation-impact.md) rejects a parallel uploader, artifact queue, manifest, receipt or cleanup controller.
 
+The [failure analysis](../contracts/cloud-offload-hf-failure-analysis.md) limits
+implementation work to reproducible source-level failures and records the
+smallest observer and repair for each.
+
 Native publication, resolution, recovery and cleanup are implemented. The final fast gate passes at `df10a3e`: Ruff checks and formatting, Pyrefly with zero errors, and 805 tests plus 11 subtests, with 4 skips. All 227 selected integration cases pass across retained bounded runs, including all 27 README cases; [the coverage record](../evidence/cloud-offload-integration-20261125/coverage.json) maps each selected case to retained evidence. All seven hosted Viper CI jobs passed at runtime commit `df10a3e`, including integration and Python 3.11–3.13 compatibility. No formal acceptance or completion receipt is asserted.
 
 | Phase | Requirements | Work |
