@@ -7,7 +7,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -150,10 +150,21 @@ def publication_member_path(
     )
 
 
-def _check_operation(path: Path, operation: Operation) -> None:
-    """Check the publication record's location, run references, and unique job IDs."""
+def _check_operation(
+    path: Path, operation: Operation, *, allow_relocated_local: bool = False
+) -> None:
+    """Check the record address, allowing historical local receipts for scans only."""
+    root = _operation_root(path)
+    historical = (
+        allow_relocated_local
+        and operation.status != "running"
+        and operation.published
+        and not operation.targets
+        and not operation.jobs
+        and operation.store == ".viper/store"
+    )
     if (
-        operation.root != _operation_root(path)
+        (operation.root != root and not historical)
         or operation.id != path.parent.name
         or len(operation.jobs) != len(set(operation.jobs))
         or any(path != ref.stored_at.path for path, ref in operation.terminals.items())
@@ -170,12 +181,35 @@ def operation_lock(path: Path) -> Generator[None, None, None]:
         yield
 
 
-def load_operation(path: Path) -> Operation:
-    """Read a confined workflow record and check its exact local address."""
+def load_operation(path: Path, *, allow_relocated_local: bool = False) -> Operation:
+    """Read a confined workflow record; never rewrite the original coordinates."""
     selected = publication_member_path(path, "operation.json")
     operation = Operation.model_validate(parse_yaml_bytes(selected.read_bytes()))
-    _check_operation(selected, operation)
+    _check_operation(selected, operation, allow_relocated_local=allow_relocated_local)
     return operation
+
+
+def operations(root: Path) -> dict[Path, Operation]:
+    directory = resolve_path(root, ".viper/publications", operation="write")
+    if not directory.exists():
+        return {}
+    return {
+        child / "operation.json": load_operation(
+            child / "operation.json", allow_relocated_local=True
+        )
+        for child in sorted(directory.iterdir())
+        if not child.is_symlink()
+        and child.is_dir()
+        and re.fullmatch(r"[0-9a-f]{32}", child.name)
+        and (child / "operation.json").exists()
+    }
+
+
+def terminals(root: Path) -> Iterator[TerminalFile]:
+    """Yield terminal references from closed publication operations."""
+    for operation in operations(root).values():
+        if operation.status != "running":
+            yield from operation.terminals.values()
 
 
 def save_operation(path: Path, operation: Operation) -> None:

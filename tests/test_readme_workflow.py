@@ -280,7 +280,9 @@ def test_extended_examples_execute_complete_workflows(
             + program[end:]
         )
         script.write_text(program)
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     _run(root, "git", "init", "--quiet")
     _run(root, "git", "config", "user.email", "viper@example.com")
     _run(root, "git", "config", "user.name", "VIPER Examples")
@@ -588,7 +590,9 @@ def test_extended_examples_execute_complete_workflows(
         fresh = tmp_path / "fresh"
         fresh.mkdir()
         shutil.copytree(root / ".git", fresh / ".git")
-        (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+        (fresh / "viper.toml").write_text(
+            '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+        )
         root.rename(tmp_path / "offline")
         cloud = install_in_memory_cloud(monkeypatch, fresh, provider)
         store = ArtifactStore(fresh, targets=targets, allow_foreign_local=False)
@@ -767,7 +771,9 @@ def test_documented_cloud_workflow_trains_publishes_restores_and_offloads(
 
     # Create a local original, then exercise the documented promotion operation.
     configuration = (root / "viper.toml").read_text()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     try:
         local_result = execution.run(plan(experiment=module.study))
     finally:
@@ -834,7 +840,7 @@ def test_cpu_quickstart_executes_and_verifies_one_run(
     shutil.copy("pyproject.toml", root / "pyproject.toml")
     shutil.copy("uv.lock", root / "uv.lock")
     (root / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n",
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n',
         encoding="utf-8",
     )
 
@@ -1158,7 +1164,9 @@ def policy_workspace(tmp_path: Path) -> Path:
     shutil.copy("examples/data/tiny.csv", root / "examples/data/tiny.csv")
     shutil.copy("pyproject.toml", root / "pyproject.toml")
     shutil.copy("uv.lock", root / "uv.lock")
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     _run(root, "git", "init", "--quiet")
     _run(root, "git", "config", "user.email", "viper@example.com")
     _run(root, "git", "config", "user.name", "VIPER Policy Test")

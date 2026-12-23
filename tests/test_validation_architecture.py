@@ -69,7 +69,9 @@ def test_execution_paths_accept_ancestor_aliases_but_reject_internal_links(
     root = container / "project"
     root.mkdir()
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     path = root / "spec.yaml"
     path.write_text("plan")
     alias = tmp_path / "alias"

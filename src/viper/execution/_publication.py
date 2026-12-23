@@ -143,13 +143,13 @@ def index_completed_run(
 ) -> None:
     """Index reusable stages after closure while preserving the saved run."""
     try:
-        Catalog(root).register_run(CatalogRunSource.from_verified(reference, verified))
+        Catalog(root).index_run(CatalogRunSource.from_verified(reference, verified))
     except (Exception, KeyboardInterrupt) as exc:
         # The saved run is authoritative; a derived-index failure must never
         # invalidate completed measurements or require another worker execution.
         _LOGGER.warning(
             "Completed run %s could not enter the reuse catalog: %s. "
-            "Use catalog_refresh to index the saved result.",
+            "Use catalog_rebuild to index the saved result.",
             verified.plan.run.run_id,
             exc,
         )

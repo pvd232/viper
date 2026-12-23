@@ -147,7 +147,8 @@ what that comparison establishes.
 
 ## Storage
 
-The default setting in `viper.toml` is:
+Every workspace must explicitly declare its publication destination in
+`viper.toml` before execution or publication. For a local-only workspace:
 
 ```toml
 [storage]
@@ -155,6 +156,7 @@ destination = "local"
 offload = false
 ```
 
+There is no implicit local destination. A missing declaration is a configuration error.
 Viper keeps immutable inventories and shared payload storage beneath `.viper/store`.
 Completed native outputs can remain at their original managed paths while uploading.
 `offload` controls automatic local retention; it is independent of the publication

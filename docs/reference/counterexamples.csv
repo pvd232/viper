@@ -485,6 +485,8 @@ behavior,verification._ProofWalk,walk,Reject reentry on an active owner even wit
 behavior,verification.VerificationSession,verify_producer,Keep structural producer proofs separate from execution results,"""structural proof"" / ""execution proof""",True,False
 behavior,workspace.RunWorkspaceLock,acquire,Prevent simultaneous run ownership across different attempts,false / true,True,False
 behavior,workspace.AttemptWorkspace,resolve,Reject a resolved path outside this attempt even if its name matches,"[""attempt-1"",""logs""] / [""attempt-2"",""logs""]",True,False
+behavior,catalog.CatalogScanResult,unregistered,Identify a local terminal missing matching snapshot inventory even when no new sources were indexed,"[""run/resolved.yaml""] / []",True,False
+behavior,catalog.CatalogResult,outputs,Distinguish a run with a recorded output from one without an output,"[""output""] / []",True,False
 behavior,api._Operation,__call__,Unwrap a single response payload for Python while preserving a structured success,"""Response"" / ""RunCompletion""",True,False
 behavior,_array_formula._Formula,_axis,Reject elementwise operations on reordered coordinate axes,"[""x"",""y""] / [""y"",""x""]",True,False
 behavior,_batch_publication.Publication,verification,Bind a summary to the verification of its own batch,"""batch-A"" / ""batch-B""",True,False

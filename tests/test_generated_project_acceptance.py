@@ -310,7 +310,9 @@ def test_numpy_checkpoint_continuation(tmp_path: Path) -> None:
     root = tmp_path / "numpy_training"
     root.mkdir()
     (root / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n[journals]\nenabled = false\n"
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "local"\n'
+        "[journals]\nenabled = false\n"
     )
     (root / "pyproject.toml").write_text('[project]\nname = "numpy-training"\n')
     (root / "run.py").write_text(

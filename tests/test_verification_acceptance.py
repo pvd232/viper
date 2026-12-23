@@ -3772,7 +3772,9 @@ def test_stage_reuse_rejects_each_severed_relationship() -> None:
 
 def test_knowledge_records_preserve_immutable_evidence(tmp_path: Path) -> None:
     """Publish records and an immutable manifest chain before advancing the head."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     store = knowledge(root=tmp_path)
     created = datetime(2026, 1, 1, tzinfo=UTC)
     run = ResolvedFileRef(

@@ -304,6 +304,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.catalog.CatalogArtifact': ('view', (('producer', 'run'), ('producer', 'run_id'), ('producer', 'stage_id'), ('selector', 'artifact_name'), ('context', 'kind'), ('fields', 'data_role'), ('storage', 'files'), ('source', 'citation'))),  # noqa: E501
     'viper.catalog.CatalogMeasurement': ('observation', (('producer', 'run'), ('evidence', 'measurement'), ('source', 'citation'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('definition', 'metric_id'), ('fields', 'value'), ('selector', 'position'), ('producer', 'epoch'), ('producer', 'step'), ('producer', 'origin'), ('producer', 'measured_at'), ('evidence', 'observation'))),  # noqa: E501
     'viper.catalog.CatalogBenchmark': ('view', (('fields', 'result'), ('producer', 'run'), ('fields', 'benchmark_id'), ('fields', 'status'), ('fields', 'metrics'))),  # noqa: E501
+    'viper.catalog.CatalogResult': ('view', (('source', 'run'), ('fields', 'outputs'), ('fields', 'latest_measurements'), ('fields', 'measurement_count'), ('fields', 'benchmarks'))),  # noqa: E501
     'viper.catalog._RunQueryContext': ('execution', (('context', 'experiment_id'), ('context', 'variant_ids'), ('context', 'run_ids'), ('constraints', 'completed_after'), ('selector', 'newest_first'), ('fields', 'run_path'), ('context', 'limit'), ('context', 'cursor'))),  # noqa: E501
     'viper.catalog.RunQuery': ('application', (('arguments', 'replicate_ids'), ('arguments', 'statuses'), ('arguments', 'source_commit'), ('arguments', 'env_sha256'), ('arguments', 'reproducibility_sha256'), ('arguments', 'benchmark_id'), ('arguments', 'input_sha256'), ('arguments', 'artifact_sha256'))),  # noqa: E501
     'viper.catalog.ArtifactQuery': ('application', (('arguments', 'stage_ids'), ('arguments', 'artifact_names'), ('arguments', 'data_roles'), ('source', 'sha256'), ('fields', 'path'), ('selector', 'kind'), ('arguments', 'source_commit'))),  # noqa: E501
@@ -311,6 +312,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.catalog.BenchmarkQuery': ('application', (('arguments', 'benchmark_ids'), ('arguments', 'statuses'), ('arguments', 'metric_ids'), ('arguments', 'source_commit'), ('arguments', 'env_sha256'), ('arguments', 'input_sha256'), ('arguments', 'artifact_sha256'))),  # noqa: E501
     'viper.catalog.CatalogPage': ('view', (('fields', 'items'), ('fields', 'next_cursor'))),  # noqa: E501
     'viper.catalog.CatalogRefreshResult': ('result', (('fields', 'database'), ('source', 'sha256'), ('fields', 'accepted'), ('fields', 'rejected'))),  # noqa: E501
+    'viper.catalog.CatalogScanResult': ('result', (('fields', 'journal_references'), ('fields', 'already_indexed'), ('fields', 'terminal_files'), ('fields', 'unregistered'), ('fields', 'unjournaled'))),  # noqa: E501
     'viper.catalog.CatalogRunSource': ('view', (('fields', 'reference'), ('fields', 'verified'), ('fields', 'reuse_candidates'))),  # noqa: E501
     'viper.catalog._InvalidCatalog': ('failure', ()),  # noqa: E501
     'viper.catalog.Catalog': ('implementation', ()),  # noqa: E501

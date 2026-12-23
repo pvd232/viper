@@ -924,6 +924,9 @@ def review(
     previous = behavior[: -len(specification_keys)]
     if {(p, n) for p, n, *_ in behavior[len(previous) :]} != specification_keys:
         raise ValueError("changed specification decision coverage")
+    scan_keys = {("catalog.py", "CatalogScanResult"), ("catalog.py", "CatalogResult")}
+    if {(p, n) for p, n, *_ in previous[-58:-56]} != scan_keys:
+        raise ValueError("changed catalog scan decision coverage")
     compiler = {(p, n) for p, n, *_ in previous[-56:]}
     additions = "\n".join(f"{p}:{n}" for p, n in sorted(compiler))
     if hashlib.sha256(additions.encode()).hexdigest() != (
@@ -941,7 +944,7 @@ def review(
     if not artifact_keys <= extra or historical in extra:
         raise ValueError("changed saved output decision coverage")
     original = (
-        extra - compiler - specification_keys - artifact_keys - storage_keys
+        extra - compiler - specification_keys - artifact_keys - storage_keys - scan_keys
     ) | {historical}
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(original))
     expected = "6cc327c4a8ba915a57c28848a55dcfa299e0d1ef88d500226b634a91bf78eb64"

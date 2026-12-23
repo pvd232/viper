@@ -112,7 +112,6 @@ class StorageSettings(ProtocolModel):
     """Choose where to publish files and whether to keep local copies."""
 
     destination: StorageDestination = Field(
-        default="local",
         description="Destination used for every immutable publication in one run.",
     )
     repository: ViperCloudRepository | None = Field(
@@ -1170,13 +1169,15 @@ def load_storage_settings(root: Path | None = None) -> StorageSettings:
     try:
         marker = resolve_path(root, "viper.toml", operation="read")
         document = tomllib.loads(marker.read_text(encoding="utf-8"))
-        storage = document.get("storage", {})
+        storage = document.get("storage")
+        if storage is None:
+            raise StorageConfigurationError("declare storage.destination in viper.toml")
         if not isinstance(storage, dict):
             raise StorageConfigurationError("storage table is invalid")
+        if "destination" not in storage:
+            raise StorageConfigurationError("declare storage.destination in viper.toml")
         payload = dict(storage)
-        payload["destination"] = _parse_storage_destination(
-            payload.get("destination", "local")
-        )
+        payload["destination"] = _parse_storage_destination(payload["destination"])
         repository = document.get("viper_cloud")
         if repository is not None and not isinstance(repository, dict):
             raise StorageConfigurationError("viper_cloud table is invalid")

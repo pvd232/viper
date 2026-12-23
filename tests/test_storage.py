@@ -79,6 +79,7 @@ from viper.storage import (
     _gcs_progress_sink,
     bind_run_destination,
     load_storage_settings,
+    workflow,
 )
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -973,6 +974,17 @@ def test_storage_settings_parse_local_and_cloud_destinations(tmp_path: Path) -> 
     """Parse the two destination forms and preserve their closed model shape."""
     marker = tmp_path / "viper.toml"
     marker.write_text("[workspace]\nschema_version = 2\n", encoding="utf-8")
+    with pytest.raises(StorageConfigurationError, match="declare storage.destination"):
+        load_storage_settings(tmp_path)
+    with pytest.raises(ValidationError):
+        StorageSettings.model_validate({})
+    with pytest.raises(StorageConfigurationError, match="declare storage.destination"):
+        with workflow(tmp_path):
+            pytest.fail("undeclared destination admitted a workflow")
+    marker.write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n',
+        encoding="utf-8",
+    )
 
     local = load_storage_settings(tmp_path)
     assert local == StorageSettings(destination="local")
@@ -993,8 +1005,11 @@ def test_storage_settings_parse_local_and_cloud_destinations(tmp_path: Path) -> 
     assert StorageSettings.model_validate_json(cloud.model_dump_json()) == cloud
 
     marker.write_text(
-        "[workspace]\nschema_version = 2\n"
-        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n',
+        (
+            "[workspace]\nschema_version = 2\n"
+            '[storage]\ndestination = "local"\n'
+            '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+        ),
         encoding="utf-8",
     )
     configured_local = load_storage_settings(tmp_path)
@@ -1049,7 +1064,10 @@ def test_local_publishers_share_destination_neutral_interface(
 ) -> None:
     """Publish stage and standalone bytes through the local destination boundary."""
     marker = tmp_path / "viper.toml"
-    marker.write_text("[workspace]\nschema_version = 2\n", encoding="utf-8")
+    marker.write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n',
+        encoding="utf-8",
+    )
     artifact = tmp_path / "artifacts" / "model.bin"
     artifact.parent.mkdir()
     artifact.write_bytes(b"parameters")
@@ -1095,7 +1113,7 @@ def test_bind_run_destination_is_idempotent_and_rejects_change(
 ) -> None:
     """Persist the first run destination and reject a later different value."""
     (tmp_path / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n",
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n',
         encoding="utf-8",
     )
     local = "local"
@@ -1119,7 +1137,9 @@ def _restore_plan(
     root: Path, payloads: dict[str, bytes]
 ) -> tuple[ArtifactStore, tuple[_PlannedFile, ...]]:
     """Register tiny real sources for the restoration boundary."""
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     store = ArtifactStore(root)
     selector = StageArtifactRef(stage_id="train", artifact_name="model")
     return store, tuple(

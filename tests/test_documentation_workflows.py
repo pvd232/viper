@@ -39,7 +39,9 @@ def run_documented_script(
     )
     for filename in ("pyproject.toml", "uv.lock"):
         shutil.copy(ROOT / filename, root / filename)
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     for filename, content in (files or {}).items():
         path = root / filename
         path.parent.mkdir(parents=True, exist_ok=True)

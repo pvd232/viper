@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import math
-import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+
+from viper._offload import operations
 
 from . import _offload, _ontology_cloud
 from ._cloud import SnapshotInventory, ViperCloudDestination
@@ -77,7 +78,7 @@ def workspace_status(root: Path) -> WorkspaceStatus:
         for item in inventories
     )
     active = pending = failed = 0
-    for path, operation in _operations(root).items():
+    for path, operation in operations(root).items():
         if operation.status == "running":
             active += 1
         elif operation.targets and not operation.published:
@@ -121,28 +122,14 @@ class _SavePlan:
     local_terminals: tuple[Operation, ...]
 
 
-def _operations(root: Path) -> dict[Path, Operation]:
-    directory = resolve_path(root, ".viper/publications", operation="write")
-    if not directory.exists():
-        return {}
-    return {
-        child / "operation.json": load_operation(child / "operation.json")
-        for child in sorted(directory.iterdir())
-        if not child.is_symlink()
-        and child.is_dir()
-        and re.fullmatch(r"[0-9a-f]{32}", child.name)
-        and (child / "operation.json").exists()
-    }
-
-
 def _plan(root: Path, target: PublicationTarget) -> _SavePlan:
     registry = StorageRegistry(root)
-    operations = _operations(root)
+    journals = operations(root)
     pending = []
     enrolled = set()
     completed: dict[str, list[PublicationTarget]] = {}
     terminals = set()
-    for path, operation in operations.items():
+    for path, operation in journals.items():
         if not operation.targets:
             if operation.status == "running":
                 pending.append(path)
@@ -156,7 +143,7 @@ def _plan(root: Path, target: PublicationTarget) -> _SavePlan:
             pending.append(path)
     local_terminals = tuple(
         operation
-        for operation in operations.values()
+        for operation in journals.values()
         if not operation.targets
         and operation.status != "running"
         and any(ref not in terminals for ref in operation.terminals.values())
@@ -256,6 +243,7 @@ def save_workspace(
             "VIPER destination differs from the expected save target"
         )
     store = ArtifactStore(root, targets=(target,))
+
     if plan:
         records, bindings = _ontology_cloud.local_coverage(
             store, allow_fetch=False

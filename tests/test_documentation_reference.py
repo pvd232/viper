@@ -47,7 +47,9 @@ def _workspace(tmp_path: Path, program: str = "") -> Path:
         "uv.lock",
     ):
         shutil.copy(ROOT / relative, root / relative)
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     if program:
         (root / "examples/documented_reference.py").write_text(program)
     for command in (

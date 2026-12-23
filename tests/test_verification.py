@@ -2296,7 +2296,9 @@ def test_workspace_source_gate_shares_authenticated_history(
     run_git(tmp_path, "config", "user.email", "viper@example.com")
     run_git(tmp_path, "config", "user.name", "VIPER Test")
     run_git(tmp_path, "remote", "add", "origin", str(REPOSITORY))
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     metrics = tuple(metric_spec(f"source_{index}", "training") for index in range(3))
     for metric in metrics:
         path = tmp_path / metric.implementation.path

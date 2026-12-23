@@ -389,7 +389,9 @@ def test_retention_infers_workspace_from_nested_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Omitted roots select the workspace owning the current directory."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     child = tmp_path / "nested"
     child.mkdir()
     registry = StorageRegistry(tmp_path)

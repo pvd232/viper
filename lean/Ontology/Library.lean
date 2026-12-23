@@ -615,7 +615,7 @@ private def m__offload : Module :=
     ], []⟩,
     ⟨"PublicationSession", .execution, [], [], ["__init__", "hold", "_remember", "has_verified_copies", "admit", "record_path", "record_terminal", "note_result", "refs", "close", "_has_backed_selections"]⟩,
     ⟨"_PublicationWait", .implementation, [], [], ["__init__", "pause"]⟩
-  ], ["current_session", "bind_session", "_operation_root", "publication_member_path", "_check_operation", "operation_lock", "load_operation", "save_operation", "_job_path", "_check_job", "load_job", "save_job", "source_pin", "start_publication_worker", "session_scope", "_jobs", "_status", "_wake_if_idle", "_publication_detail", "read_publication_status", "read_publication_copies", "copy_matches_target", "_verify_copy_targets", "completed_copies", "retry_publication"]⟩
+  ], ["current_session", "bind_session", "_operation_root", "publication_member_path", "_check_operation", "operation_lock", "load_operation", "operations", "terminals", "save_operation", "_job_path", "_check_job", "load_job", "save_job", "source_pin", "start_publication_worker", "session_scope", "_jobs", "_status", "_wake_if_idle", "_publication_detail", "read_publication_status", "read_publication_copies", "copy_matches_target", "_verify_copy_targets", "completed_copies", "retry_publication"]⟩
 
 private def m__ontology : Module :=
   ⟨"_ontology.py", [
@@ -1643,7 +1643,7 @@ private def m__workspace_save : Module :=
       ⟨"pending", .fields, (.specialize "tuple" [(.name "Path"), (.name "...")]), none⟩,
       ⟨"local_terminals", .fields, (.specialize "tuple" [(.name "Operation"), (.name "...")]), none⟩
     ], []⟩
-  ], ["workspace_status", "_operations", "_plan", "_wait", "save_workspace"]⟩
+  ], ["workspace_status", "_plan", "_wait", "save_workspace"]⟩
 
 private def m_api : Module :=
   ⟨"api.py", [
@@ -1759,7 +1759,7 @@ private def m_api : Module :=
       ⟨"preference", .fields, (.name "RetentionPreference"), none⟩
     ], []⟩,
     ⟨"_Operation", .signature, ["Protocol"], [], ["__call__", "__call__"]⟩
-  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "finalize_run", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "workspace_status", "save", "export_run", "_paper", "build_paper", "verify_paper", "_policy", "_verify_document", "_verify_run", "verify_run", "lineage", "compare_runs", "verify_benchmark", "export_pointer", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_refresh", "catalog_sync", "search_runs", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
+  ], ["_redact_public_value", "_load_model", "_application_error", "_errors", "requires_git_root", "_root", "_local_fetcher", "_check_selection", "_request_adapter", "_operation", "validate_stage", "validate_resolved_stage", "validate_run_spec", "preflight", "freeze_stage_plan", "execute_stage", "_admission_failure", "_run_failure", "_execution_errors", "_execute_run_request", "run_request", "retry_request", "finalize_run", "execute_benchmark", "plan_diff", "status", "_publication_path", "_public_publication_status", "publication_status", "retry_publication", "workspace_status", "save", "export_run", "_paper", "build_paper", "verify_paper", "_policy", "_verify_document", "_verify_run", "verify_run", "lineage", "compare_runs", "verify_benchmark", "export_pointer", "verify_pointer", "get_schema", "env_doctor", "get_capabilities", "init_workspace", "restore_artifacts", "_indexed_artifact", "artifact_policy", "artifact_status", "run_many", "_catalog_run_source", "catalog_rebuild", "catalog_scan", "catalog_pull", "search_runs", "search_results", "search_artifacts", "search_measurements", "search_benchmarks", "knowledge_refresh", "publish_run_journal", "search_knowledge", "publish_knowledge", "operation_success_model", "request_failure", "dispatch", "result_json_bytes"]⟩
 
 private def m_artifact_loaders : Module :=
   ⟨"artifact_loaders.py", [
@@ -2062,6 +2062,13 @@ private def m_catalog : Module :=
       ⟨"status", .fields, (.name "CatalogBenchmarkStatus"), none⟩,
       ⟨"metrics", .fields, (.specialize "tuple" [(.name "BenchmarkMetricResult"), (.name "...")]), (some "Field(min_length=1)")⟩
     ], []⟩,
+    ⟨"CatalogResult", .view, ["BaseModel"], [
+      ⟨"run", .source, (.name "CatalogRun"), none⟩,
+      ⟨"outputs", .fields, (.specialize "tuple" [(.name "CatalogArtifact"), (.name "...")]), none⟩,
+      ⟨"latest_measurements", .fields, (.specialize "tuple" [(.name "CatalogMeasurement"), (.name "...")]), none⟩,
+      ⟨"measurement_count", .fields, (.name "int"), (some "Field(ge=0)")⟩,
+      ⟨"benchmarks", .fields, (.specialize "tuple" [(.name "CatalogBenchmark"), (.name "...")]), none⟩
+    ], []⟩,
     ⟨"_RunQueryContext", .execution, ["BaseModel"], [
       ⟨"experiment_id", .context, (.either (.name "ExperimentId") (.name "None")), (some "None")⟩,
       ⟨"variant_ids", .context, (.specialize "tuple" [(.name "VariantId"), (.name "...")]), (some "()")⟩,
@@ -2120,13 +2127,20 @@ private def m_catalog : Module :=
       ⟨"accepted", .fields, (.name "int"), (some "Field(ge=0)")⟩,
       ⟨"rejected", .fields, (.name "int"), (some "Field(ge=0)")⟩
     ], []⟩,
+    ⟨"CatalogScanResult", .result, ["CatalogRefreshResult"], [
+      ⟨"journal_references", .fields, (.name "int"), (some "Field(ge=0)")⟩,
+      ⟨"already_indexed", .fields, (.name "int"), (some "Field(ge=0)")⟩,
+      ⟨"terminal_files", .fields, (.name "int"), (some "Field(ge=0)")⟩,
+      ⟨"unregistered", .fields, (.specialize "tuple" [(.name "RelPath"), (.name "...")]), none⟩,
+      ⟨"unjournaled", .fields, (.specialize "tuple" [(.name "RelPath"), (.name "...")]), none⟩
+    ], []⟩,
     ⟨"CatalogRunSource", .view, [], [
       ⟨"reference", .fields, (.name "RunFile"), none⟩,
       ⟨"verified", .fields, (.name "VerifiedRunResult"), none⟩,
       ⟨"reuse_candidates", .fields, (.specialize "tuple" [(.name "StageReuseCandidate"), (.name "...")]), (some "()")⟩
     ], ["from_verified"]⟩,
     ⟨"_InvalidCatalog", .failure, ["sqlite3.DatabaseError"], [], []⟩,
-    ⟨"Catalog", .implementation, [], [], ["__init__", "resolve", "refresh", "sync", "register_run", "register_benchmark", "refresh_knowledge", "_refresh", "runs", "artifacts", "measurements", "benchmarks", "lineage", "reuse_candidate", "_knowledge_records", "diagnostics", "assertions", "similar"]⟩
+    ⟨"Catalog", .implementation, [], [], ["__init__", "resolve", "rebuild", "_index", "pull", "index_run", "index_benchmark", "refresh_knowledge", "_rebuild", "runs", "_runs", "results", "artifacts", "measurements", "benchmarks", "lineage", "reuse_candidate", "_knowledge_records", "diagnostics", "assertions", "scan", "similar"]⟩
   ], ["_source_error", "_digests", "_successful_attempt", "_run_row", "_stage_owner", "_artifact_rows", "_measurement_rows", "_query_key", "_cursor_offset", "_validate_reuse_candidate", "catalog_database_path", "_check_catalog_files", "connect_catalog_reader", "_catalog_writer", "_record_source", "_has_run", "_write_run_source", "_knowledge_bytes", "_knowledge_chain", "_write_benchmark_source", "_payloads", "_run_digests", "_matching_runs", "_page", "catalog"]⟩
 
 private def m_cli : Module :=
@@ -3703,7 +3717,7 @@ private def m_storage : Module :=
     ⟨"LocalStoreError", .failure, ["RuntimeError"], [], []⟩,
     ⟨"StorageConfigurationError", .failure, ["ViperCloudError"], [], []⟩,
     ⟨"StorageSettings", .policy, ["ProtocolModel"], [
-      ⟨"destination", .storage, (.name "StorageDestination"), (some "Field(default='local', description='Destination used for every immutable publication in one run.')")⟩,
+      ⟨"destination", .storage, (.name "StorageDestination"), (some "Field(description='Destination used for every immutable publication in one run.')")⟩,
       ⟨"repository", .storage, (.either (.name "ViperCloudRepository") (.name "None")), (some "Field(default=None, description='Cloud repository used when destination selects ViperCloud.')")⟩,
       ⟨"offload", .constraints, (.name "bool"), (some "Field(default=False, strict=True, description='Automatically remove managed local copies after successful workflow completion, verified cloud backing, and completion of their readers.')")⟩
     ], ["require_matching_repository"]⟩,

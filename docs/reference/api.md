@@ -825,8 +825,9 @@ See [Load local and HTTP inputs](../how-to/inputs.md).
 `viper.catalog.catalog()` opens the derived local catalog. Its `runs()`, `artifacts()`,
 `measurements()`, and `benchmarks()` methods accept typed query models.
 Successful execution automatically registers its verified result with
-`Catalog.register_run(CatalogRunSource(...))`, preserving other indexed records.
-`Catalog.refresh()` rebuilds the index from the explicitly supplied sources.
+`Catalog.index_run(CatalogRunSource(...))`, preserving other indexed records.
+`Catalog.rebuild()` rebuilds the index from the explicitly supplied sources.
+`Catalog.scan()` verifies and indexes terminal references from local publication journals.
 See [automatic registration and refresh](../how-to/catalog-knowledge-mcp.md#build-the-local-catalog).
 Resolve the required citation of every output or measurement with
 `catalog().resolve(row.citation)`. The selector preserves the position
@@ -903,8 +904,7 @@ knowledge records. Journal parsing and encoding belong to publication.
 
 Select the repository once in `viper.toml`. VIPER constructs `ViperCloud` internally
 and keeps provider construction out of run, retry, restore, benchmark, export,
-authoring, preflight, and retention calls. Repository configuration leaves publication
-local. Setting `[storage].destination` to a `viper://` workspace selects cloud
+authoring, preflight, and retention calls. Repository configuration requires an explicit storage destination. Setting `[storage].destination` to a `viper://` workspace selects cloud
 publication.
 
 ```toml
@@ -965,9 +965,9 @@ proofs. Publication independently verifies the graph in a temporary workspace;
 it preserves the source workspace and retention settings. To verify and import
 complete copies explicitly, use `storage.import_publication_copies()`.
 
-`artifact()` accepts the same [run keys](#reopen-a-run-or-select-a-saved-output) for cloud-backed runs. `catalog().sync()` verifies and indexes newly discovered runs
+`artifact()` accepts the same [run keys](#reopen-a-run-or-select-a-saved-output) for cloud-backed runs. `catalog().pull()` verifies and indexes newly discovered runs
 and benchmarks, preserving existing entries. The CLI equivalent is
-`catalog sync`; MCP exposes `catalog_sync` in execute mode.
+`catalog pull`; MCP exposes `catalog_pull` in execute mode.
 New native cloud-managed runs use direct queued publication.
 
 For extensions that work with ontology records, `store = ArtifactStore()`
@@ -1084,9 +1084,11 @@ which Python computes on access.
 | `get_schema` | `get_schema.request` | `SchemaSuccess` | `schema` |
 | `get_capabilities` | `get_capabilities.request` | `CapabilitiesSuccess` | `capabilities` |
 | `init_workspace` | `init_workspace.request` | `InitWorkspaceSuccess` | `init` |
-| `catalog_refresh` | `catalog_refresh.request` | `CatalogRefreshSuccess` | `catalog rebuild` |
-| `catalog_sync` | `catalog_sync.request` | `CatalogSyncSuccess` | `catalog sync` |
+| `catalog_rebuild` | `catalog_rebuild.request` | `CatalogRebuildSuccess` | `catalog rebuild` |
+| `catalog_pull` | `catalog_pull.request` | `CatalogPullSuccess` | `catalog pull` |
+| `catalog_scan` | `catalog_scan.request` | `CatalogScanSuccess` | `catalog scan` |
 | `search_runs` | `search_runs.request` | `SearchRunsSuccess` | `catalog runs` |
+| `search_results` | `search_results.request` | `SearchResultsSuccess` | `catalog results` |
 | `search_artifacts` | `search_artifacts.request` | `SearchArtifactsSuccess` | `catalog artifacts` |
 | `search_measurements` | `search_measurements.request` | `SearchMeasurementsSuccess` | `catalog measurements` |
 | `search_benchmarks` | `search_benchmarks.request` | `SearchBenchmarksSuccess` | `catalog benchmarks` |

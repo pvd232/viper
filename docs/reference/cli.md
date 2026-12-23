@@ -5,7 +5,13 @@ The installed `viper` command maps each subcommand to one typed operation.
 ## Output mode
 
 Run `viper` or `viper help` for grouped commands and examples. Use
-`viper help COMMAND` for options, including nested commands.
+`viper help COMMAND` for options, including nested commands. Run `viper --version`
+to print the installed package version.
+
+`viper catalog results` groups a verified run's output artifacts, latest recorded
+metric per stage and metric ID, and benchmark evidence. Use `catalog measurements`
+for the full measurement history. An output file with scores is an artifact, not
+a native metric observation.
 
 The catalog searches and `catalog locate` print compact tables. Add `--paths`
 to `catalog locate` for labeled local and recorded cloud locations. `save`,
@@ -23,7 +29,7 @@ viper --json verify run path/to/resolved.yaml \
 
 ```bash
 viper workspace summary
-viper save --dry-run
+viper save --plan
 viper save
 viper save --timeout 600
 ```
@@ -43,7 +49,7 @@ Once the operation completes, the usual publication worker has verified the
 new copies and indexed their discovery metadata. Existing retention settings
 continue to apply; save does not change them.
 
-`--dry-run` previews the work without uploading. The optional timeout bounds the
+`--plan` previews the work without uploading. The optional timeout bounds the
 foreground wait; pending work remains recoverable. An active workflow or a
 failed or timed-out publication causes an incomplete result and nonzero exit
 status. Run save again after fixing the failure or closing the workflow.
@@ -98,7 +104,7 @@ the journal, so a quiet stage can continue to run after the last event.
 | Verify evidence | `verify run`, `verify benchmark`, `verify pointer`, `benchmark execute` |
 | [Select a verified result](../how-to/benchmark-selections.md) | `benchmarks publish`, `benchmarks pin`, `benchmarks current`, `benchmarks history`, `benchmarks verify` |
 | Inspect and recover runs | `run progress RUN_ID`, `run finalize`, `save`, `plan diff`, `run compare`, `run trace`, `catalog restore`, `catalog retention`, `catalog locate`, `export pointer`, `run export`, `publication progress`, `publication retry` |
-| Build and query the catalog | `catalog sync`, `catalog rebuild`, `catalog runs`, `catalog artifacts`, `catalog measurements`, `catalog benchmarks` |
+| Build and query the catalog | `catalog pull`, `catalog scan`, `catalog rebuild`, `catalog runs`, `catalog results`, `catalog artifacts`, `catalog measurements`, `catalog benchmarks` |
 | Publish and query knowledge | `knowledge rebuild`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |
 

@@ -34,7 +34,7 @@ if __name__ == "__main__":
     print(f"restored weight: {weight:.6f}")
 
     trusted = frozenset({str(drafts[0].source.repository)})
-    refresh = api.catalog_refresh(
+    refresh = api.catalog_rebuild(
         run_paths=tuple(result.path for result in runs),
         trusted_source_repositories=trusted,
     )

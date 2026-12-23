@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import UTC, datetime
+from importlib.metadata import version
 from io import StringIO
 from pathlib import Path
 from typing import Literal
@@ -659,6 +660,8 @@ def test_catalog_canonical_grammar_rejects_retired_spellings(capsys):
         ["env", "doctor"],
         ["runs"],
         ["catalog-sync"],
+        ["catalog-pull"],
+        ["catalog", "sync"],
         ["verify", "input", "pointer.yaml"],
         ["export-pointer", "run.yaml"],
         ["artifact-policy"],
@@ -917,7 +920,9 @@ def test_local_paper_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Run trusted workspace bindings and keep their diagnostics out of JSON."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     folder = tmp_path / "paper"
     folder.mkdir()
     bindings = folder / "bindings.py"
@@ -952,7 +957,9 @@ def test_paper_bindings_reject_nonlocal_or_invalid_files(tmp_path: Path) -> None
     """Refuse escaped scripts, symlinks, remote URIs and missing Paper instances."""
     root = tmp_path / "project"
     root.mkdir()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     outside = tmp_path / "outside.py"
     marker = tmp_path / "executed"
     outside.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
@@ -983,6 +990,16 @@ def test_no_arguments_and_help_show_grouped_commands(arguments, capsys) -> None:
     assert "{validate-stage," not in captured.out
 
 
+def test_version_flag(capsys) -> None:
+    """Report the installed version without a workspace command."""
+    with pytest.raises(SystemExit) as exited:
+        main(["--version"])
+    assert exited.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"viper {version('viper-provenance')}\n"
+    assert captured.err == ""
+
+
 def test_contextual_help_and_human_errors(capsys) -> None:
     """Navigate nested help and give concise syntax errors and useful suggestions."""
     assert main(["help", "paper", "verify"]) == 0
@@ -1011,9 +1028,9 @@ def test_save_preview_cli_renders_human_and_machine_output(tmp_path, capsys) -> 
         '[storage]\ndestination = "viper://owner/models"\n'
         '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
     )
-    assert main(["save", "--dry-run", "--root", str(tmp_path)]) == 0
+    assert main(["save", "--plan", "--root", str(tmp_path)]) == 0
     assert "Preview only" in capsys.readouterr().out
-    assert main(["save", "--dry-run", "--root", str(tmp_path), "--json"]) == 0
+    assert main(["save", "--plan", "--root", str(tmp_path), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["operation"] == "save"
     assert data["result"]["status"] == "plan"
@@ -1022,7 +1039,9 @@ def test_save_preview_cli_renders_human_and_machine_output(tmp_path, capsys) -> 
 
 def test_status_defaults_to_workspace_summary(tmp_path, capsys) -> None:
     """Inspect a workspace without supplying a run or using cloud credentials."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     assert main(["workspace", "summary", "--root", str(tmp_path)]) == 0
     assert "0 tracked" in capsys.readouterr().out
     assert main(["workspace", "summary", "--root", str(tmp_path), "--json"]) == 0

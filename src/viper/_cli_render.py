@@ -24,6 +24,7 @@ from .catalog import (
     CatalogBenchmark,
     CatalogMeasurement,
     CatalogPage,
+    CatalogResult,
     CatalogRun,
 )
 from .references import (
@@ -351,6 +352,7 @@ def render_environment(diagnosis: PythonEnvironmentDiagnosis) -> str:
 
 def render_catalog_page(
     page: CatalogPage[CatalogRun]
+    | CatalogPage[CatalogResult]
     | CatalogPage[CatalogMeasurement]
     | CatalogPage[CatalogBenchmark],
 ) -> str:
@@ -380,6 +382,41 @@ def render_catalog_page(
             )
             for item in page.items
             if isinstance(item, CatalogRun)
+        ]
+    elif isinstance(first, CatalogResult):
+        headers = (
+            "RUN ID",
+            "EXPERIMENT",
+            "STATUS",
+            "OUTPUTS",
+            "MEASUREMENTS",
+            "LATEST METRICS",
+            "BENCHMARK",
+        )
+        rows = [
+            (
+                str(item.run.run_id),
+                item.run.experiment_id,
+                item.run.status,
+                ", ".join(
+                    f"{artifact.stage_id}.{artifact.artifact_name}"
+                    for artifact in item.outputs
+                )
+                or "-",
+                str(item.measurement_count),
+                ", ".join(
+                    f"{metric.stage_id}.{metric.metric_id}={metric.value}"
+                    for metric in item.latest_measurements
+                )
+                or "-",
+                ", ".join(
+                    f"{benchmark.benchmark_id}: {benchmark.status}"
+                    for benchmark in item.benchmarks
+                )
+                or "-",
+            )
+            for item in page.items
+            if isinstance(item, CatalogResult)
         ]
     elif isinstance(first, CatalogMeasurement):
         headers = (

@@ -287,6 +287,7 @@ catalog.py,CatalogFile,selector,,independent observation,Resolve an identically 
 catalog.py,CatalogArtifact,view,,independent observation,Return the requested stage output via artifact_name
 catalog.py,CatalogMeasurement,observation,,independent observation,Keep equal metric values at distinct history positions via citation
 catalog.py,CatalogBenchmark,view,CatalogBenchmarkSource,independent observation,Reject the wrong terminal pin for the same verified benchmark via result
+catalog.py,CatalogResult,view,,independent observation,Distinguish a run with a recorded output from one without an output via outputs
 catalog.py,_RunQueryContext,execution,,independent observation,Admit the twentieth returned row at an inclusive page limit via limit
 catalog.py,RunQuery,application,RunQuery,independent observation,Select replicate r1 from the accepted run catalog via replicate_ids
 catalog.py,ArtifactQuery,application,ArtifactQuery,independent observation,Select the model alongside a resume checkpoint from the same stage via artifact_names
@@ -294,6 +295,7 @@ catalog.py,MeasurementQuery,application,MeasurementQuery,independent observation
 catalog.py,BenchmarkQuery,application,BenchmarkQuery,independent observation,Match a benchmark recording only loss via metric_ids
 catalog.py,CatalogPage,view,,independent observation,Determine whether a page has a successor via next_cursor
 catalog.py,CatalogRefreshResult,result,,independent observation,Expose a rejected catalog import even with the same accepted count via rejected
+catalog.py,CatalogScanResult,result,,independent observation,Identify a local terminal missing matching snapshot inventory even when no new sources were indexed via unregistered
 catalog.py,CatalogRunSource,view,,independent observation,Register the terminal reference belonging to the verified run via from_verified
 catalog.py,_InvalidCatalog,failure,,independent observation,Rebuild an invalid catalog separately from a transient database error via @exception
 catalog.py,Catalog,implementation,,independent observation,Keep the requested assertion status in the knowledge page via assertions

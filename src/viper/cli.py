@@ -10,6 +10,7 @@ from argparse import ArgumentParser
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
 from difflib import get_close_matches
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
@@ -31,8 +32,9 @@ from .api import (
     ArtifactStorageStatus,
     CatalogArtifact,
     CatalogPage,
-    CatalogRefreshSuccess,
-    CatalogSyncSuccess,
+    CatalogPullSuccess,
+    CatalogRebuildSuccess,
+    CatalogScanSuccess,
     CompareRunsSuccess,
     EnvDoctorSuccess,
     ExportPointerSuccess,
@@ -46,6 +48,7 @@ from .api import (
     SaveSuccess,
     SearchBenchmarksSuccess,
     SearchMeasurementsSuccess,
+    SearchResultsSuccess,
     SearchRunsSuccess,
     SuccessModel,
     VerifyBenchmarkSuccess,
@@ -58,6 +61,7 @@ from .api import (
 from .catalog import (
     ArtifactQuery,
     BenchmarkQuery,
+    CatalogResult,
     MeasurementQuery,
     RunQuery,
     _query_key,
@@ -85,7 +89,7 @@ _COMMAND_GROUPS = (
             "artifact-status",
             "artifact-policy",
             "restore",
-            "catalog-sync",
+            "catalog-pull",
             "publication-status",
             "retry-publication",
         ),
@@ -109,6 +113,7 @@ _COMMAND_GROUPS = (
         "Find and inspect evidence",
         (
             "search-runs",
+            "search-results",
             "search-measurements",
             "search-benchmarks",
             "compare-runs",
@@ -116,7 +121,8 @@ _COMMAND_GROUPS = (
             "lineage",
             "export-pointer",
             "export-run",
-            "catalog-refresh",
+            "catalog-rebuild",
+            "catalog-scan",
         ),
     ),
     (
@@ -141,8 +147,9 @@ _COMMAND_GROUPS = (
 # Canonical command paths translate to private parser operation names. The
 # operation registry is independent of the public command grammar.
 _COMMAND_PATHS = {
-    ("catalog", "sync"): ("catalog-sync",),
-    ("catalog", "rebuild"): ("catalog-refresh",),
+    ("catalog", "pull"): ("catalog-pull",),
+    ("catalog", "scan"): ("catalog-scan",),
+    ("catalog", "rebuild"): ("catalog-rebuild",),
     ("catalog", "locate"): ("artifact-status",),
     ("catalog", "retention"): ("artifact-policy",),
     ("catalog", "restore"): ("restore",),
@@ -167,7 +174,7 @@ _COMMAND_PATHS = {
     ("run", "progress"): ("status",),
     ("plan", "check"): ("preflight",),
 }
-_CATALOG_COLLECTIONS = ("artifacts", "runs", "measurements", "benchmarks")
+_CATALOG_COLLECTIONS = ("artifacts", "runs", "results", "measurements", "benchmarks")
 
 
 def _command_path(words: list[str], *, for_help: bool = False) -> list[str]:
@@ -177,12 +184,14 @@ def _command_path(words: list[str], *, for_help: bool = False) -> list[str]:
             "status",
             "policy",
             "refresh",
+            "sync",
             "trace",
         }:
             replacement = {
                 "status": "catalog locate",
                 "policy": "catalog retention",
                 "refresh": "catalog rebuild",
+                "sync": "catalog pull",
                 "trace": "run trace",
             }[words[1]]
             raise CliParseError(
@@ -230,7 +239,7 @@ def _command_help(commands: argparse._SubParsersAction) -> str:
             "",
             "Examples:",
             "  viper save                              Publish unsaved artifacts",
-            "  viper save --dry-run                       Preview pending publication",
+            "  viper save --plan                       Preview pending publication",
             "  viper catalog atlas                     Find an artifact",
             "  viper catalog runs --since 24h          Find recent runs",
             "  viper catalog locate atlas   Check local/cloud availability",
@@ -275,6 +284,15 @@ class ViperArgumentParser(ArgumentParser):
         if self.prog == "viper":
             words = list(sys.argv[1:] if args is None else args)
             prefix = ["--json"] if words[:1] == ["--json"] else []
+            if words[len(prefix) : len(prefix) + 1] == ["--version"]:
+                try:
+                    installed = version("viper-provenance")
+                except PackageNotFoundError as error:
+                    raise CliParseError(
+                        "VIPER package metadata is unavailable"
+                    ) from error
+                print(f"{self.prog} {installed}")
+                self.exit(0)
             args = [*prefix, *_command_path(words[len(prefix) :])]
         return super().parse_args(args, namespace)
 
@@ -568,6 +586,12 @@ def build_parser() -> ArgumentParser:
         dest="json_output",
         help="emit one compact typed result or failure on stdout",
     )
+    parser.add_argument(
+        "--version",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="show the installed VIPER version and exit",
+    )
     commands = parser.add_subparsers(
         dest="command",
         required=True,
@@ -724,19 +748,19 @@ def build_parser() -> ArgumentParser:
         "(default: continue scheduling)",
     )
 
-    catalog_refresh = rooted(
-        "catalog-refresh",
+    catalog_rebuild = rooted(
+        "catalog-rebuild",
         "verify terminal runs and rebuild the local catalog",
         infer=True,
         trust="required",
     )
-    catalog_refresh.add_argument(
+    catalog_rebuild.add_argument(
         "run_paths",
         nargs="+",
         type=Path,
         help="terminal run YAML paths to verify and index",
     )
-    catalog_refresh.add_argument(
+    catalog_rebuild.add_argument(
         "--benchmarks",
         dest="benchmark_paths",
         nargs="*",
@@ -746,7 +770,15 @@ def build_parser() -> ArgumentParser:
         "(default: no benchmark results)",
     )
 
-    rooted("catalog-sync", "verify and index new cloud results", trust="optional")
+    rooted("catalog-pull", "verify and index new cloud results", trust="optional")
+    rooted(
+        "catalog-scan", "verify and index local results", trust="optional"
+    ).add_argument(
+        "--details",
+        dest="show_paths",
+        action="store_true",
+        help="list terminal files without inventory or journal evidence",
+    )
 
     catalog = rooted(
         "catalog", "browse recent verified artifacts and provenance", infer=True
@@ -792,16 +824,18 @@ def build_parser() -> ArgumentParser:
     )
     _add_catalog_filters(catalog, "catalog")
     catalog.epilog = (
-        "Collections: artifacts, runs, measurements, benchmarks\n\n"
+        "Collections: artifacts, runs, results, measurements, benchmarks\n\n"
         "Examples:\n"
         "  viper catalog --since 24h\n"
         "  viper catalog control_programs --details\n"
         "  viper catalog runs --since 7d\n"
+        "  viper catalog results --since 24h\n"
         "  viper catalog measurements loss\n"
         "  viper catalog experiments/.../resolved.yaml\n"
         "  viper run trace RUN_ID --trust REPOSITORY\n\n"
         "Management:\n"
-        "  catalog sync       Index published results\n"
+        "  catalog pull       Index published results\n"
+        "  catalog scan       Index local publication journals\n"
         "  catalog rebuild    Rebuild the verified index\n"
         "  catalog locate     Inspect storage availability\n"
         "  catalog retention     Set artifact retention\n"
@@ -924,7 +958,7 @@ def build_parser() -> ArgumentParser:
 
     save = rooted("save", "publish all unsaved tracked artifacts and wait")
     save.add_argument(
-        "--dry-run",
+        "--plan",
         dest="plan",
         action="store_true",
         help="show pending work without uploading",
@@ -940,7 +974,7 @@ def build_parser() -> ArgumentParser:
         "copies are reused; unfinished publication operations are resumed.\n"
         "Examples:\n"
         "  viper save\n"
-        "  viper save --dry-run\n"
+        "  viper save --plan\n"
         "  viper save --timeout 600 --json"
     )
 
@@ -1216,13 +1250,14 @@ def _catalog_command(values: dict[str, Any]) -> str:
                 add("path", logical)
             selectors = []
     kind = kind or "artifacts"
-    if kind == "runs" and "run_ids" in values:
-        raise CliParseError("run IDs are positional in catalog runs")
+    if kind in {"runs", "results"} and "run_ids" in values:
+        raise CliParseError(f"run IDs are positional in catalog {kind}")
     if selectors:
         add(
             {
                 "artifacts": "artifact_names",
                 "runs": "run_ids",
+                "results": "run_ids",
                 "measurements": "metric_ids",
                 "benchmarks": "benchmark_ids",
             }[kind],
@@ -1304,6 +1339,7 @@ def _operation_and_payload(
         "search_artifacts",
         "artifact_status",
         "search_runs",
+        "search_results",
         "search_measurements",
         "search_benchmarks",
     }:
@@ -1345,6 +1381,7 @@ def _operation_and_payload(
                 "search_artifacts": ArtifactQuery,
                 "artifact_status": ArtifactQuery,
                 "search_runs": RunQuery,
+                "search_results": RunQuery,
                 "search_measurements": MeasurementQuery,
                 "search_benchmarks": BenchmarkQuery,
             }[operation]
@@ -1370,7 +1407,7 @@ def _artifact_completion_times(
     pending = {document_digest(item.run) for item in result.result.items}
     completed: dict[str, datetime] = {}
     query: dict[str, Any] = {
-        "run_ids": sorted({str(item.run_id) for item in result.result.items}),
+        "run_ids": sorted({item.run_id for item in result.result.items}),
         "limit": 500,
     }
     while pending:
@@ -1469,7 +1506,11 @@ def _render(
     elif isinstance(result, EnvDoctorSuccess):
         print(render_environment(result.result))
     elif isinstance(
-        result, SearchRunsSuccess | SearchMeasurementsSuccess | SearchBenchmarksSuccess
+        result,
+        SearchRunsSuccess
+        | SearchResultsSuccess
+        | SearchMeasurementsSuccess
+        | SearchBenchmarksSuccess,
     ):
         print(render_catalog_page(result.result))
         for warning in result.warnings:
@@ -1484,10 +1525,30 @@ def _render(
             print(f"{artifact.selector.stage_id}.{artifact.selector.artifact_name}:")
             for file in artifact.files:
                 print(f"  {file.status.replace('_', ' ')} · {file.path}")
-    elif isinstance(result, CatalogSyncSuccess | CatalogRefreshSuccess):
+    elif isinstance(
+        result, CatalogPullSuccess | CatalogRebuildSuccess | CatalogScanSuccess
+    ):
         catalog = result.result
         print(f"Catalog: {catalog.accepted} accepted · {catalog.rejected} rejected")
         print(f"Database: {catalog.database}")
+        if isinstance(result, CatalogScanSuccess):
+            scan = result.result
+            print(
+                f"Journal references: {scan.journal_references} · "
+                f"{scan.already_indexed} already indexed"
+            )
+            print(
+                f"Local terminals: {scan.terminal_files} · "
+                f"{len(scan.unregistered)} without inventory · "
+                f"{len(scan.unjournaled)} without journal reference"
+            )
+            if show_paths:
+                for label, paths in (
+                    ("without inventory", scan.unregistered),
+                    ("without journal reference", scan.unjournaled),
+                ):
+                    for path in paths:
+                        print(f"  {label}: {path}")
     elif isinstance(result, RunManySuccess):
         batch = result.result
         for entry in batch.runs:
@@ -1792,6 +1853,15 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"  kind: {item.kind} · role: {item.data_role}")
                         for member in item.files:
                             print(f"  {member.file.path} · sha256:{member.file.sha256}")
+                    elif isinstance(item, CatalogResult):
+                        print(f"{item.run.run_id} · {item.run.run.stored_at.path}")
+                        for artifact in item.outputs:
+                            print(f"  {artifact.stage_id}.{artifact.artifact_name}")
+                            for member in artifact.files:
+                                print(
+                                    f"    {member.file.path}"
+                                    f" · sha256:{member.file.sha256}"
+                                )
                     elif operation == "search_runs":
                         print(f"{item.run_id} · {item.run.stored_at.path}")
                         print(

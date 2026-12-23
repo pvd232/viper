@@ -126,7 +126,9 @@ def test_preflight_git_read_executes_without_fork(
     _run_git(tmp_path, "config", "user.name", "VIPER test")
     _run_git(tmp_path, "config", "user.email", "test@example.com")
     _run_git(tmp_path, "remote", "add", "origin", "https://github.com/example/source")
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     (tmp_path / "value.txt").write_text("committed\n", encoding="utf-8")
     _run_git(tmp_path, "add", "value.txt")
     _run_git(tmp_path, "commit", "--quiet", "-m", "fixture")

@@ -147,7 +147,9 @@ def test_diagnostic_inputs_hide_storage_protocols(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Author, execute and reload from a nested directory with no root argument."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     nested = tmp_path / "analysis" / "figures"
     nested.mkdir(parents=True)
     monkeypatch.chdir(nested)

@@ -42,7 +42,7 @@ Supply your own author identity in `authored_by`.
 ## Refresh knowledge and preserve runs
 
 `index.refresh_knowledge()` reads the current manifest head while retaining runs,
-measurements, and reuse candidates. Use `index.refresh()` when you intend a full
+measurements, and reuse candidates. Use `index.rebuild()` when you intend a full
 catalog rebuild from supplied sources.
 
 The program checks that its measured run remains indexed, then prints the

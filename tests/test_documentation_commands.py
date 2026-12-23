@@ -58,10 +58,12 @@ def _workspace(root: Path) -> Path:
     """Create an isolated real Git workspace with a local catalog."""
     root.mkdir()
     (root / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n[journals]\nenabled = false\n"
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "local"\n'
+        "[journals]\nenabled = false\n"
     )
     run_git(root, "init", "--quiet")
-    catalog(root=root).refresh()
+    catalog(root=root).rebuild()
     return root
 
 
@@ -169,8 +171,9 @@ def test_documented_discovery_commands_execute(
 ) -> None:
     """Run printed help, schema, capabilities, and knowledge CLI commands."""
     root = _workspace(tmp_path / "discovery")
-    with (root / "viper.toml").open("a") as config:
+    with (root / "viper.toml").open("w") as config:
         config.write(
+            "[workspace]\nschema_version = 2\n"
             '[storage]\ndestination = "viper://researcher/model_runs"\n'
             '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
         )
@@ -387,7 +390,10 @@ def test_documented_journal_configuration_loads(
     """Apply both journal configurations and preserve their operational settings."""
     root = _workspace(tmp_path / "journals")
     for _, _, program in _blocks(request, "toml"):
-        (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n" + program)
+        (root / "viper.toml").write_text(
+            '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+            + program
+        )
         assert load_journal_settings(root) == JournalSettings.model_validate(
             tomllib.loads(program)["journals"]
         )

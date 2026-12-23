@@ -881,6 +881,10 @@ def group4 : List Boundary := [
 /-- Compiler and API additions retain a separate, ordered inventory. The original
 four cohorts keep their own decision coverage and their original digest. -/
 def compiler : List Boundary := [
+  ⟨"catalog.py", "CatalogScanResult", "unregistered", "Identify a local terminal missing matching snapshot inventory even when no new sources were indexed",
+    test (["run/resolved.yaml"] : List String) [] (fun paths => decide (!paths.isEmpty))⟩,
+  ⟨"catalog.py", "CatalogResult", "outputs", "Distinguish a run with a recorded output from one without an output",
+    test (["output"] : List String) [] (fun paths => !paths.isEmpty)⟩,
   ⟨"api.py", "_Operation", "__call__", "Unwrap a single response payload for Python while preserving a structured success",
     test "Response" "RunCompletion" (· == "Response")⟩,
   ⟨"_array_formula.py", "_Formula", "_axis", "Reject elementwise operations on reordered coordinate axes",

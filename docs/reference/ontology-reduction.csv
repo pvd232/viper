@@ -247,10 +247,10 @@ api.py,ArtifactStatusRequest,run_id artifact query root,_ontology.py,Application
 api.py,ArtifactStatusSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['artifact_status'], ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus]]"
 api.py,RunManyRequest,run_specs root max_concurrency timeout_seconds stop_on_failure,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to run_many
 api.py,RunManySuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['run_many'], ExperimentExecutionResult]"
-api.py,CatalogRefreshRequest,root run_paths benchmark_paths trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to catalog_refresh
-api.py,CatalogRefreshSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['catalog_refresh'], CatalogRefreshResult]"
-api.py,CatalogSyncRequest,root trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to catalog_sync
-api.py,CatalogSyncSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['catalog_sync'], CatalogRefreshResult]"
+api.py,CatalogRefreshRequest,root run_paths benchmark_paths trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to catalog_rebuild
+api.py,CatalogRefreshSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['catalog_rebuild'], CatalogRefreshResult]"
+api.py,CatalogSyncRequest,root trusted_source_repositories,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to catalog_pull
+api.py,CatalogSyncSuccess,operation result,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['catalog_pull'], CatalogRefreshResult]"
 api.py,SearchRunsRequest,root query,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to search_runs
 api.py,SearchRunsSuccess,operation page,api.py,Response,result,operation=definition result=fields,response_erasure,"Response[Literal['search_runs'], CatalogPage[CatalogRun]]"
 api.py,SearchArtifactsRequest,root query,_ontology.py,Application,application,definition=definition arguments=arguments,request_erasure,Bind validated keyword operands to search_artifacts

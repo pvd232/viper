@@ -125,10 +125,10 @@ def changes : List Reduction := [
   (("api.py", "ArtifactStatusSuccess"), ("api.py", "Response"), .response_erasure, "Response[Literal['artifact_status'], ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus]]"),
   (("api.py", "RunManyRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to run_many"),
   (("api.py", "RunManySuccess"), ("api.py", "Response"), .response_erasure, "Response[Literal['run_many'], ExperimentExecutionResult]"),
-  (("api.py", "CatalogRefreshRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to catalog_refresh"),
-  (("api.py", "CatalogRefreshSuccess"), ("api.py", "Response"), .response_erasure, "Response[Literal['catalog_refresh'], CatalogRefreshResult]"),
-  (("api.py", "CatalogSyncRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to catalog_sync"),
-  (("api.py", "CatalogSyncSuccess"), ("api.py", "Response"), .response_erasure, "Response[Literal['catalog_sync'], CatalogRefreshResult]"),
+  (("api.py", "CatalogRefreshRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to catalog_rebuild"),
+  (("api.py", "CatalogRefreshSuccess"), ("api.py", "Response"), .response_erasure, "Response[Literal['catalog_rebuild'], CatalogRefreshResult]"),
+  (("api.py", "CatalogSyncRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to catalog_pull"),
+  (("api.py", "CatalogSyncSuccess"), ("api.py", "Response"), .response_erasure, "Response[Literal['catalog_pull'], CatalogRefreshResult]"),
   (("api.py", "SearchRunsRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to search_runs"),
   (("api.py", "SearchRunsSuccess"), ("api.py", "Response"), .response_erasure, "Response[Literal['search_runs'], CatalogPage[CatalogRun]]"),
   (("api.py", "SearchArtifactsRequest"), ("_ontology.py", "Application"), .request_erasure, "Bind validated keyword operands to search_artifacts"),
@@ -206,6 +206,8 @@ def changes : List Reduction := [
 /-- Independently enumerate compiler and API additions since the baseline. The original 624
 declarations and their mandatory reductions remain fixed. -/
 def compiler : List Qualified := [
+  ("catalog.py", "CatalogScanResult"),
+  ("catalog.py", "CatalogResult"),
   ("api.py", "_Operation"),
   ("_array_formula.py", "_Formula"),
   ("_batch_publication.py", "Publication"),
@@ -395,13 +397,20 @@ operation signatures and have no public class binding. -/
 def specializations : List (Qualified × Term) :=
   changes.filterMap fun (source, _, _, expression) =>
     if (source.1 == "api.py" || source.1 == "runtime.py") && expression.contains '[' then
-      some (source, .name expression)
+      let name := if source == ("api.py", "CatalogRefreshSuccess") then
+        ("api.py", "CatalogRebuildSuccess")
+      else if source == ("api.py", "CatalogSyncSuccess") then
+        ("api.py", "CatalogPullSuccess")
+      else source
+      some (name, .name expression)
     else none
 
 def bindings : List (Qualified × Term) :=
   [(("artifact_loaders.py","ArtifactGuarantee"), .specialize "Literal"
     [.name "'artifact.loadability'", .name "'artifact.semantic.resume_state'"])] ++
   specializations ++
+  [(("api.py", "CatalogScanSuccess"), .name "Response[Literal['catalog_scan'], CatalogScanResult]"),
+    (("api.py", "SearchResultsSuccess"), .name "Response[Literal['search_results'], CatalogPage[CatalogResult]]")] ++
   (roles.map fun k =>
     (slot k, .specialize "Document" [.specialize "Literal" [.name (Lean.toJson k).compress]])) ++
   [(("references.py","TerminalFile"), .specialize "Annotated" [
