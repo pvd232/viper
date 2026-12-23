@@ -25,21 +25,51 @@ number = 4
 title = "Cleanup, recovery and consolidation"
 requirement_ids = ["CFO-REQ-08","CFO-REQ-09","CFO-REQ-10"]
 
+[[phases]]
+number = 5
+title = "Public-data migration prelude and durable regional continuation"
+requirement_ids = ["CFO-REQ-11","CFO-REQ-12","CFO-REQ-13"]
+
+[[phases]]
+number = 6
+title = "Managed public Hugging Face publication and cutover"
+requirement_ids = ["CFO-REQ-14","CFO-REQ-15","CFO-REQ-16","CFO-REQ-17"]
+
 [[repository_bindings]]
 repository_id = "viper"
-checkout = "/Users/machina/Developer/ChatGPT/viper-cloud-offload"
+checkout = "/Users/machina/Developer/viper"
 
 [[repository_bindings.executables]]
 command = "python"
-path = "/Users/machina/Developer/ChatGPT/viper-cloud-offload/.venv/bin/python"
+path = "/Users/machina/Developer/viper/.venv/bin/python"
 
 [[repository_bindings.executables]]
 command = "ruff"
-path = "/Users/machina/Developer/ChatGPT/viper-cloud-offload/.venv/bin/ruff"
+path = "/Users/machina/Developer/viper/.venv/bin/ruff"
 
 [[repository_bindings.executables]]
 command = "pyrefly"
-path = "/Users/machina/Developer/ChatGPT/viper-cloud-offload/.venv/bin/pyrefly"
+path = "/Users/machina/Developer/viper/.venv/bin/pyrefly"
+
+[[repository_bindings.executables]]
+command = "git"
+path = "/usr/bin/git"
+
+[[repository_bindings]]
+repository_id = "vp"
+checkout = "/Users/machina/Developer/vp"
+
+[[repository_bindings.executables]]
+command = "python"
+path = "/Users/machina/Developer/vp/.venv/bin/python"
+
+[[repository_bindings.executables]]
+command = "ruff"
+path = "/Users/machina/Developer/vp/.venv/bin/ruff"
+
+[[repository_bindings.executables]]
+command = "pyrefly"
+path = "/Users/machina/Developer/vp/.venv/bin/pyrefly"
 
 [[repository_bindings.executables]]
 command = "git"

@@ -2,11 +2,122 @@
 
 **Owner decision, 2026-11-25:** The user accepted the measured code-size increase and authorized the PyPI release. The net-reduction objective is waived as a release gate; the measured counts and historical verifier findings remain intact. [Approval record](../evidence/revisions/cloud-offload-size-override-20261125.json).
 
+## Current amendment — 2026-12-23: regional continuation to public Hugging Face
+
+**Contract status:** CFO-REQ-11–CFO-REQ-17 and CFO-PB-10–CFO-PB-14 are
+proposed. Existing completion evidence does not establish them.
+
+The owner approved public Hugging Face dataset repositories for registered
+scientific data and selected `vp save` as the lifecycle entrypoint. The design
+extends the existing Cloud Offload owners; it does not introduce another
+artifact queue, inventory, manifest, provider, retry journal, copy receipt,
+resolver, backing registry, status authority or cleanup decision. The
+[change-impact analysis](cloud-offload-hf-continuation-impact.md) fixes one Asia
+GPU scenario, records the current and proposed paths, and owns the exact path
+dispositions.
+
+### One-time migration prelude
+
+1. Inventory every generation in the selected projects/buckets and freeze all
+   authoritative registered Viper roots. Eligible unregistered scientific data
+   must be verified-imported into the same registry or explicitly excluded.
+   Report bytes, objects, locations and a timestamped bounded GCP cost range.
+2. Map eligible roots to deployment-allowlisted public HF dataset owners/repos.
+   Exclude VP recovery, credentials, logs, control journals, temporary and
+   noncurrent data; never infer artifact membership from bucket layout.
+3. Run one canary through the existing `PromotionInventory` → `CopyRequest` →
+   `copy_graphs()` → `PublicationJournal` → `HuggingFaceProvider` path. Verify
+   its existing `SnapshotCopy`, discovery records, `verified.json` and
+   `result.json`.
+4. Cold-restore the canary into a clean Asia workspace with original GCS access
+   blocked. Migrate the remainder in bounded resumable batches only after this
+   passes.
+5. Switch the ordinary resolver to verified pinned HF backings only after a
+   predeclared duration/run-count parity window has zero mismatches and zero
+   required GCS reads. Preserve original references. Physical deletion requires
+   separate exact-generation ownership adjudication.
+
+### Ongoing lifecycle
+
+Stage A remains `viper.api.save` and native Viper publication, but
+`SaveResult.complete` is not handoff proof. A new Viper handoff-readiness API
+must run after VP's final save stability pass, close one registry generation,
+prove every graph member/supporting root has generation-pinned durable input,
+and create a portable canonical `CopyRequest`. VP provisions a dedicated empty
+staging bucket in the exact worker region. Durable admission bootstraps one
+persistent regional Viper workspace with the existing registry/run context and
+transfers exclusive Stage-B custody. Normal release follows acceptance; CPU
+startup and final HF completion remain asynchronous.
+
+An independent reconciler starts regional CPU compute. Its envelope owns only
+lease/fence/attempt orchestration around the canonical request. Repository-level
+serialization and provider preconditions or confirmed predecessor death handle
+stale workers. It invokes the same `copy_graphs()`, `PublicationJournal` and
+`HuggingFaceProvider`. Existing
+`progress.json`, `verified.json`, `result.json`, `SnapshotCopy` and discovery
+records remain authoritative. The controller may not create a second member
+manifest, upload receipt, provider or retry state machine.
+
+Remote deletion does not exist in the current implementation. The amendment
+extends Viper's single retention decision and GCS provider with exact-generation
+conditional deletion and durable cross-job pins; the controller never deletes.
+Only a newly dedicated staging bucket may disable soft delete/versioning.
+Bucket/prefix deletion, legacy/external data, siblings and blind TTL deletion
+remain forbidden.
+
+### Ownership across repositories
+
+| Owner | Amendment responsibility |
+| --- | --- |
+| Viper `save_workspace`, `PublicationSession`, `Operation` and `PublicationJob` | Existing artifact admission and exact regional GCS publication. |
+| Viper `CopyRequest`, `copy_graphs`, `PublicationJournal` and `HuggingFaceProvider` | Existing exact GCS-to-HF publication, lost-response recovery and byte verification. |
+| Viper `StorageRegistry`, discovery, `ArtifactStore`, `RunFetcher` and retention worker | Existing backing registration, pinned restoration, status and cleanup eligibility. |
+| VP `save`, `save_one`, `save_before_release`, `manage`, `save_project`, `publications` and `save_viper` | Existing save/release/preemption entrypoint, regional resource orchestration and presentation of Viper state. |
+| Managed regional controller | Proposed disposable compute; lease/fence invocation only. Durable artifact state remains in the persistent Viper workspace. |
+
+VP recovery tarballs remain private recovery state. They are neither Viper
+artifacts nor inputs to public HF publication.
+
+### Planned certification
+
+Each new requirement remains open until its planned Lean transition theorem,
+runtime correspondence and positive/rejection tests pass at the same revision.
+Viper will add `lean/Ontology/RegionalHandoff.lean`; VP will extend
+`lean/Release.lean`.
+
+| Requirement | Planned theorem |
+| --- | --- |
+| CFO-REQ-11 | `migrationSelectionPreservesPublicArtifactBoundary` |
+| CFO-REQ-12 | `sealedHandoffPreservesRecoverabilityAfterWorkerRelease` |
+| CFO-REQ-13 | `vpSaveRequiresDurableHandoffBeforeRelease` |
+| CFO-REQ-14 | `controllerRetryIsMonotoneAndIdempotent` |
+| CFO-REQ-15 | `stagingReclaimRequiresVerifiedHfBacking` |
+| CFO-REQ-16 | `migrationCutoverPreservesSnapshotResolution` |
+| CFO-REQ-17 | `singlePublicationAuthorityPrecludesConflictingCleanup` |
+
+These theorem names are placeholders, not proof evidence. Each implementation
+plan must still record the exact proposition, trusted cloud premises,
+decoder/runtime correspondence, replay command, positive/rejection cases and
+retained result. Concrete GCS/HF failures, persisted bytes, live canary and
+cold restore remain required.
+
+### Amendment ContractTarget map
+
+| Requirement | PairBlock | Exact planned surface | Planned check | Evidence |
+| --- | --- | --- | --- | --- |
+| CFO-REQ-11 | CFO-PB-10 | `PromotionInventory`, verified import, migration planner | CFO-VR-16 | open |
+| CFO-REQ-12 | CFO-PB-11 | portable `CopyRequest`; public handoff-readiness/admission APIs | CFO-VR-17 | open |
+| CFO-REQ-13 | CFO-PB-12 | VP `save_project` final pass; dedicated regional staging | CFO-VR-18, CFO-VR-24 | open |
+| CFO-REQ-14 | CFO-PB-13 | reconciler; persistent workspace; `copy_graphs`; HF policy/secret boundary | CFO-VR-19, CFO-VR-25 | open |
+| CFO-REQ-15 | CFO-PB-13 | registry cloud custody; GCS exact-generation delete; derived status | CFO-VR-20, CFO-VR-24 | open |
+| CFO-REQ-16 | CFO-PB-14 | pinned-backing resolver, full cold restore and declared parity window | CFO-VR-21 | open |
+| CFO-REQ-17 | CFO-PB-10–14 | Viper/VP ownership inventories | CFO-VR-22, CFO-VR-23 | open |
+
 ## Claim
 
 Viper preserves exact artifact identity while reusing verified local bytes, queueing cloud publication and cleanup outside computation, and deleting only after the complete admitted workflow and current safety conditions permit it.
 
-The [canonical package](cloud-offload.toml) owns the unchanged requirements and acceptance conditions. The [workspace](../checklists/cloud-offload.toml) owns repository bindings and requirement placement. The [binding amendment](../evidence/revisions/cloud-offload-observer-bindings-20261125/README.md) preserves the previous declaration and records the correction from planned test names to actual observing tests.
+The [canonical package](cloud-offload.toml) owns the current requirements and acceptance conditions. Historical evidence applies only to CFO-REQ-01–CFO-REQ-10; CFO-REQ-11–CFO-REQ-17 are new and open. The [workspace](../checklists/cloud-offload.toml) owns repository bindings and requirement placement.
 
 ## Current observer amendment — 2026-12-01
 
@@ -111,3 +222,10 @@ The retained [final fast-gate log](../evidence/cloud-offload-implementation-2026
 | CFO-REQ-08 | PB07 | Same-worker cleanup after successful closure. |
 | CFO-REQ-09 | PB05, PB06, PB07 | Recovery, portable copies and honest completion. |
 | CFO-REQ-10 | PB08, PB09 | Shared storage ownership; measured size increase accepted by the owner. |
+| CFO-REQ-11 | PB10 | Frozen public-data migration inventory, canary and cold restore through the existing cross-host path. |
+| CFO-REQ-12 | PB11 | Durable managed acceptance of the canonical CopyRequest after verified regional publication. |
+| CFO-REQ-13 | PB12 | `vp save`, release, scheduled-save and Spot-rescue integration in VP. |
+| CFO-REQ-14 | PB13 | Fenced managed execution through the existing Viper HF publication owners. |
+| CFO-REQ-15 | PB13 | Canonical status, recovery and staging cleanup through existing retention authority. |
+| CFO-REQ-16 | PB14 | Bulk migration, pinned-HF recovery, parity window and GCS cutover. |
+| CFO-REQ-17 | PB11, PB12, PB13 | One lifecycle authority with no duplicate artifact machinery. |
