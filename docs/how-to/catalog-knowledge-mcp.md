@@ -344,3 +344,20 @@ MCP requests omit root fields because the server owns the workspace.
 Use [the agent interface reference](../reference/agents.md) to connect an MCP
 client, discover its tools, and select read or execute access. The server queries
 the catalog created above and exposes the same typed operations used by Python.
+
+## Check in an external execution
+
+An execution that did not emit a VIPER attempt receipt can still be retained
+and searched. Use `viper.runs.ExternalRun` to record its original identifier,
+available source and configuration, reported outcome, and the file identities
+that support the record. Missing metadata stays unknown. Reported metrics
+are not verified metric observations.
+
+Make the evidence a declared input of an ordinary build stage. Call
+`record.verify_files(context.input_dir("evidence"))` to check the exact
+members, or supply the members of a declared archive through the same
+`Readable` interface. Publish the checked record as an output. The stage
+goes through the existing execution, verification, publication and catalog
+path. It is a check-in of the historical execution, not a claim that VIPER
+executed the historical training. Recompute metrics from the retained inputs
+and predictions when a certified result is required.

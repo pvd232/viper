@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, Field, FiniteFloat, JsonValue, model_validator
 
 from . import keys
 from ._deferred import _graph, _terminal, results, storage
@@ -17,7 +19,7 @@ from ._schema import (
     RelPath,
     RNGSeed,
 )
-from .artifact_values import StageArtifactRef
+from .artifact_values import Readable, StageArtifactRef
 from .ids import ExperimentId, ReplicateId, RunId, StageId, VariantId
 from .references import (
     Document,
@@ -27,6 +29,7 @@ from .references import (
     ResolvedFileRef,
     RunFile,
     RunKey,
+    SnapshotFileRef,
     StageResultRef,
     StorageRef,
     storage_file,
@@ -286,3 +289,45 @@ class RunResult(ProtocolModel):
             )
 
         return self
+
+
+class ExternalRun(ProtocolModel):
+    """Record an execution that lacks a VIPER attempt receipt.
+
+    The original identity and reported outcome are claims from the retained
+    evidence. Checking the evidence files does not certify their execution or
+    the reported metric values. Import this record and its files as ordinary
+    stage inputs and recompute any measurements that require verification.
+    """
+
+    schema_version: Literal[1] = 1
+    original_id: NonEmptyStr
+    source: GitSource | None = None
+    seed: RNGSeed | None = None
+    config: dict[str, JsonValue] = Field(default_factory=dict)
+    status: Literal["succeeded", "failed", "cancelled", "unknown"] = "unknown"
+    completed_at: AwareDatetime | None = None
+    reported_metrics: dict[str, FiniteFloat] = Field(default_factory=dict)
+    evidence: tuple[SnapshotFileRef, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_evidence(self) -> ExternalRun:
+        """Require one immutable identity for each evidence member."""
+        paths = tuple(item.path for item in self.evidence)
+        if len(paths) != len(set(paths)):
+            raise ValueError("external run evidence paths must be unique")
+        return self
+
+    def verify_files(self, files: Mapping[RelPath, Readable]) -> None:
+        """Check that exactly the declared evidence bytes were retained."""
+        if set(files) != {item.path for item in self.evidence}:
+            raise ValueError("external run evidence members differ")
+        for item in self.evidence:
+            size = 0
+            digest = hashlib.sha256()
+            with files[item.path].open() as stream:
+                while chunk := stream.read(1024 * 1024):
+                    size += len(chunk)
+                    digest.update(chunk)
+            if size != item.bytes or digest.hexdigest() != item.sha256:
+                raise ValueError(f"external run evidence differs: {item.path}")
