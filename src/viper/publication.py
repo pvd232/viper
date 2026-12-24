@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import re
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -25,7 +26,7 @@ from ._schema import GitCommit, NonEmptyStr, ProtocolModel
 from .catalog import CatalogResult
 from .evidence import VerificationError
 from .ids import MetricId, RunId
-from .serialization import document_digest, unique_json_object
+from .serialization import document_digest, replace_synchronized, unique_json_object
 from .storage import ArtifactStore
 
 __all__ = [
@@ -123,10 +124,10 @@ class MetricCitation(ProtocolModel):
             f"implementation {_bib_digest(self.definition.implementation)}",
         )
 
-    def bibitem(self) -> str:
+    def bibitem(self, key: str | None = None) -> str:
         """Render a compact bibliography item from the immutable method."""
         return (
-            rf"\bibitem{{{self.key}}}VIPER. "
+            rf"\bibitem{{{key or self.key}}}VIPER. "
             rf"\emph{{{_bib_text(self.metric_id.replace('_', ' '))} "
             "(metric definition)}. "
             f"Metric definition, {self.year}."
@@ -228,11 +229,11 @@ class ResultCitation(ProtocolModel):
             f"source commit {_bib_digest(self.source_commit)}",
         )
 
-    def bibitem(self) -> str:
+    def bibitem(self, key: str | None = None) -> str:
         """Render a compact numeric bibliography entry without dropping evidence."""
         title = _bib_text(f"{self.metric_id}: {self.field}".replace("_", " "))
         return (
-            rf"\bibitem{{{self.key}}}VIPER. \emph{{{title}}}. "
+            rf"\bibitem{{{key or self.key}}}VIPER. \emph{{{title}}}. "
             f"Experiment record, {self.year}. Recorded value: {self.value!r}. "
             rf"Run \texttt{{{self.run_id}}}."
         )
@@ -358,6 +359,40 @@ def _load_citations(ledger: Path) -> dict[str, MetricCitation | ResultCitation]:
     return citations(items)
 
 
+def _named_citation_refs(path: Path) -> dict[str, o.ArtifactRef]:
+    """Read authored names mapped only to immutable evidence references."""
+    if not path.exists():
+        return {}
+    try:
+        raw = tomllib.loads(path.read_text())
+        references = {}
+        for name, value in raw.items():
+            _validate_citation_name(name)
+            references[name] = o.ArtifactRef.model_validate(value)
+        return references
+    except (OSError, TypeError, ValueError) as exc:
+        raise VerificationError(f"invalid citation bindings: {path.name}") from exc
+
+
+def _validate_citation_name(name: str) -> None:
+    """Keep paper keys usable in TeX and separate from generated hash keys."""
+    if not re.fullmatch(r"[a-z][a-z0-9_.-]*", name):
+        raise ValueError(f"invalid semantic citation name: {name}")
+
+
+def _named_citations(
+    entries: dict[str, MetricCitation | ResultCitation], path: Path
+) -> dict[str, MetricCitation | ResultCitation]:
+    """Resolve names by full reference, never by display digest or numeric value."""
+    by_ref = {item.reference: item for item in entries.values()}
+    selected = {}
+    for name, ref in _named_citation_refs(path).items():
+        if ref not in by_ref:
+            raise VerificationError(f"citation binding is absent from results: {name}")
+        selected[name] = by_ref[ref]
+    return selected
+
+
 def _compile_citations(
     source: Path, ledger: Path
 ) -> tuple[bytes, list[dict[str, str]]] | None:
@@ -376,6 +411,7 @@ def _compile_citations(
     if len(keys) != len(set(keys)):
         raise VerificationError("duplicate viperitem key")
     entries = _load_citations(ledger)
+    entries.update(_named_citations(entries, ledger.with_name("citations.toml")))
     commands = [
         r"\newcommand{\viperitem}[1]{%" + "\n"
         r"  \ifcsname viperitem:#1\endcsname%" + "\n"
@@ -395,11 +431,11 @@ def _compile_citations(
     bindings = []
     for key in keys:
         citation = entries.get(key)
-        if citation is None or citation.key != key:
+        if citation is None:
             raise VerificationError(f"unknown or changed citation: {key}")
         commands.append(
             rf"\expandafter\def\csname viperitem:{key}\endcsname"
-            f"{{{citation.bibitem()}}}" + "\n"
+            f"{{{citation.bibitem(key)}}}" + "\n"
         )
         bindings.append(
             {"kind": "citation", "key": key, "citation": citation.model_dump_json()}
@@ -862,6 +898,48 @@ class Paper:
         self._bindings: dict[
             str, tuple[Callable[..., Any], o.ArtifactRef, str, str | None]
         ] = {}
+
+    def cite(
+        self,
+        name: str,
+        *,
+        run_id: RunId,
+        metric_id: MetricId,
+        field: str | None = "value",
+    ) -> o.ArtifactRef:
+        """Bind a paper-specific name to one exact result or its method.
+
+        Require a unique run, metric and field in the exported results. Use
+        field=None for the metric definition. Existing names cannot be moved.
+        """
+        _validate_citation_name(name)
+        entries = _load_citations(self._results)
+        matches = {
+            item.definition if field is None else item.reference
+            for item in entries.values()
+            if isinstance(item, ResultCitation)
+            and (item.run_id, item.metric_id) == (run_id, metric_id)
+            and (field is None or item.field == field)
+        }
+        if len(matches) != 1:
+            raise VerificationError(
+                "citation requires exactly one matching evidence reference"
+            )
+        ref = next(iter(matches))
+        path = self._results.with_name("citations.toml")
+        named = _named_citation_refs(path)
+        if name in named:
+            if named[name] != ref:
+                raise VerificationError(f"citation name already bound: {name}")
+            return ref
+        named[name] = ref
+        text = "".join(
+            f"[{json.dumps(key)}]\ndigest = {json.dumps(value.digest)}\n"
+            f"selector = {json.dumps(value.selector, ensure_ascii=False)}\n\n"
+            for key, value in sorted(named.items())
+        )
+        replace_synchronized(path, text.encode("utf-8"))
+        return ref
 
     def bind(
         self,

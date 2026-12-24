@@ -219,21 +219,44 @@ def test_paper_compiles_and_verifies_viperitems(tmp_path, monkeypatch) -> None:
         r"\end{thebibliography}\end{document}"
     )
     paper = publication.Paper(source, results=ledger)
+    name = "p7.hold.pearson_delta"
+    method_name = "metrics.pearson_delta"
+    assert (
+        paper.cite(name, run_id=run.run_id, metric_id="pearson_delta")
+        == citation.reference
+    )
+    assert (
+        paper.cite(
+            method_name, run_id=run.run_id, metric_id="pearson_delta", field=None
+        )
+        == method.reference
+    )
+    assert (
+        paper.cite(name, run_id=run.run_id, metric_id="pearson_delta")
+        == citation.reference
+    )
+    with pytest.raises(VerificationError, match="already bound"):
+        paper.cite(name, run_id=run.run_id, metric_id="pearson_delta", field=None)
+    source.write_text(
+        source.read_text().replace(citation.key, name).replace(method.key, method_name)
+    )
     generated = paper.compile_citations()
     assert generated.name == "citations.tex"
+    assert r"\bibitem{p7.hold.pearson_delta}" in generated.read_text()
     assert "Recorded value: 0.67" in generated.read_text()
     assert "{0.6700}" in generated.read_text()
     pdf = paper.build()
     assert paper.verify() == pdf
     receipt = json.loads(source.with_suffix(".viper.json").read_text())
-    assert receipt["citations_sha256"] and {
-        b["key"] for b in receipt["bindings"]
-    } == set(entries)
+    assert receipt["citations_sha256"] and {b["key"] for b in receipt["bindings"]} == {
+        name,
+        method_name,
+    }
     assert any(
         b
         == {
             "kind": "citation_value",
-            "key": citation.key,
+            "key": name,
             "format": ".4f",
             "value": "0.6700",
         }
@@ -241,7 +264,7 @@ def test_paper_compiles_and_verifies_viperitems(tmp_path, monkeypatch) -> None:
     )
     original_source = source.read_text()
     source.write_text(
-        original_source.replace(r"\vpcite{" + citation.key, r"\vpcite{" + method.key)
+        original_source.replace(r"\vpcite{" + name, r"\vpcite{" + method_name)
     )
     with pytest.raises(VerificationError, match="numerical result citation"):
         paper.compile_citations()
