@@ -26,12 +26,6 @@ from ._metric_call import Result
 from ._spec_compiler import issue, publish, source_of
 from .specifications import RationalSpec, verify_projects
 
-_OPS: dict[type[ast.operator], str] = {
-    ast.Add: "add",
-    ast.Sub: "sub",
-    ast.Mult: "mul",
-    ast.Div: "div",
-}
 _FORMAT = "viper/rational-specification/2"
 _INPUT = "viper/rational-input/1"
 _Bindings = tuple[tuple[str, str, str, Callable[..., Any]], ...]
@@ -126,28 +120,19 @@ def _scalar(f: ast.FunctionDef, spec: RationalSpec) -> str:
     if len(body) != 1 or not isinstance(body[0], ast.Return) or body[0].value is None:
         raise ValueError("expected a single rational return expression")
 
-    def lower(n: ast.expr) -> dict[str, Any]:
+    def project(n: ast.expr) -> list[Any]:
+        # Preserve Python node and operator names. Lean owns promotion and lowering.
         if isinstance(n, ast.Name) and n.id in spec.inputs:
-            return dict(op="scalarInput", binding=n.id)
+            return ["Name", n.id]
         if isinstance(n, ast.Constant) and type(n.value) is int:
-            return dict(op="literal", value=dict(numerator=n.value, denominator=1))
-        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
-            return dict(op="sub", left=lower(ast.Constant(0)), right=lower(n.operand))
-        if isinstance(n, ast.BinOp) and type(n.op) in _OPS:
-            if isinstance(n.op, ast.Div) and not any(
-                isinstance(node, ast.Name) for node in ast.walk(n)
-            ):
-                raise ValueError(
-                    "literal division introduces Python binary64 arithmetic"
-                )
-            return dict(op=_OPS[type(n.op)], left=lower(n.left), right=lower(n.right))
+            return ["Constant", str(n.value)]
+        if isinstance(n, ast.UnaryOp):
+            return ["UnaryOp", type(n.op).__name__, project(n.operand)]
+        if isinstance(n, ast.BinOp):
+            return ["BinOp", type(n.op).__name__, project(n.left), project(n.right)]
         raise ValueError("unsupported rational syntax")
 
-    return json.dumps(
-        dict(
-            inputs=spec.inputs, scalar=dict(version=2, expression=lower(body[0].value))
-        )
-    )
+    return json.dumps(dict(inputs=spec.inputs, python=project(body[0].value)))
 
 
 def _checked_source(spec: RationalSpec):
@@ -164,13 +149,21 @@ def _checked_source(spec: RationalSpec):
 
 
 @lru_cache(maxsize=64)
-def _prove(spec: RationalSpec, packet: str, checker: str) -> str:
-
-    term, pin = _portable_checker.specification(json.loads(packet), rational=True)
-    if pin != checker or type(term) is not str:
+def _prove(spec: RationalSpec, source: str, checker: str) -> tuple[str, str]:
+    request = json.loads(source)
+    reply, pin = _portable_checker.specification(request, rational=True)
+    if (
+        pin != checker
+        or not isinstance(reply, dict)
+        or set(reply) != {"source", "scalar"}
+        or type(reply["source"]) is not str
+        or not isinstance(reply["scalar"], dict)
+    ):
         raise ValueError("invalid Lean scalar compiler reply")
-    # Check the emitted Lean term against the original named IR before proving it.
-    wire = json.dumps(json.dumps(json.loads(packet)["scalar"]))
+    # Bind both sides of the proof to the projected tree and the stored v2 IR.
+    tree = json.dumps(json.dumps(request["python"]))
+    wire = json.dumps(json.dumps(reply["scalar"]))
+    packet = json.dumps(dict(inputs=spec.inputs, scalar=reply["scalar"]))
     names = " ".join(f"x{i}" for i in range(len(spec.inputs)))
     env = (
         "".join(
@@ -185,19 +178,31 @@ import Lean
 open Portable.Certification.Specification Portable.Rational
 set_option linter.unusedSimpArgs false
 set_option maxHeartbeats 120000
-private def viperTerm : Scalar := {term}
+private def viperSource : PythonScalar.Expr := {reply["source"]}
+private def viperTerm : Scalar := PythonScalar.lower viperSource
+private theorem viperValid :
+    PythonScalar.valid {json.dumps(spec.inputs)} viperSource = true := by
+  decide
 open Lean in
 run_cmd do
+  let .ok tree := Json.parse {tree} | throwError "invalid Python tree"
+  unless PythonScalar.encode viperSource == tree do throwError "different Python tree"
   let .ok wire := Json.parse {wire} | throwError "invalid expression"
   unless encodeScalar viperTerm == wire do throwError "different expression"
 theorem viperMatch ({names} : Rat) :
     interpret (fun i => {env}) viperTerm = {spec.definition} {names} := by
-  simp [viperTerm, interpret, {spec.definition}, over, plus, minus, times,
-        Portable.Rational.quotient]
+  simp [viperTerm, viperSource, PythonScalar.lower, interpret,
+        {spec.definition}, over, plus, minus, times, Portable.Rational.quotient,
+        Rat.sub_eq_add_neg, Rat.zero_add]
   <;> grind (branches := 6)
+theorem viperSourceMatch ({names} : Rat) :
+    (PythonScalar.eval (fun i => {env}) viperSource).map PythonScalar.Value.rat =
+      {spec.definition} {names} := by
+  rw [PythonScalar.lower_correct _ _ _ viperValid]
+  exact viperMatch {names}
 open Lean in
 run_cmd do
-  for ax in ← collectAxioms ``viperMatch do
+  for ax in ← collectAxioms ``viperSourceMatch do
     unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
       throwError "unexpected axiom {{ax}}"
   logInfo "verified"
@@ -218,7 +223,7 @@ run_cmd do
             f"Lean could not prove equality including definedness: {run.stdout[:450]}"
         )
     _checked_source(spec)
-    return theorem
+    return packet, theorem
 
 
 @dataclass(frozen=True)
@@ -392,12 +397,12 @@ def check(fn: Callable[..., Any], *args, **kwargs) -> RationalPlan:
     spec = declaration.specification
     _checked_source(spec)
     syntax, source = source_of(fn)
-    packet = _scalar(syntax, spec)
+    tree = _scalar(syntax, spec)
     pin = _metric_numpy._checker_pin()
     if pin is None:
         raise ValueError("missing VIPER Lean compiler")
     verify_projects(spec)
-    proof = _prove(spec, packet, pin.sha256)
+    packet, proof = _prove(spec, tree, pin.sha256)
     parents = {}
     bindings = []
     for key, fn_parent, field in declaration.requires:

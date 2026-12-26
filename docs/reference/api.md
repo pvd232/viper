@@ -341,9 +341,16 @@ checks two families of expressions.
 
 - A scalar rational function accepts integers or fractions. Use a single
   return expression with named inputs, integer literals, unary minus, addition,
-  subtraction, multiplication and division. Division between integer constants
-  would introduce a Python float and is rejected. Lean must prove equality of
-  optional rational values for every input, including undefined cases.
+  subtraction, multiplication and division. VIPER converts arguments to
+  `Fraction` before calling the function. At least one operand of each division
+  must evaluate as a fraction. For example, `x / 2` is supported and `x * (1 / 2)`
+  is rejected because the inner division produces a float.
+  The [scalar frontend](../../lean/Portable/Certification/PythonScalar.lean)
+  proves that lowering the projected Python expression preserves its exact value
+  and definedness for every input. The generated proof composes this result with
+  the project specification. Python parsing, authentication of the live function
+  and projection of its return expression into tagged syntax remain trusted.
+  VIPER compares the live result with Lean on every defined evaluation.
 - Two Boolean means consume aligned one-dimensional NumPy Boolean arrays.
   Use pointwise inversion, AND, OR or XOR followed by named means and an
   explicit empty-input guard. Lean checks all four row states against the
