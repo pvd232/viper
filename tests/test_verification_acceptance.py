@@ -1321,7 +1321,7 @@ def publish_producer_run(
 def build_complete_fixture(
     *,
     benchmark_enabled: bool = False,
-    benchmark_threshold: float = 0.9,
+    benchmark_threshold: float | None = 0.9,
     unrestricted_stage: str | None = None,
     producer_evaluation_role: DataRole | None = None,
     plan_in_gcs: bool = False,
@@ -1528,7 +1528,9 @@ def build_complete_fixture(
             test=resolved_evaluation_dataset_pointer,
             splits={"test_split": resolved_split_pointer},
             metric_ids=("pearson_correlation",),
-            criteria=(
+            criteria=()
+            if benchmark_threshold is None
+            else (
                 MetricCriterion(
                     metric_id="pearson_correlation",
                     comparison="ge",
@@ -1889,7 +1891,7 @@ def snapshot_revision(snapshot: StageResultSnapshotRef) -> str:
 
 def build_benchmark_fixture(
     *,
-    threshold: float = 0.9,
+    threshold: float | None = 0.9,
     external_training: bytes | None = None,
     confirmation_training: bytes | None = None,
     unrestricted_stage: str | None = None,
@@ -2137,14 +2139,20 @@ def build_benchmark_fixture(
                 candidate_value=0.91,
                 confirmation_value=0.91,
                 matched=True,
-                criterion=MetricCriterion(
+                criterion=None
+                if threshold is None
+                else MetricCriterion(
                     metric_id="pearson_correlation",
                     comparison="ge",
                     threshold=threshold,
                 ),
             ),
         ),
-        status="passed" if 0.91 >= threshold else "failed",
+        status="verified"
+        if threshold is None
+        else "passed"
+        if 0.91 >= threshold
+        else "failed",
         completed_at=datetime(2026, 8, 20, 21, 50, tzinfo=UTC),
     )
     return result, resolved_run, store
@@ -4029,9 +4037,14 @@ def test_benchmark_rejects_unrestricted_computation(stage_id: str) -> None:
         verify_benchmark_result(result, policy=POLICY, fetcher=store.fetch)
 
 
-def test_benchmark_reference_rejects_later_corruption() -> None:
+@pytest.mark.parametrize(
+    ("threshold", "status"), [(None, "verified"), (0.9, "passed"), (0.95, "failed")]
+)
+def test_benchmark_reference_rejects_later_corruption(
+    threshold: float | None, status: str
+) -> None:
     """Retain independent confirmation and reject corrupt evidence in a fresh audit."""
-    result, candidate, store = build_benchmark_fixture()
+    result, candidate, store = build_benchmark_fixture(threshold=threshold)
     raw = yaml_bytes(result)
     location = hf_file(
         "3" * 40,
@@ -4046,6 +4059,10 @@ def test_benchmark_reference_rejects_later_corruption() -> None:
         artifact=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
         benchmark_result=reference,
     )
+    if status == "failed":
+        with pytest.raises(VerificationError, match="must be verified or passed"):
+            verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
+        return
     verify_promoted_artifact(pointer, policy=POLICY, fetcher=store.fetch)
     session = verification.VerificationSession(
         POLICY, verification_storage.RecordResolver(store.fetch)
@@ -4053,7 +4070,7 @@ def test_benchmark_reference_rejects_later_corruption() -> None:
     first = session.verify_benchmark_reference(reference)
     assert session.verify_benchmark_reference(reference) is first
     assert first.confirmation.attempt_id != candidate.successful_attempt_id
-    assert first.result.status == "passed"
+    assert first.result.status == status
     assert recorded_value(first.confirmation_measurements[0]) == 0.91
     # A separate audit must not inherit the completed proof.
     store.put(location, b"corrupt benchmark")

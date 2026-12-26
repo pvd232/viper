@@ -206,7 +206,10 @@ A catalog artifact supplies its immutable run reference and exact stage and
 output names. The saved YAML form instead selects the frozen plan's estimator.
 For another output, call `artifact(run_path, name)`. If several stages
 use the same name, supply `artifact(run_path, name, stage=stage_id)`.
-A benchmarked estimator requires passed benchmark evidence.
+To reuse a benchmarked estimator, supply confirmation for the same run.
+VIPER accepts `verified` when the benchmark checks reproducibility alone and
+`passed` when the benchmark also specifies performance criteria.
+Missing or failed confirmation prevents reuse.
 The accessor discovers its registered canonical result when available; supply
 `benchmark_result` explicitly for separately available evidence. See
 [benchmark confirmation](metrics-and-benchmarks.md).
