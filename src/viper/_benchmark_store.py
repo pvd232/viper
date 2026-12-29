@@ -9,7 +9,7 @@ import os
 import re
 import tempfile
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -197,7 +197,7 @@ class Store:
         return self.path("history", valid_key(key) + ".json")
 
     @contextmanager
-    def locked(self) -> Iterator[None]:
+    def locked(self) -> Generator[None]:
         """Serialize conditional updates by cooperating local writers."""
         path = self.path(".promotion.lock")
         _create_parents(self.root, path)

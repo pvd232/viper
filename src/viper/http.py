@@ -9,7 +9,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
@@ -584,7 +584,7 @@ def _open_response(
     *,
     transport: httpx.HTTPTransport | None = None,
     identity_encoding: bool = False,
-) -> Iterator[httpx.Response]:
+) -> Generator[httpx.Response]:
     """Open a policy-checked response, inspecting redirects before contact."""
     current_url = context.request.url
     try:

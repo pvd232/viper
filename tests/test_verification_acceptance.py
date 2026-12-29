@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 import unittest
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -286,7 +286,7 @@ class DocumentStore:
         if isinstance(snapshot, LocalStageResultSnapshotRef):
             return (
                 snapshot.kind,
-                str(snapshot.store),
+                snapshot.store,
                 snapshot.commit,
                 location.path,
                 "",
@@ -319,7 +319,7 @@ class DocumentStore:
     @contextmanager
     def metric_records(
         self, refs: tuple[ontology.ArtifactRef, ...], location: StoredFile
-    ) -> Iterator[ontology.Records]:
+    ) -> Generator[ontology.Records]:
         """Recover the exact ordered evidence beside this measurement stream."""
         evidence = location.model_copy(
             update={"path": metric_evidence_path(location.path)}
@@ -353,11 +353,11 @@ class DocumentStore:
     ) -> tuple[str, ...]:
         """List every file stored in one simulated immutable snapshot."""
         if isinstance(snapshot, LocalStageResultSnapshotRef):
-            prefix = (snapshot.kind, str(snapshot.store), snapshot.commit)
+            prefix = (snapshot.kind, snapshot.store, snapshot.commit)
         else:
             prefix = (
                 snapshot.kind,
-                str(snapshot.repository),
+                snapshot.repository,
                 snapshot.commit,
             )
         return tuple(sorted(key[3] for key in self.documents if key[:3] == prefix))
@@ -701,7 +701,7 @@ def replace_run_attempts(
     attempts: tuple[RunAttempt, ...],
 ) -> RunResult:
     """Publish replacement attempt fixtures and return their terminal run."""
-    run_root_path = str(resolved_run.spec.stored_at.path).removesuffix("/spec.yaml")
+    run_root_path = resolved_run.spec.stored_at.path.removesuffix("/spec.yaml")
     references = tuple(
         publish_attempt(
             store,
@@ -720,7 +720,7 @@ def replace_confirmation(
     confirmation: RunAttempt,
 ) -> BenchmarkResult:
     """Publish a replacement confirmation and return its benchmark result."""
-    run_root_path = str(result.run.stored_at.path).removesuffix("/resolved.yaml")
+    run_root_path = result.run.stored_at.path.removesuffix("/resolved.yaml")
     reference = publish_attempt(
         store,
         run_root_path=run_root_path,
@@ -823,7 +823,7 @@ def add_plan_records(
         )
 
     for run_stage, (_, spec) in zip(run.stages, stage_specs, strict=True):
-        store.put(location(str(run_stage.spec)), yaml_bytes(spec))
+        store.put(location(run_stage.spec), yaml_bytes(spec))
 
     run_path = (
         f"experiments/{run.experiment_id}/runs/{run.variant_id}/{run.run_id}/spec.yaml"
@@ -1111,7 +1111,7 @@ def publish_producer_run(
     train_source = add_source_file(
         store,
         PRODUCER_SOURCE_COMMIT,
-        str(train.implementation.path),
+        train.implementation.path,
         TRAIN_SOURCE,
     )
 
@@ -1120,22 +1120,22 @@ def publish_producer_run(
         "dataset": add_single_artifact(
             store,
             download_commit,
-            str(download.outputs["dataset"].path),
-            str(download.outputs["dataset"].relative_path),
+            download.outputs["dataset"].path,
+            download.outputs["dataset"].relative_path,
             training_dataset_raw,
         ),
         "evaluation_dataset": add_single_artifact(
             store,
             download_commit,
-            str(download.outputs["evaluation_dataset"].path),
-            str(download.outputs["evaluation_dataset"].relative_path),
+            download.outputs["evaluation_dataset"].path,
+            download.outputs["evaluation_dataset"].relative_path,
             evaluation_dataset_raw,
         ),
         "split": add_single_artifact(
             store,
             download_commit,
-            str(download.outputs["split"].path),
-            str(download.outputs["split"].relative_path),
+            download.outputs["split"].path,
+            download.outputs["split"].relative_path,
             split_raw,
         ),
     }
@@ -1218,7 +1218,7 @@ def publish_producer_run(
         stage_id="train",
         stage=train,
         input_paths={
-            "training_dataset": str(download.outputs["dataset"].path),
+            "training_dataset": download.outputs["dataset"].path,
         },
         started_at=datetime(2026, 8, 20, 20, 11, tzinfo=UTC),
         completed_at=datetime(2026, 8, 20, 20, 29, tzinfo=UTC),
@@ -1245,15 +1245,15 @@ def publish_producer_run(
             keys.MODEL: add_single_artifact(
                 store,
                 train_commit,
-                str(train.outputs[keys.MODEL].path),
-                str(train.outputs[keys.MODEL].relative_path),
+                train.outputs[keys.MODEL].path,
+                train.outputs[keys.MODEL].relative_path,
                 b"producer model",
             ),
             keys.RESUME_STATE: add_single_artifact(
                 store,
                 train_commit,
-                str(train.outputs[keys.RESUME_STATE].path),
-                str(train.outputs[keys.RESUME_STATE].relative_path),
+                train.outputs[keys.RESUME_STATE].path,
+                train.outputs[keys.RESUME_STATE].relative_path,
                 resume_state_bytes(),
             ),
         },
@@ -1589,19 +1589,19 @@ def build_complete_fixture(
     build_source = add_source_file(
         store,
         MAIN_SOURCE_COMMIT,
-        str(build.implementation.path),
+        build.implementation.path,
         BUILD_SOURCE,
     )
     train_source = add_source_file(
         store,
         MAIN_SOURCE_COMMIT,
-        str(train.implementation.path),
+        train.implementation.path,
         TRAIN_SOURCE,
     )
     evaluate_source = add_source_file(
         store,
         MAIN_SOURCE_COMMIT,
-        str(evaluate.implementation.path),
+        evaluate.implementation.path,
         EVALUATE_SOURCE,
     )
 
@@ -1613,8 +1613,8 @@ def build_complete_fixture(
     prior_artifact = add_bundle_artifact(
         store,
         build_commit,
-        str(build.outputs["prior"].path),
-        str(build.outputs["prior"].relative_path),
+        build.outputs["prior"].path,
+        build.outputs["prior"].relative_path,
         prior_members,
     )
     build_binding: ResolvedProducerInputRef | ResolvedExternalInputRef = (
@@ -1687,7 +1687,7 @@ def build_complete_fixture(
         run=run,
         stage_id="train",
         stage=train,
-        input_paths={"prior": str(build.outputs["prior"].path)},
+        input_paths={"prior": build.outputs["prior"].path},
         started_at=datetime(2026, 8, 20, 21, 11, tzinfo=UTC),
         completed_at=datetime(2026, 8, 20, 21, 29, tzinfo=UTC),
         commit=MAIN_FILES_COMMIT,
@@ -1708,15 +1708,15 @@ def build_complete_fixture(
             keys.MODEL: add_single_artifact(
                 store,
                 train_commit,
-                str(train.outputs[keys.MODEL].path),
-                str(train.outputs[keys.MODEL].relative_path),
+                train.outputs[keys.MODEL].path,
+                train.outputs[keys.MODEL].relative_path,
                 b"final model parameters",
             ),
             keys.RESUME_STATE: add_single_artifact(
                 store,
                 train_commit,
-                str(train.outputs[keys.RESUME_STATE].path),
-                str(train.outputs[keys.RESUME_STATE].relative_path),
+                train.outputs[keys.RESUME_STATE].path,
+                train.outputs[keys.RESUME_STATE].relative_path,
                 resume_state_bytes(),
             ),
         },
@@ -1737,7 +1737,7 @@ def build_complete_fixture(
         stage_id="evaluate",
         stage=evaluate,
         input_paths={
-            "model": str(train.outputs[keys.MODEL].path),
+            "model": train.outputs[keys.MODEL].path,
             "test": "inputs/datasets/toy/evaluation.bin",
             "test_split": "inputs/benchmarks/toy/test_split.json",
         },
@@ -1773,8 +1773,8 @@ def build_complete_fixture(
             "predictions": add_single_artifact(
                 store,
                 evaluate_commit,
-                str(evaluate.outputs["predictions"].path),
-                str(evaluate.outputs["predictions"].relative_path),
+                evaluate.outputs["predictions"].path,
+                evaluate.outputs["predictions"].relative_path,
                 b"fixed predictions",
             )
         },
@@ -1817,7 +1817,7 @@ def build_complete_fixture(
             ResolvedFileRef(
                 sha256=predictions.file.sha256,
                 bytes=predictions.file.bytes,
-                stored_at=hf_file(evaluate_commit, str(predictions.file.path)),
+                stored_at=hf_file(evaluate_commit, predictions.file.path),
             ),
         ),
         commit=MAIN_FILES_COMMIT,
@@ -1908,7 +1908,7 @@ def build_benchmark_fixture(
         external_training=external_training,
     )
     selected_attempt = fetch_attempt(store, resolved_run.attempts[-1])
-    run_root = str(resolved_run.spec.stored_at.path).removesuffix("/spec.yaml")
+    run_root = resolved_run.spec.stored_at.path.removesuffix("/spec.yaml")
     run = RunPlan.model_validate(
         yaml.safe_load(store.fetch(resolved_run.spec.stored_at))
     )
@@ -1936,7 +1936,7 @@ def build_benchmark_fixture(
         copy_snapshot_files(store, original_commit, commit)
         resolved = ComputationResult.model_validate(
             yaml.safe_load(
-                store.fetch(hf_file(original_commit, str(original.resolved_spec.path)))
+                store.fetch(hf_file(original_commit, original.resolved_spec.path))
             )
         )
         candidate_results[stage_id] = resolved
@@ -1950,7 +1950,7 @@ def build_benchmark_fixture(
                 inputs[name] = binding.model_copy(
                     update={"producer": confirmations[declared.stage_id]}
                 )
-                input_paths[name] = str(
+                input_paths[name] = (
                     specs[declared.stage_id].outputs[declared.artifact_name].path
                 )
             elif isinstance(binding, ResolvedExternalInputRef):
@@ -1975,7 +1975,7 @@ def build_benchmark_fixture(
                 )
             else:
                 assert isinstance(declared, StoredInputRef)
-                input_paths[name] = str(declared.path)
+                input_paths[name] = declared.path
         invocation = publish_invocation(
             store,
             run=run,
@@ -2042,7 +2042,7 @@ def build_benchmark_fixture(
             ResolvedFileRef(
                 sha256=predictions.file.sha256,
                 bytes=predictions.file.bytes,
-                stored_at=hf_file(evaluate_commit, str(predictions.file.path)),
+                stored_at=hf_file(evaluate_commit, predictions.file.path),
             ),
         ),
         commit="f" * 40,
@@ -2391,7 +2391,7 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
     fetched_paths: list[str] = []
 
     def observe_fetch(location: StorageRef) -> bytes:
-        fetched_paths.append(str(location.path))
+        fetched_paths.append(location.path)
         return store.fetch(location)
 
     observe_fetch.list_snapshot_files = store.list_snapshot_files  # type: ignore[attr-defined]
@@ -2451,9 +2451,7 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
     )
     failed_attempt_reference = publish_attempt(
         store,
-        run_root_path=(
-            str(source_run_ref.stored_at.path).removesuffix("/resolved.yaml")
-        ),
+        run_root_path=(source_run_ref.stored_at.path.removesuffix("/resolved.yaml")),
         attempt=failed_attempt,
         commit="6" * 40,
     )
@@ -2468,7 +2466,7 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
     failed_run_raw = yaml_bytes(failed_run)
     failed_run_location = hf_file(
         "5" * 40,
-        str(source_run_ref.stored_at.path),
+        source_run_ref.stored_at.path,
     )
     store.put(failed_run_location, failed_run_raw)
     failed_run_reference = RunFile.at(
@@ -3377,9 +3375,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         result, _, store = build_benchmark_fixture()
         confirmation = fetch_attempt(store, result.confirmation)
         build = confirmation.resolved_stages[0]
-        location = hf_file(
-            snapshot_revision(build.snapshot), str(build.resolved_spec.path)
-        )
+        location = hf_file(snapshot_revision(build.snapshot), build.resolved_spec.path)
         resolved_build = ComputationResult.model_validate(
             yaml.safe_load(store.fetch(location))
         )
@@ -3398,7 +3394,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         )
         changed = publish_resolved_stage(
             store,
-            run_root_path=str(result.run.stored_at.path).removesuffix("/resolved.yaml"),
+            run_root_path=result.run.stored_at.path.removesuffix("/resolved.yaml"),
             stage_id="build",
             snapshot_commit=snapshot_revision(build.snapshot),
             resolved_spec=replacement,
@@ -3429,13 +3425,13 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
     def test_benchmarked_estimator_accepts_exact_terminal_copy(self) -> None:
         """The certificate follows the immutable run, not its storage address."""
         result, _, store = build_benchmark_fixture()
-        copied_location = hf_file("2" * 40, str(result.run.stored_at.path))
+        copied_location = hf_file("2" * 40, result.run.stored_at.path)
         store.put(copied_location, store.fetch(result.run.stored_at))
         copied_run = result.run.model_copy(update={"stored_at": copied_location})
         raw = yaml_bytes(result)
         benchmark_location = hf_file(
             "3" * 40,
-            str(result.run.stored_at.path).replace(
+            result.run.stored_at.path.replace(
                 "/resolved.yaml", "/benchmark.result.yaml"
             ),
         )
@@ -3490,7 +3486,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
                 store.fetch(
                     hf_file(
                         snapshot_revision(confirmation_train.snapshot),
-                        str(confirmation_train.resolved_spec.path),
+                        confirmation_train.resolved_spec.path,
                     )
                 )
             )
@@ -3505,7 +3501,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         )
         tampered_train = publish_resolved_stage(
             store,
-            run_root_path=str(result.run.stored_at.path).removesuffix("/resolved.yaml"),
+            run_root_path=result.run.stored_at.path.removesuffix("/resolved.yaml"),
             stage_id="train",
             snapshot_commit=snapshot_revision(confirmation_train.snapshot),
             resolved_spec=resolved_train,
@@ -3516,7 +3512,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
                 store.fetch(
                     hf_file(
                         snapshot_revision(confirmation_evaluate.snapshot),
-                        str(confirmation_evaluate.resolved_spec.path),
+                        confirmation_evaluate.resolved_spec.path,
                     )
                 )
             )
@@ -3534,7 +3530,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         )
         updated_evaluate = publish_resolved_stage(
             store,
-            run_root_path=str(result.run.stored_at.path).removesuffix("/resolved.yaml"),
+            run_root_path=result.run.stored_at.path.removesuffix("/resolved.yaml"),
             stage_id="evaluate",
             snapshot_commit=snapshot_revision(confirmation_evaluate.snapshot),
             resolved_spec=resolved_evaluate,
@@ -3571,7 +3567,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
                 store.fetch(
                     hf_file(
                         snapshot_revision(confirmation_evaluate.snapshot),
-                        str(confirmation_evaluate.resolved_spec.path),
+                        confirmation_evaluate.resolved_spec.path,
                     )
                 )
             )
@@ -3598,7 +3594,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         )
         tampered_evaluate = publish_resolved_stage(
             store,
-            run_root_path=str(result.run.stored_at.path).removesuffix("/resolved.yaml"),
+            run_root_path=result.run.stored_at.path.removesuffix("/resolved.yaml"),
             stage_id="evaluate",
             snapshot_commit=snapshot_revision(confirmation_evaluate.snapshot),
             resolved_spec=tampered_evaluate_spec,
@@ -3632,7 +3628,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
                 store.fetch(
                     hf_file(
                         snapshot_revision(train_stage.snapshot),
-                        str(train_stage.resolved_spec.path),
+                        train_stage.resolved_spec.path,
                     )
                 )
             )
@@ -3647,9 +3643,7 @@ class CompleteProvenanceAcceptanceTests(unittest.TestCase):
         )
         tampered_train = publish_resolved_stage(
             store,
-            run_root_path=str(run_reference.stored_at.path).removesuffix(
-                "/resolved.yaml"
-            ),
+            run_root_path=run_reference.stored_at.path.removesuffix("/resolved.yaml"),
             stage_id="train",
             snapshot_commit=snapshot_revision(train_stage.snapshot),
             resolved_spec=resolved_train,
@@ -3830,7 +3824,7 @@ def _policy_stage_reading_changed(store: DocumentStore, result: RunResult) -> Ru
     attempt = fetch_attempt(store, result.attempts[-1])
     stage = attempt.resolved_stages[-1]
     assert stage.stage_id == "evaluate"
-    location = hf_file(snapshot_revision(stage.snapshot), str(stage.resolved_spec.path))
+    location = hf_file(snapshot_revision(stage.snapshot), stage.resolved_spec.path)
     resolved = ComputationResult.model_validate(yaml.safe_load(store.fetch(location)))
     assert resolved.kind == "eval"
     assert isinstance(resolved.completion, ExecutedStageCompletion)
@@ -3847,7 +3841,7 @@ def _policy_stage_reading_changed(store: DocumentStore, result: RunResult) -> Ru
     # Rebuild enclosing digests so verification reaches the changed reading.
     changed_stage = publish_resolved_stage(
         store,
-        run_root_path=str(result.spec.stored_at.path).removesuffix("/spec.yaml"),
+        run_root_path=result.spec.stored_at.path.removesuffix("/spec.yaml"),
         stage_id="evaluate",
         snapshot_commit=snapshot_revision(stage.snapshot),
         resolved_spec=changed,
@@ -3921,14 +3915,14 @@ def _policy_reused_evaluation(
     source_attempt = fetch_attempt(store, source.attempts[-1])
     source_stage = source_attempt.resolved_stages[-1]
     source_location = hf_file(
-        snapshot_revision(source_stage.snapshot), str(source_stage.resolved_spec.path)
+        snapshot_revision(source_stage.snapshot), source_stage.resolved_spec.path
     )
     source_result = ComputationResult.model_validate(
         yaml.safe_load(store.fetch(source_location))
     )
     assert source_result.kind == "eval"
     run = verified.plan.run
-    run_root = str(source.spec.stored_at.path).removesuffix("/spec.yaml")
+    run_root = source.spec.stored_at.path.removesuffix("/spec.yaml")
     source_raw = yaml_bytes(source)
     source_run_location = hf_file(source_commit, f"{run_root}/resolved.yaml")
     store.put(source_run_location, source_raw)
@@ -4048,9 +4042,7 @@ def test_benchmark_reference_rejects_later_corruption(
     raw = yaml_bytes(result)
     location = hf_file(
         "3" * 40,
-        str(result.run.stored_at.path).replace(
-            "/resolved.yaml", "/benchmark.result.yaml"
-        ),
+        result.run.stored_at.path.replace("/resolved.yaml", "/benchmark.result.yaml"),
     )
     store.put(location, raw)
     reference = BenchmarkFile.at(sha256=sha256(raw), bytes=len(raw), stored_at=location)
@@ -4197,7 +4189,7 @@ def test_computation_result_rejects_wrong_application(change: str) -> None:
     )
     changed_stage = publish_resolved_stage(
         store,
-        run_root_path=str(run.spec.stored_at.path).removesuffix("/spec.yaml"),
+        run_root_path=run.spec.stored_at.path.removesuffix("/spec.yaml"),
         stage_id=original.stage_id,
         snapshot_commit=snapshot_revision(original.snapshot),
         resolved_spec=changed,
@@ -4360,7 +4352,7 @@ def test_resolved_producer_binding_rejects_substitution(
     )
     replacement = publish_resolved_stage(
         store,
-        run_root_path=str(run.spec.stored_at.path).removesuffix("/spec.yaml"),
+        run_root_path=run.spec.stored_at.path.removesuffix("/spec.yaml"),
         stage_id=original.stage_id,
         snapshot_commit=snapshot_revision(original.snapshot),
         resolved_spec=changed,
@@ -4416,7 +4408,7 @@ def test_bounded_producer_verifies_nested_stored_binding(change: str | None) -> 
     result = ComputationResult.model_validate(yaml.safe_load(raw))
     binding = result.inputs["test"]
     assert isinstance(binding, ResolvedProducerInputRef)
-    run_root_path = str(run.spec.stored_at.path).removesuffix("/spec.yaml")
+    run_root_path = run.spec.stored_at.path.removesuffix("/spec.yaml")
     if change is not None:
         if change == "digest":
             binding = binding.model_copy(

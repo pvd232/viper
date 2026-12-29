@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 import sys
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
@@ -87,7 +87,7 @@ __all__ = [
 
 
 @contextmanager
-def session(*, reuse_workers: bool = False) -> Iterator[None]:
+def session(*, reuse_workers: bool = False) -> Generator[None]:
     """Share file checks and optionally two private workers for one frozen plan."""
     state = _diagnostic_session.Session(reuse_workers)
     token = _diagnostic_session.current.set(state)

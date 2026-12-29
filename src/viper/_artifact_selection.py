@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -53,7 +53,7 @@ def saved_artifact_selection(
     stage_id: StageId | None,
     artifact_name: ArtifactName | None,
     repository_root: Path | None,
-) -> Iterator[tuple[Path, RunFile, StageArtifactRef | ArtifactName | None]]:
+) -> Generator[tuple[Path, RunFile, StageArtifactRef | ArtifactName | None]]:
     """Resolve one saved producer and selection in its storage workflow."""
     selection: StageArtifactRef | ArtifactName | None = artifact_name
     if isinstance(source, CatalogArtifact):

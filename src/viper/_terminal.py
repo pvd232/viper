@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TypeVar
@@ -191,7 +191,7 @@ def local_terminal_fetcher(root: Path) -> RunFetcher:
 
 
 @contextmanager
-def _terminal_reader(root: Path, fetcher: RunFetcher | None) -> Iterator[RunFetcher]:
+def _terminal_reader(root: Path, fetcher: RunFetcher | None) -> Generator[RunFetcher]:
     """Use the current workspace's registered reader for terminal recovery."""
     try:
         with (
@@ -208,7 +208,6 @@ def _terminal_reader(root: Path, fetcher: RunFetcher | None) -> Iterator[RunFetc
         YAMLError,
         LocalStoreError,
         StorageRegistryError,
-        VerificationError,
     ) as error:
         raise RestoreError("local terminal result is unavailable or invalid") from error
 

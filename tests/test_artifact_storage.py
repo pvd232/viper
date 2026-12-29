@@ -453,7 +453,7 @@ def test_storage_rejects_wal_without_changing_files(
                         "--root",
                         str(tmp_path),
                         "--run",
-                        str(artifact.run_id),
+                        artifact.run_id,
                     ]
                 )
                 != 0

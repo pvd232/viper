@@ -199,7 +199,6 @@ def run_many(
                         ValueError,
                         RunError,
                         StageExecutionError,
-                        VerificationError,
                         WorkspaceError,
                         LocalStoreError,
                         PublicationError,

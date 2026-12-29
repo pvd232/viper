@@ -1370,7 +1370,7 @@ def _artifact_completion_times(
     pending = {document_digest(item.run) for item in result.result.items}
     completed: dict[str, datetime] = {}
     query: dict[str, Any] = {
-        "run_ids": sorted({str(item.run_id) for item in result.result.items}),
+        "run_ids": sorted({item.run_id for item in result.result.items}),
         "limit": 500,
     }
     while pending:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
@@ -537,7 +537,7 @@ def bind_members(
 @contextmanager
 def _open_object(
     root: Path, repository: str, reference: ResolvedFileRef
-) -> Iterator[BinaryIO]:
+) -> Generator[BinaryIO]:
     """Resolve and protect the exact file only for an opened object."""
     with (
         workflow(root),

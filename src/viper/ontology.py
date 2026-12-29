@@ -10,7 +10,7 @@ import dataclasses
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any, TypeVar, cast
 from uuid import uuid4
@@ -215,7 +215,7 @@ class Records:
     @contextmanager
     def transaction(
         cls, registry: StorageRegistry, *, write: bool = False
-    ) -> Iterator[Records]:
+    ) -> Generator[Records]:
         """Keep authenticated owners local to one atomic registry transaction."""
         with registry._transaction(write=write) as connection:
             yield cls(connection, initialize=write)

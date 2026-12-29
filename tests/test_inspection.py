@@ -144,7 +144,6 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
     run = RunPlan.model_validate(parse_yaml_bytes(run_path.read_bytes()))
     stage = load_stage_spec(root / RUN_ROOT / "stages/download/spec.yaml")
     resolved_run = RunResult.model_construct(
-        schema_version=1,
         spec=PlanFile.at(
             sha256="b" * 64,
             bytes=1,

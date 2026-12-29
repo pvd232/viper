@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from collections.abc import Mapping
 from contextlib import closing, nullcontext
 from datetime import UTC, datetime
@@ -378,9 +379,9 @@ def run_spec(
             )
         )
         if isinstance(spec, TrainApplication):
-            documents[str(spec.implementation.path)] = b"def fit(context):\n    pass\n"
+            documents[spec.implementation.path] = b"def fit(context):\n    pass\n"
         elif isinstance(spec, _BuildOrDiagnosticApplication) and spec.kind == "build":
-            documents[str(spec.implementation.path)] = (
+            documents[spec.implementation.path] = (
                 b"def build_prior(context):\n    pass\n"
             )
 
@@ -612,7 +613,7 @@ class FileVerificationTests(unittest.TestCase):
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
-                path=str(declaration.path),
+                path=declaration.path,
                 sha256=sha256(content),
                 bytes=len(content),
             ),
@@ -672,7 +673,7 @@ class FileVerificationTests(unittest.TestCase):
         declaration = spec.outputs[keys.MODEL].model_copy(update={"loader": None})
         content = b"abcd"
         saved = SnapshotFileRef(
-            path=str(declaration.path), sha256=sha256(content), bytes=len(content)
+            path=declaration.path, sha256=sha256(content), bytes=len(content)
         )
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path, file=saved
@@ -713,7 +714,7 @@ class FileVerificationTests(unittest.TestCase):
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
-                path=str(declaration.path),
+                path=declaration.path,
                 sha256=sha256(content),
                 bytes=len(content),
             ),
@@ -748,7 +749,7 @@ class FileVerificationTests(unittest.TestCase):
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
-                path=str(declaration.path),
+                path=declaration.path,
                 sha256=sha256(content),
                 bytes=len(content),
             ),
@@ -786,7 +787,7 @@ class FileVerificationTests(unittest.TestCase):
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
-                path=str(declaration.path),
+                path=declaration.path,
                 sha256=sha256(content),
                 bytes=len(content),
             ),
@@ -822,7 +823,7 @@ class FileVerificationTests(unittest.TestCase):
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
-                path=str(declaration.path),
+                path=declaration.path,
                 sha256=sha256(content),
                 bytes=len(content),
             ),
@@ -872,7 +873,7 @@ class FileVerificationTests(unittest.TestCase):
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
-                path=str(declaration.path),
+                path=declaration.path,
                 sha256=sha256(content),
                 bytes=len(content),
             ),
@@ -902,7 +903,7 @@ class FileVerificationTests(unittest.TestCase):
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
-                path=str(declaration.path),
+                path=declaration.path,
                 sha256=sha256(content),
                 bytes=len(content),
             ),
@@ -949,7 +950,7 @@ class FileVerificationTests(unittest.TestCase):
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
-                path=str(declaration.path),
+                path=declaration.path,
                 sha256=sha256(content),
                 bytes=len(content),
             ),
@@ -1355,7 +1356,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             kind="train",
             application=run.stages[0].resolve(git_file(f"{RUN_ROOT}/spec.yaml")),
             completion=ExecutedStageCompletion(
-                source=resolved_git(source_raw, str(spec.implementation.path)),
+                source=resolved_git(source_raw, spec.implementation.path),
                 env=resolved_environment(lock_raw),
                 execution_context=execution_context(),
                 startup=startup_receipt(run),
@@ -1384,7 +1385,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=spec.outputs[keys.MODEL].relative_path,
                     file=SnapshotFileRef(
-                        path=str(spec.outputs[keys.MODEL].path),
+                        path=spec.outputs[keys.MODEL].path,
                         sha256=sha256(model_raw),
                         bytes=len(model_raw),
                     ),
@@ -1393,7 +1394,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=spec.outputs[keys.RESUME_STATE].relative_path,
                     file=SnapshotFileRef(
-                        path=str(spec.outputs[keys.RESUME_STATE].path),
+                        path=spec.outputs[keys.RESUME_STATE].path,
                         sha256=sha256(resume_raw),
                         bytes=len(resume_raw),
                     ),
@@ -1427,11 +1428,11 @@ class RunAndStageVerificationTests(unittest.TestCase):
         attempt_ref, attempt_raw = attempt_reference(attempt)
         documents = {
             f"{RUN_ROOT}/stages/train/resolved.yaml": resolved_raw,
-            str(spec.implementation.path): source_raw,
+            spec.implementation.path: source_raw,
             invocation.stored_at.path: invocation_raw,
             "uv.lock": lock_raw,
-            str(spec.outputs[keys.MODEL].path): model_raw,
-            str(spec.outputs[keys.RESUME_STATE].path): resume_raw,
+            spec.outputs[keys.MODEL].path: model_raw,
+            spec.outputs[keys.RESUME_STATE].path: resume_raw,
             "project/loaders/parameters.py": loader_raw,
             "project/loaders/resume_state.py": loader_raw,
             attempt_ref.stored_at.path: attempt_raw,
@@ -1760,7 +1761,7 @@ def test_field_dependency_correspondence() -> None:
     def accepts(check, *args) -> bool:
         try:
             check(*args)
-        except (ValueError, VerificationError):
+        except ValueError:
             return False
         return True
 
@@ -3157,7 +3158,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             run,
             "train",
             train,
-            inputs={"prior": str(build.outputs["prior"].path)},
+            inputs={"prior": build.outputs["prior"].path},
             started_at=datetime(2026, 8, 21, 12, 25, tzinfo=UTC),
             completed_at=datetime(2026, 8, 21, 12, 35, tzinfo=UTC),
         )
@@ -3167,7 +3168,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             completion=ExecutedStageCompletion(
                 source=resolved_git(
                     build_source_raw,
-                    str(build.implementation.path),
+                    build.implementation.path,
                 ),
                 env=resolved_environment(lock_raw),
                 execution_context=execution_context(),
@@ -3181,7 +3182,7 @@ class FutureInputVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=build.outputs["prior"].relative_path,
                     file=SnapshotFileRef(
-                        path=str(build.outputs["prior"].path),
+                        path=build.outputs["prior"].path,
                         sha256=sha256(prior_raw),
                         bytes=len(prior_raw),
                     ),
@@ -3195,7 +3196,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             completion=ExecutedStageCompletion(
                 source=resolved_git(
                     train_source_raw,
-                    str(train.implementation.path),
+                    train.implementation.path,
                 ),
                 env=resolved_environment(lock_raw),
                 execution_context=execution_context(),
@@ -3213,7 +3214,7 @@ class FutureInputVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=train.outputs[keys.MODEL].relative_path,
                     file=SnapshotFileRef(
-                        path=str(train.outputs[keys.MODEL].path),
+                        path=train.outputs[keys.MODEL].path,
                         sha256="1" * 64,
                         bytes=1,
                     ),
@@ -3222,7 +3223,7 @@ class FutureInputVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=train.outputs[keys.RESUME_STATE].relative_path,
                     file=SnapshotFileRef(
-                        path=str(train.outputs[keys.RESUME_STATE].path),
+                        path=train.outputs[keys.RESUME_STATE].path,
                         sha256="2" * 64,
                         bytes=1,
                     ),
@@ -3262,7 +3263,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             session=VerificationSession(
                 POLICY,
                 RecordResolver(
-                    lambda location: {str(build.outputs["prior"].path): prior_raw}[
+                    lambda location: {build.outputs["prior"].path: prior_raw}[
                         location.path
                     ]
                 ),

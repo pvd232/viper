@@ -2657,7 +2657,7 @@ private def m_http : Module :=
 private def m_huggingface : Module :=
   ⟨"huggingface.py", [
     ⟨"HuggingFaceProvider", .implementation, ["ViperCloudProvider"], [], ["__init__", "configure_fetch", "configure_offload", "configure_transfer", "_api_repo_type", "publish_revision", "publication_head", "_head", "_read_discovery_at", "write_discovery", "read_discovery", "iter_discovery", "recover_publication", "_download", "_member", "fetch", "file_version", "verify_file", "_chunks", "_transfer", "fetch_to_path", "read_manifest"]⟩
-  ], ["hub_http_module", "configure_hub_network", "_configure_transfer_network", "_retry_after", "_hub_failure", "_translate_rate_limits", "_stream_hub_file"]⟩
+  ], ["configure_hub_network", "_configure_transfer_network", "_retry_after", "_hub_failure", "_translate_rate_limits", "_stream_hub_file"]⟩
 
 private def m_ids : Module :=
   ⟨"ids.py", [

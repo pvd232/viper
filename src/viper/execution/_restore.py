@@ -28,7 +28,7 @@ from ..references import (
     RunKey,
     resolve_snapshot_file_ref,
 )
-from ..repository import PathError, resolve_path
+from ..repository import resolve_path
 from ..restoration import (
     RestoredArtifact,
     RestoredFile,
@@ -134,7 +134,7 @@ def _destination(
     try:
         relative = candidate.resolve().relative_to(root).as_posix()
         return resolve_path(root, relative, operation="write")
-    except (OSError, ValueError, PathError) as error:
+    except (OSError, ValueError) as error:
         raise RestoreError(
             "restore destination is outside the workspace root"
         ) from error
@@ -230,7 +230,7 @@ def _restore_files(
                 raise RestoreError(
                     "restore destination contains different bytes"
                 ) from error
-            except (ValueError, VerificationError) as error:
+            except ValueError as error:
                 raise RestoreError(
                     "restore source differs from its recorded identity"
                 ) from error

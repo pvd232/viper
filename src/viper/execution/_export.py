@@ -9,7 +9,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -186,7 +186,7 @@ class _RecordingFetcher:
     @contextmanager
     def metric_records(
         self, refs: tuple[o.ArtifactRef, ...], location: StoredFile
-    ) -> Iterator[o.Records]:
+    ) -> Generator[o.Records]:
         """Keep verified calls and checks from the exact snapshot used by the run."""
         with stage_metric_records(refs, location, self.delegate) as records:
             yield records
@@ -319,7 +319,7 @@ class _BundleFetcher:
     @contextmanager
     def metric_records(
         self, refs: tuple[o.ArtifactRef, ...], location: StoredFile
-    ) -> Iterator[o.Records]:
+    ) -> Generator[o.Records]:
         """Resolve stage receipts exclusively from the manifest-bound record set."""
         source = {"kind": "metric_evidence", "results": [ref.digest for ref in refs]}
         raw = self._read_local(source)

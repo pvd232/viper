@@ -6,7 +6,7 @@ import json
 import os
 import secrets
 import struct
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
@@ -368,7 +368,7 @@ def _trusted_checker(identity: _FileIdentity) -> None:
 
 
 @contextmanager
-def trusted_binary(checker: ResolvedFileRef) -> Iterator[Path]:
+def trusted_binary(checker: ResolvedFileRef) -> Generator[Path]:
     """Use a private copy of an independently trusted, content-verified checker."""
     _trusted_checker(checker)
     with TemporaryDirectory() as folder:

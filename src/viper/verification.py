@@ -364,7 +364,7 @@ def verify_download_source_closure(
         selected_output: str,
     ) -> tuple[VerifiedDownloadSource, ...]:
         reference, spec, result = context.stage(producer_stage_id)
-        key = (str(context.run.run_id), context.attempt_id, reference, selected_output)
+        key = (context.run.run_id, context.attempt_id, reference, selected_output)
 
         def prove() -> tuple[VerifiedDownloadSource, ...]:
             """Establish the Download roots of this selected output."""
@@ -573,11 +573,11 @@ def expected_reused_files(
         if source[artifact_name].kind != target[artifact_name].kind:
             raise VerificationError("reused source and target artifact kinds differ")
         source_by_path = {
-            _artifact_relative_path(str(file.path)): file
+            _artifact_relative_path(file.path): file
             for file in source_files[artifact_name]
         }
         target_by_path = {
-            _artifact_relative_path(str(file.path)): file
+            _artifact_relative_path(file.path): file
             for file in target_files[artifact_name]
         }
         if set(source_by_path) != set(target_by_path):
@@ -600,7 +600,7 @@ def _metric_references(
     prefix = f"/{directory}/{stage_id}."
     suffix = ".jsonl" if directory == "measurements" else ".yaml"
     for reference in references:
-        path = str(reference.stored_at.path)
+        path = reference.stored_at.path
         if prefix not in path or not path.endswith(suffix):
             continue
         metric_id = path.split(prefix, 1)[1].removesuffix(suffix)

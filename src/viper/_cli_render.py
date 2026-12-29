@@ -129,7 +129,7 @@ def render_artifacts(
             (
                 item.artifact_name,
                 item.stage_id,
-                str(item.run_id),
+                item.run_id,
                 _experiment_path(item.run),
                 _size(sum(member.file.bytes for member in item.files)),
                 completed.astimezone(UTC)
@@ -256,7 +256,7 @@ def render_artifact_status(
             (
                 item.artifact.artifact_name,
                 item.artifact.stage_id,
-                str(item.artifact.run_id),
+                item.artifact.run_id,
                 _experiment_path(item.artifact.run),
                 _size(sum(member.file.file.bytes for member in item.members)),
                 item.preference or "unregistered",
@@ -370,7 +370,7 @@ def render_catalog_page(
         )
         rows = [
             (
-                str(item.run_id),
+                item.run_id,
                 item.experiment_id,
                 _experiment_path(item.run),
                 item.variant_id,
@@ -393,7 +393,7 @@ def render_catalog_page(
         )
         rows = [
             (
-                str(item.run_id),
+                item.run_id,
                 _experiment_path(item.run),
                 item.stage_id,
                 item.metric_id,

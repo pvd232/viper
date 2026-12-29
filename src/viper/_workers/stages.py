@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -70,7 +70,7 @@ _MISSING_MODULE = object()
 
 
 @contextmanager
-def _activate_workspace_modules(function: object) -> Iterator[None]:
+def _activate_workspace_modules(function: object) -> Generator[None]:
     """Expose the exact workspace modules loaded with one stage callable."""
     modules = getattr(function, "__viper_workspace_modules__", {})
     if not isinstance(modules, Mapping) or not all(

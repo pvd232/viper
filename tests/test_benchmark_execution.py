@@ -280,10 +280,10 @@ def test_benchmark_reuses_verified_execution(
     """Recover an indexed benchmark and reject changed source evidence."""
     fixture, candidate, store = build_benchmark_fixture()
     confirmation = fetch_attempt(store, fixture.confirmation)
-    candidate_path = tmp_path / str(fixture.run.stored_at.path)
+    candidate_path = tmp_path / fixture.run.stored_at.path
     candidate_path.parent.mkdir(parents=True)
     candidate_path.write_bytes(store.fetch(fixture.run.stored_at))
-    benchmark_path = tmp_path / str(fixture.benchmark.stored_at.path)
+    benchmark_path = tmp_path / fixture.benchmark.stored_at.path
     benchmark_path.parent.mkdir(parents=True)
     benchmark_path.write_bytes(store.fetch(fixture.benchmark.stored_at))
     (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")

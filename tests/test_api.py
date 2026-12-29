@@ -1513,7 +1513,7 @@ def test_artifact_status_matches_domain_cli_and_read_mcp(
         "--root",
         str(tmp_path),
         "--run",
-        str(item.run_id),
+        item.run_id,
     ]
     if selection is not None:
         arguments += [
@@ -1726,7 +1726,7 @@ def test_artifact_policy_run_selection_matches_api_cli_and_execute_mcp(
         "--json",
         "catalog",
         "retention",
-        str(item.run_id),
+        item.run_id,
         "prepare.atlas" if isinstance(selection, dict) else "atlas",
         "keep",
     ]

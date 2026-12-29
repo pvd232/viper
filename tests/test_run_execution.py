@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -2648,7 +2648,7 @@ def test_transitive_source_admission_precedes_payload_access(
             path.unlink()
 
     @contextmanager
-    def consumer_draft() -> Iterator[RunPlanDraft]:
+    def consumer_draft() -> Generator[RunPlanDraft]:
         """Freeze the currently imported two-hop dependency closure."""
         with load_module(root / "consumer.py", root=root) as (module, _):
             yield plan(

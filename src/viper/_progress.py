@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import Event, Lock, Thread
@@ -85,7 +85,7 @@ _MACHINE: ContextVar[bool] = ContextVar("viper_machine_output", default=False)
 
 
 @contextmanager
-def machine_output(enabled: bool) -> Iterator[None]:
+def machine_output(enabled: bool) -> Generator[None]:
     """Keep structured CLI commands quiet even with forced reporting."""
     token = _MACHINE.set(enabled)
     try:
@@ -100,7 +100,7 @@ def active() -> Reporter | None:
 
 
 @contextmanager
-def reporting(label: str, *, enabled: bool = True) -> Iterator[Reporter | None]:
+def reporting(label: str, *, enabled: bool = True) -> Generator[Reporter | None]:
     """Own the heartbeat for the duration of a foreground operation."""
     mode = os.environ.get("VIPER_PROGRESS")
     if (

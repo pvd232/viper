@@ -9,7 +9,7 @@ from __future__ import annotations
 import runpy
 import sqlite3
 import warnings
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import ExitStack, contextmanager
 from functools import wraps
 from inspect import Parameter, signature
@@ -643,7 +643,7 @@ _ERROR_CATEGORIES: tuple[tuple[tuple[type[Exception], ...], ErrorCode, str], ...
 
 
 @contextmanager
-def _errors(operation: OperationName, **details: Any) -> Iterator[None]:
+def _errors(operation: OperationName, **details: Any) -> Generator[None]:
     """Translate expected boundary failures once, without exposing exception text."""
     try:
         yield
@@ -1053,7 +1053,7 @@ def _run_failure(
 @contextmanager
 def _execution_errors(
     operation: Literal["run", "retry", "execute_benchmark", "execute_stage"], path: Path
-) -> Iterator[None]:
+) -> Generator[None]:
     """Convert run exceptions to API errors without losing recovery information."""
     benchmark = operation == "execute_benchmark"
     label = (
@@ -1850,14 +1850,14 @@ def _indexed_artifact(
             operation,
             "not_found",
             "run has no indexed artifacts",
-            details={"run_id": str(run_id)},
+            details={"run_id": run_id},
         )
     if len({document_digest(item.run) for item in artifacts}) != 1:
         raise _application_error(
             operation,
             "invalid_request",
             "run ID matches multiple indexed run records",
-            details={"run_id": str(run_id)},
+            details={"run_id": run_id},
         )
     candidates = [
         StageArtifactRef(stage_id=item.stage_id, artifact_name=item.artifact_name)
@@ -1877,7 +1877,7 @@ def _indexed_artifact(
             if absent
             else "artifact selection is ambiguous; supply STAGE.ARTIFACT",
             details={
-                "run_id": str(run_id),
+                "run_id": run_id,
                 "artifacts": [
                     f"{item.stage_id}.{item.artifact_name}" for item in candidates
                 ],
@@ -1908,7 +1908,7 @@ def artifact_policy(
     else:
         root = _root(root, "artifact_policy")
         indexed = _indexed_artifact(root, run_id, artifact, "artifact_policy")
-        with _errors("artifact_policy", run_id=str(run_id)):
+        with _errors("artifact_policy", run_id=run_id):
             selected = set_artifact_policy(indexed, preference, root=root)
     return ArtifactPolicySuccess(artifact=selected, preference=preference)
 
@@ -1938,7 +1938,7 @@ def artifact_status(
     result: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus]
     if run_id is not None:
         indexed = _indexed_artifact(root, run_id, artifact, "artifact_status")
-        with _errors("artifact_status", run_id=str(run_id)):
+        with _errors("artifact_status", run_id=run_id):
             result = artifact_storage(indexed, root=root)
     else:
         page = catalog(root=root).artifacts(query or ArtifactQuery())

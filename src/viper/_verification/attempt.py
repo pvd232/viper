@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -638,7 +638,7 @@ def stage_metric_records(
     refs: tuple[ArtifactRef, ...],
     location: StoredFile,
     fetcher: StorageFetcher | None,
-) -> Iterator[Records]:
+) -> Generator[Records]:
     """Verify one sealed stream before retaining its original owners locally."""
     root = getattr(fetcher, "repository_root", None)
     store = getattr(fetcher, "store", None)
@@ -806,7 +806,7 @@ def _read_measurements(
     if not isinstance(reference.stored_at, StoredFile):
         raise VerificationError("measurement files must use immutable artifact storage")
     measurement_root = f"{root}/attempts/{attempt.attempt_id}/measurements"
-    if not str(reference.stored_at.path).startswith(f"{measurement_root}/"):
+    if not reference.stored_at.path.startswith(f"{measurement_root}/"):
         raise VerificationError("measurement file is outside the canonical run path")
 
     raw = storage.read_resolved_file(reference, fetcher=fetcher)
@@ -942,7 +942,7 @@ def _verify_logs(
             rf"^{re.escape(root)}/attempts/{attempt.attempt_id}/logs/"
             r"([a-z][a-z0-9_]*)\.(stdout|stderr)\.log$"
         )
-        match = log_pattern.fullmatch(str(reference.stored_at.path))
+        match = log_pattern.fullmatch(reference.stored_at.path)
         if match is None or match.group(1) not in permitted_log_stage_ids:
             raise VerificationError(
                 "log file path does not match its attempt and stage"

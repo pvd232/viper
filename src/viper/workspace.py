@@ -59,7 +59,7 @@ class RunWorkspaceLock:
     @classmethod
     def for_run(cls, workspace_root: Path, run_id: RunId) -> RunWorkspaceLock:
         """Select the persistent lock file for one run identity."""
-        return cls(workspace_root.resolve() / str(run_id) / ".active.lock")
+        return cls(workspace_root.resolve() / run_id / ".active.lock")
 
     def acquire(self) -> None:
         """Acquire the run lock immediately or report an active owner."""
@@ -165,7 +165,7 @@ class AttemptWorkspace:
         """Create the canonical directory set for one attempt."""
         if attempt_id < 1:
             raise WorkspaceError("attempt_id must be positive")
-        root = workspace_root.resolve() / str(run_id) / f"attempt-{attempt_id}"
+        root = workspace_root.resolve() / run_id / f"attempt-{attempt_id}"
         root.mkdir(parents=True, exist_ok=False)
         workspace = cls(root)
         for directory in (

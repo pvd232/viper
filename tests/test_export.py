@@ -54,7 +54,7 @@ def test_export_traversal_reads_benchmark_pointers_before_root_attempt() -> None
             self.metric_records = store.metric_records
 
         def __call__(self, location: StorageRef) -> bytes:
-            self.paths.append(str(location.path))
+            self.paths.append(location.path)
             return store.fetch(location)
 
         def read_executable_source(
@@ -84,20 +84,20 @@ def test_export_traversal_reads_benchmark_pointers_before_root_attempt() -> None
         verified.plan.benchmark.test,
         *verified.plan.benchmark.splits.values(),
     )
-    pointer_paths = {str(reference.stored_at.path) for reference in references}
+    pointer_paths = {reference.stored_at.path for reference in references}
     pointers = tuple(
         ArtifactPointer.model_validate(
             parse_yaml_bytes(store.fetch(reference.stored_at))
         )
         for reference in references
     )
-    root_attempt_path = str(resolved_run.attempts[0].stored_at.path)
+    root_attempt_path = resolved_run.attempts[0].stored_at.path
     root_attempt_index = fetcher.paths.index(root_attempt_path)
 
     assert pointer_paths
     assert all(fetcher.paths.index(path) < root_attempt_index for path in pointer_paths)
     assert all(
-        fetcher.paths.index(str(pointer.run.stored_at.path)) < root_attempt_index
+        fetcher.paths.index(pointer.run.stored_at.path) < root_attempt_index
         for pointer in pointers
     )
     assert all(

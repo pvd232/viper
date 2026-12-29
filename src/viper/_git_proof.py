@@ -120,7 +120,7 @@ def verify_git_file_proof(proof: GitFileProof, raw: bytes) -> None:
     verify_resolved_file_bytes(proof.reference, raw)
     try:
         expected = _file_object_id(proof)
-    except (ValueError, UnicodeError) as error:
+    except ValueError as error:
         raise VerificationError("Git source proof is invalid") from error
     algorithm = "sha1" if len(proof.reference.stored_at.commit) == 40 else "sha256"
     if _object_id("blob", raw, algorithm) != expected:
