@@ -105,7 +105,7 @@ notes from the completed result. Run completion invokes capture automatically;
 | `input()` | `ExternalInputDraft` or `InputBinding` | Name a local file with `path=`, or an upstream artifact with `source=`. |
 | `download()` | `StageDraft` | Declare a runner-owned HTTP retrieval stage. |
 | `stage()` | `StageDraft` | Connect a decorated function to config, inputs, outputs, metrics, an objective, and an optional input-root policy. |
-| `factor()` | `FactorDraft` | Declare the permitted levels of one experimental factor. |
+| `factor()` | `FactorDraft` | Declare level IDs as a tuple. The prototype also accepts a mapping of labels to typed values and returns a `Factor[T]`. |
 | `FactorDraft.level()` | `tuple[FactorId, LevelId]` | Select a permitted level while retaining its factor's name. |
 | `matrix()` | `tuple[VariantDraft, ...]` | Build one variant for every factor-level combination. |
 | `variant()` | `VariantDraft` | Declare one reusable stage graph and estimator artifact. |
@@ -166,6 +166,19 @@ stage ID, and output name. Omit
 as a tuple to `experiment(replicates=...)`. Duplicate names are rejected.
 Mappings are also accepted; their keys must agree with explicitly named
 objects. See [the complete declarations](../how-to/variants-and-replicates.md).
+
+The [typed factors prototype](../../examples/typed_factors.py) lets the same
+constructor accept a Boolean or a Boolean factor. A model opts in by inheriting
+`SwitchConfig[Switch]` and declaring each eligible field as `bool | Switch`.
+Carry `Switch` through nested models. The default type is `bool`, so a function
+expecting a concrete configuration rejects the unresolved type in Pyrefly.
+
+Call `draft.factors()` to collect the bindings. Inside the matrix factory,
+call `JobConfig.resolve(draft, levels)` to validate concrete values before
+calling `stage()`. Only direct Boolean fields and nested switch configurations
+participate. Validators that depend on resolved values must run on the
+concrete configuration. The prototype uses Pydantic's generic metadata and
+leaves the frozen plan format unchanged.
 
 For a complete factorial experiment, `matrix(factors, factory)` calls the
 factory once per combination in factor and level declaration order. The

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Literal, TypeVar, overload
+from typing import Annotated, Any, Generic, Literal, Self, overload
 
 from pydantic import (
     BaseModel,
@@ -25,6 +25,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from typing_extensions import TypeVar
 
 from . import keys
 from ._graph import enroll_plan_inputs
@@ -480,11 +481,132 @@ def _new_run_id() -> RunId:
     return TypeAdapter(RunId).validate_python(encoded)
 
 
+_Value = TypeVar("_Value")
+
+
+class Factor(FactorDraft, Generic[_Value]):
+    """Bind immutable values to the level IDs used by the existing matrix API."""
+
+    model_config = ConfigDict(strict=True)
+    values: tuple[_Value, ...]
+
+    @model_validator(mode="after")
+    def _check_values(self) -> Self:
+        if self.factor_id is None or len(self.levels) != len(self.values):
+            raise ValueError("a named factor requires one value per level")
+        if len(set(self.levels)) != len(self.levels):
+            raise ValueError("duplicate factor level")
+        return self
+
+    def select(self, levels: Mapping[FactorId, LevelId]) -> _Value:
+        """Read one assignment, failing on unknown levels or missing factors."""
+        if self.factor_id is None or self.factor_id not in levels:
+            raise ValueError(f"missing factor {self.factor_id!r}")
+        level = levels[self.factor_id]
+        if level not in self.levels:
+            raise ValueError(f"unknown level {level!r} for factor {self.factor_id!r}")
+        return self.values[self.levels.index(level)]
+
+    def __bool__(self) -> bool:
+        """Prevent silent branching on an unresolved factor."""
+        raise TypeError("resolve factors before testing their values")
+
+
+@overload
+def factor(
+    factor_id: FactorId, *, levels: Mapping[LevelId, _Value]
+) -> Factor[_Value]: ...
+
+
+@overload
 def factor(
     factor_id: FactorId | None = None, *, levels: tuple[LevelId, ...]
+) -> FactorDraft: ...
+
+
+def factor(
+    factor_id: FactorId | None = None,
+    *,
+    levels: tuple[LevelId, ...] | Mapping[LevelId, _Value],
 ) -> FactorDraft:
-    """Declare one experimental factor."""
+    """Declare level IDs alone or bind a value to each named level."""
+    if isinstance(levels, Mapping):
+        return Factor(
+            factor_id=factor_id, levels=tuple(levels), values=tuple(levels.values())
+        )
     return FactorDraft(factor_id=factor_id, levels=levels)
+
+
+Switch = TypeVar("Switch", bool, Factor[bool], default=bool)
+
+
+class SwitchConfig(BaseModel, Generic[Switch]):
+    """Specialize only declarations that contain factor assignments.
+
+    Use bool | Switch on a switchable field. The default specialization keeps
+    the concrete schema Boolean. A nested model carries the same parameter.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    def __new__(cls, **fields: object) -> Self:
+        """Select the schema before Pydantic validates the constructor arguments."""
+        if cls.__pydantic_generic_metadata__["parameters"] and any(
+            isinstance(value, Factor)
+            or (isinstance(value, SwitchConfig) and value.is_symbolic)
+            for value in fields.values()
+        ):
+            draft = cls.__class_getitem__(Factor[bool])
+            if not isinstance(draft, type) or not issubclass(draft, cls):
+                raise TypeError("expected a concrete config specialization")
+            return object.__new__(draft)
+        return object.__new__(cls)
+
+    @property
+    def is_symbolic(self) -> bool:
+        """Return whether the constructor selected the draft schema."""
+        return self.__pydantic_generic_metadata__["args"] == (Factor[bool],)
+
+    def factors(self) -> tuple[Factor[bool], ...]:
+        """Discover directly bound switches and coalesce repeated uses by ID."""
+        found: dict[str, Factor[bool]] = {}
+        for _, field in self:
+            if isinstance(field, SwitchConfig):
+                children = field.factors()
+            elif isinstance(field, Factor):
+                children = (field,)
+            else:
+                continue
+            for child in children:
+                name = child.factor_id
+                if name is None or found.setdefault(name, child) != child:
+                    raise ValueError(f"conflicting definitions of factor {name!r}")
+        return tuple(found.values())
+
+    @classmethod
+    def resolve(
+        cls, draft: SwitchConfig[Factor[bool]], levels: Mapping[str, str]
+    ) -> Self:
+        """Rebuild nested concrete configs with all normal validation enabled."""
+        if draft.__pydantic_generic_metadata__["origin"] is not cls:
+            raise TypeError("template belongs to a different config")
+        # Also validate shared bindings when the caller supplies its own levels.
+        draft.factors()
+        return cls.model_validate(_resolve_fields(draft, levels), strict=True)
+
+
+def _resolve_fields(
+    model: SwitchConfig[Factor[bool]], levels: Mapping[str, str]
+) -> dict[str, object]:
+    fields: dict[str, object] = {}
+    for name, value in model:
+        if isinstance(value, Factor):
+            fields[name] = value.select(levels)
+        elif isinstance(value, SwitchConfig) and value.is_symbolic:
+            fields[name] = _resolve_fields(value, levels)
+        else:
+            fields[name] = value
+    return fields
 
 
 MatrixFactory = Callable[[Mapping[FactorId, LevelId]], VariantDraft]

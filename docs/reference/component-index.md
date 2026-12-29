@@ -399,6 +399,7 @@ The examples run separately from the library. Their paths are relative to the [e
 | [reuse.py](../../examples/reuse.py) | Compare default verified reuse with forced computation using real training. |
 | [stages.py](../../examples/stages.py) | Prepare data, compute features, train a model, and write a diagnostic report. |
 | [variants.py](../../examples/variants.py) | Compare training on two or three rows across two replicate seeds. |
+| [typed_factors.py](../../examples/typed_factors.py) | Bind Boolean factors to nested settings and resolve one concrete config per variant. |
 | [workflow_functions.py](../../examples/workflow_functions.py) | CSV preparation and evaluation functions used by the extended examples. |
 
 ## Verification suites
@@ -452,6 +453,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | File | Responsibility |
 | --- | --- |
 | [test_authoring.py](../../tests/test_authoring.py) | Test writing experiment specifications and saving run plans. |
+| [test_factor_configs.py](../../tests/test_factor_configs.py) | Check typed factor assignments and concrete stage configs. |
 | [test_autocast_weight_updates.py](../../tests/test_autocast_weight_updates.py) | Keep updated weights visible throughout worker precision contexts. |
 | [test_benchmark_execution.py](../../tests/test_benchmark_execution.py) | Tests for benchmark execution models and the typed API operation. |
 | [test_benchmark_selection.py](../../tests/test_benchmark_selection.py) | Check benchmark publication, selection, CLI examples and failure recovery. |
