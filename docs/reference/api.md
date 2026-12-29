@@ -167,18 +167,21 @@ as a tuple to `experiment(replicates=...)`. Duplicate names are rejected.
 Mappings are also accepted; their keys must agree with explicitly named
 objects. See [the complete declarations](../how-to/variants-and-replicates.md).
 
-The [typed factors prototype](../../examples/typed_factors.py) lets the same
-constructor accept a Boolean or a Boolean factor. A model opts in by inheriting
-`SwitchConfig[Switch]` and declaring each eligible field as `bool | Switch`.
-Carry `Switch` through nested models. The default type is `bool`, so a function
-expecting a concrete configuration rejects the unresolved type in Pyrefly.
+The [typed factors prototype](../../examples/typed_factors.py) uses one
+`Phase` parameter per configuration. Inherit from `FactorConfig[Phase]` and
+declare a field such as `batch_size: Param[PositiveInt, Phase] = Param(128)`.
+Pass a concrete value or a typed factor to that same constructor. Preserve
+`Phase` on nested configurations. For a categorical factor, annotate its
+values with the field’s literal union so Pyrefly can check the choices.
 
-Call `draft.factors()` to collect the bindings. Inside the matrix factory,
-call `JobConfig.resolve(draft, levels)` to validate concrete values before
-calling `stage()`. Only direct Boolean fields and nested switch configurations
-participate. Validators that depend on resolved values must run on the
-concrete configuration. The prototype uses Pydantic's generic metadata and
-leaves the frozen plan format unchanged.
+Call `draft.factors()` to discover the named factors. Inside the matrix factory,
+`JobConfig.resolve(draft, levels)` validates one concrete configuration for
+`stage()`. Pyrefly distinguishes `JobConfig[Draft]` from the concrete
+`JobConfig`. Pydantic checks every proposed value against its field schema,
+including constraints such as positive batch size. Validators that depend on
+a particular combination should run on resolved values. The prototype uses
+Pydantic generic metadata and supports direct fields and nested configurations.
+The frozen plan format remains unchanged.
 
 For a complete factorial experiment, `matrix(factors, factory)` calls the
 factory once per combination in factor and level declaration order. The

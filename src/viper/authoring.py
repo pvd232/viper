@@ -13,18 +13,20 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Generic, Literal, Self, overload
+from typing import Annotated, Any, Generic, Literal, Self, get_args, overload
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    GetCoreSchemaHandler,
     SerializeAsAny,
     TypeAdapter,
     ValidationInfo,
     field_validator,
     model_validator,
 )
+from pydantic_core import core_schema
 from typing_extensions import TypeVar
 
 from . import keys
@@ -481,10 +483,20 @@ def _new_run_id() -> RunId:
     return TypeAdapter(RunId).validate_python(encoded)
 
 
+class _Resolved:
+    """Default state of a config passed to a stage."""
+
+
+class Draft:
+    """Type marker for a config that still has unresolved factors."""
+
+
+Phase = TypeVar("Phase", _Resolved, Draft, default=_Resolved)
+_Binding = TypeVar("_Binding", default=Draft)
 _Value = TypeVar("_Value")
 
 
-class Factor(FactorDraft, Generic[_Value]):
+class Factor(FactorDraft, Generic[_Value, _Binding]):
     """Bind immutable values to the level IDs used by the existing matrix API."""
 
     model_config = ConfigDict(strict=True)
@@ -537,15 +549,50 @@ def factor(
     return FactorDraft(factor_id=factor_id, levels=levels)
 
 
-Switch = TypeVar("Switch", bool, Factor[bool], default=bool)
+class Param(Generic[_Value, Phase]):
+    """Relate one field's value type to the whole config's resolution state.
 
-
-class SwitchConfig(BaseModel, Generic[Switch]):
-    """Specialize only declarations that contain factor assignments.
-
-    Use bool | Switch on a switchable field. The default specialization keeps
-    the concrete schema Boolean. A nested model carries the same parameter.
+    Pyrefly uses the descriptor setter to infer constructor arguments. Pydantic
+    reads the default from the class and stores validated values on the instance.
     """
+
+    def __init__(self, default: _Value) -> None:
+        """Declare a concrete default."""
+        self.default = default
+
+    @overload
+    def __get__(
+        self: Param[_Value, _Resolved], instance: object, owner: type
+    ) -> _Value: ...
+
+    @overload
+    def __get__(
+        self, instance: object, owner: type
+    ) -> _Value | Factor[_Value, Phase]: ...
+
+    def __get__(self, instance: object, owner: type) -> _Value | Factor[_Value, Phase]:
+        """Provide the default during model class creation."""
+        return self.default
+
+    def __set__(self, instance: object, value: _Value | Factor[_Value, Phase]) -> None:
+        """Describe the constructor input while keeping config fields frozen."""
+        raise AttributeError("config fields are frozen")
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source_type: object, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        """Expose only the original field schema on concrete configurations."""
+        value_type, phase = get_args(source_type)
+        value = handler.generate_schema(value_type)
+        if phase is not Draft:
+            return value
+        binding = Factor.__class_getitem__((value_type, Draft))
+        return core_schema.union_schema([value, handler.generate_schema(binding)])
+
+
+class FactorConfig(BaseModel, Generic[Phase]):
+    """Carry a single draft or resolved state through nested model fields."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
@@ -553,10 +600,10 @@ class SwitchConfig(BaseModel, Generic[Switch]):
         """Select the schema before Pydantic validates the constructor arguments."""
         if cls.__pydantic_generic_metadata__["parameters"] and any(
             isinstance(value, Factor)
-            or (isinstance(value, SwitchConfig) and value.is_symbolic)
+            or (isinstance(value, FactorConfig) and value.is_symbolic)
             for value in fields.values()
         ):
-            draft = cls.__class_getitem__(Factor[bool])
+            draft = cls.__class_getitem__(Draft)
             if not isinstance(draft, type) or not issubclass(draft, cls):
                 raise TypeError("expected a concrete config specialization")
             return object.__new__(draft)
@@ -565,13 +612,13 @@ class SwitchConfig(BaseModel, Generic[Switch]):
     @property
     def is_symbolic(self) -> bool:
         """Return whether the constructor selected the draft schema."""
-        return self.__pydantic_generic_metadata__["args"] == (Factor[bool],)
+        return self.__pydantic_generic_metadata__["args"] == (Draft,)
 
-    def factors(self) -> tuple[Factor[bool], ...]:
-        """Discover directly bound switches and coalesce repeated uses by ID."""
-        found: dict[str, Factor[bool]] = {}
+    def factors(self) -> tuple[FactorDraft, ...]:
+        """Discover directly bound factors and coalesce repeated uses by ID."""
+        found: dict[str, FactorDraft] = {}
         for _, field in self:
-            if isinstance(field, SwitchConfig):
+            if isinstance(field, FactorConfig):
                 children = field.factors()
             elif isinstance(field, Factor):
                 children = (field,)
@@ -584,9 +631,7 @@ class SwitchConfig(BaseModel, Generic[Switch]):
         return tuple(found.values())
 
     @classmethod
-    def resolve(
-        cls, draft: SwitchConfig[Factor[bool]], levels: Mapping[str, str]
-    ) -> Self:
+    def resolve(cls, draft: FactorConfig[Draft], levels: Mapping[str, str]) -> Self:
         """Rebuild nested concrete configs with all normal validation enabled."""
         if draft.__pydantic_generic_metadata__["origin"] is not cls:
             raise TypeError("template belongs to a different config")
@@ -596,13 +641,13 @@ class SwitchConfig(BaseModel, Generic[Switch]):
 
 
 def _resolve_fields(
-    model: SwitchConfig[Factor[bool]], levels: Mapping[str, str]
+    model: FactorConfig[Draft], levels: Mapping[str, str]
 ) -> dict[str, object]:
     fields: dict[str, object] = {}
     for name, value in model:
         if isinstance(value, Factor):
             fields[name] = value.select(levels)
-        elif isinstance(value, SwitchConfig) and value.is_symbolic:
+        elif isinstance(value, FactorConfig) and value.is_symbolic:
             fields[name] = _resolve_fields(value, levels)
         else:
             fields[name] = value

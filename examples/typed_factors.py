@@ -4,12 +4,14 @@ This CPU fixture writes the settings it receives. No model or dataset is needed.
 """
 
 from collections.abc import Mapping
+from typing import Literal
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, PositiveFloat, PositiveInt
 
 from viper.authoring import (
-    Switch,
-    SwitchConfig,
+    FactorConfig,
+    Param,
+    Phase,
     VariantDraft,
     expand,
     experiment,
@@ -24,19 +26,24 @@ from viper.outputs import output
 from viper.roles import DataRole
 from viper.stages import StageContext, build
 
-
-class TeacherUpdates(SwitchConfig[Switch]):
-    """Allow Boolean factors on individual loss switches."""
-
-    use_direct_loss: bool | Switch = True
-    use_retrieval_loss: bool | Switch = True
+Sampling = Literal["all", "farthest"]
 
 
-class JobConfig(SwitchConfig[Switch], BuildConfig):
+class TeacherUpdates(FactorConfig[Phase]):
+    """Use one type parameter for every field that can vary."""
+
+    use_direct_loss: Param[bool, Phase] = Param(True)
+    use_retrieval_loss: Param[bool, Phase] = Param(True)
+    batch_size: Param[PositiveInt, Phase] = Param(128)
+    learning_rate: Param[PositiveFloat, Phase] = Param(0.001)
+    sampling: Param[Sampling, Phase] = Param("farthest")
+
+
+class JobConfig(FactorConfig[Phase], BuildConfig):
     """Keep the teacher's type parameter visible through the outer config."""
 
     model_config = ConfigDict(extra="forbid")
-    teacher: TeacherUpdates[Switch]
+    teacher: TeacherUpdates[Phase]
 
 
 DIRECT = factor("direct", levels={"on": True, "off": False})

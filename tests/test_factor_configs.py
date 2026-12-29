@@ -13,12 +13,14 @@ from examples.typed_factors import (
     DESIGN,
     DIRECT,
     JobConfig,
+    Sampling,
     TeacherUpdates,
     write_settings,
 )
 from viper import _subprocess as subprocess
 from viper.authoring import (
     ComputationDraft,
+    Draft,
     Factor,
     _compile_variant,
     factor,
@@ -31,7 +33,7 @@ from viper.roles import DataRole
 def test_typed_constructor() -> None:
     """Make a loss setting a plain bool again at the training boundary."""
     assert_type(DIRECT, Factor[bool])
-    assert_type(CONFIG, JobConfig[Factor[bool]])
+    assert_type(CONFIG, JobConfig[Draft])
     assert_type(CONFIG.teacher.use_direct_loss, bool | Factor[bool])
     plain = TeacherUpdates(use_direct_loss=False)
     assert_type(plain, TeacherUpdates)
@@ -48,6 +50,49 @@ def test_typed_constructor() -> None:
     assert resolved.teacher == TeacherUpdates(use_retrieval_loss=False)
     assert JobConfig.model_validate_json(resolved.model_dump_json()) == resolved
     assert "Factor" not in json.dumps(JobConfig.model_json_schema())
+
+
+def test_one_phase_for_mixed_fields() -> None:
+    """Infer one draft type and preserve each concrete field through nesting."""
+    batches = factor("batch", levels={"small": 64, "large": 128})
+    rates = factor("rate", levels={"low": 0.001, "high": 0.002})
+    sampling: Factor[Sampling] = factor(
+        "sampling", levels={"full": "all", "subset": "farthest"}
+    )
+    teacher = TeacherUpdates(
+        use_direct_loss=DIRECT,
+        batch_size=batches,
+        learning_rate=rates,
+        sampling=sampling,
+    )
+    assert_type(teacher, TeacherUpdates[Draft])
+    assert_type(teacher.batch_size, int | Factor[int])
+    assert_type(teacher.learning_rate, float | Factor[float])
+    assert_type(teacher.sampling, Sampling | Factor[Sampling])
+    draft = JobConfig(teacher=teacher)
+    assert_type(draft, JobConfig[Draft])
+    assert len(draft.factors()) == 4
+    values = {"direct": "off", "batch": "small", "rate": "high", "sampling": "full"}
+    ready = JobConfig.resolve(draft, values)
+    assert_type(ready.teacher.use_direct_loss, bool)
+    assert_type(ready.teacher.batch_size, int)
+    assert_type(ready.teacher.learning_rate, float)
+    assert_type(ready.teacher.sampling, Sampling)
+    assert ready.teacher == TeacherUpdates(
+        use_direct_loss=False, batch_size=64, learning_rate=0.002, sampling="all"
+    )
+    assert JobConfig.model_validate_json(ready.model_dump_json()) == ready
+
+
+def test_reject_invalid_level_before_selection() -> None:
+    """Check even unselected levels against the declared numeric constraints."""
+    rates = factor("rate", levels={"low": 0.001, "invalid": -0.002})
+    with pytest.raises(ValidationError, match="greater than 0"):
+        TeacherUpdates(learning_rate=rates)
+    with pytest.raises(ValidationError, match="literal_error"):
+        TeacherUpdates[Draft].model_validate(
+            {"sampling": factor("sampling", levels={"a": "all", "b": "invalid"})}
+        )
 
 
 def test_concrete_matrix() -> None:
@@ -114,10 +159,16 @@ def train(config: JobConfig) -> bool:
     return config.teacher.use_direct_loss
 
 WIDTH = factor("width", levels={"small": 64, "large": 256})
+RATES = factor("rate", levels={"low": 0.01, "high": 0.1})
+INVALID = factor("sampling", levels={"ok": "all", "bad": "random"})
 """
     bad_type = "bad-argument-type"
     cases = {
         "TeacherUpdates(use_direct_loss=WIDTH)": bad_type,
+        "TeacherUpdates(sampling=INVALID)": bad_type,
+        "TeacherUpdates(batch_size=RATES)": bad_type,
+        "TeacherUpdates(learning_rate=DIRECT)": bad_type,
+        "train(JobConfig(teacher=TeacherUpdates(batch_size=WIDTH)))": bad_type,
         "TeacherUpdates(use_dirct_loss=DIRECT)": "unexpected-keyword",
         "train(CONFIG)": bad_type,
         "train(JobConfig(teacher=TeacherUpdates(use_direct_loss=DIRECT)))": bad_type,
