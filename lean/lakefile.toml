@@ -27,20 +27,20 @@ name = "Methods"
 [[lean_lib]]
 name = "Probe"
 
-[[lean_exe]]
-name = "probe"
-root = "Main"
-
-[[lean_exe]]
-name = "verifyPortableOutput"
-root = "VerifyPortableOutput"
-
 # Register the standalone test readers for the normal build and kernel replay.
 [[lean_lib]]
 name = "CheckReaders"
 roots = [
-  "CheckCore", "CheckCoordinates", "CheckExpansions", "CheckGeometry", "CheckMapping", "CheckRational",
-  "CheckReductions", "CheckSelection", "CheckSeries", "CheckTreeSchema",
+  "CheckCore",
+  "CheckCoordinates",
+  "CheckExpansions",
+  "CheckGeometry",
+  "CheckMapping",
+  "CheckRational",
+  "CheckReductions",
+  "CheckSelection",
+  "CheckSeries",
+  "CheckTreeSchema",
 ]
 
 [[lean_lib]]
@@ -49,6 +49,14 @@ name = "Ontology"
 # Build the audit's complete import graph in clean checkouts.
 [[lean_lib]]
 name = "VerifyAxioms"
+
+[[lean_exe]]
+name = "probe"
+root = "Main"
+
+[[lean_exe]]
+name = "verifyPortableOutput"
+root = "VerifyPortableOutput"
 
 [[lean_exe]]
 name = "verifyScreen"

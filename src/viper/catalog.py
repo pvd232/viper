@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -320,7 +320,7 @@ def _digests(value: object) -> tuple[str, ...]:
         value = value.model_dump(mode="json")
     if isinstance(value, dict):
         found = [
-            str(item)
+            item
             for key, item in value.items()
             if key == "sha256" and isinstance(item, str)
         ]
@@ -558,7 +558,7 @@ def connect_catalog_reader(path: Path, *, recover: bool = False) -> sqlite3.Conn
 
 
 @contextmanager
-def _catalog_writer(path: Path) -> Iterator[sqlite3.Connection]:
+def _catalog_writer(path: Path) -> Generator[sqlite3.Connection]:
     """Commit one catalog update using SQLite's transaction and writer lock."""
     _check_catalog_files(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -663,7 +663,7 @@ def _write_run_source(
         for item in artifact.files:
             connection.execute(
                 "INSERT INTO files VALUES (?, ?, ?)",
-                (key, str(artifact.artifact_name), item.file.sha256),
+                (key, artifact.artifact_name, item.file.sha256),
             )
     for measurement in _measurement_rows(source, records, root):
         connection.execute(
@@ -686,7 +686,7 @@ def _write_run_source(
                 key_sha256,
                 key,
                 candidate.completed_at.isoformat(),
-                str(row.run_id),
+                row.run_id,
                 candidate.attempt_id,
                 candidate.model_dump_json(),
             ),
@@ -1095,7 +1095,7 @@ class Catalog:
             ),
             key=lambda item: (
                 item.completed_at,
-                str(item.run_id),
+                item.run_id,
                 document_digest(item.run),
             ),
             reverse=query.newest_first,
@@ -1136,9 +1136,9 @@ class Catalog:
                     if query.newest_first
                     else ()
                 ),
-                str(item.run_id),
-                str(item.stage_id),
-                str(item.artifact_name),
+                item.run_id,
+                item.stage_id,
+                item.artifact_name,
                 document_digest(item.run),
             ),
             reverse=query.newest_first,
@@ -1178,9 +1178,9 @@ class Catalog:
                     if query.newest_first
                     else ()
                 ),
-                str(item.run_id),
-                str(item.stage_id),
-                str(item.metric_id),
+                item.run_id,
+                item.stage_id,
+                item.metric_id,
                 item.epoch is None,
                 -1 if item.epoch is None else item.epoch,
                 item.step is None,
@@ -1224,8 +1224,8 @@ class Catalog:
                     if query.newest_first
                     else ()
                 ),
-                str(item.benchmark_id),
-                str(runs[document_digest(item.run)].run_id),
+                item.benchmark_id,
+                runs[document_digest(item.run)].run_id,
                 document_digest(item.result),
             ),
             reverse=query.newest_first,

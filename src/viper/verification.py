@@ -1247,9 +1247,9 @@ def select_artifact_in_run(
             raise VerificationError(
                 "artifact pointer benchmark result is outside the canonical run path"
             )
-        if benchmark_result.status != "passed":
+        if benchmark_result.status not in ("verified", "passed"):
             raise VerificationError(
-                "artifact pointer benchmark result must have passed"
+                "artifact pointer benchmark result must be verified or passed"
             )
         if (
             benchmark_result.run.sha256 != pointer.run.sha256

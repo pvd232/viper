@@ -808,7 +808,10 @@ The pointer preserves the producer identity. VIPER verifies it again on
 selection and retrieves the payload on demand. Use saved cloud run references
 for cross-workspace retrieval.
 
-A benchmarked estimator requires passed benchmark evidence. VIPER discovers
+To reuse a benchmarked estimator, supply confirmation for the same run.
+VIPER accepts `verified` when the benchmark checks reproducibility alone and
+`passed` when the benchmark also specifies performance criteria.
+Missing or failed confirmation prevents reuse. VIPER discovers
 the registered canonical result when available. You can also supply its exact
 reference with `benchmark_result=`. Diagnostic outputs remain terminal.
 
