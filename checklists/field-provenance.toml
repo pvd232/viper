@@ -84,48 +84,18 @@ and publication verification after the writer has been removed. Expect
 retention 2/3, exclusion 1/3, quotient 2, and two edges with the same
 source occurrence and different receiving arguments.'''
 commands = [
-'''
+  '''
 source .venv/bin/activate
 command -v python
 export PYTHONPATH="$PWD/src"
 python -m pytest -q --tb=short tests/test_store_records.py''',
-'''
+  '''
 source .venv/bin/activate
 command -v python
 export PYTHONPATH="$PWD/../viper-numpy/src:$PWD/src"
 python scripts/export_metrics.py
 python -m pytest -q --tb=short tests/programs/test_metric_document_transfer.py tests/programs/test_spec_stage.py'''
 ]
-
-[[steps]]
-id = "FP-01"
-gate = 1
-title = "Generalize field selection"
-owner = "Result API"
-prerequisite = "Existing issued records"
-status = "Tested, review open"
-evidence = "Original field references and unchanged ordinary values, FP-T01, FP-T02, FP-T04, FP-T05"
-checks = ["FP-T01", "FP-T02", "FP-T04", "FP-T05"]
-
-[[steps]]
-id = "FP-02"
-gate = 1
-title = "Establish one authoritative field resolver"
-owner = "Evidence reader"
-prerequisite = "FP-01"
-status = "Tested, review open"
-evidence = "Exact recovery and incompatible type rejections, FP-T02, FP-T03, FP-T06 through FP-T09"
-checks = ["FP-T02", "FP-T03", "FP-T06", "FP-T07", "FP-T08", "FP-T09"]
-
-[[steps]]
-id = "FP-03"
-gate = 1
-title = "Unify computation input binding"
-owner = "Compiler and BAMI"
-prerequisite = "FP-02"
-status = "Tested, review open"
-evidence = "Sealed policy, equal literal rejection, one-parent policy, two distinct argument edges and exact ratio, FP-T02 through FP-T04, FP-T06, FP-T09, FP-T10"
-checks = ["FP-T02", "FP-T03", "FP-T04", "FP-T06", "FP-T09", "FP-T10"]
 
 [[gates]]
 id = 2
@@ -145,38 +115,18 @@ literals, a rounded third, forged or nested selectors, wrong sources,
 changed argument order and a zero denominator. Check both evaluation
 and subsequent replay of modified evidence.'''
 commands = [
-'''
+  '''
 source .venv/bin/activate
 command -v python
 export PYTHONPATH="$PWD/src"
 python -m pytest -q --tb=short tests/test_verification.py -k 'stage_dependencies or trust_on_each_project_edge or direct_eval_measurements or stage_receipts_require_the_original_occurrences'
 python -m pytest -q --tb=short tests/test_metric_stage_public.py -k 'registered or unused'''',
-'''
+  '''
 source .venv/bin/activate
 command -v python
 export PYTHONPATH="$PWD/../viper-numpy/src:$PWD/src"
 python -m pytest -q --tb=short tests/programs/test_field_provenance.py tests/programs/test_failed_attempt.py tests/programs/test_publication_evidence.py'''
 ]
-
-[[steps]]
-id = "FP-04"
-gate = 2
-title = "Generalize stage dependency verification"
-owner = "Attempt verifier"
-prerequisite = "FP-03"
-status = "Tested, review open"
-evidence = "One successful stage attempt and its declarations, exact edge reconstruction, FP-T01, FP-T04, FP-T05, FP-T09 through FP-T13"
-checks = ["FP-T01", "FP-T04", "FP-T05", "FP-T09", "FP-T10", "FP-T11", "FP-T12", "FP-T13"]
-
-[[steps]]
-id = "FP-05"
-gate = 2
-title = "Replace computation-specific publication replay"
-owner = "Publication and export"
-prerequisite = "FP-04"
-status = "Tested, review open"
-evidence = "Successful replay after relocation plus every missing or substituted evidence rejection, FP-T05, FP-T12, FP-T13, FP-T15, FP-T16"
-checks = ["FP-T05", "FP-T12", "FP-T13", "FP-T15", "FP-T16"]
 
 [[gates]]
 id = 3
@@ -211,7 +161,7 @@ VIPER, run `python tools/verify_field_provenance.py --reports /path/to/*.xml`.
 Every named test must appear in a passing report. The report audit checks
 test coverage separately from the decision and proof review.'''
 commands = [
-'''
+  '''
 source .venv/bin/activate
 command -v python
 export PYTHONPATH="$PWD/src"
@@ -226,6 +176,56 @@ python tools/benchmark_field_provenance.py "$scratch/pytest"
 python tools/verify_field_provenance.py
 python ~/.agents/skills/contract-traceability/scripts/audit.py evidence/field-provenance/review/initial/review.json --root .'''
 ]
+
+[[steps]]
+id = "FP-01"
+gate = 1
+title = "Generalize field selection"
+owner = "Result API"
+prerequisite = "Existing issued records"
+status = "Tested, review open"
+evidence = "Original field references and unchanged ordinary values, FP-T01, FP-T02, FP-T04, FP-T05"
+checks = ["FP-T01", "FP-T02", "FP-T04", "FP-T05"]
+
+[[steps]]
+id = "FP-02"
+gate = 1
+title = "Establish one authoritative field resolver"
+owner = "Evidence reader"
+prerequisite = "FP-01"
+status = "Tested, review open"
+evidence = "Exact recovery and incompatible type rejections, FP-T02, FP-T03, FP-T06 through FP-T09"
+checks = ["FP-T02", "FP-T03", "FP-T06", "FP-T07", "FP-T08", "FP-T09"]
+
+[[steps]]
+id = "FP-03"
+gate = 1
+title = "Unify computation input binding"
+owner = "Compiler and BAMI"
+prerequisite = "FP-02"
+status = "Tested, review open"
+evidence = "Sealed policy, equal literal rejection, one-parent policy, two distinct argument edges and exact ratio, FP-T02 through FP-T04, FP-T06, FP-T09, FP-T10"
+checks = ["FP-T02", "FP-T03", "FP-T04", "FP-T06", "FP-T09", "FP-T10"]
+
+[[steps]]
+id = "FP-04"
+gate = 2
+title = "Generalize stage dependency verification"
+owner = "Attempt verifier"
+prerequisite = "FP-03"
+status = "Tested, review open"
+evidence = "One successful stage attempt and its declarations, exact edge reconstruction, FP-T01, FP-T04, FP-T05, FP-T09 through FP-T13"
+checks = ["FP-T01", "FP-T04", "FP-T05", "FP-T09", "FP-T10", "FP-T11", "FP-T12", "FP-T13"]
+
+[[steps]]
+id = "FP-05"
+gate = 2
+title = "Replace computation-specific publication replay"
+owner = "Publication and export"
+prerequisite = "FP-04"
+status = "Tested, review open"
+evidence = "Successful replay after relocation plus every missing or substituted evidence rejection, FP-T05, FP-T12, FP-T13, FP-T15, FP-T16"
+checks = ["FP-T05", "FP-T12", "FP-T13", "FP-T15", "FP-T16"]
 
 [[steps]]
 id = "FP-06"
