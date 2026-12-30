@@ -490,7 +490,7 @@ def _native(
     if sparse:
         cols = np.empty(0, np.int64)
     else:
-        del counts
+        counts = None
         aligned = orders >= x.shift
         cols = np.concatenate(
             (np.flatnonzero(aligned), np.flatnonzero(~aligned))
@@ -507,7 +507,7 @@ def _native(
         "matrix": np.float64,
     }[x.mode]
     data = np.empty((2 if wide else x.planes, r, x.bulk), dtype=dtype)
-    if sparse:
+    if counts is not None:
         tail = np.empty(entries, np.int64)
         tail[0] = 0
         np.cumsum(counts, dtype=np.int64, out=tail[1 : r + 1])
@@ -568,7 +568,7 @@ def prepared_panel(
     ):
         raise VerificationError("invalid packed dot schedule")
     # Every product, partial sum and reordered sum is within this same envelope.
-    peak = max(abs(int(x)) for row in rows for x in row)
+    peak = max(abs(x) for row in rows for x in row)
     bound = n * peak**2
     if peak > _I64 or bound > _I128:
         return None

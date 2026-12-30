@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import RLock
@@ -432,7 +432,7 @@ class RunFetcher:
             return VerifiedObjectCache.observe_path(reference, path)
 
     @contextmanager
-    def open(self, reference: ResolvedFileRef) -> Iterator[BinaryIO]:
+    def open(self, reference: ResolvedFileRef) -> Generator[BinaryIO]:
         """Open checked bytes while this fetcher's reader protection is active."""
         # path() acquires the existing workflow/standalone reader hold before
         # materializing anything. Do not expose a filename through the stream.

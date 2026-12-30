@@ -6,7 +6,7 @@ import os
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol, TypeVar, cast, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
 import yaml
 
@@ -52,7 +52,6 @@ from ..references import (
     StoredFile,
     is_cloud_file,
     is_local_file,
-    mismatch,
     resolve_snapshot_file_ref,
     same_git_repository,
 )
@@ -63,8 +62,6 @@ from ..runs import AttemptFile, RunAttempt, RunPlan, RunResult
 from ..serialization import document_digest, parse_yaml_bytes
 from ..storage import LocalStoreError, local_artifact_store
 from .paths import run_root
-
-_Record = TypeVar("_Record")
 
 
 class RecordResolver:
@@ -82,12 +79,12 @@ class RecordResolver:
             tuple[ResolvedFileRef | StageResultRef | StorageRef, object], object
         ] = {}
 
-    def resolve(
+    def resolve[Record](
         self,
         reference: ResolvedFileRef | StageResultRef | StorageRef,
-        decode: Callable[[object], _Record],
+        decode: Callable[[object], Record],
         error: str,
-    ) -> _Record:
+    ) -> Record:
         """Decode the selected record; callers verify its dependencies."""
         key = (reference, decode)
         if key not in self._records:
@@ -114,7 +111,7 @@ class RecordResolver:
                 raise
             except (yaml.YAMLError, ValueError) as exc:
                 raise VerificationError(error) from exc
-        return cast(_Record, self._records[key])
+        return cast(Record, self._records[key])
 
 
 _ARTIFACT_VALIDATION_CACHE: dict[
@@ -448,7 +445,7 @@ def read_snapshot_file(
 
 
 def snapshot_artifact_files(
-    stage: StageResultRef,
+    snapshot: StageResultSnapshotRef,
     artifact: ResolvedArtifact,
     *,
     fetcher: StorageFetcher | None = None,
@@ -475,7 +472,7 @@ def snapshot_artifact_files(
         declared_paths = tuple(member.file.path for member in artifact.members)
         published_paths = tuple(
             path
-            for path in list_snapshot_files(stage.snapshot, fetcher=fetcher)
+            for path in list_snapshot_files(snapshot, fetcher=fetcher)
             if path.startswith(f"{bundle_root}/")
         )
         if published_paths != declared_paths:
@@ -493,44 +490,40 @@ def verify_snapshot_file(
     snapshot: StageResultSnapshotRef,
     reference: SnapshotFileRef,
     *,
-    fetcher: StorageFetcher | None = None,
+    fetcher: _FilePathReader,
 ) -> VerifiedSnapshotFile:
-    """Verify a file without loading its payload when a checked path is available."""
-    if isinstance(fetcher, _FilePathReader):
-        observer = getattr(fetcher, "observe_snapshot", None)
-        if observer is not None:
-            observer(snapshot, reference)
-        try:
-            path = fetcher.path(resolve_snapshot_file_ref(snapshot, reference))
-        except VerificationError:
-            raise
-        except Exception as exc:
-            raise VerificationError(
-                "artifact.representation: snapshot file is unavailable: "
-                f"{reference.path}"
-            ) from exc
-        return VerifiedSnapshotFile(reference=reference, local_path=path)
-    return VerifiedSnapshotFile(
-        reference=reference,
-        content=read_snapshot_file(snapshot, reference, fetcher=fetcher),
-    )
+    """Verify a file without loading its payload when a checked path is available ."""
+    observer = getattr(fetcher, "observe_snapshot", None)
+    if observer is not None:
+        observer(snapshot, reference)
+    try:
+        path = fetcher.path(resolve_snapshot_file_ref(snapshot, reference))
+    except VerificationError:
+        raise
+    except Exception as exc:
+        raise VerificationError(
+            f"artifact.representation: snapshot file is unavailable: {reference.path}"
+        ) from exc
+    return VerifiedSnapshotFile(reference=reference, local_path=path)
 
 
 def verify_snapshot_artifact(
-    stage: StageResultRef,
+    snapshot: StageResultSnapshotRef,
     artifact: ResolvedArtifact,
     *,
     data_role: DataRole,
-    fetcher: StorageFetcher | None = None,
+    fetcher: StorageFetcher | None,
 ) -> VerifiedArtifact:
     """Verify every file representing one artifact in a stage snapshot."""
-    references = snapshot_artifact_files(stage, artifact, fetcher=fetcher)
+    if not isinstance(fetcher, _FilePathReader):
+        raise VerificationError("artifact verification requires path capable reader")
+    references = snapshot_artifact_files(snapshot, artifact, fetcher=fetcher)
 
     resolved_references = tuple(
-        resolve_snapshot_file_ref(stage.snapshot, reference) for reference in references
+        resolve_snapshot_file_ref(snapshot, reference) for reference in references
     )
     verified_files = tuple(
-        verify_snapshot_file(stage.snapshot, reference, fetcher=fetcher)
+        verify_snapshot_file(snapshot, reference, fetcher=fetcher)
         for reference in references
     )
     return VerifiedArtifact(
@@ -545,7 +538,7 @@ def load_verified_artifact(
     run: RunPlan,
     declaration: OutputSpec,
     artifact_name: ArtifactName,
-    artifact: VerifiedArtifact,
+    verified: VerifiedArtifact,
     *,
     policy: VerificationPolicy,
     fetcher: StorageFetcher | None = None,
@@ -562,17 +555,11 @@ def load_verified_artifact(
     loader_reference = declaration.loader
     if loader_reference is None:
         if artifact_name == keys.RESUME_STATE or not isinstance(
-            artifact.artifact, ResolvedSingleFileArtifact
+            verified.artifact, ResolvedSingleFileArtifact
         ):
             raise VerificationError("this output requires an explicit loader")
-        (file,) = artifact.files
-        expected = artifact.artifact.file
-        if file.local_path is not None:
-            observe(expected, file.local_path)
-        elif file.content is None or mismatch(
-            file.content, expected.bytes, expected.sha256
-        ):
-            raise VerificationError("file content differs from the saved artifact")
+        (file,) = verified.files
+        observe(verified.artifact.file, file.local_path)
         return "artifact.loadability"
 
     loader_location = GitFileRef(
@@ -602,7 +589,7 @@ def load_verified_artifact(
                 verified_file.reference.sha256,
                 verified_file.reference.bytes,
             )
-            for verified_file in artifact.files
+            for verified_file in verified.files
         ),
     )
     cached = _ARTIFACT_VALIDATION_CACHE.get(cache_key)
@@ -612,21 +599,16 @@ def load_verified_artifact(
     with tempfile.TemporaryDirectory(prefix="viper-artifact-") as directory:
         root = Path(directory)
         members = []
-        for index, (name, file) in enumerate(
-            zip(artifact_members(artifact.artifact), artifact.files, strict=True)
+        for name, file in zip(
+            artifact_members(verified.artifact), verified.files, strict=True
         ):
-            path = file.local_path
-            if path is None:
-                assert file.content is not None
-                path = root / f"member-{index}"
-                path.write_bytes(file.content)
             identity = ReuseFileIdentity(
                 relative_path=name,
                 sha256=file.reference.sha256,
                 bytes=file.reference.bytes,
             )
-            observed = observe(identity, path)
-            members.append((identity, (path, observed)))
+            observed = observe(identity, file.local_path)
+            members.append((identity, (file.local_path, observed)))
 
         materialized_loader = root / loader_reference.path
         materialized_loader.parent.mkdir(parents=True, exist_ok=True)

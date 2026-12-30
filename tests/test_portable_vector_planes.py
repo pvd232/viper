@@ -35,7 +35,8 @@ def _check(a, op, expected):
     answer = plan.run()
     assert isinstance(answer, np.ndarray) and answer.tobytes() == target.tobytes()
     answer[:] = 7
-    assert np.array_equal(plan.run(), target)
+    fresh = plan.run()
+    assert isinstance(fresh, np.ndarray) and np.array_equal(fresh, target)
 
 
 @_native
@@ -89,7 +90,9 @@ def test_concurrent_reduction():
     assert plan.route == "planes64-mean"
     with ThreadPoolExecutor(3) as pool:
         xs = list(pool.map(lambda _: plan.run(), range(6)))
-    assert all(isinstance(x, np.ndarray) and np.array_equal(x, xs[0]) for x in xs)
+    first = xs[0]
+    assert isinstance(first, np.ndarray)
+    assert all(isinstance(x, np.ndarray) and np.array_equal(x, first) for x in xs)
     assert len({id(x) for x in xs}) == len(xs)
 
 

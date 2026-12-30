@@ -90,6 +90,8 @@ inductive,SeriesOp,definition,lean/Portable/SeriesDecoder.lean,legacy,preserved
 structure,SeriesFormula,definition,lean/Portable/SeriesDecoder.lean,legacy,preserved
 structure,Stage,definition,lean/StageProvenance.lean,legacy,preserved
 inductive,Completion,provenance,lean/StageProvenance.lean,legacy,preserved
+structure,MetricDecl,application,lean/StageProvenance.lean,stage reuse,frozen metric declaration
+structure,InputDecl,application,lean/StageProvenance.lean,stage reuse,frozen input declaration
 inductive,Json,representation,lean/Wire.lean,legacy,preserved
 structure,Scope,authorization,lean/Wire.lean,legacy,preserved
 structure,Input,application,lean/Wire.lean,legacy,preserved

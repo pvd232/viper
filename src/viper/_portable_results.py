@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 from pathlib import Path
@@ -38,7 +38,7 @@ Subject = o.Result | o.ReferenceResult | o.Application
 
 
 @contextmanager
-def _catalog(*, write: bool = False) -> Iterator[o.Records]:
+def _catalog(*, write: bool = False) -> Generator[o.Records]:
     """Authenticate each request against one consistent local snapshot."""
     try:
         with o.Records.transaction(ArtifactStore().registry, write=write) as records:

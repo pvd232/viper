@@ -813,6 +813,12 @@ run_cmd do
     ``Bami.entry_exact_source,
     -- Reuse a prepared call while keeping every authorized occurrence.
     ``StageProvenance.invocations_iff,
+    ``StageProvenance.different_attempt_results,
+    ``StageProvenance.required_sound,
+    ``StageProvenance.required_complete,
+    ``StageProvenance.required_rename,
+    ``StageProvenance.resultPair_correct,
+    ``StageProvenance.native_required_iff,
     ``Diagnostic.repeat_eq,
     ``Diagnostic.replacement_iff,
     ``Diagnostic.compareAll_iff,

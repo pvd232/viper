@@ -239,11 +239,7 @@ def publish_attempt_files(
     )
     journal_file = references[journal_path]
     return (
-        JournalFile.at(
-            sha256=journal_file.sha256,
-            bytes=journal_file.bytes,
-            stored_at=journal_file.stored_at,
-        ),
+        JournalFile.from_file(journal_file),
         tuple(
             reference
             for path, reference in references.items()
@@ -276,11 +272,7 @@ def write_attempt_document(
         {relative_path: raw},
         destination=destination if current_session() is None else None,
     )[relative_path]
-    return AttemptFile.at(
-        sha256=reference.sha256,
-        bytes=reference.bytes,
-        stored_at=reference.stored_at,
-    )
+    return AttemptFile.from_file(reference)
 
 
 def publish_invocation_receipt(
@@ -294,11 +286,7 @@ def publish_invocation_receipt(
     reference = ArtifactStore(root).write(
         {path: raw}, destination=destination if current_session() is None else None
     )[path]
-    return InvocationFile.at(
-        sha256=reference.sha256,
-        bytes=reference.bytes,
-        stored_at=reference.stored_at,
-    )
+    return InvocationFile.from_file(reference)
 
 
 def publish_terminal_result(
@@ -320,9 +308,7 @@ def publish_terminal_result(
         {relative_path: raw},
         destination=destination if current_session() is None else None,
     )[relative_path]
-    reference = RunFile.at(
-        sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
-    )
+    reference = RunFile.from_file(published)
     persist_terminal_reference(
         terminal_path, reference, replace_existing=replace_existing
     )

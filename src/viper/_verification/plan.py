@@ -815,7 +815,7 @@ def verify_stage_plan(
 
         artifact_root = f"{run_root(run)}/artifacts/"
         for artifact_name, artifact in spec.outputs.items():
-            if not str(artifact.path).startswith(artifact_root):
+            if not artifact.path.startswith(artifact_root):
                 raise VerificationError(
                     f"artifact {artifact_name!r} of stage {stage.stage_id!r} "
                     "is outside the canonical run artifact root"

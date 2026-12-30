@@ -332,9 +332,7 @@ def execute_stage_process(
                 )
             )
         bound[name] = tuple(members)
-    attempt_root = (
-        root / ".viper/workspaces" / str(run.run_id) / f"attempt-{attempt_id}"
-    )
+    attempt_root = root / ".viper/workspaces" / run.run_id / f"attempt-{attempt_id}"
     physical_output_paths = _resolved_output_paths(
         root,
         attempt_output_paths(

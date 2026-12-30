@@ -48,6 +48,9 @@ Install GNU Make for the repository targets. On Ubuntu use
 
 Install [Elan](https://lean-lang.org/install/) for the compiled checker tests.
 The [toolchain file](lean/lean-toolchain) selects the Lean release.
+Run `make stage-reuse` from the repository root after setup or after changing
+`StageProvenance.lean`. This builds the native decision used by stages that
+share certified results. Installed wheels already contain the library.
 Run these checks from the repository root with the environment active.
 
 | When | Command | What it does |

@@ -9,11 +9,10 @@ import subprocess as _stdlib_subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from ._local_scope import LOCAL_SCOPE_ENV, local_scope_root
 
-_Text = TypeVar("_Text", str, bytes)
 _BRIDGE_ARGUMENT = "--viper-spawn-bridge"
 
 
@@ -86,7 +85,7 @@ def _bridge_command(
     )
 
 
-class Popen(_stdlib_subprocess.Popen[_Text]):
+class Popen[Text: (str, bytes)](_stdlib_subprocess.Popen[Text]):
     """Start a child through the macOS spawn bridge or the native platform path."""
 
     def __init__(
@@ -125,15 +124,15 @@ class Popen(_stdlib_subprocess.Popen[_Text]):
         self.args = original_arguments
 
 
-def run(
+def run[Text: (str, bytes)](
     command: Sequence[str | os.PathLike[str]],
     *,
-    input: _Text | None = None,
+    input: Text | None = None,
     capture_output: bool = False,
     timeout: float | None = None,
     check: bool = False,
     **kwargs: Any,
-) -> _stdlib_subprocess.CompletedProcess[_Text]:
+) -> _stdlib_subprocess.CompletedProcess[Text]:
     """Run one command through :class:`Popen` and return its completed result."""
     if input is not None:
         if kwargs.get("stdin") is not None:

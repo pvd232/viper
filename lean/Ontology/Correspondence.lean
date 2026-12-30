@@ -97,6 +97,8 @@ def formal : List (Qualified × Concept) := [
   (("Portable/SeriesDecoder.lean", "SeriesFormula"), .definition),
   (("StageProvenance.lean", "Stage"), .definition),
   (("StageProvenance.lean", "Completion"), .provenance),
+  (("StageProvenance.lean", "MetricDecl"), .application),
+  (("StageProvenance.lean", "InputDecl"), .application),
   (("Wire.lean", "Json"), .representation),
   (("Wire.lean", "Scope"), .authorization),
   (("Wire.lean", "Input"), .application)

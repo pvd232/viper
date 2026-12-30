@@ -12,8 +12,8 @@ from pydantic import Field
 
 import viper.artifact_values as artifacts
 import viper.execution._metric as metric_execution
-import viper.metrics as metrics
 import viper.references as references
+from tests.fixtures import metric_spec
 from tests.test_offload_recovery import _copy, _services
 from tests.test_verification_acceptance import (
     POLICY,
@@ -35,7 +35,6 @@ from viper.metrics import (
     invoke_metric,
 )
 from viper.references import (
-    LocalStageResultSnapshotRef,
     StoredFile,
     is_huggingface_file,
 )
@@ -307,47 +306,27 @@ def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> 
 
 def test_metric_dependencies_reuse_snapshot_references() -> None:
     """Derive a metric artifact reference from its enclosing stage snapshot."""
-    file = references.SnapshotFileRef(
-        path="artifacts/predictions.bin", sha256="a" * 64, bytes=4
+    record, store, _ = build_complete_fixture()
+    verified = verify_run_result(record, policy=POLICY, fetcher=store.fetch)
+    stage_ref = next(
+        stage
+        for stage in verified.attempts[0].resolved_stages
+        if stage.stage_id == "evaluate"
     )
-    stage_ref = references.StageResultRef(
-        stage_id="eval",
-        snapshot=references.LocalStageResultSnapshotRef(
-            workspace=Path("/workspace"),
-            commit="b" * 64,
-        ),
-        resolved_spec=references.SnapshotFileRef(
-            path="stages/eval/resolved.yaml",
-            sha256="c" * 64,
-            bytes=10,
-        ),
-    )
-    dependency = metrics.MetricDependency(
-        source="artifact",
-        name="predictions",
-        data_role=DataRole.TEST,
-    )
-    resolved = metric_execution._resolve_metric_dependencies(
-        ComputationResult.model_construct(
-            inputs={},
-            artifacts={
-                "predictions": artifacts.ResolvedSingleFileArtifact(
-                    relative_path="predictions.json",
-                    file=file,
-                )
-            },
-        ),
-        stage_ref,
-        metrics.MetricSpec.model_construct(dependencies=(dependency,)),
-        {},
-    )
+    stage = verified.resolved_stages["evaluate"]
+    assert isinstance(stage, ComputationResult)
+    predictions = stage.artifacts["predictions"]
+    assert isinstance(predictions, artifacts.ResolvedSingleFileArtifact)
 
-    assert resolved[0].files[0].stored_at == StoredFile(
-        snapshot=LocalStageResultSnapshotRef(
-            workspace=Path("/workspace"), commit="b" * 64
-        ),
-        path=file.path,
+    (dependency,) = metric_execution._resolve_metric_dependencies(
+        stage, stage_ref, metric_spec("score", "evaluation"), {}
     )
+    (reference,) = dependency.files
+    assert reference.stored_at == StoredFile(
+        snapshot=stage_ref.snapshot, path=predictions.file.path
+    )
+    assert reference.sha256 == predictions.file.sha256
+    assert reference.bytes == predictions.file.bytes
 
 
 def test_metric_dependency_hashing_streams_files(

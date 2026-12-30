@@ -13,7 +13,6 @@ from typing import (
     BinaryIO,
     Literal,
     Protocol,
-    TypeVar,
     runtime_checkable,
 )
 
@@ -296,12 +295,9 @@ class ReadInputs(Mapping):
         return len(self._values)
 
 
-_File = TypeVar("_File", bound=_FileIdentity)
-
-
-def _artifact_value(
-    members: Mapping[RelPath | None, _File],
-    opener: Callable[[_File], AbstractContextManager[BinaryIO]],
+def _artifact_value[File: _FileIdentity](
+    members: Mapping[RelPath | None, File],
+    opener: Callable[[File], AbstractContextManager[BinaryIO]],
 ) -> _ArtifactObject:
     """Build a read-only value whose opener resolves its payload on demand."""
     values = {

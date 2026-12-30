@@ -35,6 +35,7 @@ from viper.references import (
     GitFileRef,
     HuggingFaceStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
+    ResolvedFileRef,
     StorageRef,
 )
 from viper.serialization import parse_yaml_bytes
@@ -54,8 +55,13 @@ def test_export_traversal_reads_benchmark_pointers_before_root_attempt() -> None
             self.metric_records = store.metric_records
 
         def __call__(self, location: StorageRef) -> bytes:
-            self.paths.append(str(location.path))
+            self.paths.append(location.path)
             return store.fetch(location)
+
+        def path(self, reference: ResolvedFileRef) -> Path:
+            """Record artifact retrieval through the simulated store ."""
+            self.paths.append(reference.stored_at.path)
+            return store.path(reference)
 
         def read_executable_source(
             self, location: GitFileRef, policy: VerificationPolicy
@@ -84,20 +90,20 @@ def test_export_traversal_reads_benchmark_pointers_before_root_attempt() -> None
         verified.plan.benchmark.test,
         *verified.plan.benchmark.splits.values(),
     )
-    pointer_paths = {str(reference.stored_at.path) for reference in references}
+    pointer_paths = {reference.stored_at.path for reference in references}
     pointers = tuple(
         ArtifactPointer.model_validate(
             parse_yaml_bytes(store.fetch(reference.stored_at))
         )
         for reference in references
     )
-    root_attempt_path = str(resolved_run.attempts[0].stored_at.path)
+    root_attempt_path = resolved_run.attempts[0].stored_at.path
     root_attempt_index = fetcher.paths.index(root_attempt_path)
 
     assert pointer_paths
     assert all(fetcher.paths.index(path) < root_attempt_index for path in pointer_paths)
     assert all(
-        fetcher.paths.index(str(pointer.run.stored_at.path)) < root_attempt_index
+        fetcher.paths.index(pointer.run.stored_at.path) < root_attempt_index
         for pointer in pointers
     )
     assert all(
@@ -156,6 +162,66 @@ def test_bundle_loader_must_match_authoritative_git(
         reader(original, local_only=True).read_executable_source(location, policy)
     with pytest.raises(VerificationError, match="Git source unavailable"):
         reader(original).read_executable_source(location, policy)
+
+
+def test_export_keeps_artifacts_file_backed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Export and verify an artifact without requesting its complete bytes."""
+    root = tmp_path / "project"
+    frozen = _freeze_retry_plan(root)
+    build = execution.stage(root / frozen.run.stages[0].spec)
+    digest = hashlib.sha256(b"features").hexdigest()
+
+    original_read = RunFetcher.read
+
+    def guarded_read(self: RunFetcher, reference: ResolvedFileRef) -> bytes:
+        """Reject in-memory retrieval of the prepared artifact."""
+        if reference.sha256 == digest:
+            pytest.fail("export requested artifact bytes")
+        return original_read(self, reference)
+
+    monkeypatch.setattr(RunFetcher, "read", guarded_read)
+
+    bundle = tmp_path / "bundle"
+    exported = execution.export(build.path, bundle, root=root)
+
+    manifest = RunBundleManifest.model_validate_json(
+        exported.manifest_path.read_bytes()
+    )
+    entry = next(item for item in manifest.entries if item.sha256 == digest)
+    artifact = bundle.resolve() / entry.path
+
+    original_read_bytes = Path.read_bytes
+
+    def guarded_read_bytes(self: Path) -> bytes:
+        """Reject whole-file reads of the bundled artifact."""
+        if self == artifact:
+            pytest.fail("bundle verification requested artifact bytes")
+        return original_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded_read_bytes)
+
+    original_digest = hashlib.file_digest
+    artifact_hashes = 0
+
+    def count_digest(stream, *args, **kwargs):
+        """Count complete hashing passes over the prepared artifact."""
+        nonlocal artifact_hashes
+        result = original_digest(stream, *args, **kwargs)
+        if result.hexdigest() == digest:
+            artifact_hashes += 1
+        return result
+
+    monkeypatch.setattr(hashlib, "file_digest", count_digest)
+    verified = bundles.verify(
+        bundle,
+        root=root,
+        expected_manifest_sha256=exported.manifest_sha256,
+    )
+    assert verified.file_count == exported.file_count
+    assert artifact_hashes == 1
 
 
 def test_export_run_verifies_offline(

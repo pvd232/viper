@@ -315,7 +315,7 @@ evidence.py,VerificationError,failure,,independent observation,Route invalid evi
 evidence.py,VerificationPolicy,verification,,independent observation,Permit execution for the canonical source repository via trusted_source_repositories
 evidence.py,MetricExecutionReceipt,evidence,MetricExecutionReceipt,independent observation,Admit only a production worker in the measurement position via purpose
 evidence.py,MetricVerificationReceipt,verification,,independent observation,Compare an independent result to zero under exact equality via recomputation
-evidence.py,VerifiedSnapshotFile,evidence,,independent observation,Use memory or read the verified local file via content
+evidence.py,VerifiedSnapshotFile,evidence,,independent observation,Reuse a bundle only when its last member is in place under the workspace root via local_path
 evidence.py,VerifiedArtifact,evidence,VerifiedArtifact VerifiedInput,independent observation,Match a training dependency on identical bytes via data_role
 evidence.py,VerifiedRunPlan,evidence,VerifiedRunPlan,independent observation,Resolve a planned stage before any attempt via stages
 evidence.py,VerifiedProducerRun,evidence,VerifiedProducerRun,independent observation,Resolve a completed producer in a run with two planned stages via resolved_stages

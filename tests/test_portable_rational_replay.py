@@ -45,8 +45,10 @@ def _bank(binary, folder):
 def test_eager_scalar_replay(checker, tmp_path, mode):
     """Bind a mean quotient to a scalar and authenticate both workers' exact result."""
     request, files = _bank(checker, tmp_path)
+    ((name, selection),) = request.plan.bindings
+    assert isinstance(selection, Selection)
     source = inputs.Binding(
-        sources=request.plan.bindings, expression=request.plan.expression
+        sources=((name, selection),), expression=request.plan.expression
     )
     plan = request.plan.model_copy(
         update={

@@ -9,9 +9,11 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from ._binaries import result_pair
+from ._metric_signature import ArraySignature
 from ._ontology import ArtifactRef
 from ._schema import ProtocolModel, RNGSeed
-from .artifact_values import ResolvedArtifact
+from .artifact_values import ResolvedArtifact, StageArtifactRef
 from .benchmark import BenchmarkResult, BenchmarkSpec
 from .config import ConfigTypeRef, MetricConfig
 from .experiments import ExperimentSpec, VariantSpec
@@ -54,6 +56,7 @@ from .runtime import (
 from .stages import (
     ComputationApplication,
     ComputationResult,
+    DownloadApplication,
     StageApplication,
     StageResult,
 )
@@ -143,18 +146,10 @@ class MetricVerificationReceipt(ProtocolModel):
 
 @dataclass(frozen=True)
 class VerifiedSnapshotFile:
-    """One snapshot file whose bytes or local cache path match its identity."""
+    """A snapshot member verified at its local filesystem path ."""
 
     reference: SnapshotFileRef
-    content: bytes | None = None
-    local_path: Path | None = None
-
-    def __post_init__(self) -> None:
-        """Require one in-memory or path-backed representation."""
-        if (self.content is None) == (self.local_path is None):
-            raise ValueError(
-                "verified snapshot file requires exactly one local representation"
-            )
+    local_path: Path
 
 
 @dataclass(frozen=True)
@@ -246,6 +241,58 @@ def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
     return payload
 
 
+def result_bindings(
+    stages: Mapping[StageId, StageApplication],
+    metrics: Mapping[MetricId, MetricSpec],
+) -> tuple[frozenset[StageId], frozenset[tuple[StageId, MetricId]]]:
+    """Return stages that must execute and the precise streams to retain."""
+    # Number this frozen plan locally. Zero represents an input without a
+    # same-attempt source. No ordinal becomes part of a receipt or reuse key.
+    if len(stages) >= 1 << 32:
+        raise VerificationError("stage IDs exceed the native UInt32 range")
+    names = tuple(stages)
+    ids = {name: index for index, name in enumerate(names, start=1)}
+    # The owner comes from a metric declaration. The source comes independently
+    # from an input. Indexing by source avoids a quadratic scan of unrelated rows.
+    declarations = {
+        ids[name]: tuple((ids[name], stage, mid) for mid in stage.metric_ids)
+        for name, stage in stages.items()
+    }
+    required: set[StageId] = set()
+    streams: set[tuple[StageId, MetricId]] = set()
+    for name, consumer in stages.items():
+        if not isinstance(consumer, (ComputationApplication, DownloadApplication)):
+            raise VerificationError("unrecognized frozen stage declaration")
+        for ref in consumer.inputs.values():
+            source = ids[ref.stage_id] if isinstance(ref, StageArtifactRef) else 0
+            for owner, producer, metric_id in declarations.get(source, ()):
+                metric = metrics[metric_id]
+                signature = metric.signature
+                pair = result_pair(
+                    owner,
+                    source,
+                    ids[name],
+                    producer_stage=isinstance(producer, ComputationApplication),
+                    consumer_stage=isinstance(consumer, ComputationApplication),
+                    dependencies=bool(metric.dependencies),
+                    array=isinstance(signature, ArraySignature),
+                    specification=getattr(signature, "specification", None) is not None,
+                )
+                if pair is not None:
+                    left, right = pair
+                    producer_name = names[left - 1]
+                    required.update((producer_name, names[right - 1]))
+                    streams.add((producer_name, metric_id))
+    return frozenset(required), frozenset(streams)
+
+
+def attempt_local_stages(plan: VerifiedRunPlan) -> frozenset[StageId]:
+    """Use the full declaration graph, even for an interrupted attempt."""
+    metrics = {spec.metric_id: spec for spec in plan.experiment.metrics}
+    required, _ = result_bindings(plan.stages, metrics)
+    return required
+
+
 def _normalized_environment(
     env: EnvSpec,
     lockfile: _FileIdentity | None,
@@ -333,8 +380,13 @@ def attempt_reuse_candidates(
     resolved_stages = verified.attempt_stages.get(attempt_id, {})
     attempt_inputs = verified.attempt_inputs.get(attempt_id, {})
     metrics = {item.metric_id: item for item in verified.plan.experiment.metrics}
+    # A failed attempt may end before a planned consumer has run.
+    # Derive eligibility from the frozen graph, never from that partial history.
+    required = attempt_local_stages(verified.plan)
     candidates = []
     for stage_id, resolved in resolved_stages.items():
+        if stage_id in required:
+            continue
         if not isinstance(resolved, ComputationResult):
             continue
         completion = resolved.completion

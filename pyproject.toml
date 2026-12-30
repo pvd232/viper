@@ -7,7 +7,7 @@ name = "viper-provenance"
 version = "0.7.6b5"
 description = "Run ML experiments and verify their source, inputs, outputs, and measurements."
 dynamic = ["readme"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [
@@ -20,7 +20,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -52,23 +51,22 @@ gcs = [
     "requests>=2.22,<3",
 ]
 hf = [
-    "huggingface_hub>=0.34,<3",
-    "requests>=2.22,<3",
+    "huggingface_hub>=2,<3",
 ]
 journal = [
-    "viper-provenance[torch]",
-    "huggingface_hub>=0.34,<3",
-    "transformers>=4.57.1,<6",
+    "viper-provenance[hf, torch]",
+    "transformers>=5.18,<6",
 ]
 jax = [
     "jax>=0.4.36,<1",
 ]
 test = [
     "viper-provenance[gcs,hf,journal,resume,jax]",
-    "pyrefly==1.4.0",
+    "pyrefly==1.5.0",
     "pytest>=9,<10",
     "ruff>=0.12,<1",
     "types-pyyaml>=6.0.12.20261122",
+    "types-setuptools>=84.2.0.20261229",
 ]
 release = [
     "build>=1.2,<2",
@@ -86,9 +84,16 @@ Issues = "https://github.com/pvd232/viper/issues"
 [project.scripts]
 viper = "viper.cli:main"
 
+[dependency-groups]
+# Exercise the NumPy 1.x floor on the last Python version with wheels.
+dev = [
+    "numpy==1.26.4; python_version == '3.12'",
+    "numpy==2.4.6; python_version >= '3.13'",
+]
+
 [tool.ruff]
 exclude = ["archive"]
-target-version = "py311"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["D", "E", "F", "I", "PLC0414", "PLC0415", "UP"]
@@ -130,11 +135,18 @@ include = ["viper*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.pyi"]
-viper = ["py.typed", "_viper_coil.pdf", "_portable_energy.c", "_portable_radix.c", "_portable_moments.cu", "_packed_words.c"]
+viper = [
+    "py.typed",
+    "_viper_coil.pdf",
+    "_portable_energy.c",
+    "_portable_radix.c",
+    "_portable_moments.cu",
+    "_packed_words.c",
+]
 
 [tool.pyrefly]
 project-includes = ["setup.py", "src/viper", "tests", "tools"]
 project-excludes = ["archive"]
 search-path = ["src", "."]
-python-version = "3.11"
+python-version = "3.12"
 preset = "default"

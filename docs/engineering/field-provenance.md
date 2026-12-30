@@ -107,9 +107,10 @@ first occurrence or another explicit zero-based stream position. Use
 `fit.field("iterations")` for a named scalar. The artifact supplies the
 stage relationship. Its bytes do not establish a mapping to a result field.
 
-For fresh publication evidence, use `reuse="never"` on the participating
-stages. A reused stage retains its original history and cannot supply a new
-occurrence in the current attempt. Ordinary artifact reuse is unchanged.
+A reused stage retains its original history and cannot supply a new occurrence
+in the current attempt. VIPER therefore runs both stages whenever the frozen
+input binding exposes a certified result to the consumer, even on retries.
+Ordinary file dependencies remain eligible for reuse.
 
 The runner captures the certified stream identities after the producer exits
 successfully. The worker imports their evidence before restricting file access.

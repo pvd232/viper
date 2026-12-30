@@ -373,9 +373,7 @@ class StorageRegistry:
                 raise StorageRegistryError("registered frozen plan is unavailable")
             for member in checked.source_files:
                 if member.path == path:
-                    return PlanFile.model_validate(
-                        resolve_snapshot_file_ref(source, member).model_dump()
-                    )
+                    return PlanFile.from_file(resolve_snapshot_file_ref(source, member))
             raise StorageRegistryError(
                 "registered frozen plan is not a snapshot member"
             )

@@ -127,7 +127,12 @@ catalog is missing that key.
 
 Workspace stages default to `reuse="verified"`, which permits skipping computation
 in a new run. An explicit `reuse="never"` forces computation in that run.
-Lookup uses the complete version-5 `StageReuseKey`, and the verifier checks the
+For every direct input that exposes a certified computation via `context.result()`,
+both the producer and consumer must execute in this attempt. The catalog omits
+these stages from reuse candidates. The verifier checks the source and target
+plans independently, including for older receipts.
+
+Lookup uses the complete version-6 `StageReuseKey`, and the verifier checks the
 selected source again before publishing a reuse receipt. Bound computation
 identity includes the verified lockfile, code, configuration, scientific
 inputs (content and exact bundle membership), requirements and metric definitions.

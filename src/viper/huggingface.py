@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib
 import logging
 import os
 import time
@@ -12,12 +11,9 @@ from contextlib import contextmanager
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from types import ModuleType
 from typing import Literal
 
-import httpx
 import huggingface_hub
-import requests
 from huggingface_hub import (
     CommitOperationAdd,
     HfApi,
@@ -25,11 +21,12 @@ from huggingface_hub import (
     get_session,
     hf_hub_download,
     hf_hub_url,
+    hf_raise_for_status,
 )
 from huggingface_hub.errors import HfHubHTTPError
 from huggingface_hub.hf_api import RepoFile
-from huggingface_hub.utils import build_hf_headers, hf_raise_for_status
-from requests.adapters import HTTPAdapter
+from huggingface_hub.utils import build_hf_headers
+from huggingface_hub.utils import httpx as hub_http
 
 from ._cloud import (
     CloudRateLimitError,
@@ -58,47 +55,22 @@ from .references import (
 _MANIFEST_PATH: RelPath = "manifest.json"
 
 
-def hub_http_module() -> ModuleType:
-    """Select the HTTPX generation used by the installed Hub SDK."""
-    if type(huggingface_hub.get_session()).__module__.split(".")[0] == "httpx2":
-        return importlib.import_module("httpx2")
-    return httpx
-
-
 def configure_hub_network(connections: int) -> None:
-    """Configure bounded connections through the installed Hub transport."""
-    factory = getattr(huggingface_hub, "set_client_factory", None)
-    if factory is not None:
-        transport = hub_http_module()
+    """Limit the shared Hugging Face client's connection pool."""
 
-        def client() -> object:
-            """Create the shared client for the installed HTTPX generation."""
-            return transport.Client(
-                limits=transport.Limits(
-                    max_connections=connections,
-                    max_keepalive_connections=connections,
-                    keepalive_expiry=120,
-                ),
-                timeout=transport.Timeout(120, connect=20),
-                follow_redirects=True,
-            )
-
-        factory(client)
-    else:
-        adapter = HTTPAdapter(
-            pool_connections=2,
-            pool_maxsize=connections,
-            pool_block=True,
+    def make_client() -> hub_http.Client:
+        """Build the client when the Hub first requests a session."""
+        return hub_http.Client(
+            limits=hub_http.Limits(
+                max_connections=connections,
+                max_keepalive_connections=connections,
+                keepalive_expiry=120,
+            ),
+            timeout=hub_http.Timeout(120, connect=20),
+            follow_redirects=True,
         )
 
-        def session() -> requests.Session:
-            """Give Hub 0 thread-local sessions a shared bounded transport."""
-            value = requests.Session()
-            value.mount("https://", adapter)
-            value.mount("http://", adapter)
-            return value
-
-        getattr(huggingface_hub, "configure_http_backend")(session)
+    huggingface_hub.set_client_factory(make_client)
 
 
 @lru_cache(maxsize=1)
@@ -135,28 +107,16 @@ def _translate_rate_limits() -> Generator[None]:
 
 @contextmanager
 def _stream_hub_file(url: str, headers: dict[str, str]) -> Generator[Iterator[bytes]]:
-    """Yield chunks from the installed Hub HTTP transport."""
-    session = get_session()
-    if not isinstance(session, requests.Session):
-        with session.stream(
-            "GET",
-            url,
-            headers=headers,
-            follow_redirects=True,
-            timeout=120,
-        ) as response:
-            hf_raise_for_status(response)
-            yield response.iter_bytes(1024 * 1024)
-    else:
-        with session.get(
-            url,
-            headers=headers,
-            allow_redirects=True,
-            stream=True,
-            timeout=(20, 120),
-        ) as response:
-            hf_raise_for_status(response)
-            yield response.iter_content(chunk_size=1024 * 1024)
+    """Stream a Hub file in 1 MiB chunks and close the response on exit."""
+    with get_session().stream(
+        "GET",
+        url,
+        headers=headers,
+        follow_redirects=True,
+        timeout=120,
+    ) as response:
+        hf_raise_for_status(response)
+        yield response.iter_bytes(1024 * 1024)
 
 
 class HuggingFaceProvider(ViperCloudProvider):
@@ -423,13 +383,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                 cache_dir=self.cache_dir,
             )
             return Path(downloaded)
-        except (
-            OSError,
-            ValueError,
-            HfHubHTTPError,
-            httpx.HTTPError,
-            hub_http_module().HTTPError,
-        ) as error:
+        except (OSError, ValueError, hub_http.HTTPError) as error:
             raise _hub_failure(
                 "Hugging Face could not retrieve the referenced file", error
             ) from error
@@ -535,12 +489,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                     digest.update(chunk)
                     if write is not None:
                         write(chunk)
-        except (
-            HfHubHTTPError,
-            httpx.HTTPError,
-            hub_http_module().HTTPError,
-            requests.RequestException,
-        ) as error:
+        except hub_http.HTTPError as error:
             raise _hub_failure("Hugging Face restore failed", error) from error
         if size != member.bytes or digest.hexdigest() != member.sha256:
             raise ViperCloudError("Hugging Face file identity changed")

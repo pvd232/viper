@@ -46,6 +46,7 @@ from viper.knowledge import (
 from viper.metrics import MeasurementSink, RecordedMetric
 from viper.references import (
     GitFileRef,
+    HuggingFaceStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
     PlanFile,
     ResolvedFileRef,
@@ -66,6 +67,8 @@ from viper.reuse import (
 )
 from viper.runs import (
     AttemptFile,
+    JournalFile,
+    RunAttempt,
     RunPlan,
     RunResult,
 )
@@ -75,7 +78,7 @@ from viper.serialization import (
     serialize_document,
 )
 from viper.stages import DownloadApplication
-from viper.storage import ArtifactStore
+from viper.storage import ArtifactStore, snapshot_file
 
 RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 RUN_ROOT = f"experiments/inspection/runs/baseline/{RUN_ID}"
@@ -143,8 +146,40 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
     """Build the connected verified value used by inspection unit tests."""
     run = RunPlan.model_validate(parse_yaml_bytes(run_path.read_bytes()))
     stage = load_stage_spec(root / RUN_ROOT / "stages/download/spec.yaml")
-    resolved_run = RunResult.model_construct(
-        schema_version=1,
+    # Both sides of a seed comparison share the same immutable attempt.
+    completed = datetime(2026, 8, 22, tzinfo=UTC)
+    snapshot = HuggingFaceStageResultSnapshotRef(
+        repository="example/inspection", repo_type="dataset", commit=COMMIT
+    )
+    attempt = RunAttempt(
+        attempt_id=1,
+        purpose="run",
+        status="succeeded",
+        started_at=completed - timedelta(minutes=1),
+        completed_at=completed,
+        resolved_stages=(
+            StageResultRef(
+                stage_id="download",
+                snapshot=snapshot,
+                resolved_spec=snapshot_file(
+                    "stages/download/resolved.yaml", b"stage metadata"
+                ),
+            ),
+        ),
+        journal=JournalFile.at(
+            sha256=hashlib.sha256(b"").hexdigest(),
+            bytes=0,
+            stored_at=StoredFile(
+                snapshot=snapshot, path=f"{RUN_ROOT}/attempts/1/journal.jsonl"
+            ),
+        ),
+        invocations=(),
+        measurement_files=(),
+        log_files=(),
+        failure=None,
+    )
+    attempt_raw = serialize_document(attempt)
+    resolved_run = RunResult(
         spec=PlanFile.at(
             sha256="b" * 64,
             bytes=1,
@@ -157,23 +192,33 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
             ),
         ),
         status="succeeded",
-        attempts=(),
+        attempts=(
+            AttemptFile.at(
+                sha256=hashlib.sha256(attempt_raw).hexdigest(),
+                bytes=len(attempt_raw),
+                stored_at=GitFileRef(
+                    repository=run.source.repository,
+                    commit=COMMIT,
+                    path=f"{RUN_ROOT}/attempts/1/resolved.yaml",
+                ),
+            ),
+        ),
         successful_attempt_id=1,
-        completed_at=datetime(2026, 8, 22, tzinfo=UTC),
+        completed_at=completed,
     )
     return VerifiedRunResult(
         result=resolved_run,
         plan=VerifiedRunPlan(
             run=run,
             reference=resolved_run.spec,
-            experiment=ExperimentSpec.model_construct(
+            experiment=ExperimentSpec(
                 experiment_id="inspection",
                 factors=(),
                 variant_ids=("baseline",),
-                replicates=(),
+                replicates=((run.replicate_id, run.seed),),
                 metrics=(),
             ),
-            variant=VariantSpec.model_construct(
+            variant=VariantSpec(
                 experiment_id="inspection",
                 variant_id="baseline",
                 levels={},
@@ -182,7 +227,7 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
             benchmark=None,
             stages={run.stages[0].stage_id: stage},
         ),
-        attempts=(),
+        attempts=(attempt,),
         resolved_stages={},
         measurements=(),
     )
@@ -322,9 +367,11 @@ def test_compare_runs_reports_verified_evidence_changes(tmp_path: Path) -> None:
     result = compare_runs(left, right)
 
     assert result.identical is False
-    assert tuple(change.path for change in result.changes) == ("run_spec.seed",)
-    assert result.changes[0].left == 42
-    assert result.changes[0].right == 43
+    # The experiment declares the seed that the run records.
+    assert [(change.path, change.left, change.right) for change in result.changes] == [
+        ("experiment_spec.replicates[0][1]", 42, 43),
+        ("run_spec.seed", 42, 43),
+    ]
 
 
 def _catalog_source(verified: VerifiedRunResult) -> CatalogRunSource:

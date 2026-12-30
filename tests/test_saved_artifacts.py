@@ -11,9 +11,10 @@ from viper import Artifact, artifact
 from viper.api import export_pointer
 from viper.artifact_values import ArtifactPointer
 from viper.authoring import _stage_inputs, input
-from viper.catalog import CatalogArtifact
+from viper.catalog import CatalogArtifact, CatalogFile
 from viper.cli import main
 from viper.evidence import VerificationError
+from viper.references import ArtifactRef
 from viper.roles import DataRole
 from viper.verification import VerificationSession
 
@@ -23,7 +24,7 @@ def test_saved_artifact_selection(
 ) -> None:
     """Default, catalog and explicit selectors must keep the same occurrence."""
     _workspace(tmp_path)
-    fetcher, pointer, producer, _ = _reference_selection(tmp_path)
+    fetcher, pointer, producer, member = _reference_selection(tmp_path)
     fetcher.close()
     verify = Mock(return_value=producer)
     monkeypatch.setattr(VerificationSession, "verify_producer", verify)
@@ -65,8 +66,19 @@ def test_saved_artifact_selection(
         artifact(pointer.run, "model")
     assert selected == artifact(pointer.run, "model", stage="train")
     assert selected == artifact(pointer.run)
-    row = CatalogArtifact.model_construct(
-        run=pointer.run, stage_id="train", artifact_name="model"
+    row = CatalogArtifact(
+        citation=ArtifactRef(digest=pointer.run.sha256).select("model"),
+        run_id=producer.plan.run.run_id,
+        kind="file",
+        data_role=DataRole.TRAIN,
+        files=(
+            CatalogFile(
+                snapshot=producer.attempts[0].resolved_stages[0].snapshot, file=member
+            ),
+        ),
+        run=pointer.run,
+        stage_id="train",
+        artifact_name="model",
     )
     assert selected == artifact(row)
     with pytest.raises(ValueError, match="already specifies"):

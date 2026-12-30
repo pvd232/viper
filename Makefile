@@ -1,19 +1,22 @@
 PYTHON ?= python
 
-.PHONY: check check-fast check-integration check-release check-live check-lean
+.PHONY: stage-reuse check check-fast check-integration check-release check-live check-lean
 
 check: check-fast
 
-check-fast:
+stage-reuse:
+	$(PYTHON) tools/verify_lean.py --build-stage-reuse
+
+check-fast: stage-reuse
 	ruff check setup.py src/viper tests
 	ruff format --check setup.py src/viper tests
 	pyrefly check --python-interpreter-path "$$($(PYTHON) -c 'import sys; print(sys.executable)')"
 	$(PYTHON) -m pytest tests -q -m "unit or contract"
 
-check-integration:
+check-integration: stage-reuse
 	$(PYTHON) -m pytest tests -q -m "integration and not live_cuda"
 
-check-release:
+check-release: stage-reuse
 	$(PYTHON) -m pytest tests -q -m "not live_cuda"
 
 check-live:

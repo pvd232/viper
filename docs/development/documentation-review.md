@@ -39,7 +39,7 @@ obscure the introductory programs.
 ## Documentation checks
 
 [test_documentation.py](../../tests/test_documentation.py) checks local links,
-Python 3.11 syntax, API-operation coverage, and agreement between complete
+Python 3.12 syntax, API-operation coverage, and agreement between complete
 printed programs and their source files. It also requires a declared execution
 test for every executable fence. These structural checks complement execution
 tests, which run the displayed code and check computed values and saved files.

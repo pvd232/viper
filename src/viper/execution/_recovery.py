@@ -147,9 +147,7 @@ def reconcile_abandoned_attempts(
                 {relative: item.raw},
                 destination=destination if current_session() is None else None,
             )[relative]
-            reference = AttemptFile.at(
-                sha256=stored.sha256, bytes=stored.bytes, stored_at=stored.stored_at
-            )
+            reference = AttemptFile.from_file(stored)
         else:
             if (
                 root / run_root / "attempts" / str(attempt_id) / "resolved.yaml"

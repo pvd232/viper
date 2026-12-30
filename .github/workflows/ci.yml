@@ -26,7 +26,7 @@ jobs:
           python-version: "3.14"
           cache: pip
       - name: Install project and validation dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[test,release,mcp,gcs]"
+        run: python -m pip install --upgrade pip && python -m pip install --group dev -e ".[test,release,mcp,gcs]"
       - name: Lint and type-check with Pyrefly
         run: |
           set -o pipefail
@@ -38,6 +38,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends elan clang make
+          make stage-reuse
           cd lean
           lake build verifyPortableOutput verifyScreen verifyColumns32 VerifyAxioms
       - name: Run unit and contract tests
@@ -66,12 +67,13 @@ jobs:
           python-version: "3.14"
           cache: pip
       - name: Install project and test dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[test,mcp,gcs]"
+        run: python -m pip install --upgrade pip && python -m pip install --group dev -e ".[test,mcp,gcs]"
       - name: Build the Lean checkers required by the tests
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends elan clang make
           python -m viper._portable_energy
+          make stage-reuse
           cd lean
           lake build verifyPortableOutput verifyScreen verifyColumns32
       - name: Replay affected Lean proofs once
@@ -122,10 +124,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
       - name: Install the oldest supported Pydantic release
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[test,mcp,gcs]" "pydantic==2.12.0"
+        run: python -m pip install --upgrade pip && python -m pip install --group dev -e ".[test,mcp,gcs]" "pydantic==2.12.0"
       - name: Validate workspace-defined config subclasses
         run: python -m pytest tests/test_config_validation.py -q
 
@@ -137,20 +139,17 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
-      - name: Install the supported legacy numerical and storage stack
+      - name: Install supported dependency minimums
         run: |
           python -m pip install --upgrade pip
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.6.0"
-          python -m pip install -e ".[test,mcp,gcs]" "torch==2.6.0" "numpy==1.26.4" "pydantic==2.12.0" "jax==0.4.36" "transformers==4.57.1" "huggingface_hub==0.34.0" "google-cloud-storage==2.19.0"
+          python -m pip install --group dev -e ".[test,mcp,gcs]" "torch==2.6.0" "pydantic==2.12.0" "jax==0.4.36" "transformers==5.18.0" "huggingface_hub==2.0.0" "google-cloud-storage==2.19.0"
           python -m pip check
-      - name: Validate legacy dependency boundaries
+      - name: Test storage, checkpoints and journals at supported minimums
         run: |
           python -m pytest -q tests/test_cloud_service.py tests/test_gcs_storage.py tests/test_shared_storage.py tests/test_background_publication.py tests/test_resume.py tests/test_process_startup.py tests/test_protocol.py tests/test_journals.py
-          python -m pytest -q 'tests/test_readme_workflow.py::test_extended_examples_execute_complete_workflows[journal_search.py]'
-          python -m pip install "transformers==4.57.3"
-          python -m pip check
           python -m pytest -q 'tests/test_readme_workflow.py::test_extended_examples_execute_complete_workflows[journal_search.py]'
 
   release-candidate:
@@ -164,7 +163,7 @@ jobs:
           python-version: "3.14"
           cache: pip
       - name: Install project and release dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[test,release,mcp,gcs]"
+        run: python -m pip install --upgrade pip && python -m pip install --group dev -e ".[test,release,mcp,gcs]"
       - name: Build and inspect distributions from the Lean mapping
         run: |
           sudo apt-get update -qq
@@ -175,7 +174,9 @@ jobs:
           cp candidate/*.tar.gz dist/
           python -m twine check dist/*
       - name: Run generated-project acceptance
-        run: python -m pytest tests -q -m release
+        run: |
+          make stage-reuse
+          python -m pytest tests -q -m release
       - name: Smoke-test the built wheel
         run: |
           python -m pip install --force-reinstall --no-deps dist/*.whl
@@ -191,7 +192,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/numpy-only"
           NUMPY_PYTHON="$RUNNER_TEMP/numpy-only/bin/python"
-          "$NUMPY_PYTHON" -m pip install dist/*.whl "pytest>=9,<10"
+          "$NUMPY_PYTHON" -m pip install --group dev dist/*.whl "pytest>=9,<10"
           "$NUMPY_PYTHON" -I -c 'import importlib.util; assert all(importlib.util.find_spec(name) is None for name in ("torch", "torchdata", "jax", "jaxlib")), "Unexpected optional framework installed"'
           "$NUMPY_PYTHON" -I -m pytest tests/test_generated_project_acceptance.py::test_numpy_checkpoint_continuation -q -o pythonpath=
       - name: Retain candidate distributions
@@ -205,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -216,11 +217,12 @@ jobs:
           python-version: "${{ matrix.python-version }}"
           cache: pip
       - name: Install project and release dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[test,release,mcp,gcs]"
+        run: python -m pip install --upgrade pip && python -m pip install --group dev -e ".[test,release,mcp,gcs]"
       - name: Build the Lean checkers required by the tests
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends elan clang make
+          make stage-reuse
           cd lean
           lake build verifyPortableOutput verifyScreen verifyColumns32 VerifyAxioms
       - name: Run compatibility tests

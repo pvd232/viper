@@ -168,6 +168,7 @@ def test_built_distributions_exclude_experimental_surfaces(tmp_path: Path) -> No
         "viper/_viper_coil.pdf",
         "viper/_native/energy.so",
         "viper/_native/radix.so",
+        "viper/_native/stage_reuse.so",
         "viper/_native/verifyPortableOutput",
         "viper/_native/verifyScreen",
         "viper/_native/VerifyModules.lean",

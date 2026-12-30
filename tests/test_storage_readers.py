@@ -11,6 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.fixtures import corrupt_cached_file
 from viper._cloud import source_file
 from viper._file_identity import identify_path, verification_scope
 from viper._source import RunFetcher
@@ -118,6 +119,37 @@ def test_closed_workflow_rejects_new_readers(tmp_path: Path) -> None:
         readers.hold(_identity())
 
 
+@pytest.mark.parametrize(
+    "route", ["lookup", "read", "resolve", "read_resolved", "adopt"]
+)
+def test_writable_cache_hit_detaches_existing_links(tmp_path: Path, route: str) -> None:
+    """A legacy cache entry may still share an inode with a user's output."""
+    store = ArtifactStore(tmp_path)
+    reference = store.resolved_files({"atlas.bin": b"original"})[0]
+    cache = store.downloads
+    path = cache.path(reference)
+    path.chmod(0o644)
+    output = tmp_path / "output.bin"
+    output.hardlink_to(path)
+
+    if route == "lookup":
+        assert cache.lookup(reference) == path
+    elif route == "read":
+        assert cache.read(reference) == b"original"
+    elif route == "resolve":
+        assert store.resolve(reference) == path
+    elif route == "read_resolved":
+        assert store.read_resolved(reference) == (b"original", path)
+    else:
+        assert store.adopt_verified_reference(reference, path) == path
+
+    assert not path.stat().st_mode & 0o222
+    assert not output.samefile(path)
+    assert output.stat().st_mode & 0o200
+    output.write_bytes(b"modified")
+    assert store.resolve(reference).read_bytes() == b"original"
+
+
 def test_workflow_reuses_checked_payload_but_rehashes_changed_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -145,7 +177,7 @@ def test_workflow_reuses_checked_payload_but_rehashes_changed_bytes(
         assert len(checked) == 1
         with PayloadLocks(tmp_path).exclusive(reference) as acquired:
             assert not acquired
-        path.write_bytes(b"modified")
+        corrupt_cached_file(path, b"modified")
         with pytest.raises(VerificationError, match="SHA-256 mismatch"):
             ArtifactStore(tmp_path).resolve(reference)
         assert len(checked) > 1

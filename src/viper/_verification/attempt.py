@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -576,7 +576,7 @@ def verify_attempt_stages(
                         fetcher=fetcher,
                     )
                 verified_artifact = storage.verify_snapshot_artifact(
-                    reference,
+                    reference.snapshot,
                     artifact,
                     data_role=declaration.data_role,
                     fetcher=fetcher,
@@ -638,7 +638,7 @@ def stage_metric_records(
     refs: tuple[ArtifactRef, ...],
     location: StoredFile,
     fetcher: StorageFetcher | None,
-) -> Iterator[Records]:
+) -> Generator[Records]:
     """Verify one sealed stream before retaining its original owners locally."""
     root = getattr(fetcher, "repository_root", None)
     store = getattr(fetcher, "store", None)
@@ -806,7 +806,7 @@ def _read_measurements(
     if not isinstance(reference.stored_at, StoredFile):
         raise VerificationError("measurement files must use immutable artifact storage")
     measurement_root = f"{root}/attempts/{attempt.attempt_id}/measurements"
-    if not str(reference.stored_at.path).startswith(f"{measurement_root}/"):
+    if not reference.stored_at.path.startswith(f"{measurement_root}/"):
         raise VerificationError("measurement file is outside the canonical run path")
 
     raw = storage.read_resolved_file(reference, fetcher=fetcher)
@@ -942,7 +942,7 @@ def _verify_logs(
             rf"^{re.escape(root)}/attempts/{attempt.attempt_id}/logs/"
             r"([a-z][a-z0-9_]*)\.(stdout|stderr)\.log$"
         )
-        match = log_pattern.fullmatch(str(reference.stored_at.path))
+        match = log_pattern.fullmatch(reference.stored_at.path)
         if match is None or match.group(1) not in permitted_log_stage_ids:
             raise VerificationError(
                 "log file path does not match its attempt and stage"
@@ -1041,21 +1041,18 @@ def verify_measurement_stage_times(
 
 
 def verify_external_inputs(
-    attempt: RunAttempt,
-    run: RunPlan,
-    stage_id: StageId,
-    resolved: ComputationResult,
-    stage: ComputationApplication,
     stage_ref: StageResultRef,
     *,
+    declared_inputs: Mapping[InputName, InputRef],
+    resolved_inputs: Mapping[InputName, ResolvedInputRef],
     fetcher: StorageFetcher | None,
 ) -> dict[InputName, VerifiedArtifact]:
     """Verify and return each local input captured by one completed stage."""
     verified: dict[InputName, VerifiedArtifact] = {}
-    for input_name, resolved_input in resolved.inputs.items():
+    for input_name, resolved_input in resolved_inputs.items():
         if not isinstance(resolved_input, ResolvedExternalInputRef):
             continue
-        planned_input = stage.inputs[input_name]
+        planned_input = declared_inputs[input_name]
         if not isinstance(planned_input, ExternalInputRef):
             raise VerificationError(
                 "input.local.identity: resolved input differs from its plan"
@@ -1068,7 +1065,7 @@ def verify_external_inputs(
                 "input.local.identity: resolved input provenance differs"
             )
         expected_path = captured_input_snapshot_path(
-            stage_id=stage_id,
+            stage_id=stage_ref.stage_id,
             input_name=input_name,
             source_path=planned_input.source,
         )
@@ -1078,7 +1075,7 @@ def verify_external_inputs(
         # same large source without keeping its full payload in memory per stage.
         try:
             verified[input_name] = storage.verify_snapshot_artifact(
-                stage_ref,
+                stage_ref.snapshot,
                 ResolvedSingleFileArtifact(
                     relative_path=planned_input.source,
                     file=resolved_input.file,

@@ -37,7 +37,7 @@ class ResolvedExternalInputRef(ProtocolModel):
 
 def validate_stored_input_path(path: RelPath) -> RelPath:
     """Return a stored-input path rooted beneath the consumer's inputs directory."""
-    if not str(path).startswith("inputs/"):
+    if not path.startswith("inputs/"):
         raise ValueError("stored input path must be beneath inputs/")
     return path
 

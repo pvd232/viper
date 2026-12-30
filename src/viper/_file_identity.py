@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -21,7 +21,7 @@ _CHECKED_FILES: ContextVar[VerifiedFiles | None] = ContextVar(
 
 
 @contextmanager
-def verification_scope(checked: VerifiedFiles) -> Iterator[None]:
+def verification_scope(checked: VerifiedFiles) -> Generator[None]:
     """Share checked observations only during an active reader lifetime."""
     if _CHECKED_FILES.get() is not None:
         yield
@@ -39,7 +39,7 @@ def file_observation(status: os.stat_result) -> FileObservation:
 
 
 @contextmanager
-def _reader(path: Path) -> Iterator[tuple[BinaryIO, os.stat_result]]:
+def _reader(path: Path) -> Generator[tuple[BinaryIO, os.stat_result]]:
     """Reject links and special files before reading the opened descriptor."""
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
@@ -100,7 +100,7 @@ def open_file(
     *,
     expected: _FileIdentity | None = None,
     observation: FileObservation | None = None,
-) -> Iterator[BinaryIO]:
+) -> Generator[BinaryIO]:
     """Open checked bytes, binding a worker to its supplied observation."""
     with _reader(path) as (stream, status):
         observed = file_observation(status)

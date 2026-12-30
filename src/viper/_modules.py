@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from importlib.machinery import ModuleSpec, PathFinder, SourceFileLoader
 from pathlib import Path
@@ -70,7 +70,7 @@ class _WorkspaceImports:
 @contextmanager
 def load_module(
     path: Path, *, root: Path | None = None
-) -> Iterator[tuple[ModuleType, Mapping[str, ModuleType]]]:
+) -> Generator[tuple[ModuleType, Mapping[str, ModuleType]]]:
     """Temporarily load one file and retain its isolated workspace dependencies."""
     with _IMPORT_LOCK:
         roots = () if root is None else (root.resolve(),)

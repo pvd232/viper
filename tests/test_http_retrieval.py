@@ -4,7 +4,7 @@ import hashlib
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -77,7 +77,7 @@ def _request(**updates: object) -> HttpRequestSpec:
 @contextmanager
 def _serve(
     handler: type[BaseHTTPRequestHandler], *, join_handlers: bool = False
-) -> Iterator[ThreadingHTTPServer]:
+) -> Generator[ThreadingHTTPServer]:
     """Own the local server, its serving thread, and optionally its handlers."""
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.daemon_threads = not join_handlers

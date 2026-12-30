@@ -9,7 +9,7 @@ import os
 import struct
 import sys
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -394,7 +394,7 @@ _service: ContextVar[tuple[_FileIdentity | None, subprocess.Popen[bytes]] | None
 
 
 @contextmanager
-def stage_service() -> Iterator[None]:
+def stage_service() -> Generator[None]:
     """Start the fixed evaluator before the stage enters its declared file scope."""
     _portable_tensors.preload()
     pin = _checker_pin()

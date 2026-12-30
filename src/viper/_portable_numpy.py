@@ -672,7 +672,8 @@ def plan(
         axis, rows = selected_rows(
             source, stream.read(), tuple(i for g in groups.values() for i in g)
         )
-    arrays = {}
+    # A single key binds a vector. A group binds a matrix.
+    arrays: dict[str, np.ndarray] = {}
     positions = {}
     start = 0
     for name, group in groups.items():
