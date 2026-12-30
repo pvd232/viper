@@ -1908,14 +1908,16 @@ private def m_authoring : Module :=
       ⟨"reproducibility", .definition, (.name "RuntimeSpec"), none⟩,
       ⟨"execution_policy", .definition, (.name "ExecutionMode"), (some "Field(description='Policy selected during authoring')")⟩
     ], []⟩,
-    ⟨"_Resolved", .value, [], [], []⟩,
     ⟨"Draft", .value, [], [], []⟩,
+    ⟨"_Resolved", .value, ["Draft"], [], []⟩,
     ⟨"Factor", .definition, ["BaseModel", "Draft", "Generic[_Value]"], [
       ⟨"factor_id", .definition, (.name "FactorId"), none⟩,
       ⟨"levels", .definition, (.specialize "Annotated" [(.specialize "Mapping" [(.name "LevelId"), (.name "_Value")]), (.name "Field(min_length=2)"), (.name "AfterValidator(MappingProxyType)"), (.name "PlainSerializer(lambda levels: dict(levels))")]), none⟩
     ], ["declaration", "select", "__bool__"]⟩,
     ⟨"_ParamSchema", .implementation, [], [], ["__get_pydantic_core_schema__"]⟩,
     ⟨"Param", .definition, [], [], ["__class_getitem__"]⟩,
+    ⟨"FactorConfig", .definition, ["BaseModel", "Generic[Phase]"], [],
+      ["__new__", "is_symbolic", "_bindings", "factors", "_selected", "resolve"]⟩,
     ⟨"FrozenPlanFiles", .value, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunPlan"), (some "Field(description='Compiled run specification saved by freezing.')")⟩,
       ⟨"reference", .value, (.name "PlanFile"), (some "Field(description='Immutable reference to the saved run specification.')")⟩,

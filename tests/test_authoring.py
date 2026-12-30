@@ -9,11 +9,11 @@ from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Generic, assert_type, cast, get_args
+from typing import Any, assert_type, cast, get_args
 from unittest.mock import patch
 
 import pytest
-from pydantic import BaseModel, ConfigDict, PositiveInt, TypeAdapter, ValidationError
+from pydantic import PositiveInt, TypeAdapter, ValidationError
 
 import viper.authoring as authoring
 import viper.config as config
@@ -1988,12 +1988,18 @@ def test_upstream_input_tuples_preserve_producers_and_allow_aliases() -> None:
         )
 
 
-# Param and this model must share the same defaulted Phase type variable.
-class _FactorSettings(BaseModel, Generic[authoring.Phase]):  # noqa: UP046
-    """Exercise Param with both concrete and symbolic Pydantic schemas."""
+class _FactorSettings(authoring.FactorConfig[authoring.Phase]):
+    """Use a constrained integer and a Boolean in the same configuration."""
 
-    model_config = ConfigDict(strict=True, validate_default=True)
     width: authoring.Param[PositiveInt] = 128
+    enabled: authoring.Param[bool] = True
+
+
+class _Pair(authoring.FactorConfig[authoring.Phase]):
+    """Share a phase between nested settings."""
+
+    first: _FactorSettings[authoring.Phase]
+    second: _FactorSettings[authoring.Phase]
 
 
 def test_typed_factor_preserves_order_and_owns_its_mapping() -> None:
@@ -2028,7 +2034,7 @@ def test_typed_factor_requires_a_name_and_two_levels() -> None:
 def test_param_validates_every_level_and_excludes_factors_from_execution() -> None:
     """Validate unselected choices before the matrix is expanded."""
     width = factor("width", levels={"wide": 256, "narrow": 64})
-    draft = _FactorSettings[authoring.Draft](width=width)
+    draft = _FactorSettings(width=width)
     assert isinstance(draft.width, authoring.Factor)
     assert draft.width.select({"width": "narrow"}) == 64
     assert _FactorSettings().width == 128
@@ -2038,9 +2044,80 @@ def test_param_validates_every_level_and_excludes_factors_from_execution() -> No
     with pytest.raises(ValidationError):
         _FactorSettings.model_validate({"width": width})
     with pytest.raises(ValidationError, match="greater than 0"):
-        _FactorSettings[authoring.Draft](
-            width=factor("width", levels={"wide": 256, "narrow": -1})
-        )
+        _FactorSettings(width=factor("width", levels={"wide": 256, "narrow": -1}))
+
+
+def test_nested_factors_infer_one_phase_and_resolve_all_occurrences() -> None:
+    """Discover shared bindings once while keeping concrete siblings valid."""
+    width = factor("width", levels={"wide": 256, "narrow": 64})
+    switch = factor("switch", levels={"off": False, "on": True})
+    symbolic = _FactorSettings(enabled=switch, width=width)
+    fixed = _FactorSettings(width=32)
+    assert_type(symbolic, _FactorSettings[authoring.Draft])
+    assert_type(symbolic.width, int | authoring.Factor[int])
+    assert_type(fixed.width, int)
+    assert not fixed.is_symbolic
+    assert fixed.factors() == ()
+
+    pair = _Pair(first=symbolic, second=_FactorSettings(width=width))
+    assert_type(pair, _Pair[authoring.Draft])
+    assert pair.is_symbolic
+    assert pair.factors() == (width.declaration(), switch.declaration())
+    cell = _Pair.resolve(pair, {"width": "narrow", "switch": "off"})
+    assert_type(cell, _Pair)
+    assert_type(cell.first.width, int)
+    assert_type(cell.second.enabled, bool)
+    assert type(cell) is _Pair
+    assert type(cell.first) is _FactorSettings
+    assert cell.first.width == cell.second.width == 64
+    assert cell.first.enabled is False and cell.second.enabled is True
+    assert not cell.is_symbolic
+    assert cell.factors() == ()
+    assert _Pair.model_validate_json(cell.model_dump_json()) == cell
+    assert pair.factors() == (width.declaration(), switch.declaration())
+
+    mixed = _Pair(first=fixed, second=symbolic)
+    assert_type(mixed, _Pair[authoring.Draft])
+    assert _Pair.resolve(mixed, {"width": "wide", "switch": "on"}).first == fixed
+    with pytest.raises(ValidationError):
+        _Pair.model_validate({"first": fixed, "second": symbolic})
+
+
+def test_concrete_collections_do_not_affect_phase_inference() -> None:
+    """Permit typed containers alongside a symbolic field."""
+
+    class Schedule(authoring.FactorConfig[authoring.Phase]):
+        epochs: list[int]
+        sizes: dict[str, int]
+        enabled: authoring.Param[bool]
+
+    epochs = [1, 3]
+    sizes = {"train": 64}
+    switch = factor("switch", levels={"off": False, "on": True})
+    draft = Schedule(epochs=epochs, sizes=sizes, enabled=switch)
+    assert_type(draft, Schedule[authoring.Draft])
+    ready = Schedule.resolve(draft, {"switch": "on"})
+    assert ready.epochs == epochs and ready.sizes == sizes
+    assert ready.enabled is True
+
+
+def test_config_requires_complete_and_consistent_bindings() -> None:
+    """Reject wrong templates, incomplete selections and ambiguous factor IDs."""
+    width = factor("width", levels={"wide": 256, "narrow": 64})
+    first = _FactorSettings(width=width)
+    with pytest.raises(ValueError, match="missing factor"):
+        _FactorSettings.resolve(first, {})
+    with pytest.raises(ValueError, match="unknown level"):
+        _FactorSettings.resolve(first, {"width": "other"})
+    with pytest.raises(TypeError, match="different configuration"):
+        _Pair.resolve(first, {"width": "wide"})
+    for choices in ({"wide": 512, "narrow": 64}, {"narrow": 64, "wide": 256}):
+        second = _FactorSettings(width=factor("width", levels=choices))
+        bad = _Pair(first=first, second=second)
+        with pytest.raises(ValueError, match="conflicting definitions"):
+            bad.factors()
+        with pytest.raises(ValueError, match="conflicting definitions"):
+            _Pair.resolve(bad, {"width": "narrow"})
 
 
 def test_named_factor_levels_preserve_identity_and_reject_ambiguous_choices() -> None:

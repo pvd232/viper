@@ -445,6 +445,7 @@ def test_complete_library_has_consumer_evidence() -> None:
         "authoring.Factor",
         "authoring._ParamSchema",
         "authoring.Param",
+        "authoring.FactorConfig",
         "_benchmark_store.PromotionDurabilityError",
         "_benchmark_store.Settings",
         "_benchmark_store.Store",
