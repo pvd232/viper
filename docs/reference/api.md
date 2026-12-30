@@ -107,7 +107,9 @@ notes from the completed result. Run completion invokes capture automatically;
 | `stage()` | `StageDraft` | Connect a decorated function to config, inputs, outputs, metrics, an objective, and an optional input-root policy. |
 | `factor(levels=("small", "large"))` | `FactorDraft` | Declare the ordered levels of one experimental factor. |
 | `factor("width", levels={"small": 64, "large": 128})` | `Factor[int]` | Bind values to levels. Pass `.declaration()` to the matrix and use `.select(levels)` to read the selected value. |
-| `Param[T]` | Field annotation | In a Pydantic model generic over `Phase`, the `Draft` specialization validates every factor level against `T`. The default specialization accepts only concrete values of type `T`. |
+| `Param[T]` | Field annotation | Accept a concrete value or bind a factor whose levels all validate against `T`. |
+| `template.factors()` | `tuple[FactorDraft, ...]` | Collect axes in field order. Repeated IDs must agree on level order, types and values. |
+| `Job.resolve(template, levels)` | `Job` | Select one value per factor and revalidate the concrete configuration. |
 | `FactorDraft.level()` | `tuple[FactorId, LevelId]` | Select a permitted level while retaining its factor's name. |
 | `matrix()` | `tuple[VariantDraft, ...]` | Build one variant for every factor-level combination. |
 | `variant()` | `VariantDraft` | Declare one reusable stage graph and estimator artifact. |
@@ -118,6 +120,23 @@ notes from the completed result. Run completion invokes capture automatically;
 | `expand()` | `tuple[RunPlanDraft, ...]` | Generate plans for selected variant-replicate pairs. |
 
 These constructors are defined in [`viper.authoring`](../../src/viper/authoring.py).
+
+The [typed factors example](../../examples/typed_factors.py) builds four cells
+from batch size and a Boolean switch. Run `python -m examples.typed_factors`
+from the repository root to print each resolved configuration.
+
+Use `FactorConfig[Phase]` as the first base of each configurable model.
+Annotate nested models with the same phase, as in `teacher: Teacher[Phase]`.
+A factor in a named field makes the enclosing model a draft. Discovery follows
+nested `FactorConfig` fields in declaration order. Keep bindings out of lists
+and dictionaries. A concrete field may itself contain a collection.
+
+Pass `template.factors()` to both `matrix()` and `experiment()`. In the variant
+factory, call `Job.resolve(template, levels)` before passing the result to
+`stage()`. Pyrefly rejects `Job[Draft]` at a function expecting `Job`. The
+general `stage()` interface checks the decorated stage's exact config class
+at runtime.
+
 `plan()` and `expand()` assign new run IDs. `expand()` also accepts a `run_ids`
 mapping when callers already have IDs for the selected pairs; see
 [batch execution](../how-to/variants-and-replicates.md).
