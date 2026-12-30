@@ -943,6 +943,16 @@ def review(
     publication = previous[:-56][-len(publication_keys) :]
     if {(p, n) for p, n, *_ in publication} != publication_keys:
         raise ValueError("changed catalog and publication decision coverage")
+    factor_keys = {
+        ("authoring.py", "_Resolved"),
+        ("authoring.py", "Draft"),
+        ("authoring.py", "Factor"),
+        ("authoring.py", "_ParamSchema"),
+        ("authoring.py", "Param"),
+    }
+    before_publication = previous[:-56][: -len(publication_keys)]
+    if {(p, n) for p, n, *_ in before_publication[-len(factor_keys) :]} != factor_keys:
+        raise ValueError("changed typed factor decision coverage")
     compiler = {(p, n) for p, n, *_ in previous[-56:]}
     additions = "\n".join(f"{p}:{n}" for p, n in sorted(compiler))
     if hashlib.sha256(additions.encode()).hexdigest() != (
@@ -966,6 +976,7 @@ def review(
         - artifact_keys
         - storage_keys
         - publication_keys
+        - factor_keys
     ) | {historical}
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(original))
     expected = "6cc327c4a8ba915a57c28848a55dcfa299e0d1ef88d500226b634a91bf78eb64"

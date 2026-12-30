@@ -287,6 +287,11 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.authoring.VariantDraft': ('definition', (('definition', 'levels'), ('definition', 'stages'), ('definition', 'estimator'), ('definition', 'variant_id'))),  # noqa: E501
     'viper.authoring.ExperimentDraft': ('definition', (('definition', 'experiment_id'), ('definition', 'factors'), ('definition', 'variants'), ('definition', 'replicates'))),  # noqa: E501
     'viper.authoring.RunPlanDraft': ('definition', (('context', 'schema_version'), ('producer', 'run_id'), ('definition', 'experiment'), ('definition', 'variant'), ('definition', 'replicate'), ('definition', 'benchmark'), ('source', 'source'), ('definition', 'env'), ('definition', 'reproducibility'), ('definition', 'execution_policy'))),  # noqa: E501
+    'viper.authoring._Resolved': ('value', ()),  # noqa: E501
+    'viper.authoring.Draft': ('value', ()),  # noqa: E501
+    'viper.authoring.Factor': ('definition', (('definition', 'factor_id'), ('definition', 'levels'))),  # noqa: E501
+    'viper.authoring._ParamSchema': ('implementation', ()),  # noqa: E501
+    'viper.authoring.Param': ('definition', ()),  # noqa: E501
     'viper.authoring.FrozenPlanFiles': ('value', (('producer', 'run'), ('value', 'reference'), ('storage', 'files'), ('value', 'publication_path'))),  # noqa: E501
     'viper.authoring.StageSelectionError': ('failure', ()),  # noqa: E501
     'viper.benchmark.MetricCriterion': ('definition', (('definition', 'metric_id'), ('definition', 'comparison'), ('definition', 'threshold'))),  # noqa: E501

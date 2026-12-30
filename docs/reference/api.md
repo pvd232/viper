@@ -105,7 +105,9 @@ notes from the completed result. Run completion invokes capture automatically;
 | `input()` | `ExternalInputDraft` or `InputBinding` | Name a local file with `path=`, or an upstream artifact with `source=`. |
 | `download()` | `StageDraft` | Declare a runner-owned HTTP retrieval stage. |
 | `stage()` | `StageDraft` | Connect a decorated function to config, inputs, outputs, metrics, an objective, and an optional input-root policy. |
-| `factor()` | `FactorDraft` | Declare the permitted levels of one experimental factor. |
+| `factor(levels=("small", "large"))` | `FactorDraft` | Declare the ordered levels of one experimental factor. |
+| `factor("width", levels={"small": 64, "large": 128})` | `Factor[int]` | Bind values to levels. Pass `.declaration()` to the matrix and use `.select(levels)` to read the selected value. |
+| `Param[T]` | Field annotation | In a Pydantic model generic over `Phase`, the `Draft` specialization validates every factor level against `T`. The default specialization accepts only concrete values of type `T`. |
 | `FactorDraft.level()` | `tuple[FactorId, LevelId]` | Select a permitted level while retaining its factor's name. |
 | `matrix()` | `tuple[VariantDraft, ...]` | Build one variant for every factor-level combination. |
 | `variant()` | `VariantDraft` | Declare one reusable stage graph and estimator artifact. |

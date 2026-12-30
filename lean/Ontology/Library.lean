@@ -1908,6 +1908,14 @@ private def m_authoring : Module :=
       ⟨"reproducibility", .definition, (.name "RuntimeSpec"), none⟩,
       ⟨"execution_policy", .definition, (.name "ExecutionMode"), (some "Field(description='Policy selected during authoring')")⟩
     ], []⟩,
+    ⟨"_Resolved", .value, [], [], []⟩,
+    ⟨"Draft", .value, [], [], []⟩,
+    ⟨"Factor", .definition, ["BaseModel", "Draft", "Generic[_Value]"], [
+      ⟨"factor_id", .definition, (.name "FactorId"), none⟩,
+      ⟨"levels", .definition, (.specialize "Annotated" [(.specialize "Mapping" [(.name "LevelId"), (.name "_Value")]), (.name "Field(min_length=2)"), (.name "AfterValidator(MappingProxyType)"), (.name "PlainSerializer(lambda levels: dict(levels))")]), none⟩
+    ], ["declaration", "select", "__bool__"]⟩,
+    ⟨"_ParamSchema", .implementation, [], [], ["__get_pydantic_core_schema__"]⟩,
+    ⟨"Param", .definition, [], [], ["__class_getitem__"]⟩,
     ⟨"FrozenPlanFiles", .value, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunPlan"), (some "Field(description='Compiled run specification saved by freezing.')")⟩,
       ⟨"reference", .value, (.name "PlanFile"), (some "Field(description='Immutable reference to the saved run specification.')")⟩,
@@ -1915,7 +1923,7 @@ private def m_authoring : Module :=
       ⟨"publication_path", .value, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Durable publication operation for the saved plan.')")⟩
     ], ["stage_path"]⟩,
     ⟨"StageSelectionError", .failure, ["ValueError"], [], []⟩
-  ], ["_python_source", "_callable_reference", "_config_reference", "_freeze_http", "_new_run_id", "factor", "matrix", "variant", "replicate", "experiment_version_id", "_named_drafts", "experiment", "_resolve_plan_environment", "plan", "_spec_path", "_freeze_input", "_freeze_output", "_freeze_stage", "input", "input", "input", "input", "_stage_inputs", "download", "stage", "_compile_metric", "_compile_metrics", "_compile_variant", "_compile_plan", "_compile_graph", "freeze_run_plan", "_save_compiled_plan", "_stage_output", "freeze_stage_plan", "expand"]⟩
+  ], ["_python_source", "_callable_reference", "_config_reference", "_freeze_http", "_new_run_id", "factor", "factor", "factor", "matrix", "variant", "replicate", "experiment_version_id", "_named_drafts", "experiment", "_resolve_plan_environment", "plan", "_spec_path", "_freeze_input", "_freeze_output", "_freeze_stage", "input", "input", "input", "input", "_stage_inputs", "download", "stage", "_compile_metric", "_compile_metrics", "_compile_variant", "_compile_plan", "_compile_graph", "freeze_run_plan", "_save_compiled_plan", "_stage_output", "freeze_stage_plan", "expand"]⟩
 
 private def m_benchmark : Module :=
   ⟨"benchmark.py", [
