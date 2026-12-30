@@ -62,7 +62,7 @@ from ..references import (
     mismatch,
     same_git_repository,
 )
-from ..reuse import ExecutedStageCompletion, ReusedStageCompletion
+from ..reuse import ExecutedStageCompletion
 from ..runs import RunAttempt, RunPlan
 from ..runtime import (
     EnvSpec,
@@ -717,12 +717,13 @@ def _verify_measurement_stream(
 
 def require_stage_measurements(
     stage_id: StageId,
-    stage: StageApplication,
     counts: Mapping[MetricId, int],
+    *,
+    is_evaluation: bool,
 ) -> None:
     """Require a completed measurement for each declared stream, exactly one at eval."""
     for metric_id, count in counts.items():
-        if isinstance(stage, EvalApplication) and count != 1:
+        if is_evaluation and count != 1:
             raise VerificationError(
                 f"evaluation stage {stage_id!r} must record exactly one measurement "
                 f"for metric {metric_id!r}"
@@ -871,7 +872,7 @@ def _stage_links(
     permitted_log_stage_ids: set[StageId],
     stage_specs: Mapping[StageId, StageApplication],
     completed_stage_ids: set[StageId],
-    resolved_stages: Mapping[StageId, StageResult],
+    reused_stage_ids: set[StageId],
 ) -> frozenset[tuple[StageId, StageId]]:
     """Derive permitted metric dependencies from the frozen stage prefix."""
     # Rebuild permissions from the frozen plan and completed prefix. Never
@@ -890,10 +891,7 @@ def _stage_links(
             for source in application.inputs.values()
             if isinstance(source, StageArtifactRef) and source.stage_id in earlier
         )
-        if child in completed_stage_ids and not isinstance(
-            getattr(resolved_stages.get(child), "completion", None),
-            ReusedStageCompletion,
-        ):
+        if child in completed_stage_ids and child not in reused_stage_ids:
             earlier.add(child)
     return frozenset(links)
 
@@ -901,7 +899,7 @@ def _stage_links(
 def _verify_completeness(
     attempt: RunAttempt,
     stage_specs: Mapping[StageId, StageApplication],
-    resolved_stages: Mapping[StageId, StageResult],
+    reused_stage_ids: set[StageId],
     metrics: Mapping[MetricId, MetricSpec],
     counts: Mapping[tuple[StageId, MetricId], int],
 ) -> None:
@@ -911,23 +909,20 @@ def _verify_completeness(
     for completed in attempt.resolved_stages:
         stage_id = completed.stage_id
         stage_spec = stage_specs[stage_id]
-        if isinstance(
-            getattr(resolved_stages.get(stage_id), "completion", None),
-            ReusedStageCompletion,
-        ):
+        if stage_id in reused_stage_ids:
             continue
+        is_evaluation = isinstance(stage_spec, EvalApplication)
         required = {}
         for metric_id in stage_spec.metric_ids:
             metric = metrics.get(metric_id)
             if metric is None:
                 raise VerificationError("stage metric has no definition")
             if is_recomputed_metric(metric) and not (
-                isinstance(stage_spec, EvalApplication)
-                and attempt.status == "succeeded"
+                is_evaluation and attempt.status == "succeeded"
             ):
                 continue
             required[metric_id] = counts.get((stage_id, metric_id), 0)
-        require_stage_measurements(stage_id, stage_spec, required)
+        require_stage_measurements(stage_id, required, is_evaluation=is_evaluation)
 
 
 def _verify_logs(
@@ -957,7 +952,7 @@ def verify_attempt_files(
     run: RunPlan,
     stage_specs: Mapping[StageId, StageApplication],
     *,
-    resolved_stages: Mapping[StageId, StageResult],
+    reused_stage_ids: set[StageId],
     metric_specs: tuple[MetricSpec, ...],
     fetcher: StorageFetcher | None = None,
     measurement_references: list[ResolvedFileRef] | None = None,
@@ -982,10 +977,7 @@ def verify_attempt_files(
         if metric is None:
             raise VerificationError("measurement metric has no definition")
         stage_id = stream[0].producer.stage_id
-        if isinstance(
-            getattr(resolved_stages.get(stage_id), "completion", None),
-            ReusedStageCompletion,
-        ):
+        if stage_id in reused_stage_ids:
             raise VerificationError("reused stage cannot record fresh measurements")
         key = (stage_id, metric.metric_id)
         if key in counts:
@@ -1004,11 +996,11 @@ def verify_attempt_files(
             permitted_log_stage_ids,
             stage_specs,
             completed_stage_ids,
-            resolved_stages,
+            reused_stage_ids,
         ),
     )
 
-    _verify_completeness(attempt, stage_specs, resolved_stages, metrics, counts)
+    _verify_completeness(attempt, stage_specs, reused_stage_ids, metrics, counts)
 
     _verify_logs(attempt, root, permitted_log_stage_ids, fetcher)
     return tuple(measurements)

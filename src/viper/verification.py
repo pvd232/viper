@@ -1796,10 +1796,13 @@ def _verify_attempt_evidence(
         session=session,
     )
     external_inputs: dict[StageId, dict[InputName, VerifiedArtifact]] = {}
+    reused_stage_ids: set[StageId] = set()
     stage_references = {item.stage_id: item for item in attempt.resolved_stages}
     for stage_id, resolved_stage in verified_stages.items():
         if not isinstance(resolved_stage, ComputationResult):
             continue
+        if isinstance(resolved_stage.completion, ReusedStageCompletion):
+            reused_stage_ids.add(stage_id)
         stage = plan.stages[stage_id]
         assert isinstance(stage, ComputationApplication)
         verified_external = verify_external_inputs(
@@ -1850,7 +1853,7 @@ def _verify_attempt_evidence(
         plan.run,
         plan.stages,
         metric_specs=plan.experiment.metrics,
-        resolved_stages=verified_stages,
+        reused_stage_ids=reused_stage_ids,
         fetcher=fetcher,
         measurement_references=measurement_references,
     )

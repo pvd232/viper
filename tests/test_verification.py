@@ -63,6 +63,7 @@ from viper._ontology import Recording
 from viper._schema import NonEmptyStr
 from viper._source import RunFetcher
 from viper._verification.attempt import (
+    _stage_links,
     _verify_measurement_stream,
     _verify_stage_dependencies,
     require_stage_measurements,
@@ -128,7 +129,7 @@ from viper.references import (
     is_huggingface_file,
 )
 from viper.repository import RootError, read_local_git_source, read_source
-from viper.reuse import ExecutedStageCompletion, ReusedStageCompletion, ReuseFile
+from viper.reuse import ExecutedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
@@ -1442,9 +1443,25 @@ class RunAndStageVerificationTests(unittest.TestCase):
         )
         changed_documents[changed_attempt_ref.stored_at.path] = changed_attempt_raw
 
+    def test_reused_producer_cannot_supply_fresh_metric_dependencies(self) -> None:
+        """Only a producer executed in this attempt can supply a fresh row."""
+        stages = ("train", "evaluate")
+        specs = {"train": train_spec(), "evaluate": evaluation_spec(("loss",))}
+        completed = set(stages)
+        self.assertEqual(
+            _stage_links(stages, completed, specs, completed, reused_stage_ids=set()),
+            {("train", "evaluate")},
+        )
+        self.assertEqual(
+            _stage_links(
+                stages, completed, specs, completed, reused_stage_ids={"train"}
+            ),
+            frozenset(),
+        )
+
     def test_attempt_measurements_and_logs_are_verified(self) -> None:
         """Verify exact measurement and log bytes across independent snapshots."""
-        spec = train_spec().model_copy(update={"metric_ids": ("training_loss",)})
+        spec = train_spec()
         run, _ = run_spec([("train", spec)])
         measured_at = datetime(2026, 8, 21, 12, 30, tzinfo=UTC)
         measurement_raw = (
@@ -1514,7 +1531,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             run,
             {"train": spec},
             metric_specs=(metric_spec("training_loss", "evaluation"),),
-            resolved_stages={},
+            reused_stage_ids=set(),
             fetcher=lambda location: documents[location.path],
         )
 
@@ -1531,39 +1548,16 @@ class RunAndStageVerificationTests(unittest.TestCase):
                     run,
                     {"train": spec},
                     metric_specs=(direct,),
-                    resolved_stages={},
+                    reused_stage_ids=set(),
                     fetcher=lambda location: documents[location.path],
                 )
-        reused = ComputationResult(
-            kind="train",
-            application=run.stages[0].resolve(git_file(f"{RUN_ROOT}/spec.yaml")),
-            completion=ReusedStageCompletion(
-                receipt=ReuseFile.at(
-                    sha256="a" * 64,
-                    bytes=1,
-                    stored_at=StoredFile(
-                        snapshot=stage.snapshot, path="stages/train/reuse.yaml"
-                    ),
-                ),
-                lockfile=resolved_git(b"lock", "uv.lock"),
-            ),
-            inputs={},
-            artifacts={
-                name: ResolvedSingleFileArtifact(
-                    relative_path=output.relative_path,
-                    file=snapshot_file(output.path, b"weights"),
-                )
-                for name, output in spec.outputs.items()
-            },
-            completed_at=measured_at,
-        )
         self.assertEqual(
             verify_attempt_files(
                 missing,
                 run,
                 {"train": spec},
                 metric_specs=(direct,),
-                resolved_stages={"train": reused},
+                reused_stage_ids={"train"},
                 fetcher=lambda location: documents[location.path],
             ),
             (),
@@ -1574,7 +1568,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 run,
                 {"train": spec},
                 metric_specs=(direct,),
-                resolved_stages={"train": reused},
+                reused_stage_ids={"train"},
                 fetcher=lambda location: documents[location.path],
             )
         with self.assertRaisesRegex(VerificationError, "missing stage metric receipt"):
@@ -1583,7 +1577,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 run,
                 {"train": spec},
                 metric_specs=(metric_spec("training_loss", "training"),),
-                resolved_stages={},
+                reused_stage_ids=set(),
                 fetcher=lambda location: documents[location.path],
             )
 
@@ -1613,26 +1607,31 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 run,
                 {"train": spec},
                 metric_specs=(metric_spec("training_loss", "evaluation"),),
-                resolved_stages={},
+                reused_stage_ids=set(),
                 fetcher=lambda location: documents[location.path],
             ),
             measurements,
         )
 
-    def test_direct_eval_measurements_are_singular(self) -> None:
-        """Check each declaration independently at stage exit and attempt replay."""
-        stage = evaluation_spec(("loss", "score"))
+    def test_stage_measurement_counts(self) -> None:
+        """Evaluation requires exactly one row per metric, training at least one."""
         for count in (0, 2):
             with self.assertRaisesRegex(VerificationError, "exactly one.*score"):
                 require_stage_measurements(
-                    "evaluate", stage, {"loss": 1, "score": count}
+                    "evaluate", {"loss": 1, "score": count}, is_evaluation=True
                 )
-        require_stage_measurements("evaluate", stage, {"loss": 1, "score": 1})
-        require_stage_measurements("train", train_spec(), {"training_loss": 2})
+        require_stage_measurements(
+            "evaluate", {"loss": 1, "score": 1}, is_evaluation=True
+        )
+        with self.assertRaisesRegex(VerificationError, "at least one.*training_loss"):
+            require_stage_measurements(
+                "train", {"training_loss": 0}, is_evaluation=False
+            )
+        require_stage_measurements("train", {"training_loss": 2}, is_evaluation=False)
 
     def test_failed_attempt_may_retain_log_for_interrupted_stage(self) -> None:
         """Verify that failed attempt may retain log for interrupted stage."""
-        spec = train_spec().model_copy(update={"metric_ids": ("training_loss",)})
+        spec = train_spec()
         run, _ = run_spec([("train", spec)])
         log_raw = b"training failed\n"
         attempt = RunAttempt(
@@ -1672,7 +1671,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             run,
             {"train": spec},
             metric_specs=(),
-            resolved_stages={},
+            reused_stage_ids=set(),
             fetcher=lambda _: log_raw,
         )
 
