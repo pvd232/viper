@@ -504,6 +504,8 @@ class Factor(FactorDraft, Draft, Generic[_Value]):  # noqa: UP046
     model_config = ConfigDict(strict=True)
 
     values: tuple[_Value, ...]
+
+
 def factor(
     factor_id: FactorId | None = None, *, levels: tuple[LevelId, ...]
 ) -> FactorDraft:
