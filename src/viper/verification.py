@@ -64,7 +64,7 @@ from .evidence import (
     interrupted_recomputed_stage,
     verified_input_identity,
 )
-from .ids import InputName, MetricId, OutputName, StageId
+from .ids import InputName, MetricId, OutputName, RunId, StageId
 from .inputs import (
     DownloadSourceClosureReceipt,
     DownloadSourceEdge,
@@ -160,7 +160,7 @@ class _ProofWalk[Key: Hashable, Proof]:
 class _StageContext:
     """Access exact stage records within one selected attempt, on demand."""
 
-    run: RunPlan
+    run_id: RunId
     attempt_id: int
     stage: Callable[[StageId], tuple[StageResultRef, StageApplication, StageResult]]
 
@@ -213,16 +213,17 @@ def verify_download_source_closure(
     edges: dict[tuple[str, str, str], DownloadSourceEdge] = {}
 
     def stage_node(
-        selected_run: RunPlan,
+        selected_run_id: RunId,
         selected_attempt: int,
         selected_stage: StageId,
         direction: str,
         name: str,
         receipt: StageResultRef | None = None,
     ) -> str:
+        """Identify a stage input or output within its producing attempt."""
         receipt_id = "current" if receipt is None else receipt.resolved_spec.sha256
         node_id = (
-            f"run:{selected_run.run_id}/attempt:{selected_attempt}/"
+            f"run:{selected_run_id}/attempt:{selected_attempt}/"
             f"stage:{selected_stage}/receipt:{receipt_id}/{direction}:{name}"
         )
         kind = "stage_input" if direction == "input" else "stage_output"
@@ -336,7 +337,9 @@ def verify_download_source_closure(
                 verify_stage_application(resolved, application, application_ref)
                 return ref, application, resolved
 
-            contexts[key] = _StageContext(selected_run, attempt.attempt_id, stage_at)
+            contexts[key] = _StageContext(
+                selected_run.run_id, attempt.attempt_id, stage_at
+            )
         return contexts[key]
 
     def current_stage(
@@ -361,7 +364,7 @@ def verify_download_source_closure(
         selected_output: str,
     ) -> tuple[VerifiedDownloadSource, ...]:
         reference, spec, result = context.stage(producer_stage_id)
-        key = (context.run.run_id, context.attempt_id, reference, selected_output)
+        key = (context.run_id, context.attempt_id, reference, selected_output)
 
         def prove() -> tuple[VerifiedDownloadSource, ...]:
             """Establish the Download roots of this selected output."""
@@ -388,7 +391,7 @@ def verify_download_source_closure(
                     )
                 return (
                     VerifiedDownloadSource(
-                        run_id=context.run.run_id,
+                        run_id=context.run_id,
                         attempt_id=context.attempt_id,
                         stage_id=producer_stage_id,
                         stage_receipt=reference,
@@ -402,7 +405,7 @@ def verify_download_source_closure(
             ):
                 raise VerificationError("download source producer is not traversable")
             output_node = stage_node(
-                context.run,
+                context.run_id,
                 context.attempt_id,
                 producer_stage_id,
                 "output",
@@ -439,7 +442,7 @@ def verify_download_source_closure(
                 connect(
                     reuse_node,
                     stage_node(
-                        source.run,
+                        source.run_id,
                         source.attempt_id,
                         producer_stage_id,
                         "output",
@@ -458,7 +461,7 @@ def verify_download_source_closure(
                 connect(
                     output_node,
                     stage_node(
-                        context.run,
+                        context.run_id,
                         context.attempt_id,
                         producer_stage_id,
                         "input",
@@ -485,7 +488,7 @@ def verify_download_source_closure(
     ) -> tuple[VerifiedDownloadSource, ...]:
         """Follow one verified input edge while retaining its selection evidence."""
         source_node = stage_node(
-            context.run, context.attempt_id, consumer_stage_id, "input", name
+            context.run_id, context.attempt_id, consumer_stage_id, "input", name
         )
         if isinstance(declared, ExternalInputRef):
             raise VerificationError(
@@ -523,13 +526,17 @@ def verify_download_source_closure(
         connect(
             source_node,
             stage_node(
-                context.run, context.attempt_id, producer_id, "output", output, ref
+                context.run_id, context.attempt_id, producer_id, "output", output, ref
             ),
             relation,
         )
         return walk_stage(context, producer_id, output)
 
-    current = _StageContext(run, attempt_id, current_stage)
+    current = _StageContext(
+        run_id=run.run_id,
+        attempt_id=attempt_id,
+        stage=current_stage,
+    )
     roots_by_input = {
         name: _roots(
             walk_input(current, stage_id, name, declared, resolved_inputs[name])

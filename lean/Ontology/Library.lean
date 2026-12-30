@@ -3775,7 +3775,7 @@ private def m_verification : Module :=
   ⟨"verification.py", [
     ⟨"_ProofWalk", .implementation, [], [], ["__init__", "walk"]⟩,
     ⟨"_StageContext", .execution, [], [
-      ⟨"run", .producer, (.name "RunPlan"), none⟩,
+      ⟨"run_id", .producer, (.name "RunId"), none⟩,
       ⟨"attempt_id", .producer, (.name "int"), none⟩,
       ⟨"stage", .producer, (.specialize "Callable" [(.name "[StageId]"), (.specialize "tuple" [(.name "StageResultRef"), (.name "StageApplication"), (.name "StageResult")])]), none⟩
     ], []⟩,

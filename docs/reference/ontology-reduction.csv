@@ -613,7 +613,7 @@ storage.py,TransferLimits,staging_bytes cache_bytes connections,storage.py,Trans
 storage.py,ArtifactStore,,storage.py,ArtifactStore,implementation,,identity,
 test_impact.py,TestSelection,tests unresolved,test_impact.py,TestSelection,value,tests=value unresolved=value,identity,
 verification.py,_ProofWalk,,verification.py,_ProofWalk,implementation,,identity,
-verification.py,_StageContext,run attempt_id stage,verification.py,_StageContext,execution,run=producer attempt_id=producer stage=producer,identity,
+verification.py,_StageContext,run attempt_id stage,verification.py,_StageContext,execution,run_id=producer attempt_id=producer stage=producer,derived,Identify the selected run by ID and resolve stages on demand
 verification.py,_VerifiedProducerCache,,verification.py,_VerifiedProducerCache,implementation,,identity,
 verification.py,VerificationSession,,verification.py,VerificationSession,implementation,,identity,
 worker.py,WorkerError,,worker.py,WorkerError,failure,,identity,

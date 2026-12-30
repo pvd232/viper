@@ -567,7 +567,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.storage.ArtifactStore': ('implementation', ()),  # noqa: E501
     'viper.test_impact.TestSelection': ('value', (('value', 'tests'), ('value', 'unresolved'))),  # noqa: E501
     'viper.verification._ProofWalk': ('implementation', ()),  # noqa: E501
-    'viper.verification._StageContext': ('execution', (('producer', 'run'), ('producer', 'attempt_id'), ('producer', 'stage'))),  # noqa: E501
+    'viper.verification._StageContext': ('execution', (('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage'))),  # noqa: E501
     'viper.verification._VerifiedProducerCache': ('implementation', ()),  # noqa: E501
     'viper.verification.VerificationSession': ('implementation', ()),  # noqa: E501
     'viper.worker.WorkerError': ('failure', ()),  # noqa: E501

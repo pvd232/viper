@@ -119,6 +119,10 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("verification.py", "_StageContext"): (
+                    "derived",
+                    "Identify the selected run by ID and resolve stages on demand",
+                ),
                 ("execution/_stage.py", "StageWorkerContext"): (
                     "derived",
                     "Project completed result streams through declared stage inputs",

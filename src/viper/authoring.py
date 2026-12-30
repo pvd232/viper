@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Literal, overload
+from typing import Annotated, Any, Literal, overload, Generic
 
 from pydantic import (
     BaseModel,
@@ -25,6 +25,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from typing_extensions import TypeVar
 
 from . import keys
 from ._graph import enroll_plan_inputs
@@ -480,6 +481,29 @@ def _new_run_id() -> RunId:
     return TypeAdapter(RunId).validate_python(encoded)
 
 
+class _Resolved:
+    """A configuration whose values are ready for execution."""
+
+
+class Draft:
+    """Mark an unresolved factor or the phase of a symbolic configuration."""
+
+    # Configurations are executable unless a factor makes them symbolic.
+
+
+Phase = TypeVar("Phase", _Resolved, Draft, default=_Resolved)
+
+# Factor values must remain invariant. A Boolean factor cannot
+# substitute for an integer or floating-point factor.
+_Value = TypeVar("_Value")
+
+
+class Factor(FactorDraft, Draft, Generic[_Value]):  # noqa: UP046
+    """Bind typed values to the named levels of an experimental factor ."""
+
+    model_config = ConfigDict(strict=True)
+
+    values: tuple[_Value, ...]
 def factor(
     factor_id: FactorId | None = None, *, levels: tuple[LevelId, ...]
 ) -> FactorDraft:
