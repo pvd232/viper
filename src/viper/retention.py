@@ -351,7 +351,7 @@ def validate_staging(operation: Operation) -> None:
     lock = resolve_path(root, ".viper/publications/save.lock", operation="write")
     with file_lock(lock, blocking=False) as acquired:
         if not acquired:
-            raise RunFileEvictionError("handoff epoch is busy")
+            raise BlockingIOError("handoff epoch is busy")
         _staging_proof(ArtifactStore(root, operation.store), operation)
 
 

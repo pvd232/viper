@@ -15,7 +15,7 @@ from viper._storage_locks import PayloadLocks
 from viper._storage_registry import StorageRegistry, StorageRegistryError
 from viper.artifact_values import ResolvedSingleFileArtifact
 from viper.cloud import PublicationTarget, ViperCloud
-from viper.execution._offload_worker import drain_once
+from viper.execution._offload_worker import drain_once, regional_pass
 from viper.references import CloudFileRef, LocalStageResultSnapshotRef, SnapshotFileRef
 from viper.serialization import document_digest
 from viper.storage import ArtifactStore
@@ -442,6 +442,11 @@ def test_validate_staging_before_publication(
     with pytest.raises((retention.RunFileEvictionError, StorageRegistryError)):
         retention.validate_staging(operation)
     drain_once(tmp_path, regional=operation.id)
+    if fault == "missing":
+        monkeypatch.delenv("VIPER_STAGING_BUCKET")
+        drain_once(tmp_path)
+    if fault in ("generation", "deleted", "epoch", "journal"):
+        assert regional_pass(tmp_path, operation.id) == 1
     assert not calls
     assert not _offload.load_operation(path).published
     assert _offload.load_job(job_path).attempts == 0

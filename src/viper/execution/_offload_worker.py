@@ -495,14 +495,31 @@ def drain_once(
                 ]
                 # A surviving GPU watcher must never spend ambient credentials
                 # or consume retry attempts for an admitted CPU handoff.
-                if any(staged) and regional is None:
-                    continue
-                if regional is not None:
+                if regional is None:
+                    if any(staged) or os.environ.get("VIPER_STAGING_BUCKET"):
+                        continue
+                    # A damaged job may have lost every supplying digest.
+                    # Consult the independent registration fence as well.
+                    registry = StorageRegistry(root, operation.store)
+                    if registry.path.exists():
+                        with registry._transaction() as db:
+                            if db.execute(
+                                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                                "AND name='save_epoch'"
+                            ).fetchone() and db.execute(
+                                "SELECT 1 FROM save_epoch WHERE operation=?",
+                                (operation.id,),
+                            ).fetchone():
+                                continue
+                else:
                     _check_regional(operation, staged)
                     if not operation.published:
                         if operation.ready_at > time.time():
                             return operation.ready_at
-                        validate_staging(operation)
+                        try:
+                            validate_staging(operation)
+                        except BlockingIOError:
+                            return time.time() + 1
             elif regional is not None:
                 raise ValueError("Expected a regional publication")
             if operation.published:
@@ -617,8 +634,14 @@ def regional_pass(root: Path, ident: str) -> int:
             return 1
         if status.status == "complete" and status.cleaned:
             return 0
-        if retry_at is not None:
-            print(f"Retry after {retry_at}", flush=True)
+        if retry_at is None:
+            print(
+                "Regional publication stopped. Check the staging proof and "
+                "retention diagnostics before retrying.",
+                flush=True,
+            )
+            return 1
+        print(f"Retry after {retry_at}", flush=True)
         return 75
 
 
