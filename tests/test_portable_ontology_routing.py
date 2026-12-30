@@ -440,6 +440,11 @@ def test_complete_library_has_consumer_evidence() -> None:
     # Original, compiler, saved views, specs, registered computations, storage.
     existing = 242 + 56 + 2 + 10 + 8 + 7
     selections = {
+        "authoring._Resolved",
+        "authoring.Draft",
+        "authoring.Factor",
+        "authoring._ParamSchema",
+        "authoring.Param",
         "_benchmark_store.PromotionDurabilityError",
         "_benchmark_store.Settings",
         "_benchmark_store.Store",

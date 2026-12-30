@@ -9,11 +9,11 @@ from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast, get_args
+from typing import Any, Generic, assert_type, cast, get_args
 from unittest.mock import patch
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, PositiveInt, TypeAdapter, ValidationError
 
 import viper.authoring as authoring
 import viper.config as config
@@ -1985,6 +1985,61 @@ def test_upstream_input_tuples_preserve_producers_and_allow_aliases() -> None:
             example_training.spec.implementation,
             inputs=(model, external_input("model", source=model)),
             **arguments,
+        )
+
+
+# Param and this model must share the same defaulted Phase type variable.
+class _FactorSettings(BaseModel, Generic[authoring.Phase]):  # noqa: UP046
+    """Exercise Param with both concrete and symbolic Pydantic schemas."""
+
+    model_config = ConfigDict(strict=True, validate_default=True)
+    width: authoring.Param[PositiveInt] = 128
+
+
+def test_typed_factor_preserves_order_and_owns_its_mapping() -> None:
+    """Keep the declared order and isolate bindings from caller edits."""
+    levels = {"wide": 256, "narrow": 64}
+    width = factor("width", levels=levels)
+    assert_type(width, authoring.Factor[int])
+    declaration = factor("width", levels=("wide", "narrow"))
+    assert_type(declaration, authoring.FactorDraft)
+    assert width.declaration() == declaration
+    levels["wide"] = 0
+    assert width.select({"width": "wide"}) == 256
+    with pytest.raises(TypeError):
+        cast(Any, width.levels)["wide"] = 0
+    with pytest.raises(TypeError, match="resolve factors"):
+        bool(width)
+    with pytest.raises(ValueError, match="missing factor"):
+        width.select({})
+    with pytest.raises(ValueError, match="unknown level"):
+        width.select({"width": "medium"})
+    assert authoring.Factor[int].model_validate_json(width.model_dump_json()) == width
+
+
+def test_typed_factor_requires_a_name_and_two_levels() -> None:
+    """Reject unnamed bindings and single-level factors."""
+    with pytest.raises(ValueError, match="requires a name"):
+        cast(Any, factor)(levels={"wide": 256, "narrow": 64})
+    with pytest.raises(ValidationError):
+        factor("width", levels={"wide": 256})
+
+
+def test_param_validates_every_level_and_excludes_factors_from_execution() -> None:
+    """Validate unselected choices before the matrix is expanded."""
+    width = factor("width", levels={"wide": 256, "narrow": 64})
+    draft = _FactorSettings[authoring.Draft](width=width)
+    assert isinstance(draft.width, authoring.Factor)
+    assert draft.width.select({"width": "narrow"}) == 64
+    assert _FactorSettings().width == 128
+    assert (
+        _FactorSettings.model_json_schema()["properties"]["width"]["type"] == "integer"
+    )
+    with pytest.raises(ValidationError):
+        _FactorSettings.model_validate({"width": width})
+    with pytest.raises(ValidationError, match="greater than 0"):
+        _FactorSettings[authoring.Draft](
+            width=factor("width", levels={"wide": 256, "narrow": -1})
         )
 
 
