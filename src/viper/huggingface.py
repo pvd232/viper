@@ -8,10 +8,11 @@ import os
 import time
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
-from functools import lru_cache
+from functools import lru_cache, wraps
 from io import BytesIO
 from pathlib import Path
-from typing import Literal
+from threading import get_ident
+from typing import Concatenate, Literal
 
 import huggingface_hub
 from huggingface_hub import (
@@ -23,7 +24,7 @@ from huggingface_hub import (
     hf_hub_url,
     hf_raise_for_status,
 )
-from huggingface_hub.errors import HfHubHTTPError
+from huggingface_hub.errors import HfHubHTTPError, RepositoryNotFoundError
 from huggingface_hub.hf_api import RepoFile
 from huggingface_hub.utils import build_hf_headers
 from huggingface_hub.utils import httpx as hub_http
@@ -40,7 +41,9 @@ from ._cloud import (
     resolve_publication_source,
     restore_path,
 )
+from ._hf_publication import check_inventory, check_layout, check_target
 from ._schema import SHA256, RelPath, validate_repo_rel_path
+from ._storage_locks import file_lock
 from .references import (
     CloudFileRef,
     CloudStageResultSnapshotRef,
@@ -51,6 +54,7 @@ from .references import (
     snapshot_for,
     snapshot_location,
 )
+from .repository import resolve_path
 
 _MANIFEST_PATH: RelPath = "manifest.json"
 
@@ -81,28 +85,55 @@ def _configure_transfer_network(connections: int) -> None:
     configure_hub_network(connections)
 
 
-def _retry_after(error: HfHubHTTPError) -> float:
+def _retry_after(response: hub_http.Response) -> float:
     """Use the server's numeric Retry-After or the existing conservative default."""
-    value = error.response.headers.get("Retry-After", "").strip()
+    value = response.headers.get("Retry-After", "").strip()
     return float(int(value) + 1 if value.isdigit() else 3601)
 
 
 def _hub_failure(message: str, error: Exception) -> ViperCloudError:
     """Preserve the SDK cause while classifying quota delays for the queue."""
     if isinstance(error, HfHubHTTPError) and error.response.status_code == 429:
-        return CloudRateLimitError(message, _retry_after(error))
+        return CloudRateLimitError(message, _retry_after(error.response))
     return ViperCloudError(message)
 
 
 @contextmanager
-def _translate_rate_limits() -> Generator[None]:
-    """Translate raw SDK quota errors while preserving other SDK failures."""
+def _translate_rate_limits(wait: bool) -> Generator[None]:
+    """Interrupt the SDK's HTTP backoff before it sleeps on the worker."""
+    caller = get_ident()
+
+    def defer(response: hub_http.Response) -> None:
+        if response.status_code == 429 and get_ident() == caller:
+            raise CloudRateLimitError("Hugging Face rate limit", _retry_after(response))
+
+    # The Hub shares its client across threads. Intercept only this request
+    # thread, and leave ordinary interactive callers' retry behavior intact.
+    hooks = None if wait else get_session().event_hooks["response"]
+    if hooks is not None:
+        hooks.append(defer)
     try:
         yield
     except HfHubHTTPError as error:
         if error.response.status_code != 429:
             raise
         raise _hub_failure("Hugging Face rate limit", error) from error
+    finally:
+        if hooks is not None:
+            hooks.remove(defer)
+
+
+def _hub_call[**P, T](
+    method: Callable[Concatenate[HuggingFaceProvider, P], T],
+) -> Callable[Concatenate[HuggingFaceProvider, P], T]:
+    """Apply the provider's quota policy throughout a synchronous Hub call."""
+
+    @wraps(method)
+    def call(self: HuggingFaceProvider, *args: P.args, **kwargs: P.kwargs) -> T:
+        with _translate_rate_limits(self.wait_for_rate_limit):
+            return method(self, *args, **kwargs)
+
+    return call
 
 
 @contextmanager
@@ -119,6 +150,27 @@ def _stream_hub_file(url: str, headers: dict[str, str]) -> Generator[Iterator[by
         yield response.iter_bytes(1024 * 1024)
 
 
+def _serialized[**P, T](
+    method: Callable[Concatenate[HuggingFaceProvider, P], T],
+) -> Callable[Concatenate[HuggingFaceProvider, P], T]:
+    """Share one lock for payloads, discovery and creation across worker processes."""
+
+    @wraps(method)
+    def write(self: HuggingFaceProvider, *args: P.args, **kwargs: P.kwargs) -> T:
+        # A regional worker must not fall back to the interactive Hub login
+        # when its launcher supplied a target but credential injection failed.
+        approved = os.environ.get("VIPER_HF_REPOSITORY")
+        if approved is not None and self._approved != approved:
+            raise ViperCloudError("Missing or conflicting public dataset approval")
+        key = hashlib.sha256(f"{self.repo_type}/{self.repository}".encode()).hexdigest()
+        path = resolve_path(self.root, f".viper/locks/hf/{key}.lock", operation="write")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with file_lock(path):
+            return method(self, *args, **kwargs)
+
+    return write
+
+
 class HuggingFaceProvider(ViperCloudProvider):
     """Store each sealed revision as one immutable Hugging Face commit."""
 
@@ -129,18 +181,42 @@ class HuggingFaceProvider(ViperCloudProvider):
         repo_type: Literal["model", "dataset", "space"],
         *,
         api: HfApi | None = None,
+        token: str | None = None,
+        approved_repository: str | None = None,
     ) -> None:
-        """Bind publication to one Hugging Face repository."""
+        """Bind publication to one repository.
+
+        Regional workers pass both the independently approved owner/dataset
+        and its scoped Secret Manager token. Omit both for interactive use.
+        """
         super().__init__(root)
         if repo_type not in {"model", "dataset", "space"}:
             raise ValueError("Hugging Face repo_type is invalid")
         self.repository = repository
         self.repo_type: Literal["model", "dataset", "space"] = repo_type
-        self.api = api or HfApi()
+        self._approved = approved_repository
+        if approved_repository is not None or token is not None:
+            check_target(repository, repo_type, approved_repository)
+            if (
+                not isinstance(token, str)
+                or not token.strip()
+                or token != token.strip()
+            ):
+                raise ViperCloudError("An explicit repository token is required")
+            if constants.ENDPOINT != "https://huggingface.co" or (
+                api is not None
+                and getattr(api, "endpoint", constants.ENDPOINT) != constants.ENDPOINT
+            ):
+                raise ViperCloudError("Unexpected public Hugging Face endpoint")
+        self.api = api if api is not None else HfApi(token=token)
+        if api is not None and token is not None:
+            if getattr(api, "token", None) not in (None, token):
+                raise ViperCloudError("Conflicting Hugging Face credentials")
+            api.token = token
         self.stream_files = False
-        self.wait_for_rate_limit = True
+        self.wait_for_rate_limit = approved_repository is None
         self.cache_dir: Path | None = None
-        self.upload_threads = 5
+        self.upload_threads = 5 if approved_repository is None else 1
         self._manifest_cache: dict[str, RevisionManifest] = {}
 
     def configure_fetch(
@@ -162,13 +238,21 @@ class HuggingFaceProvider(ViperCloudProvider):
         _configure_transfer_network(connections)
         self.configure_fetch(cache_dir=cache_dir, stream=True)
         self.upload_threads = 1
+        self.wait_for_rate_limit = False
 
     @property
     def _api_repo_type(self) -> Literal["dataset", "space"] | None:
         """Return the repository type expected by huggingface_hub."""
         return None if self.repo_type == "model" else self.repo_type
 
-    @_translate_rate_limits()
+    def preflight(self, files: tuple[SnapshotFileRef, ...]) -> None:
+        """Check managed inventory before the journal requests a first head."""
+        if self._approved is not None:
+            check_target(self.repository, self.repo_type, self._approved)
+            check_inventory(files)
+
+    @_serialized
+    @_hub_call
     def publish_revision(
         self,
         *,
@@ -176,14 +260,22 @@ class HuggingFaceProvider(ViperCloudProvider):
         revision: SHA256,
         sources: Mapping[RelPath, PublicationSource],
         files: tuple[SnapshotFileRef, ...],
+        parent_commit: str | None = None,
     ) -> HuggingFaceStageResultSnapshotRef:
         """Commit payloads and their seal manifest as one repository revision."""
+        self.preflight(files)
+        if self._approved is not None and not parent_commit:
+            raise ViperCloudError("Missing journaled Hugging Face parent")
         manifest = RevisionManifest(
             owner=destination.owner,
             workspace=destination.workspace,
             revision=revision,
             files=files,
         )
+        if self._approved is not None and tuple(sorted(sources)) != tuple(
+            file.path for file in files
+        ):
+            raise ViperCloudError("Publication sources differ from inventory")
         operations = [
             CommitOperationAdd(
                 path_in_repo=f"files/{path}",
@@ -197,11 +289,18 @@ class HuggingFaceProvider(ViperCloudProvider):
                 path_or_fileobj=canonical_json_bytes(manifest),
             )
         )
-        self.api.create_repo(
-            repo_id=self.repository,
-            repo_type=self._api_repo_type,
-            exist_ok=True,
-        )
+        if self._approved is not None:
+            for op, file in zip(operations[:-1], files, strict=True):
+                if (op.upload_info.size, op.upload_info.sha256.hex()) != (
+                    file.bytes,
+                    file.sha256,
+                ):
+                    raise ViperCloudError("Publication bytes differ from inventory")
+            self._head(tuple(op.path_in_repo for op in operations))
+        elif parent_commit is None:
+            self.api.create_repo(
+                repo_id=self.repository, repo_type=self._api_repo_type, exist_ok=True
+            )
         attempt = 0
         while True:
             try:
@@ -211,6 +310,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                     operations=operations,
                     commit_message=f"Publish VIPER revision {revision}",
                     num_threads=self.upload_threads,
+                    parent_commit=parent_commit,
                 )
                 break
             except HfHubHTTPError as error:
@@ -222,7 +322,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                     raise
                 attempt += 1
                 # A 429 rejects the write; lost responses still reach the journal.
-                delay = _retry_after(error)
+                delay = _retry_after(error.response)
                 logging.getLogger(__name__).warning(
                     "Hub rejected commit for %s with HTTP 429; retrying in %ss",
                     self.repository,
@@ -235,9 +335,23 @@ class HuggingFaceProvider(ViperCloudProvider):
             repo_type=self.repo_type,
         )
 
-    @_translate_rate_limits()
+    @_serialized
+    @_hub_call
     def publication_head(self) -> str:
         """Create the repository if needed and return its current commit."""
+        if self._approved is not None:
+            try:
+                return self._head()
+            except RepositoryNotFoundError as error:
+                if error.response.status_code != 404:
+                    raise
+            self.api.create_repo(
+                repo_id=self.repository,
+                repo_type="dataset",
+                private=False,
+                exist_ok=False,
+            )
+            return self._head()
         self.api.create_repo(
             repo_id=self.repository,
             repo_type=self._api_repo_type,
@@ -245,9 +359,31 @@ class HuggingFaceProvider(ViperCloudProvider):
         )
         return self._head()
 
-    def _head(self) -> str:
+    def _head(self, additions: tuple[str, ...] = ()) -> str:
         """Return the repository's current commit."""
-        head = self.api.repo_info(self.repository, repo_type=self._api_repo_type).sha
+        if self._approved is not None:
+            check_target(self.repository, self.repo_type, self._approved)
+        info = self.api.repo_info(self.repository, repo_type=self._api_repo_type)
+        if self._approved is not None:
+            owner = self.repository.split("/")[0]
+            if (
+                getattr(info, "id", None) != self.repository
+                or getattr(info, "author", None) not in (None, owner)
+                or info.private is not False
+                or getattr(info, "gated", False)
+                or getattr(info, "disabled", False)
+            ):
+                raise ViperCloudError(
+                    "Expected the approved public Hugging Face dataset"
+                )
+            if additions:
+                siblings = getattr(info, "siblings", None)
+                if siblings is None:
+                    raise ViperCloudError(
+                        "Hugging Face repository inventory unavailable"
+                    )
+                check_layout([*(entry.rfilename for entry in siblings), *additions])
+        head = info.sha
         if head is None:
             raise ViperCloudError("destination commit is unavailable")
         return head
@@ -273,13 +409,14 @@ class HuggingFaceProvider(ViperCloudProvider):
         )
         return self._download(location).read_bytes()
 
-    @_translate_rate_limits()
+    @_serialized
+    @_hub_call
     def write_discovery(
         self, destination: ViperCloudDestination, path: RelPath, raw: bytes
     ) -> None:
         """Create a record or check the existing bytes."""
         key = f"viper/{discovery_root(destination)}/{validate_repo_rel_path(path)}"
-        head = self._head()
+        head = self._head((key,))
         for attempt in range(3):
             existing = self._read_discovery_at(key, head)
             if existing is not None:
@@ -302,9 +439,9 @@ class HuggingFaceProvider(ViperCloudProvider):
             except HfHubHTTPError as error:
                 if error.response.status_code not in {409, 412} or attempt == 2:
                     raise
-                head = self._head()
+                head = self._head((key,))
 
-    @_translate_rate_limits()
+    @_hub_call
     def read_discovery(
         self, destination: ViperCloudDestination, path: RelPath
     ) -> bytes | None:
@@ -316,7 +453,7 @@ class HuggingFaceProvider(ViperCloudProvider):
         self, destination: ViperCloudDestination, prefix: RelPath
     ) -> Iterator[RelPath]:
         """List discovery keys at one commit."""
-        with _translate_rate_limits():
+        with _translate_rate_limits(self.wait_for_rate_limit):
             root = f"viper/{discovery_root(destination)}/"
             directory = f"{root}{validate_repo_rel_path(prefix)}"
             head = self._head()
@@ -339,18 +476,28 @@ class HuggingFaceProvider(ViperCloudProvider):
                         )
                     yield validate_repo_rel_path(entry.path.removeprefix(root))
 
-    @_translate_rate_limits()
+    @_hub_call
     def recover_publication(
-        self, expected: RevisionManifest, previous_head: str | None
+        self,
+        expected: RevisionManifest,
+        previous_head: str | None,
+        *,
+        head: str | None = None,
     ) -> HuggingFaceStageResultSnapshotRef | None:
         """Find the exact committed files after a lost upload response."""
         if previous_head is None:
             raise ViperCloudError("publication journal differs")
+        self.preflight(expected.files)
+        if self._approved is not None and head is None:
+            head = self._head()
         found = []
         reached_previous = False
-        for commit in self.api.list_repo_commits(
-            self.repository, repo_type=self._api_repo_type
-        ):
+        commits = self.api.list_repo_commits(
+            self.repository, repo_type=self._api_repo_type, revision=head
+        )
+        if head is not None and (not commits or commits[0].commit_id != head):
+            raise ViperCloudError("remote publication outcome is unresolved")
+        for commit in commits:
             if commit.commit_id == previous_head:
                 reached_previous = True
                 break
@@ -368,6 +515,7 @@ class HuggingFaceProvider(ViperCloudProvider):
             raise ViperCloudError("remote publication outcome is unresolved")
         return found[0] if found else None
 
+    @_hub_call
     def _download(
         self, location: StoredFile[HuggingFaceStageResultSnapshotRef]
     ) -> Path:
@@ -381,6 +529,7 @@ class HuggingFaceProvider(ViperCloudProvider):
                 else location.snapshot.repo_type,
                 revision=location.snapshot.commit,
                 cache_dir=self.cache_dir,
+                token=self.api.token,
             )
             return Path(downloaded)
         except (OSError, ValueError, hub_http.HTTPError) as error:
@@ -408,6 +557,7 @@ class HuggingFaceProvider(ViperCloudProvider):
         self._transfer(location, None, output.write)
         return output.getvalue()
 
+    @_hub_call
     def file_version(self, reference: CloudFileRef) -> str | None:
         """Confirm the file exists at its pinned commit without reading its bytes."""
         if not is_huggingface_file(reference):
