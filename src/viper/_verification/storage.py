@@ -516,7 +516,10 @@ def verify_snapshot_artifact(
 ) -> VerifiedArtifact:
     """Verify every file representing one artifact in a stage snapshot."""
     if not isinstance(fetcher, _FilePathReader):
-        raise VerificationError("artifact verification requires path capable reader")
+        raise VerificationError(
+            "artifact verification requires a fetcher with path(reference) "
+            "returning a verified local file"
+        )
     references = snapshot_artifact_files(snapshot, artifact, fetcher=fetcher)
 
     resolved_references = tuple(

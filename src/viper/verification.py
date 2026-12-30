@@ -100,7 +100,7 @@ from .reuse import (
     StageReuseReceipt,
 )
 from .roles import DataRole
-from .runs import AttemptFile, RunAttempt, RunPlan, RunResult
+from .runs import AttemptFile, RunAttempt, RunResult
 from .serialization import (
     document_digest,
     load_stage_document,
@@ -184,10 +184,10 @@ def _roots(
 
 def verify_download_source_closure(
     stage_id: StageId,
-    stage: ComputationApplication,
     *,
-    run: RunPlan,
+    run_id: RunId,
     attempt_id: int,
+    declared_inputs: Mapping[InputName, InputRef],
     resolved_inputs: Mapping[InputName, ResolvedInputRef],
     stage_specs: Mapping[StageId, StageApplication],
     completed_stages: Mapping[StageId, StageResultRef],
@@ -197,17 +197,17 @@ def verify_download_source_closure(
     records: RecordResolver | None = None,
 ) -> DownloadSourceClosureReceipt:
     """Prove that every transitive input ends at an immutable Download receipt."""
-    if not stage.inputs:
+    if not declared_inputs:
         raise VerificationError(
             f"stage {stage_id!r} has no inputs to prove download-rooted"
         )
-    if set(resolved_inputs) != set(stage.inputs):
+    if set(resolved_inputs) != set(declared_inputs):
         raise VerificationError("download source closure inputs differ from the stage")
 
     records = records or RecordResolver(fetcher)
     contexts: dict[tuple[RunFile, AttemptFile], _StageContext] = {}
     proof = _ProofWalk[
-        tuple[str, int, StageResultRef, str], tuple[VerifiedDownloadSource, ...]
+        tuple[RunId, int, StageResultRef, str], tuple[VerifiedDownloadSource, ...]
     ]("download source graph contains a cycle")
     nodes: dict[str, DownloadSourceNode] = {}
     edges: dict[tuple[str, str, str], DownloadSourceEdge] = {}
@@ -458,22 +458,17 @@ def verify_download_source_closure(
                 )
             roots = []
             for name, declared in spec.inputs.items():
-                connect(
-                    output_node,
-                    stage_node(
-                        context.run_id,
-                        context.attempt_id,
-                        producer_stage_id,
-                        "input",
-                        name,
-                        reference,
-                    ),
-                    "produced_from",
+                input_node = stage_node(
+                    context.run_id,
+                    context.attempt_id,
+                    producer_stage_id,
+                    "input",
+                    name,
+                    reference,
                 )
+                connect(output_node, input_node, "produced_from")
                 roots.extend(
-                    walk_input(
-                        context, producer_stage_id, name, declared, result.inputs[name]
-                    )
+                    walk_input(context, input_node, name, declared, result.inputs[name])
                 )
             return _roots(roots)
 
@@ -481,15 +476,12 @@ def verify_download_source_closure(
 
     def walk_input(
         context: _StageContext,
-        consumer_stage_id: StageId,
+        source_node: str,
         name: InputName,
         declared: InputRef,
         binding: ResolvedInputRef,
     ) -> tuple[VerifiedDownloadSource, ...]:
         """Follow one verified input edge while retaining its selection evidence."""
-        source_node = stage_node(
-            context.run_id, context.attempt_id, consumer_stage_id, "input", name
-        )
         if isinstance(declared, ExternalInputRef):
             raise VerificationError(
                 f"input {name!r} originates from an external local file"
@@ -533,15 +525,21 @@ def verify_download_source_closure(
         return walk_stage(context, producer_id, output)
 
     current = _StageContext(
-        run_id=run.run_id,
+        run_id=run_id,
         attempt_id=attempt_id,
         stage=current_stage,
     )
     roots_by_input = {
         name: _roots(
-            walk_input(current, stage_id, name, declared, resolved_inputs[name])
+            walk_input(
+                current,
+                stage_node(run_id, attempt_id, stage_id, "input", name),
+                name,
+                declared,
+                resolved_inputs[name],
+            )
         )
-        for name, declared in stage.inputs.items()
+        for name, declared in declared_inputs.items()
     }
     return DownloadSourceClosureReceipt(
         roots=roots_by_input,
@@ -1749,6 +1747,34 @@ def _verify_attempt_evidence(
     tuple[RecordedMetric, ...],
 ]:
     """Apply the same evidence obligations to candidate and confirmation attempts."""
+
+    def legacy_closure(
+        rebuilt: DownloadSourceClosureReceipt,
+    ) -> DownloadSourceClosureReceipt:
+        """Reproduce the split input nodes written by the original v1 walker."""
+        # Only derive the old encoding from the trusted walk. Never normalize
+        # submitted edges, which could hide incomplete or mixed receipts.
+        nodes = {node.node_id: node for node in rebuilt.nodes}
+        aliases: dict[str, str] = {}
+        for edge in rebuilt.edges:
+            if edge.relation == "produced_from":
+                stage, _, name = edge.target.rsplit("/", 2)
+                alias = f"{stage}/receipt:current/{name}"
+                aliases[edge.target] = alias
+                nodes[alias] = DownloadSourceNode(node_id=alias, kind="stage_input")
+        edges = {
+            (aliases.get(edge.source, edge.source), edge.target, edge.relation)
+            for edge in rebuilt.edges
+        }
+        return DownloadSourceClosureReceipt(
+            roots=rebuilt.roots,
+            nodes=tuple(nodes[key] for key in sorted(nodes)),
+            edges=tuple(
+                DownloadSourceEdge(source=start, target=end, relation=relation)
+                for start, end, relation in sorted(edges)
+            ),
+        )
+
     policy, fetcher, records = session.policy, session.fetcher, session.records
     complete = attempt.status == "succeeded"
     journal = verify_attempt_journal(attempt, plan.run, fetcher=fetcher)
@@ -1800,9 +1826,9 @@ def _verify_attempt_evidence(
         if stage.input_roots == "download":
             rebuilt_closure = verify_download_source_closure(
                 stage_id,
-                stage,
-                run=plan.run,
+                run_id=plan.run.run_id,
                 attempt_id=attempt.attempt_id,
+                declared_inputs=stage.inputs,
                 resolved_inputs=resolved_stage.inputs,
                 stage_specs=plan.stages,
                 completed_stages=stage_references,
@@ -1811,7 +1837,10 @@ def _verify_attempt_evidence(
                 fetcher=fetcher,
                 records=records,
             )
-            if rebuilt_closure != resolved_stage.download_source_closure:
+            recorded = resolved_stage.download_source_closure
+            if recorded != rebuilt_closure and recorded != legacy_closure(
+                rebuilt_closure
+            ):
                 raise VerificationError(
                     f"stage {stage_id!r} download source closure receipt differs"
                 )

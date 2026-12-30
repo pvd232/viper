@@ -2,6 +2,21 @@
 
 The current release is [0.7.5](0.7.5.md).
 
+## Verification API changes
+
+Direct callers of `verify_download_source_closure()` now pass
+`run_id=run.run_id` and `declared_inputs=stage.inputs` in place of the
+run plan and positional stage. Use the identifiers from the verified plan.
+See [stage configuration and input roots](../reference/api.md#stage-configuration-and-input-roots).
+
+A custom fetcher that verifies artifact payloads now needs
+`path(reference: ResolvedFileRef) -> Path`. It must check the file's digest
+and byte count and keep the path readable while the result is in use.
+A callable that only returns bytes can still read metadata. The default
+reader used by `viper.api.verify_run()` already provides verified paths.
+Read verified files through `VerifiedSnapshotFile.local_path`. The optional
+`content` field has been removed.
+
 ## Verified diagnostics
 
 Preview candidate 0.7.6b5 adds [portable cosine](../reference/api.md#portable-cosine).

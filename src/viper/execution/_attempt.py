@@ -709,9 +709,9 @@ def execute_attempt(
                     if stage.input_roots == "download":
                         download_source_closure = verify_download_source_closure(
                             stage_reference.stage_id,
-                            stage,
-                            run=run,
+                            run_id=run.run_id,
                             attempt_id=attempt_id,
+                            declared_inputs=stage.inputs,
                             resolved_inputs=resolved_inputs,
                             stage_specs=loaded_stages,
                             completed_stages=completed,
