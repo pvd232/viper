@@ -16,8 +16,8 @@ from operator import attrgetter
 from pathlib import Path, PurePosixPath
 
 from google.api_core.exceptions import GoogleAPIError, NotFound, PreconditionFailed
-from google.auth.compute_engine import Credentials as Credentials
-from google.auth.transport.requests import AuthorizedSession as AuthorizedSession
+from google.auth.compute_engine import Credentials
+from google.auth.transport.requests import AuthorizedSession
 from google.cloud import storage
 from google.cloud.storage import transfer_manager
 from google.resumable_media.common import DataCorruption
@@ -65,6 +65,11 @@ GCS_SLICED_FETCH_MIN_BYTES: int = 64 * 1024 * 1024
 GCS_SLICED_FETCH_CHUNK_BYTES: int = 16 * 1024 * 1024
 GCS_SLICED_FETCH_MAX_WORKERS: int = GCS_MAX_WORKERS
 GCS_RANGE_FETCH_READ_TIMEOUT_SECONDS: int = 60
+
+
+def attached_session() -> AuthorizedSession:
+    """Use the attached worker identity without consulting local credentials."""
+    return AuthorizedSession(Credentials())
 
 
 class _DigestWriter:

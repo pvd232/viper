@@ -575,6 +575,7 @@ def _check_regional(operation: Operation, staged: list[str | None]) -> None:
 
 def regional_pass(root: Path, ident: str) -> int:
     """Run ready jobs only. Leave delayed retries on the surviving disk."""
+    root = root.resolve(strict=True)
     if not re.fullmatch("[a-f0-9]{32}", ident):
         raise ValueError("Invalid handoff ID")
     path = resolve_path(

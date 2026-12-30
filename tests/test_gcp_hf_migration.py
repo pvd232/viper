@@ -13,6 +13,7 @@ from huggingface_hub.utils import httpx
 from tests.fixtures import MemoryHub
 from viper import _gcp_hf_migration as migration
 from viper import _graph, _offload, huggingface
+from viper import _hf_publication as auth
 from viper._cloud import (
     HuggingFaceRepository,
     RevisionManifest,
@@ -350,3 +351,28 @@ def test_failed_canary_stops_batch(case, tmp_path, monkeypatch):
     with pytest.raises(ViperCloudError):
         _migrate(case, frozen, tmp_path / "clean")
     assert submitted == [publication_id(frozen.graphs[0].request)]
+
+
+def test_scoped_credential(monkeypatch):
+    """Resolve one version with attached credentials and reject substitution."""
+    session = Mock()
+    context = Mock()
+    context.__enter__ = Mock(return_value=session)
+    context.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(auth.gcs, "attached_session", lambda: context)
+    resource = "projects/canary/secrets/publisher/versions/1"
+    with pytest.raises(ViperCloudError):
+        auth.repository_token(resource + "?redirect=unexpected")
+    session.get.assert_not_called()
+    response = session.get.return_value
+    response.status_code = 200
+    response.json.return_value = {"payload": {"data": "Zml4dHVyZQ=="}}
+    assert auth.repository_token(resource) == "fixture"
+    session.get.assert_called_once_with(
+        f"https://secretmanager.googleapis.com/v1/{resource}:access",
+        timeout=20,
+        allow_redirects=False,
+    )
+    response.status_code = 403
+    with pytest.raises(ViperCloudError, match="Cannot access"):
+        auth.repository_token(resource)

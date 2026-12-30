@@ -68,7 +68,7 @@ def repository_token(resource: str) -> str:
     ):
         raise ViperCloudError("Expected a Secret Manager version resource")
     url = f"https://secretmanager.googleapis.com/v1/{resource}:access"
-    with gcs.AuthorizedSession(gcs.Credentials()) as session:
+    with gcs.attached_session() as session:
         response = session.get(url, timeout=20, allow_redirects=False)
         if response.status_code != 200:
             raise ViperCloudError("Cannot access the approved dataset credential")
