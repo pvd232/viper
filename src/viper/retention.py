@@ -17,7 +17,8 @@ from ._cloud import (
     ViperCloudDestination,
     copy_version_digest,
 )
-from ._deferred import gcs
+from ._deferred import _hf_publication, gcs
+from ._discovery import copy_version_path
 from ._offload import (
     Operation,
     PublicationError,
@@ -27,6 +28,7 @@ from ._offload import (
     load_operation,
     operations,
     publication_member_path,
+    source_pin,
     start_publication_worker,
 )
 from ._schema import ArtifactName, RelPath
@@ -196,6 +198,8 @@ def _staged_members(
     cloud: ViperCloud,
     target: PublicationTarget,
     required: dict[str, str],
+    *,
+    live: bool,
 ) -> dict[str, tuple[SnapshotFileRef, CloudFileRef, str]]:
     """Resolve all supplying copies and reject ambiguous proofs before deleting."""
     members: dict[str, tuple[SnapshotFileRef, CloudFileRef, str]] = {}
@@ -233,7 +237,15 @@ def _staged_members(
                 ) or not copy_matches_target(copy, target):
                     raise RunFileEvictionError("staging copy belongs to another target")
                 versions = journal.progress.versions.get(digest, {})
-                copy_version_digest(copy, versions)
+                version_digest = copy_version_digest(copy, versions)
+                if (operation.root / ".git").exists():
+                    pointer = resolve_path(
+                        operation.root, copy_version_path(copy), operation="read"
+                    )
+                    if pointer.read_bytes() != f"{version_digest}\n".encode():
+                        raise RunFileEvictionError("changed staging generation proof")
+                if live and not cloud.matches_copy_version(copy, version_digest):
+                    raise RunFileEvictionError("missing or replaced staging generation")
                 for member in copy.expected.files:
                     generation = versions[member.path]
                     location = snapshot_location(snapshot, member.path)
@@ -253,11 +265,22 @@ def _staged_members(
     return members
 
 
-def _cleanup_staging(
-    storage: ArtifactStore, operation: Operation, required: dict[str, str]
-) -> bool | None:
-    """Retire staging independently of the preference to keep local files."""
+def _staging_proof(
+    storage: ArtifactStore,
+    operation: Operation,
+) -> tuple[gcs.GcsProvider, dict[str, tuple[SnapshotFileRef, CloudFileRef, str]]]:
+    """Bind the queue to the saved epoch while the caller holds save.lock."""
     root = operation.root
+    path = resolve_path(
+        root, f".viper/publications/{operation.id}/operation.json", operation="read"
+    )
+    if (
+        operation.status != "succeeded"
+        or not operation.jobs
+        or operation.store != ".viper/store"
+        or load_operation(path) != operation
+    ):
+        raise RunFileEvictionError("invalid regional operation")
     settings = load_storage_settings(root)
     if (
         len(operation.targets) != 1
@@ -267,36 +290,81 @@ def _cleanup_staging(
         or os.environ.get("VIPER_STAGING_BUCKET") != settings.repository.bucket
         or not isinstance(settings.destination, ViperCloudDestination)
         or operation.targets[0].destination != settings.destination
-        or len(required) != len(operation.jobs)
+        or operation.targets[0].repository.repository
+        != os.environ.get("VIPER_HF_REPOSITORY")
     ):
-        return False
+        raise RunFileEvictionError("changed regional target")
     target = PublicationTarget(
         repository=settings.repository, destination=settings.destination
     )
     targets = mapping_digest(
         {"gcs": document_digest(target), "hf": document_digest(operation.targets[0])}
     )
+    registry = storage.registry
+    with registry._transaction() as cnx:
+        if not cnx.execute(
+            "SELECT 1 FROM save_epoch WHERE operation = ? AND targets = ?",
+            (operation.id, targets),
+        ).fetchone():
+            raise RunFileEvictionError("missing or changed handoff epoch")
+    # The closed row exists under save.lock. Reuse the registry's exact
+    # inventory and artifact-version comparison without opening a new epoch.
+    if registry.close_save_epoch(targets) != operation.id:
+        raise RunFileEvictionError("changed handoff epoch")
+    inventories = {document_digest(i.source): i for i in registry.inventories()}
+    directory = publication_member_path(path, "jobs", write=True)
+    if (
+        set(operation.jobs) != inventories.keys()
+        or {p.stem for p in directory.glob("*.json")} != inventories.keys()
+    ):
+        raise RunFileEvictionError("changed handoff job set")
+    required = {}
+    for key in operation.jobs:
+        job = load_job(publication_member_path(path, f"jobs/{key}.json"))
+        if job.inventory != inventories[key] or job.source_copy_digest is None:
+            raise RunFileEvictionError("missing or changed handoff source")
+        if not operation.published:
+            _hf_publication.check_inventory(job.inventory.source_files)
+        if job.status != "complete":
+            with registry._transaction() as cnx:
+                if not cnx.execute(
+                    "SELECT 1 FROM publication_sources "
+                    "WHERE key = ? AND snapshot_key = ?",
+                    (source_pin(operation, key), key),
+                ).fetchone():
+                    raise RunFileEvictionError("missing handoff source pin")
+        required[key] = job.source_copy_digest
+    if operation.published:
+        completed_copies(path, operation)
+    cloud = ViperCloud.for_target(root, target)
+    if not isinstance(cloud.provider, gcs.GcsProvider):
+        raise RunFileEvictionError("expected a GCS staging provider")
+    members = _staged_members(
+        operation, cloud, target, required, live=not operation.published
+    )
+    return cloud.provider, members
+
+
+def validate_staging(operation: Operation) -> None:
+    """Require complete staging proof before a regional pass can publish."""
+    root = operation.root
+    lock = resolve_path(root, ".viper/publications/save.lock", operation="write")
+    with file_lock(lock, blocking=False) as acquired:
+        if not acquired:
+            raise RunFileEvictionError("handoff epoch is busy")
+        _staging_proof(ArtifactStore(root, operation.store), operation)
+
+
+def _cleanup_staging(storage: ArtifactStore, operation: Operation) -> bool | None:
+    """Retire staging independently of the preference to keep local files."""
+    root = operation.root
     # Ordinary admissions hold payload readers. Handoff admissions and epoch
     # changes hold save.lock instead. Keep network I/O outside SQLite.
     lock = resolve_path(root, ".viper/publications/save.lock", operation="write")
     with file_lock(lock, blocking=False) as acquired:
         if not acquired:
             return None
-        with storage.registry._transaction() as cnx:
-            if not cnx.execute(
-                "SELECT 1 FROM save_epoch WHERE operation = ? AND targets = ?",
-                (operation.id, targets),
-            ).fetchone():
-                return False
-        if set(required) != {
-            document_digest(i.source) for i in storage.registry.inventories()
-        }:
-            return False
-        cloud = ViperCloud.for_target(root, target)
-        provider = cloud.provider
-        if not isinstance(provider, gcs.GcsProvider):
-            raise RunFileEvictionError("expected a GCS staging provider")
-        members = _staged_members(operation, cloud, target, required)
+        provider, members = _staging_proof(storage, operation)
         locks = PayloadLocks(root, operation.store)
         for member, location, generation in members.values():
             with locks.exclusive(member) as held:
@@ -316,13 +384,11 @@ def cleanup_operation(root: Path, operation: Operation) -> bool | None:
         if not _completed(root, operation):
             return False
         directory = root / ".viper/publications" / operation.id / "jobs"
-        required = {}
-        for key in operation.jobs:
-            job = load_job(directory / f"{key}.json")
-            if job.source_copy_digest is not None:
-                required[key] = job.source_copy_digest
-        if required:
-            return _cleanup_staging(storage, operation, required)
+        if any(
+            load_job(directory / f"{key}.json").source_copy_digest is not None
+            for key in operation.jobs
+        ):
+            return _cleanup_staging(storage, operation)
         # A lost source digest must not turn a handoff into an ordinary HF save.
         if operation.jobs:
             with storage.registry._transaction() as cnx:

@@ -8,7 +8,7 @@ import pytest
 from tests.test_cloud_service import _managed_hub, _PublicDataset
 from tests.test_gcs_storage import _Client, _client
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
-from viper import _offload, _workspace_save, api
+from viper import _offload, _workspace_save, api, retention
 from viper._cloud import CloudRateLimitError, GcsRepository
 from viper._source import run_git
 from viper._storage_locks import PayloadLocks
@@ -368,3 +368,96 @@ def test_regional_quota_checkpoint(
     (job,) = _offload._jobs(path, operation)
     assert job.ready_at == deadline == operation.ready_at
     assert job.status == "pending" and job.attempts == 0 and calls == [1]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "digest",
+        "missing",
+        "generation",
+        "deleted",
+        "journal",
+        "epoch",
+        "inventory",
+        "target",
+        "pin",
+        "orphan",
+        "pointer",
+    ],
+)
+def test_validate_staging_before_publication(
+    tmp_path: Path,
+    staging: tuple[Path, _Client, str],
+    fault: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed proof must stop the regional worker before even opening the Hub."""
+    path, fake, key = staging
+    operation = _offload.load_operation(path)
+    (job,) = _offload._jobs(path, operation)
+    job_path = path.parent / "jobs" / f"{operation.jobs[0]}.json"
+    registry = StorageRegistry(tmp_path)
+    calls = []
+    original = ViperCloud.for_target
+
+    def service(cls, root, target: PublicationTarget):
+        if not isinstance(target.repository, GcsRepository):
+            calls.append(target)
+            raise AssertionError("unexpected Hub client")
+        return original(root, target)
+
+    monkeypatch.setattr(ViperCloud, "for_target", classmethod(service))
+    retention.validate_staging(operation)
+    if fault in ("digest", "missing"):
+        value = None if fault == "missing" else "0" * 64
+        _offload.save_job(
+            job_path, job.model_copy(update={"source_copy_digest": value})
+        )
+    elif fault == "generation":
+        raw, metadata, generation = fake.value.objects[key]
+        fake.value.objects[key] = (raw, metadata, generation + 1)
+    elif fault == "deleted":
+        fake.value.objects.pop(key)
+    elif fault == "journal":
+        (journal,) = path.parent.parent.glob("*/journals/*.json")
+        data = json.loads(journal.read_text())
+        data["versions"][job.source_copy_digest]["alias"] = "12345"
+        journal.write_text(json.dumps(data))
+    elif fault == "pointer":
+        (pointer,) = (tmp_path / ".viper/pointers/versions").glob("*.sha256")
+        pointer.write_text("0" * 64 + "\n")
+    elif fault == "epoch":
+        registry.open_save_epoch()
+    elif fault == "inventory":
+        with registry._transaction(write=True) as cnx:
+            cnx.execute("UPDATE save_epoch SET inventory = ?", ("0" * 64,))
+    elif fault == "target":
+        monkeypatch.setenv("VIPER_HF_REPOSITORY", "owner/other")
+    elif fault == "pin":
+        registry.unpin_source(_offload.source_pin(operation, operation.jobs[0]))
+    else:
+        (job_path.parent / ("0" * 64 + ".json")).write_bytes(job_path.read_bytes())
+    before = dict(fake.value.objects)
+    with pytest.raises((retention.RunFileEvictionError, StorageRegistryError)):
+        retention.validate_staging(operation)
+    drain_once(tmp_path, regional=operation.id)
+    assert not calls
+    assert not _offload.load_operation(path).published
+    assert _offload.load_job(job_path).attempts == 0
+    assert fake.value.objects == before
+
+
+def test_staging_cleanup_replays_after_lost_ack(
+    tmp_path: Path, staging: tuple[Path, _Client, str]
+) -> None:
+    """A missing staging generation is safe only after verified publication."""
+    path, fake, key = staging
+    drain_once(tmp_path, regional=path.parent.name)
+    operation = _offload.load_operation(path)
+    assert operation.cleaned and key not in fake.value.objects
+    _offload.save_operation(path, operation.model_copy(update={"cleaned": False}))
+    before = dict(fake.value.objects)
+    drain_once(tmp_path, regional=operation.id)
+    assert _offload.load_operation(path).cleaned
+    assert fake.value.objects == before

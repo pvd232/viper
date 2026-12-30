@@ -323,9 +323,8 @@ private def m__gcp_hf_migration : Module :=
       ⟨"run_id", .source, (.name "NonEmptyStr"), none⟩,
       ⟨"rollout", .source, (.name "SHA256"), none⟩,
       ⟨"observed", .evidence, (.name "AwareDatetime"), none⟩,
-      ⟨"complete", .evidence, (.name "bool"), (some "Field(strict=True)")⟩,
-      ⟨"mismatches", .evidence, (.name "int"), (some "Field(ge=0, strict=True)")⟩,
-      ⟨"gcs_reads", .evidence, (.name "int"), (some "Field(ge=0, strict=True)")⟩
+      ⟨"zone", .evidence, (.name "NonEmptyStr"), none⟩,
+      ⟨"mapping", .evidence, (.name "SHA256"), none⟩
     ], []⟩,
     ⟨"Rollout", .result, ["ProtocolModel"], [
       ⟨"plan_digest", .source, (.name "SHA256"), none⟩,
@@ -333,7 +332,7 @@ private def m__gcp_hf_migration : Module :=
       ⟨"mappings", .storage, (.specialize "tuple" [(.name "SHA256"), (.name "...")]), none⟩
     ], []⟩,
     ⟨"_LocalReader", .implementation, ["RunFetcher"], [], ["snapshot_files", "read", "__call__"]⟩
-  ], ["_approve", "inventory", "_graph", "_graphs", "_objects", "plan", "_public_cloud", "_published", "_restore", "_recheck", "migrate", "check_cutover"]⟩
+  ], ["_approve", "inventory", "_graph", "_graphs", "_objects", "plan", "_public_cloud", "_published", "_asia_zone", "_recovery_host", "_restore", "_recheck", "migrate", "check_cutover"]⟩
 
 private def m__gcs_progress : Module :=
   ⟨"_gcs_progress.py", [
@@ -2421,7 +2420,7 @@ private def m_execution___metric : Module :=
 private def m_execution___offload_worker : Module :=
   ⟨"execution/_offload_worker.py", [
 
-  ], ["_owner_alive", "_recover", "_sources", "_publish_snapshot", "_retry_delay", "_publish_job", "_pending_backing", "_finalize", "_cleanup_published", "drain_once", "_check_regional", "regional_pass", "drain", "main"]⟩
+  ], ["_owner_alive", "_recover", "_sources", "_publish_snapshot", "_throttle", "_retry_delay", "_publish_job", "_pending_backing", "_finalize", "_cleanup_published", "drain_once", "_check_regional", "regional_pass", "drain", "main"]⟩
 
 private def m_execution___promotion : Module :=
   ⟨"execution/_promotion.py", [
@@ -3347,7 +3346,7 @@ private def m_resume : Module :=
 private def m_retention : Module :=
   ⟨"retention.py", [
     ⟨"RunFileEvictionError", .failure, ["RuntimeError"], [], []⟩
-  ], ["_completed", "_backed", "_permitted", "_remove_copy", "_staged_members", "_cleanup_staging", "cleanup_operation", "set_artifact_retention", "set_artifact_policy"]⟩
+  ], ["_completed", "_backed", "_permitted", "_remove_copy", "_staged_members", "_staging_proof", "validate_staging", "_cleanup_staging", "cleanup_operation", "set_artifact_retention", "set_artifact_policy"]⟩
 
 private def m_reuse : Module :=
   ⟨"reuse.py", [

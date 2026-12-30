@@ -61,7 +61,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._gcp_hf_migration.Scope': ('policy', (('storage', 'projects'), ('storage', 'workspaces'), ('selector', 'public_runs'), ('constraints', 'exclusions'), ('storage', 'repository'), ('storage', 'destination'), ('context', 'rates'), ('constraints', 'parity_runs'), ('constraints', 'limits'))),  # noqa: E501
     'viper._gcp_hf_migration.Graph': ('representation', (('arguments', 'request'), ('source', 'snapshots'))),  # noqa: E501
     'viper._gcp_hf_migration.Plan': ('result', (('context', 'created'), ('constraints', 'scope'), ('source', 'graphs'), ('evidence', 'generations'), ('fields', 'excluded'), ('fields', 'objects'), ('fields', 'bytes'), ('fields', 'usd_low'), ('fields', 'usd_high'))),  # noqa: E501
-    'viper._gcp_hf_migration.ParityRun': ('evidence', (('source', 'run_id'), ('source', 'rollout'), ('evidence', 'observed'), ('evidence', 'complete'), ('evidence', 'mismatches'), ('evidence', 'gcs_reads'))),  # noqa: E501
+    'viper._gcp_hf_migration.ParityRun': ('evidence', (('source', 'run_id'), ('source', 'rollout'), ('evidence', 'observed'), ('evidence', 'zone'), ('evidence', 'mapping'))),  # noqa: E501
     'viper._gcp_hf_migration.Rollout': ('result', (('source', 'plan_digest'), ('evidence', 'completed'), ('storage', 'mappings'))),  # noqa: E501
     'viper._gcp_hf_migration._LocalReader': ('implementation', ()),  # noqa: E501
     'viper._gcs_progress.GcsProgressEvent': ('observation', (('fields', 'phase'), ('storage', 'bucket'), ('selector', 'key'), ('producer', 'owner'), ('storage', 'workspace'), ('fields', 'revision'), ('storage', 'path'), ('fields', 'bytes'), ('fields', 'file_count'))),  # noqa: E501

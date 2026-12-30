@@ -8,8 +8,11 @@ import os
 import re
 from datetime import UTC, datetime
 from decimal import Decimal
+from http.client import HTTPConnection
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Literal
+from urllib.parse import quote
 
 from pydantic import AwareDatetime, Field
 
@@ -21,6 +24,7 @@ from ._cloud import (
     gcs_file_key,
     manifest_revision,
 )
+from ._deferred import gcs
 from ._discovery import terminal_type
 from ._git_proof import GIT_PROOF_PREFIX, proof_member_path
 from ._graph import PromotionInventory, RunGraphReader
@@ -116,14 +120,13 @@ class Plan(ProtocolModel):
 
 
 class ParityRun(ProtocolModel):
-    """Bind a distinct observed production run to a particular frozen rollout."""
+    """Record one completed cold replay against a pinned graph."""
 
     run_id: NonEmptyStr
     rollout: SHA256
     observed: AwareDatetime
-    complete: bool = Field(strict=True)
-    mismatches: int = Field(ge=0, strict=True)
-    gcs_reads: int = Field(ge=0, strict=True)
+    zone: NonEmptyStr
+    mapping: SHA256
 
 
 class Rollout(ProtocolModel):
@@ -360,6 +363,11 @@ def plan(client: Any, scope: Scope) -> Plan:
     scope = Scope.model_validate(scope.model_dump())
     _approve(scope)
     graphs = _graphs(scope)
+    if (
+        len({g.request.inventory.roots[0].stored_at.path for g in graphs})
+        < scope.parity_runs
+    ):
+        raise ValueError("insufficient distinct registered runs for parity")
     required = _objects(graphs)
     rows = inventory(client, scope.projects)
     excluded = dict(scope.exclusions)
@@ -474,6 +482,64 @@ def _published(
         return tuple(copies.values()), digest
 
 
+def _asia_zone() -> str:
+    """Observe the executing VM directly, without a supplied region or proxy."""
+    connection = HTTPConnection("169.254.169.254", timeout=5)
+    try:
+        connection.request(
+            "GET",
+            "/computeMetadata/v1/instance/zone",
+            headers={"Metadata-Flavor": "Google"},
+        )
+        response = connection.getresponse()
+        if response.status != 200 or response.getheader("Metadata-Flavor") != "Google":
+            raise ValueError("missing GCE placement evidence")
+        value = response.read(256).decode("ascii")
+    finally:
+        connection.close()
+    match = re.fullmatch(
+        r"projects/[0-9]+/zones/(asia-(?:east|northeast|south|southeast)[1-9][0-9]*-[a-z])",
+        value,
+    )
+    if not match:
+        raise ValueError("cold recovery requires an Asia GCE zone")
+    return match[1]
+
+
+def _recovery_host(frozen: Plan) -> str:
+    """Require an explicit object-read denial for the attached restore identity.
+
+    The separate inventory client may list generations. Never pass that client
+    to recovery or treat a missing object, transport error or 401 as denial.
+    """
+    zone = _asia_zone()
+    with gcs.attached_session() as session:
+        session.trust_env = False
+        for row in frozen.generations:
+            if row.address in frozen.excluded:
+                continue
+            url = (
+                "https://storage.googleapis.com/storage/v1/b/"
+                f"{quote(row.bucket, safe='')}/o/{quote(row.name, safe='')}"
+            )
+            response = session.get(
+                url,
+                params={"generation": str(row.generation), "fields": "generation"},
+                allow_redirects=False,
+                timeout=20,
+            )
+            if response.status_code != 403:
+                raise ValueError("GCS object read denial required for cold recovery")
+            error = response.json()["error"]
+            if (
+                error["code"] != 403
+                or "storage.objects.get" not in error["message"]
+                or not any(e["reason"] == "forbidden" for e in error["errors"])
+            ):
+                raise ValueError("unconfirmed GCS object read denial")
+    return zone
+
+
 def _restore(graph: Graph, copies: tuple[SnapshotCopy, ...], root: Path) -> None:
     """Import only the pinned HF copies, then traverse original addresses locally."""
     root.mkdir(parents=True, exist_ok=False)
@@ -481,7 +547,19 @@ def _restore(graph: Graph, copies: tuple[SnapshotCopy, ...], root: Path) -> None
     target = PublicationTarget(
         repository=request.hosts[0], destination=request.destination
     )
-    import_publication_copies(copies, root=root, targets=(target,))
+
+    def cold(cloud: ViperCloud) -> None:
+        provider = cloud.provider
+        if (
+            not isinstance(provider, HuggingFaceProvider)
+            or not isinstance(target.repository, HuggingFaceRepository)
+            or provider._approved != target.repository.repository
+        ):
+            raise ValueError("cold recovery requires the approved HF provider")
+        provider.configure_fetch(cache_dir=root / ".hub", stream=True)
+
+    import_publication_copies(copies, root=root, targets=(target,), prepare_cloud=cold)
+
     if _graph(root, request) != graph.snapshots:
         raise ValueError("cold restore differs from frozen graph")
 
@@ -498,16 +576,14 @@ def migrate(
     *,
     approved_digest: SHA256,
     restore_root: Path,
-    region: str,
 ) -> Rollout:
     """Copy one graph at a time, requiring cold canary success before bulk work."""
     if document_digest(frozen) != approved_digest:
         raise ValueError("migration plan was not approved")
-    if not re.fullmatch(r"asia-(?:east|northeast|south|southeast)[1-9][0-9]*", region):
-        raise ValueError("cold recovery requires an Asia region")
     if restore_root.exists() or restore_root.is_symlink():
         raise ValueError("expected a new clean recovery workspace")
     _recheck(client, frozen)
+    _recovery_host(frozen)
     mappings = []
     for graph in frozen.graphs:
         _approve(frozen.scope)
@@ -525,28 +601,25 @@ def migrate(
 
 
 def check_cutover(
-    client: Any, frozen: Plan, rollout: Rollout, observations: tuple[ParityRun, ...]
-) -> None:
-    """Check the entire declared run window. Retention alone owns any deletion."""
-    now = datetime.now(UTC)
-    identity = document_digest(rollout)
+    client: Any,
+    frozen: Plan,
+    rollout: Rollout,
+) -> tuple[ParityRun, ...]:
+    """Replay the entire approved run set after rollout, returning measured evidence.
+
+    Count distinct registered runs, never caller reports or repeated restores of
+    the same run. Any failed replay invalidates this whole window.
+    """
     if (
         rollout.plan_digest != document_digest(frozen)
-        or not frozen.created <= rollout.completed <= now
+        or not frozen.created <= rollout.completed <= datetime.now(UTC)
         or len(rollout.mappings) != len(frozen.graphs)
-        or len(observations) < frozen.scope.parity_runs
-        or len({run.run_id for run in observations}) != len(observations)
-        or any(
-            run.rollout != identity
-            or not rollout.completed <= run.observed <= now
-            or not run.complete
-            or run.mismatches
-            or run.gcs_reads
-            for run in observations
-        )
     ):
         raise ValueError("incomplete or divergent migration parity")
+    identity = document_digest(rollout)
+    observations = []
     _recheck(client, frozen)
+    zone = _recovery_host(frozen)
     for graph, mapping in zip(frozen.graphs, rollout.mappings, strict=True):
         request = graph.request
         # A source-side verify_only replay may fetch GCS. Check the pinned
@@ -558,7 +631,23 @@ def check_cutover(
         )
         cloud = _public_cloud(graph)
         copies, current = _published(graph, json.loads(path.read_bytes()), cloud)
-        for copy in copies:
-            cloud.verify_copy(copy)
         if current != mapping:
             raise ValueError("publication changed during parity")
+        with TemporaryDirectory() as directory:
+            _restore(graph, copies, Path(directory).resolve() / "cold")
+        observations.append(
+            ParityRun(
+                run_id=request.inventory.roots[0].stored_at.path,
+                rollout=identity,
+                observed=datetime.now(UTC),
+                zone=zone,
+                mapping=current,
+            )
+        )
+    if (
+        len({item.run_id for item in observations}) < frozen.scope.parity_runs
+        or _recovery_host(frozen) != zone
+    ):
+        raise ValueError("incomplete or relocated parity window")
+    _recheck(client, frozen)
+    return tuple(observations)

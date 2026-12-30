@@ -570,7 +570,7 @@ behavior,_gcp_hf_migration.Generation,generation,Reject replacement bytes at the
 behavior,_gcp_hf_migration.Scope,public_runs,Restrict publication to the explicitly selected runs,"[""a"",""b""] / [""a""]",True,False
 behavior,_gcp_hf_migration.Graph,snapshots,Require the registered inventory of every dependency,"[""run"",""input""] / [""run""]",True,False
 behavior,_gcp_hf_migration.Plan,graphs,Preserve the approved canary before copying the remaining graphs,"[""a"",""b""] / [""b"",""a""]",True,False
-behavior,_gcp_hf_migration.ParityRun,gcs_reads,Reject cutover if a parity run required GCS,0 / 1,True,False
+behavior,_gcp_hf_migration.ParityRun,mapping,Require each cold parity replay to match its pinned rollout mapping,"""pinned"" / ""changed""",True,False
 behavior,_gcp_hf_migration.Rollout,plan_digest,Bind the verified rollout to its reviewed plan,"""approved"" / ""other""",True,False
 behavior,_gcp_hf_migration._LocalReader,read,Verify the restored graph without a remote fallback,"[""local""] / [""remote""]",True,False
 behavior,_cloud.MissingGcsPayload,@exception,Restage missing payloads only on a recoverable miss,"""missing"" / ""corrupt""",True,False

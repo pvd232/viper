@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from huggingface_hub.utils import httpx
@@ -74,6 +74,25 @@ class _Hub(MemoryHub):
 @pytest.fixture
 def case(tmp_path, monkeypatch):
     """Exercise the graph walker with a minimal terminal schema."""
+    metadata = Mock()
+    metadata.status = 200
+    metadata.getheader.return_value = "Google"
+    metadata.read.return_value = b"projects/123/zones/asia-east1-b"
+    connection = Mock()
+    connection.getresponse.return_value = metadata
+    monkeypatch.setattr(migration, "HTTPConnection", Mock(return_value=connection))
+    observer = MagicMock()
+    denied = observer.get.return_value
+    denied.status_code = 403
+    denied.json.return_value = {
+        "error": {
+            "code": 403,
+            "message": "Permission storage.objects.get denied",
+            "errors": [{"reason": "forbidden"}],
+        }
+    }
+    observer.__enter__.return_value = observer
+    monkeypatch.setattr(migration.gcs, "attached_session", lambda: observer)
     root = tmp_path / "authority"
     root.mkdir()
     (root / "viper.toml").write_text(
@@ -172,7 +191,13 @@ def case(tmp_path, monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(hub.response)) as http:
         monkeypatch.setattr(huggingface, "get_session", lambda: http)
         yield SimpleNamespace(
-            client=client, scope=scope, hub=hub, bucket=bucket, root=root
+            client=client,
+            scope=scope,
+            hub=hub,
+            bucket=bucket,
+            root=root,
+            metadata=metadata,
+            observer=observer,
         )
 
 
@@ -240,21 +265,6 @@ def _migrate(case, plan, root):
         plan,
         approved_digest=document_digest(plan),
         restore_root=root,
-        region="asia-east1",
-    )
-
-
-def _observations(rollout):
-    return tuple(
-        migration.ParityRun(
-            run_id=str(i),
-            rollout=document_digest(rollout),
-            observed=datetime.now(UTC),
-            complete=True,
-            mismatches=0,
-            gcs_reads=0,
-        )
-        for i in range(2)
     )
 
 
@@ -275,38 +285,114 @@ def test_restore(case, tmp_path):
             assert copy.published.commit in case.hub.commits
             assert copy in StorageRegistry(case.root).backings(item.source)
     head = case.hub.head
-    migration.check_cutover(case.client, frozen, rollout, _observations(rollout))
+    observations = migration.check_cutover(case.client, frozen, rollout)
+    assert len({r.run_id for r in observations}) == frozen.scope.parity_runs
+    assert tuple(r.mapping for r in observations) == rollout.mappings
+    assert all(
+        r.zone == "asia-east1-b"
+        and r.rollout == document_digest(rollout)
+        and r.observed >= rollout.completed
+        for r in observations
+    )
+    assert case.observer.get.call_count == 3 * frozen.objects
+    for call in case.observer.get.call_args_list:
+        assert "unknown" not in call.args[0] and "recovery" not in call.args[0]
+        assert call.kwargs["params"] == {"generation": "2", "fields": "generation"}
+        assert call.kwargs["allow_redirects"] is False
     assert case.hub.head == head and case.bucket.live["unknown"] == 1
 
 
 @pytest.mark.parametrize(
-    "fault", ["short", "duplicate", "mismatches", "gcs_reads", "complete", "rollout"]
+    "fault",
+    [
+        "short",
+        "mapping",
+        "region",
+        "readable",
+        "corrupt",
+        "rollout",
+        "invented",
+        "relocated",
+    ],
 )
-def test_cutover_rejects(case, fault):
-    """One failed, missing or replayed observation invalidates the whole window."""
+def test_cutover_rejects(case, tmp_path, fault):
+    """Require independent cold reads again after a completed rollout."""
     plan = migration.plan(case.client, case.scope)
-    rollout = migration.Rollout(
-        plan_digest=document_digest(plan),
-        completed=datetime.now(UTC),
-        mappings=("0" * 64, "1" * 64),
-    )
-    a, b = _observations(rollout)
+    rollout = _migrate(case, plan, tmp_path / "cold")
     if fault == "short":
-        rows = (a,)
-    elif fault == "duplicate":
-        rows = (a, a)
+        rollout = rollout.model_copy(update={"mappings": rollout.mappings[:1]})
+    elif fault == "mapping":
+        rollout = rollout.model_copy(update={"mappings": rollout.mappings[::-1]})
+    elif fault == "rollout":
+        rollout = rollout.model_copy(update={"plan_digest": "0" * 64})
+    elif fault == "region":
+        case.metadata.read.return_value = b"projects/123/zones/us-east1-b"
+    elif fault == "relocated":
+        case.metadata.read.side_effect = [
+            b"projects/123/zones/asia-east1-b",
+            b"projects/123/zones/asia-east1-a",
+        ]
+    elif fault == "readable":
+        case.observer.get.return_value.status_code = 200
+    elif fault == "corrupt":
+        for files in case.hub.commits.values():
+            if "files/payload" in files:
+                files["files/payload"] = b"tamper"
     else:
-        value = {"complete": False, "rollout": "a" * 64}.get(fault, 1)
-        rows = (a, b.model_copy(update={fault: value}))
-    with pytest.raises(ValueError, match="parity"):
-        migration.check_cutover(case.client, plan, rollout, rows)
+        with pytest.raises(TypeError):
+            getattr(migration, "check_cutover")(
+                case.client, plan, rollout, ({"gcs_reads": 0, "mismatches": 0},)
+            )
+        return
+    with pytest.raises((ValueError, ViperCloudError)):
+        migration.check_cutover(case.client, plan, rollout)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "short",
+        "metadata",
+        "redirect",
+        "flavor",
+        "readable",
+        "unrelated",
+        "missing",
+        "unauthenticated",
+    ],
+)
+def test_recovery_evidence_required(case, tmp_path, fault):
+    """No self-declared location, missing generation or ambiguous denial."""
+    if fault == "short":
+        case.scope = case.scope.model_copy(update={"parity_runs": 3})
+    elif fault == "metadata":
+        case.metadata.status = 404
+    elif fault == "redirect":
+        case.metadata.status = 302
+    elif fault == "flavor":
+        case.metadata.getheader.return_value = None
+    elif fault == "unrelated":
+        case.observer.get.return_value.json.return_value["error"]["message"] = (
+            "billing disabled"
+        )
+    else:
+        case.observer.get.return_value.status_code = {
+            "readable": 200,
+            "missing": 404,
+            "unauthenticated": 401,
+        }[fault]
+    with pytest.raises(ValueError):
+        _migrate(case, migration.plan(case.client, case.scope), tmp_path / "cold")
+    assert case.hub.head == "0" * 40
 
 
 @pytest.mark.parametrize("fault", ["private", "replacement", "unapproved", "region"])
 def test_migration_rejects_before_publication(case, tmp_path, fault, monkeypatch):
     """A changed generation, approval, visibility or placement stops the canary."""
     frozen = migration.plan(case.client, case.scope)
-    if fault == "private":
+    if fault == "region":
+        case.metadata.read.return_value = b"projects/123/zones/us-central1-a"
+    elif fault == "private":
         case.hub.private = True
     elif fault == "replacement":
         original = case.bucket.list_blobs
@@ -327,7 +413,6 @@ def test_migration_rejects_before_publication(case, tmp_path, fault, monkeypatch
             frozen,
             approved_digest=document_digest(frozen),
             restore_root=tmp_path / "clean",
-            region="us-central1" if fault == "region" else "asia-east1",
         )
     assert case.hub.head == "0" * 40
 
