@@ -35,7 +35,7 @@ class _RegionalBucket(InMemoryViperCloudProvider):
 
 
 @pytest.fixture
-def regional(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _RegionalBucket:
+def empty_regional(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _RegionalBucket:
     """Allow only the GCS operation to run during save."""
     (tmp_path / "viper.toml").write_text(
         "[workspace]\nschema_version = 2\n"
@@ -53,8 +53,29 @@ def regional(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _RegionalBucket
     monkeypatch.setattr(_offload, "start_publication_worker", lambda root: None)
     monkeypatch.setattr(_workspace_save, "start_publication_worker", drain_once)
     monkeypatch.setenv("VIPER_HF_REPOSITORY", "owner/data")
-    ArtifactStore(tmp_path).write({"one.bin": b"first"}, destination="local")
     return provider
+
+
+@pytest.fixture
+def regional(tmp_path: Path, empty_regional: _RegionalBucket) -> _RegionalBucket:
+    """Start with a registered snapshot eligible for handoff."""
+    ArtifactStore(tmp_path).write({"one.bin": b"first"}, destination="local")
+    return empty_regional
+
+
+def test_empty_handoff_keeps_registration_open(
+    tmp_path: Path, empty_regional: _RegionalBucket
+) -> None:
+    """An empty retry must not fence the first real snapshot or create a job."""
+    for _ in range(2):
+        with pytest.raises(_offload.PublicationError, match="registered inventory"):
+            _workspace_save.save_workspace(root=tmp_path, handoff=True)
+    assert not empty_regional.upload_calls
+    assert not list((tmp_path / ".viper/publications").glob("*/operation.json"))
+    ArtifactStore(tmp_path).write({"first.bin": b"first"}, destination="local")
+    result = api.save(root=tmp_path, handoff=True, timeout_seconds=5)
+    assert result.handoff_operation is not None
+    assert len(empty_regional.upload_calls) == 1
 
 
 def test_handoff(tmp_path: Path, regional: _RegionalBucket) -> None:

@@ -413,6 +413,10 @@ def save_workspace(
             if records or bindings:
                 with workflow(root, targets=()):
                     _ontology_cloud.capture(store, records, bindings)
+            # An empty workspace cannot supply a regional publication job.
+            # Reject it before fencing so the first write and retry remain possible.
+            if not store.registry.inventories():
+                raise PublicationError("handoff requires a registered inventory")
             targets = mapping_digest(
                 {"gcs": document_digest(target), "hf": document_digest(hf)}
             )
