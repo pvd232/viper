@@ -236,6 +236,8 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_ontology_cloud.py](../../src/viper/_ontology_cloud.py) | Capture incremental ontology packs and merge authenticated cloud records. |
 | [_ontology_pack.py](../../src/viper/_ontology_pack.py) | Define the canonical ontology payload and index carried by immutable snapshots. |
 | [_gcs_progress.py](../../src/viper/_gcs_progress.py) | Report Google Cloud Storage transfer progress independently of the Google client library. |
+| [_gcp_hf_migration.py](../../src/viper/_gcp_hf_migration.py) | Freeze GCS generations and verify public dataset migration and recovery. |
+| [_hf_publication.py](../../src/viper/_hf_publication.py) | Validate public dataset limits, target and credential binding. |
 | [gcs.py](../../src/viper/gcs.py) | Store sealed VIPER revisions in Google Cloud Storage. |
 | [huggingface.py](../../src/viper/huggingface.py) | Store sealed VIPER revisions in Hugging Face repositories. |
 | [_offload.py](../../src/viper/_offload.py) | Queue immutable snapshots and keep their local files safe until work ends. |
@@ -494,6 +496,8 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_cloud_service.py](../../tests/test_cloud_service.py) | Acceptance tests for provider-neutral ViperCloud dispatch. |
 | [test_export.py](../../tests/test_export.py) | Test exporting completed runs and verifying their files offline. |
 | [test_external_run.py](../../tests/test_external_run.py) | Check external execution records and their evidence. |
+| [test_regional_handoff.py](../../tests/test_regional_handoff.py) | Test registration closure, staging proof, throttling and retention. |
+| [test_gcp_hf_migration.py](../../tests/test_gcp_hf_migration.py) | Test bounded graph migration and cutover checks. |
 | [test_gcs_storage.py](../../tests/test_gcs_storage.py) | Test the Google Cloud Storage adapter against a local substitute for the service. |
 | [test_http_retrieval.py](../../tests/test_http_retrieval.py) | Test saved HTTP requests, download implementations, and download records. |
 | [test_managed_file_access.py](../../tests/test_managed_file_access.py) | Check managed paths, child reader protection and durable control-file writes. |

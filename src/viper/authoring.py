@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Literal, overload, Generic
+from typing import Annotated, Any, Generic, Literal, overload
 
 from pydantic import (
     BaseModel,
