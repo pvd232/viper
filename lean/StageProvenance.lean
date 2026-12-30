@@ -126,46 +126,186 @@ theorem different_attempt_results {Ref Scope : Type}
       (ha r (by simp)).symm.trans (hb r (by simp))
     )
 
-/-- Each pair is a direct producer and consumer of attempt-local results. -/
-def requiresExecution
-    (edges : List (String × String))
-    (stage : String) : Bool :=
-  edges.any fun (p, c) => p == stage || c == stage
+/-! ## Which stages need fresh results?
 
-theorem requiresExecution_iff
-    (edges : List (String × String))
-    (stage : String) :
-    requiresExecution edges stage = true ↔
-      ∃ p c, (p, c) ∈ edges ∧
-        (p = stage ∨ c = stage) := by
-  simp [requiresExecution, List.any_eq_true, Prod.exists]
+The frozen plan gives two tables. A metric belongs to its declaring stage.
+An input names its consumer and, only for a stage artifact, a local source.
+Repeated rows are harmless. Neither table depends on a completed attempt.
+-/
 
-/-- Python numbers stages locally in blocks of 64. In each block bit i
-    represents the same stage in both endpoint sets. Combining them selects
-    both ends of every result dependency, including edges across blocks. -/
-@[export viper_required_mask_v1]
-def requiredMask (producers consumers : UInt64) : UInt64 :=
-  producers ||| consumers
+structure MetricDecl (ι : Type) where
+  owner : ι
+  computation : Bool
+  dependencies : Bool
+  array : Bool
+  specification : Bool
 
-/-- If bit i records this stage's two roles, the native result
-    agrees with the graph specification for that stage. -/
-theorem requiredMask_correct
-    (edges : List (String × String)) (stage : String)
-    (producers consumers : UInt64) (i : Nat)
-    (hp : producers.toNat.testBit i = true ↔ ∃ c, (stage, c) ∈ edges)
-    (hc : consumers.toNat.testBit i = true ↔ ∃ p, (p, stage) ∈ edges) :
-    (requiredMask producers consumers).toNat.testBit i =
-      requiresExecution edges stage := by
-  -- Expand one output bit into its producer and consumer predicates.
-  rw [Bool.eq_iff_iff, requiredMask, UInt64.toNat_or, Nat.testBit_or,
-      Bool.or_eq_true, hp, hc, requiresExecution_iff]
-  -- Convert between endpoint membership and a witness edge in either direction.
+structure InputDecl (ι : Type) where
+  consumer : ι
+  computation : Bool
+  source : Option ι
+
+variable {ι κ : Type}
+
+/-- Independent specification. A stored pointer has no source in this plan.
+    A file-recomputed metric cannot supply a worker result occurrence. -/
+def NeedsExecution (metrics : List (MetricDecl ι)) (inputs : List (InputDecl ι))
+    (stage : ι) : Prop :=
+  ∃ m ∈ metrics, ∃ i ∈ inputs,
+    i.source = some m.owner ∧ m.computation = true ∧ i.computation = true ∧
+    m.dependencies = false ∧ m.array = true ∧ m.specification = true ∧
+    (stage = m.owner ∨ stage = i.consumer)
+
+/-- The executable join. This is the only place that classifies a binding.
+    The scalar arguments also let the native export avoid allocating Lean objects. -/
+@[inline] def carriesResult (sameSource producer consumer dependencies array spec : Bool) :
+    Bool :=
+  sameSource && producer && consumer && !dependencies && array && spec
+
+/-- Emit both endpoints of a qualifying binding. One result for each metric
+    lets the runner retain exactly the streams that a worker can request. -/
+def endpoints [DecidableEq ι] (m : MetricDecl ι) (i : InputDecl ι) : List ι :=
+  if carriesResult (decide (i.source = some m.owner)) m.computation i.computation
+      m.dependencies m.array m.specification then [m.owner, i.consumer]
+  else []
+
+/-- Indexing the declarations by owner skips unrelated metrics before the
+    native call. The proof below compares this with the unrestricted relation. -/
+def requiredStages [DecidableEq ι] (metrics : List (MetricDecl ι))
+    (inputs : List (InputDecl ι)) : List ι :=
+  inputs.flatMap fun i =>
+    (metrics.filter fun m => decide (i.source = some m.owner)).flatMap fun m =>
+      endpoints m i
+
+private theorem endpoint_iff [DecidableEq ι] (m : MetricDecl ι) (i : InputDecl ι)
+    (s : ι) :
+    s ∈ endpoints m i ↔
+      i.source = some m.owner ∧ m.computation = true ∧ i.computation = true ∧
+      m.dependencies = false ∧ m.array = true ∧ m.specification = true ∧
+      (s = m.owner ∨ s = i.consumer) := by
+  unfold endpoints
+  split <;> simp_all [carriesResult, and_assoc]
+
+/-- Every stage we force to execute has a concrete witness in the plan. -/
+theorem required_sound [DecidableEq ι] (ms : List (MetricDecl ι))
+    (ins : List (InputDecl ι)) (s : ι) (h : s ∈ requiredStages ms ins) :
+    NeedsExecution ms ins s := by
+  simp only [requiredStages, List.mem_flatMap, List.mem_filter, endpoint_iff] at h
+  obtain ⟨i, hi, m, ⟨hm, _⟩, binding⟩ := h
+  exact ⟨m, hm, i, hi, binding⟩
+
+/-- Every endpoint in the specification is selected, even if a previous
+    attempt stopped before its consumer ran. -/
+theorem required_complete [DecidableEq ι] (ms : List (MetricDecl ι))
+    (ins : List (InputDecl ι)) (s : ι) (h : NeedsExecution ms ins s) :
+    s ∈ requiredStages ms ins := by
+  obtain ⟨m, hm, i, hi, binding⟩ := h
+  simp only [requiredStages, List.mem_flatMap, List.mem_filter, endpoint_iff]
+  exact ⟨i, hi, m, ⟨hm, decide_eq_true binding.1⟩, binding⟩
+
+def MetricDecl.rename (f : ι → κ) (m : MetricDecl ι) : MetricDecl κ :=
+  ⟨f m.owner, m.computation, m.dependencies, m.array, m.specification⟩
+
+def InputDecl.rename (f : ι → κ) (i : InputDecl ι) : InputDecl κ :=
+  ⟨f i.consumer, i.computation, i.source.map f⟩
+
+theorem required_iff [DecidableEq ι] (ms : List (MetricDecl ι))
+    (ins : List (InputDecl ι)) (s : ι) :
+    s ∈ requiredStages ms ins ↔ NeedsExecution ms ins s :=
+  ⟨required_sound ms ins s, required_complete ms ins s⟩
+
+/-- Distinct stage names may receive any distinct local integer IDs. -/
+theorem required_rename [DecidableEq ι] [DecidableEq κ] (f : ι → κ)
+    (hf : Function.Injective f) (ms : List (MetricDecl ι))
+    (ins : List (InputDecl ι)) (s : ι) :
+    f s ∈ requiredStages (ms.map (MetricDecl.rename f)) (ins.map (InputDecl.rename f)) ↔
+      s ∈ requiredStages ms ins := by
+  have source (a : Option ι) (b : ι) : a.map f = some (f b) ↔ a = some b := by
+    cases a <;> simp [hf.eq_iff]
+  rw [required_iff, required_iff]
   constructor
-  · rintro (⟨c, h⟩ | ⟨p, h⟩)
-    · exact ⟨stage, c, h, Or.inl rfl⟩
-    · exact ⟨p, stage, h, Or.inr rfl⟩
-  · rintro ⟨p, c, h, rfl | rfl⟩
-    · exact Or.inl ⟨c, h⟩
-    · exact Or.inr ⟨p, h⟩
+  · rintro ⟨m, hm, i, hi, binding⟩
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hm
+    obtain ⟨b, hb, rfl⟩ := List.mem_map.mp hi
+    exact ⟨a, ha, b, hb, by
+      simpa only [MetricDecl.rename, InputDecl.rename, source, hf.eq_iff] using binding⟩
+  · rintro ⟨m, hm, i, hi, binding⟩
+    exact ⟨_, List.mem_map_of_mem hm, _, List.mem_map_of_mem hi, by
+      simpa only [MetricDecl.rename, InputDecl.rename, source, hf.eq_iff] using binding⟩
+
+/-- Zero means no local source or no emitted pair. The runner numbers real
+    stages from one. The high word names the producer and the low word the consumer. -/
+@[export viper_result_pair_v2]
+def resultPair (owner source consumer : UInt32)
+    (producerStage consumerStage dependencies array spec : Bool) : UInt64 :=
+  if carriesResult (source != 0 && source == owner) producerStage consumerStage
+      dependencies array spec then
+    owner.toUInt64 * 4294967296 + consumer.toUInt64
+  else 0
+
+def decodePair (word : UInt64) : List UInt32 :=
+  if word == 0 then [] else [(word / 4294967296).toUInt32, word.toUInt32]
+
+private theorem unpack (a b : UInt32) (ha : a ≠ 0) :
+    decodePair (a.toUInt64 * 4294967296 + b.toUInt64) = [a, b] := by
+  have radix : (4294967296 : UInt64).toNat = 4294967296 := rfl
+  have boundA := a.toNat_lt
+  have boundB := b.toNat_lt
+  have positive : a.toNat ≠ 0 := fun h => ha (UInt32.toNat_inj.mp h)
+  have value : (a.toUInt64 * 4294967296 + b.toUInt64).toNat =
+      a.toNat * 4294967296 + b.toNat := by
+    simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt32.toNat_toUInt64, radix]
+    omega
+  unfold decodePair
+  split
+  · rename_i h
+    rw [beq_iff_eq] at h
+    rw [h] at value
+    change 0 = a.toNat * 4294967296 + b.toNat at value
+    omega
+  · congr 1
+    · apply UInt32.toNat_inj.mp
+      rw [UInt64.toNat_toUInt32, UInt64.toNat_div, value, radix]
+      omega
+    · congr 1
+      apply UInt32.toNat_inj.mp
+      rw [UInt64.toNat_toUInt32, value]
+      omega
+
+/-- Decoding the actual compiled function gives exactly the abstract endpoints. -/
+theorem resultPair_correct (m : MetricDecl UInt32) (i : InputDecl UInt32)
+    (real : m.owner ≠ 0) :
+    decodePair (resultPair m.owner (i.source.getD 0) i.consumer m.computation
+      i.computation m.dependencies m.array m.specification) = endpoints m i := by
+  have same : (i.source.getD 0 != 0 && i.source.getD 0 == m.owner) =
+      decide (i.source = some m.owner) := by
+    cases h : i.source with
+    | none => simp
+    | some id =>
+      by_cases e : id = m.owner
+      · simp [e, real]
+      · simp [e]
+  unfold resultPair endpoints
+  rw [same]
+  split
+  · exact unpack _ _ real
+  · rfl
+
+/-- Compose the scalar ABI with the owner index. The only numbering condition
+    here is that zero is reserved for inputs from outside the current plan. -/
+theorem native_required_iff (ms : List (MetricDecl UInt32)) (ins : List (InputDecl UInt32))
+    (s : UInt32) (positive : ∀ m ∈ ms, m.owner ≠ 0) :
+    (∃ i ∈ ins, ∃ m ∈ ms, i.source = some m.owner ∧
+      s ∈ decodePair (resultPair m.owner (i.source.getD 0) i.consumer
+        m.computation i.computation m.dependencies m.array m.specification)) ↔
+    NeedsExecution ms ins s := by
+  rw [← required_iff]
+  simp only [requiredStages, List.mem_flatMap, List.mem_filter, decide_eq_true_eq]
+  constructor
+  · rintro ⟨i, hi, m, hm, source, h⟩
+    rw [resultPair_correct m i (positive m hm)] at h
+    exact ⟨i, hi, m, ⟨hm, source⟩, h⟩
+  · rintro ⟨i, hi, m, ⟨hm, source⟩, h⟩
+    exact ⟨i, hi, m, hm, source, by rwa [resultPair_correct m i (positive m hm)]⟩
 
 end StageProvenance

@@ -175,24 +175,71 @@ computations in order and may include the next computation in progress.
 and references to earlier runs. [Tests](../../tests/test_stage_provenance.py)
 compare Python and Lean on concrete histories.
 
-### Which stages must run again?
+### Case study — stage reuse from frozen declarations
 
-Suppose the plan lists `prepare`, `cluster`, `score` and `report` in that order.
-Only `score` receives a direct input exposing certified results from `cluster`.
-The [runner](../../src/viper/execution/_attempt.py) must run both of those
-stages again because a result reference belongs to its original attempt.
+Two executions of `cluster` write the same marker file. Reversing the initial
+centers changes the certified assignments from `[0, 0, 1, 1]` to `[1, 1, 0, 0]`.
+The downstream stage `score` can read both the marker and the assignments.
+Comparing only the marker would allow an obsolete answer. Even a fresh
+consumer needs a producer that issued its results in this attempt.
 
-The [Python binding](../../src/viper/_binaries.py) numbers stages from zero
-within each block of 64. The rightmost bit represents position zero.
-In this example the producer occupies bit 1 (`0010`) and the consumer
-occupies bit 2 (`0100`). The compiled Lean function `requiredMask` returns
-`0110`. The two outer stages remain eligible for ordinary file reuse.
+#### Start with the declarations
 
-`requiredMask_correct` proves agreement with the named graph for each
-correctly encoded bit. Python still identifies the edges from the frozen
-plan and maps names to bits. [Tests](../../tests/test_metric_stage_public.py)
-cover changes to assignments behind identical files and edges crossing
-block boundaries. Saved plans and receipts keep their original stage names.
+[StageProvenance.lean](../../lean/StageProvenance.lean) models each declared
+metric with its owner, stage kind, presence of dependencies, array signature
+and specification. Each input identifies its consumer, the consumer's kind
+and an optional local source. A stored pointer addresses an earlier run.
+It has no local source even if its stage name matches a current stage.
+
+`NeedsExecution` states the rule independently of the executable decision.
+A direct input binds two computation stages. The producer must declare at
+least one array metric with a specification and no file dependencies.
+Both endpoints must execute. The rule applies to the whole frozen plan,
+including a consumer that a failed attempt never reached.
+
+| Stage | Frozen declaration | Effect of this rule |
+| --- | --- | --- |
+| prepare | Produces a plain file | No restriction |
+| cluster | Reads that file and declares certified k-means | Execute and retain the k-means stream |
+| score | Reads a stage artifact from cluster | Execute |
+| report | Reads a plain file from score | No restriction |
+
+Other checks still govern reuse, including the stage's own reuse setting,
+the computation key and the evidence for the selected run.
+
+#### Prove the rule and the representation
+
+- `required_sound` gives a witness in the declarations for every selected stage.
+- `required_complete` selects every stage with such a witness.
+- `required_rename` preserves membership under any injective renaming.
+- `resultPair_correct` proves the scalar export decodes to the same endpoints.
+- `native_required_iff` connects all decoded calls over the indexed declarations
+  to the independent specification.
+
+[Python](../../src/viper/evidence.py) numbers the plan from one and indexes
+declared metrics by owner. The index skips unrelated rows. The [native
+binding](../../src/viper/_binaries.py) passes the raw fields of each matching
+row to `viper_result_pair_v2`. A zero word emits nothing. Otherwise, the upper
+32 bits identify the producer and the lower 32 bits identify the consumer.
+IDs are local to the call and never enter receipts. The [runner](../../src/viper/execution/_attempt.py)
+uses each emitted pair for execution and retains its exact metric stream.
+The [verifier](../../src/viper/verification.py) checks both frozen plans.
+
+#### Keep the trust boundary testable
+
+The proofs assume complete, faithful rows. They do not verify Python parsing,
+enumeration, dynamic linking or the compiler. Test each of those boundaries
+separately. The [regression tests](../../tests/test_metric_stage_public.py)
+vary every native flag, exercise large IDs and change assignments behind
+identical files. The [wheel smoke test](../../tests/wheel_smoke.py) exercises
+the packaged symbol without a local compiler.
+
+For future decisions, start with a failing example. Write a predicate over
+the original facts, then prove both directions for the executable rule.
+Prove any indexing and encoding optimizations preserve that predicate.
+Keep a test that starts before the Python projection and checks the user's
+observable result. Passing preclassified producer and consumer masks to Lean
+would leave the very classification under review outside the proof.
 
 The [Python and Lean mapping](../reference/lean-python.md) shows how
 VIPER generates observation fields. Future work includes generating the

@@ -196,6 +196,11 @@ check that the exact objects examined during verification reach the function.
 The [message tests](../../tests/test_probe_session.py) change individual
 fields and check how the compiled program responds.
 
+The [stage reuse case study](lean-provenance.md#case-study--stage-reuse-from-frozen-declarations)
+shows how VIPER applies the same principle to frozen declarations. Python
+supplies metric and input fields to a compiled Lean function. The function
+selects the stages that must execute and identifies the stream to capture.
+
 ### How Python calls the checker
 
 The [Python client](../../src/viper/_entity_probe.py) runs the executable

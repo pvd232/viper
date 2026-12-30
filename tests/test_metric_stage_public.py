@@ -3,18 +3,22 @@
 import json
 import shutil
 from collections import Counter
+from itertools import product
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from tests.fixtures import build_application, metric_signature, metric_spec
 from tests.test_documentation_workflows import run_documented_script
 from viper import _metric_numpy, _metric_records, bundles, metrics
 from viper import _portable_rational_graph as graph
-from viper._binaries import required_stages
+from viper._binaries import result_pair
 from viper._metric_call import _Preview
+from viper._metric_signature import SpecificationBinding
+from viper.artifact_values import StageArtifactRef
 from viper.config import MetricConfig
-from viper.evidence import VerificationError
+from viper.evidence import VerificationError, result_bindings
 
 
 def test_stage_rejects_unused_observation(tmp_path: Path) -> None:
@@ -218,15 +222,66 @@ selected = stage(
 """
 
 
-def test_result_dependencies_cross_native_word_boundaries() -> None:
-    """IDs 63 and 64 occupy adjacent words. A stage can have both roles."""
-    names = tuple(f"stage_{i}" for i in range(130))
-    edges = ((names[0], names[63]), (names[63], names[64]), (names[64], names[129]))
-    expected = {names[0], names[63], names[64], names[129]}
-    assert required_stages(names, edges) == expected
-    # Renumbering a frozen graph cannot change the decision for a given name.
-    assert required_stages(names[::-1], edges) == expected
-    assert required_stages(names, ()) == frozenset()
+def test_frozen_result_bindings_preserve_names_and_metric_identity() -> None:
+    """A producer can expose one certified stream alongside ordinary metrics."""
+    ordinary = metric_spec("loss", "training")
+    certified = metrics.MetricSpec.model_validate(
+        {
+            **ordinary.model_dump(),
+            "metric_id": "cluster",
+            "signature": {
+                **metric_signature("values").model_dump(),
+                "specification": SpecificationBinding(
+                    kind="registered",
+                    definition="Example.cluster",
+                    specification_sha256="1" * 64,
+                    plan="2" * 64,
+                ),
+            },
+        }
+    )
+    specs = {"cluster": certified, "loss": ordinary}
+    stages = {
+        "fit": build_application("fit", metric_ids=("loss", "cluster")),
+        "score": build_application(
+            "score",
+            inputs={
+                key: StageArtifactRef(stage_id="fit", artifact_name="data")
+                for key in ("first", "second")
+            },
+            metric_ids=("loss",),
+        ),
+        "report": build_application(
+            "report",
+            inputs={"labels": StageArtifactRef(stage_id="score", artifact_name="data")},
+        ),
+    }
+    expected = ({"fit", "score"}, {("fit", "cluster")})
+    assert result_bindings(stages, specs) == expected
+    assert result_bindings(dict(reversed(stages.items())), specs) == expected
+    # The completed prefix alone cannot replace the frozen plan on retry.
+    assert result_bindings({"fit": stages["fit"]}, specs) == (set(), set())
+
+
+def test_native_result_pair_matches_frozen_fields() -> None:
+    """Vary every field independently, including missing and wrong sources."""
+    owner, consumer = 0xFFFFFFFF, 0x80000001
+    for source in (0, 1, owner):
+        for flags in product((False, True), repeat=5):
+            producer_stage, consumer_stage, dependencies, array, spec = flags
+            pair = result_pair(
+                owner,
+                source,
+                consumer,
+                producer_stage=producer_stage,
+                consumer_stage=consumer_stage,
+                dependencies=dependencies,
+                array=array,
+                specification=spec,
+            )
+            # One of 96 combinations admits a result binding.
+            expected = source == owner and flags == (True, True, False, True, True)
+            assert pair == ((owner, consumer) if expected else None)
 
 
 def test_attempt_local_results_require_fresh_stages(tmp_path: Path) -> None:

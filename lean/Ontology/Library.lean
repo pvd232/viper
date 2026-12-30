@@ -58,7 +58,7 @@ private def m__benchmark_store : Module :=
 private def m__binaries : Module :=
   ⟨"_binaries.py", [
 
-  ], ["packaged", "checker", "proof_modules", "_stage_library", "required_stages"]⟩
+  ], ["packaged", "checker", "proof_modules", "_stage_library", "result_pair"]⟩
 
 private def m__cli_render : Module :=
   ⟨"_cli_render.py", [
@@ -2259,7 +2259,7 @@ private def m_evidence : Module :=
       ⟨"confirmation_stages", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageResult")]), none⟩,
       ⟨"confirmation_measurements", .evidence, (.specialize "tuple" [(.name "RecordedMetric"), (.name "...")]), none⟩
     ], []⟩
-  ], ["_normalized_stage", "exposes_results", "result_edges", "attempt_local_stages", "_normalized_environment", "verified_input_identity", "build_stage_reuse_key", "interrupted_recomputed_stage", "attempt_reuse_candidates", "catalog_reuse_candidates"]⟩
+  ], ["_normalized_stage", "result_bindings", "attempt_local_stages", "_normalized_environment", "verified_input_identity", "build_stage_reuse_key", "interrupted_recomputed_stage", "attempt_reuse_candidates", "catalog_reuse_candidates"]⟩
 
 private def m_execution____init__ : Module :=
   ⟨"execution/__init__.py", [

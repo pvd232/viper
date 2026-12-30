@@ -10,7 +10,6 @@ from pathlib import Path
 from threading import current_thread, main_thread
 from typing import Literal, overload
 
-from .._binaries import required_stages
 from .._graph import enroll_plan_inputs, register_stage_artifacts
 from .._measurement import citations
 from .._offload import PublicationSession
@@ -27,8 +26,7 @@ from ..evidence import (
     VerifiedRunResult,
     attempt_reuse_candidates,
     build_stage_reuse_key,
-    exposes_results,
-    result_edges,
+    result_bindings,
 )
 from ..experiments import ExperimentSpec
 from ..http import HttpRetrievalError
@@ -600,9 +598,7 @@ def execute_attempt(
             metric_specs = {metric.metric_id: metric for metric in experiment.metrics}
             # A reused producer cannot issue this attempt's result occurrences.
             # A reused consumer could silently read the wrong occurrence.
-            edges = result_edges(allocation.stages, metric_specs)
-            required = required_stages(tuple(allocation.stages), edges)
-            producers = {source for source, _ in edges}
+            required, retained = result_bindings(allocation.stages, metric_specs)
             result_streams: dict[str, dict[str, tuple[str, ...]]] = {}
             plan_identity = _FileIdentity(sha256=plan.sha256, bytes=plan.bytes)
             experiment_identity = _FileIdentity._from_bytes(experiment_raw)
@@ -877,7 +873,7 @@ def execute_attempt(
                             # Capture identities immediately after a successful worker.
                             # A later worker cannot redirect them by editing a file.
                             spec = metric_specs[metric_id]
-                            if active_stage_id in producers and exposes_results(spec):
+                            if (active_stage_id, metric_id) in retained:
                                 with measurement_path.open("rb") as lines:
                                     stream = tuple(
                                         RecordedMetric.model_validate_json(line)

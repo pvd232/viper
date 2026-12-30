@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import random
 import sqlite3
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from hashlib import sha1, sha256
@@ -40,7 +40,9 @@ from viper.http import (
     HttpRequestSpec,
     HttpRetrievalPolicy,
 )
+from viper.inputs import InputRef
 from viper.metrics import FloatComparator, MetricDependency, MetricKind, MetricSpec
+from viper.outputs import OutputSpec
 from viper.randomness import (
     LegacyNumPyRNGState,
     MainProcessRNGState,
@@ -82,7 +84,12 @@ from viper.runtime import (
     observe_python_env as observe_python_environment,
 )
 from viper.serialization import document_digest, serialize_document, write_synchronized
-from viper.stages import StageImplementationRef
+from viper.stages import (
+    ComputationApplication,
+    StageFileAccessMode,
+    StageImplementationRef,
+    _BuildOrDiagnosticApplication,
+)
 from viper.storage import ArtifactStore
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
@@ -300,6 +307,36 @@ def stage_implementation_ref(
         symbol=symbol,
         sha256=sha256(raw).hexdigest(),
         bytes=len(raw),
+    )
+
+
+def build_application(
+    stage_id: str,
+    *,
+    inputs: Mapping[str, InputRef] | None = None,
+    outputs: tuple[str, ...] = ("data",),
+    metric_ids: tuple[str, ...] = (),
+    file_access: StageFileAccessMode = "declared",
+    run_root: str = "experiments/example/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+) -> ComputationApplication:
+    """Build a validated file-producing stage for tests that do not train a model."""
+    return _BuildOrDiagnosticApplication(
+        kind="build",
+        implementation=stage_implementation_ref(f"project/{stage_id}.py"),
+        config_type=config_type_ref("build"),
+        config=config.BuildConfig(),
+        inputs=dict(inputs or {}),
+        metric_ids=metric_ids,
+        file_access=file_access,
+        outputs={
+            name: OutputSpec(
+                path=f"{run_root}/artifacts/{stage_id}/{name}/{name}.bin",
+                relative_path=f"{name}.bin",
+                loader=None,
+                data_role=DataRole.TRAIN,
+            )
+            for name in outputs
+        },
     )
 
 

@@ -34,12 +34,12 @@ def build_stage_reuse() -> None:
             flags += [
                 "-dynamiclib",
                 "-Wl,-dead_strip",
-                "-Wl,-exported_symbol,_viper_required_mask_v1",
+                "-Wl,-exported_symbol,_viper_result_pair_v2",
                 "-Wl,-install_name,@rpath/stage_reuse.so",
             ]
         elif sys.platform == "linux":
             exports = Path(directory) / "exports"
-            exports.write_text("{ global: viper_required_mask_v1; local: *; };\n")
+            exports.write_text("{ global: viper_result_pair_v2; local: *; };\n")
             flags += [
                 "-shared",
                 "-Wl,--gc-sections,-z,defs",

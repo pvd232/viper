@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from ._binaries import required_stages
+from ._binaries import result_pair
 from ._metric_signature import ArraySignature
 from ._ontology import ArtifactRef
 from ._schema import ProtocolModel, RNGSeed
@@ -56,6 +56,7 @@ from .runtime import (
 from .stages import (
     ComputationApplication,
     ComputationResult,
+    DownloadApplication,
     StageApplication,
     StageResult,
 )
@@ -240,44 +241,56 @@ def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
     return payload
 
 
-def exposes_results(metric: MetricSpec) -> bool:
-    """Determine whether a worker exposes certified result occurrences."""
-    return (
-        not is_recomputed_metric(metric)
-        and isinstance(metric.signature, ArraySignature)
-        and metric.signature.specification is not None
-    )
-
-
-def result_edges(
+def result_bindings(
     stages: Mapping[StageId, StageApplication],
     metrics: Mapping[MetricId, MetricSpec],
-) -> tuple[tuple[StageId, StageId], ...]:
-    """Identify direct dependencies on attempt-local computation results."""
-    # First, identify all stages capable of producing certified result streams.
-    producers = {
-        name
+) -> tuple[frozenset[StageId], frozenset[tuple[StageId, MetricId]]]:
+    """Return stages that must execute and the precise streams to retain."""
+    # Number this frozen plan locally. Zero represents an input without a
+    # same-attempt source. No ordinal becomes part of a receipt or reuse key.
+    if len(stages) >= 1 << 32:
+        raise VerificationError("stage IDs exceed the native UInt32 range")
+    names = tuple(stages)
+    ids = {name: index for index, name in enumerate(names, start=1)}
+    # The owner comes from a metric declaration. The source comes independently
+    # from an input. Indexing by source avoids a quadratic scan of unrelated rows.
+    declarations = {
+        ids[name]: tuple((ids[name], stage, mid) for mid in stage.metric_ids)
         for name, stage in stages.items()
-        if isinstance(stage, ComputationApplication)
-        and any(exposes_results(metrics[mid]) for mid in stage.metric_ids)
     }
+    required: set[StageId] = set()
+    streams: set[tuple[StageId, MetricId]] = set()
+    for name, consumer in stages.items():
+        if not isinstance(consumer, (ComputationApplication, DownloadApplication)):
+            raise VerificationError("unrecognized frozen stage declaration")
+        for ref in consumer.inputs.values():
+            source = ids[ref.stage_id] if isinstance(ref, StageArtifactRef) else 0
+            for owner, producer, metric_id in declarations.get(source, ()):
+                metric = metrics[metric_id]
+                signature = metric.signature
+                pair = result_pair(
+                    owner,
+                    source,
+                    ids[name],
+                    producer_stage=isinstance(producer, ComputationApplication),
+                    consumer_stage=isinstance(consumer, ComputationApplication),
+                    dependencies=bool(metric.dependencies),
+                    array=isinstance(signature, ArraySignature),
+                    specification=getattr(signature, "specification", None) is not None,
+                )
+                if pair is not None:
+                    left, right = pair
+                    producer_name = names[left - 1]
+                    required.update((producer_name, names[right - 1]))
+                    streams.add((producer_name, metric_id))
+    return frozenset(required), frozenset(streams)
 
-    # Second, identify their direct consumers through StageArtifactRef.
-    edges = {
-        (ref.stage_id, name)
-        for name, stage in stages.items()
-        if isinstance(stage, ComputationApplication)
-        for ref in stage.inputs.values()
-        if isinstance(ref, StageArtifactRef) and ref.stage_id in producers
-    }
 
-    return tuple(sorted(edges))
-
-
-def attempt_local_stages(plan: VerifiedRunPlan) -> frozenset[str]:
-    """Reconstruct result dependencies from the complete plan, even for retries."""
+def attempt_local_stages(plan: VerifiedRunPlan) -> frozenset[StageId]:
+    """Use the full declaration graph, even for an interrupted attempt."""
     metrics = {spec.metric_id: spec for spec in plan.experiment.metrics}
-    return required_stages(tuple(plan.stages), result_edges(plan.stages, metrics))
+    required, _ = result_bindings(plan.stages, metrics)
+    return required
 
 
 def _normalized_environment(
