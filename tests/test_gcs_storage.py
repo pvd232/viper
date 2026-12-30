@@ -104,7 +104,11 @@ class _Blob:
         )
 
     def delete(
-        self, *, if_generation_match: int, if_metageneration_match: int, timeout: float
+        self,
+        *,
+        if_generation_match: int,
+        if_metageneration_match: int | None = None,
+        timeout: float,
     ) -> None:
         """Remove only the live generation named by the uploader."""
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
@@ -112,7 +116,10 @@ class _Blob:
             raise NotFound("missing")
         if self.bucket.objects[self.name][2] != if_generation_match:
             raise PreconditionFailed("replaced")
-        if self.bucket.metagenerations.get(self.name, 1) != if_metageneration_match:
+        if (
+            if_metageneration_match is not None
+            and self.bucket.metagenerations.get(self.name, 1) != if_metageneration_match
+        ):
             raise PreconditionFailed("metadata changed")
         del self.bucket.objects[self.name]
 
