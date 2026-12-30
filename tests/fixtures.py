@@ -973,10 +973,10 @@ def build_result(
     return reference, result
 
 
-def batch_entry(
+def freeze_build_plan(
     root: Path, run_id: str, replicate_id: str
-) -> tuple[Path, RunExecutionResult]:
-    """Prepare one validated success before the scheduler starts its threads."""
+) -> tuple[FrozenPlanFiles, ComputationApplication]:
+    """Save a one-stage plan shared by the success and recovery fixtures."""
     run_root = f"experiments/example/runs/baseline/{run_id}"
     spec = build_application("build", outputs=(keys.MODEL,), run_root=run_root)
     source = GitSource.model_validate({"repository": REPOSITORY, "commit": "a" * 40})
@@ -993,6 +993,15 @@ def batch_entry(
             python_env=python_environment(),
         ),
     )
+    return frozen, spec
+
+
+def batch_entry(
+    root: Path, run_id: str, replicate_id: str
+) -> tuple[Path, RunExecutionResult]:
+    """Prepare one validated success before the scheduler starts its threads."""
+    frozen, spec = freeze_build_plan(root, run_id, replicate_id)
+    run_root = frozen.reference.stored_at.path.removesuffix("/spec.yaml")
     store = ArtifactStore(root)
     stage_ref, _ = build_result(store, spec, {keys.MODEL: b"model"})
     journal_path = f"{run_root}/attempts/1/journal.jsonl"
@@ -1007,9 +1016,7 @@ def batch_entry(
         invocations=(),
         measurement_files=(),
         log_files=(),
-        journal=JournalFile.at(
-            sha256=journal.sha256, bytes=journal.bytes, stored_at=journal.stored_at
-        ),
+        journal=JournalFile.from_file(journal),
         failure=None,
     )
     (saved,) = store.resolved_files(
@@ -1019,9 +1026,7 @@ def batch_entry(
         plan=frozen.reference,
         previous_attempts=(),
         attempt=attempt,
-        reference=AttemptFile.at(
-            sha256=saved.sha256, bytes=saved.bytes, stored_at=saved.stored_at
-        ),
+        reference=AttemptFile.from_file(saved),
         completed_at=attempt.completed_at,
     )
     (terminal,) = store.resolved_files(
@@ -1029,9 +1034,7 @@ def batch_entry(
     )
     return frozen.files[-1], RunExecutionResult(
         record=record,
-        reference=RunFile.at(
-            sha256=terminal.sha256, bytes=terminal.bytes, stored_at=terminal.stored_at
-        ),
+        reference=RunFile.from_file(terminal),
         path=root / terminal.stored_at.path,
         journal_path=root / journal_path,
         latest_attempt=attempt,
