@@ -503,13 +503,16 @@ def drain_once(
                     registry = StorageRegistry(root, operation.store)
                     if registry.path.exists():
                         with registry._transaction() as db:
-                            if db.execute(
-                                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                                "AND name='save_epoch'"
-                            ).fetchone() and db.execute(
-                                "SELECT 1 FROM save_epoch WHERE operation=?",
-                                (operation.id,),
-                            ).fetchone():
+                            if (
+                                db.execute(
+                                    "SELECT 1 FROM sqlite_master WHERE type='table' "
+                                    "AND name='save_epoch'"
+                                ).fetchone()
+                                and db.execute(
+                                    "SELECT 1 FROM save_epoch WHERE operation=?",
+                                    (operation.id,),
+                                ).fetchone()
+                            ):
                                 continue
                 else:
                     _check_regional(operation, staged)
