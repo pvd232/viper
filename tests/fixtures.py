@@ -19,7 +19,8 @@ from huggingface_hub.errors import HfHubHTTPError
 from huggingface_hub.hf_api import RepoFile, RepoFolder
 from huggingface_hub.utils import httpx as hub_http
 
-from viper import config, ontology
+from tests.git_repository import REPOSITORY
+from viper import config, keys, ontology
 from viper._cloud import (
     SnapshotCopy,
     ViperCloudDestination,
@@ -29,11 +30,13 @@ from viper._measurement import metric_evidence, metric_evidence_path, metric_sna
 from viper._metric_signature import ArraySignature
 from viper._verified_cache import VerifiedObjectCache
 from viper.artifact_values import ResolvedSingleFileArtifact, StageArtifactRef
-from viper.authoring import _spec_path
+from viper.authoring import FrozenPlanFiles, _spec_path
 from viper.benchmark import BenchmarkSpec
 from viper.catalog import Catalog, CatalogArtifact, CatalogFile, CatalogRun
 from viper.config import ConfigTypeRef
 from viper.evidence import VerificationPolicy
+from viper.execution._publication import terminal_record
+from viper.execution.results import RunExecutionResult
 from viper.experiments import ExperimentSpec, VariantSpec
 from viper.http import (
     BuiltinHttpImplementationSpec,
@@ -54,10 +57,13 @@ from viper.references import (
     CallableRef,
     GcsStageResultSnapshotRef,
     GitFileRef,
+    GitSource,
     HuggingFaceStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
+    PlanFile,
     ResolvedFileRef,
     RunFile,
+    StageResultRef,
     StorageRef,
     StoredFile,
     snapshot_for,
@@ -69,9 +75,11 @@ from viper.resume import (
 )
 from viper.retention import RetentionPreference
 from viper.roles import DataRole
-from viper.runs import RunPlan
+from viper.runs import AttemptFile, JournalFile, RunAttempt, RunPlan, RunStageRef
 from viper.runtime import (
+    GCEEnvSpec,
     GeneratorInitializationReceipt,
+    LocalEnvSpec,
     ProcessStartupReceipt,
     ReproducibilitySpec,
     RuntimeControlsReceipt,
@@ -86,11 +94,13 @@ from viper.runtime import (
 from viper.serialization import document_digest, serialize_document, write_synchronized
 from viper.stages import (
     ComputationApplication,
+    DownloadApplication,
     StageFileAccessMode,
     StageImplementationRef,
+    StageResult,
     _BuildOrDiagnosticApplication,
 )
-from viper.storage import ArtifactStore
+from viper.storage import ArtifactStore, snapshot_file
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
 
@@ -866,3 +876,161 @@ def catalog_artifact(
         for location in store.registry.locations(member):
             (root / location.path).unlink()
     return item
+
+
+def freeze_protocol_plan(
+    root: Path,
+    *,
+    stages: tuple[tuple[str, DownloadApplication | ComputationApplication], ...],
+    run_id: str = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    replicate_id: str = "r1",
+    source: GitSource,
+    env: LocalEnvSpec | GCEEnvSpec,
+) -> FrozenPlanFiles:
+    """Publish an already-constructed protocol plan for execution-focused tests."""
+    files: dict[str, bytes] = {}
+    references: list[RunStageRef] = []
+    run_root = f"experiments/example/runs/baseline/{run_id}"
+    for stage_id, spec in stages:
+        stage_path = f"{run_root}/stages/{stage_id}/spec.yaml"
+        raw = serialize_document(spec)
+        files[stage_path] = raw
+        references.append(
+            RunStageRef(
+                stage_id=stage_id,
+                spec=stage_path,
+                sha256=sha256(raw).hexdigest(),
+                bytes=len(raw),
+            )
+        )
+    run = RunPlan(
+        run_id=run_id,
+        experiment_id="example",
+        variant_id="baseline",
+        replicate_id=replicate_id,
+        seed=7,
+        source=source,
+        env=env,
+        reproducibility=reproducibility(),
+        execution_policy="custom",
+        stages=tuple(references),
+        estimator=StageArtifactRef(stage_id=stages[-1][0], artifact_name=keys.MODEL),
+    )
+    run_path = f"{run_root}/spec.yaml"
+    run_raw = serialize_document(run)
+    files[run_path] = run_raw
+    store = ArtifactStore(root)
+    commit = store.snapshot(files).commit
+    paths = tuple(root / path for path in files)
+    for path, raw in zip(paths, files.values(), strict=True):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+    return FrozenPlanFiles(
+        run=run,
+        reference=PlanFile.at(
+            sha256=sha256(run_raw).hexdigest(),
+            bytes=len(run_raw),
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=store.repository_root, commit=commit
+                ),
+                path=run_path,
+            ),
+        ),
+        files=paths,
+    )
+
+
+def build_result(
+    store: ArtifactStore, spec: ComputationApplication, payloads: dict[str, bytes]
+) -> tuple[StageResultRef, StageResult]:
+    """Publish the inputs of a materialization test under their declared paths."""
+    (application,) = store.resolved_files(
+        {"stages/build/spec.yaml": serialize_document(spec)}
+    )
+    files = {spec.outputs[name].path: raw for name, raw in payloads.items()}
+    result = StageResult(
+        kind="build",
+        application=application,
+        artifacts={
+            name: ResolvedSingleFileArtifact(
+                relative_path=spec.outputs[name].relative_path,
+                file=snapshot_file(spec.outputs[name].path, raw),
+            )
+            for name, raw in payloads.items()
+        },
+        completed_at=datetime(2026, 9, 13, 0, 0, 30, tzinfo=UTC),
+    )
+    resolved_path = "stages/build/resolved.yaml"
+    raw = serialize_document(result)
+    reference = StageResultRef(
+        stage_id="build",
+        snapshot=store.snapshot({**files, resolved_path: raw}),
+        resolved_spec=snapshot_file(resolved_path, raw),
+    )
+    return reference, result
+
+
+def batch_entry(
+    root: Path, run_id: str, replicate_id: str
+) -> tuple[Path, RunExecutionResult]:
+    """Prepare one validated success before the scheduler starts its threads."""
+    run_root = f"experiments/example/runs/baseline/{run_id}"
+    spec = build_application("build", outputs=(keys.MODEL,), run_root=run_root)
+    source = GitSource.model_validate({"repository": REPOSITORY, "commit": "a" * 40})
+    frozen = freeze_protocol_plan(
+        root,
+        run_id=run_id,
+        replicate_id=replicate_id,
+        stages=(("build", spec),),
+        source=source,
+        env=LocalEnvSpec(
+            lockfile=GitFileRef(
+                repository=source.repository, commit=source.commit, path="uv.lock"
+            ),
+            python_env=python_environment(),
+        ),
+    )
+    store = ArtifactStore(root)
+    stage_ref, _ = build_result(store, spec, {keys.MODEL: b"model"})
+    journal_path = f"{run_root}/attempts/1/journal.jsonl"
+    (journal,) = store.resolved_files({journal_path: b""})
+    attempt = RunAttempt(
+        attempt_id=1,
+        purpose="run",
+        status="succeeded",
+        started_at=datetime(2026, 9, 13, tzinfo=UTC),
+        completed_at=datetime(2026, 9, 13, 0, 1, tzinfo=UTC),
+        resolved_stages=(stage_ref,),
+        invocations=(),
+        measurement_files=(),
+        log_files=(),
+        journal=JournalFile.at(
+            sha256=journal.sha256, bytes=journal.bytes, stored_at=journal.stored_at
+        ),
+        failure=None,
+    )
+    (saved,) = store.resolved_files(
+        {f"{run_root}/attempts/1/resolved.yaml": serialize_document(attempt)}
+    )
+    record = terminal_record(
+        plan=frozen.reference,
+        previous_attempts=(),
+        attempt=attempt,
+        reference=AttemptFile.at(
+            sha256=saved.sha256, bytes=saved.bytes, stored_at=saved.stored_at
+        ),
+        completed_at=attempt.completed_at,
+    )
+    (terminal,) = store.resolved_files(
+        {f"{run_root}/resolved.yaml": serialize_document(record)}
+    )
+    return frozen.files[-1], RunExecutionResult(
+        record=record,
+        reference=RunFile.at(
+            sha256=terminal.sha256, bytes=terminal.bytes, stored_at=terminal.stored_at
+        ),
+        path=root / terminal.stored_at.path,
+        journal_path=root / journal_path,
+        latest_attempt=attempt,
+    )

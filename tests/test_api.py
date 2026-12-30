@@ -3,7 +3,7 @@
 import inspect
 import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
@@ -79,6 +79,7 @@ from viper.catalog import (
 )
 from viper.cli import _compare_runs_summary, main
 from viper.evidence import VerificationError
+from viper.execution._publication import terminal_record
 from viper.execution._stage import StageExecutionError
 from viper.execution.errors import (
     BenchmarkExecutionError,
@@ -104,15 +105,16 @@ from viper.mcp import (
     call_tool,
     tool_registry,
 )
-from viper.references import LocalStageResultSnapshotRef, RunFile, StoredFile
+from viper.references import LocalStageResultSnapshotRef, PlanFile, RunFile, StoredFile
 from viper.repository import InitConflict, RootError
 from viper.restoration import (
     RestoredArtifact,
     RestoredFile,
     RestoreResult,
 )
+from viper.runs import AttemptFailure, AttemptFile, JournalFile, RunAttempt
 from viper.serialization import document_digest, serialize_document
-from viper.storage import StorageConfigurationError, TransferLimits
+from viper.storage import ArtifactStore, StorageConfigurationError, TransferLimits
 
 
 @pytest.mark.parametrize("explicit_roots", (False, True))
@@ -166,6 +168,41 @@ def test_compare_runs_resolves_each_workspace_once(
         "left_path": str(paths[0]),
         "right_path": str(paths[1]),
     }
+
+
+def test_public_exports_match_operation_registries() -> None:
+    """Keep the static import surface aligned with registered models and handlers."""
+    expected = sorted(
+        {
+            "APIModel",
+            "SuccessModel",
+            "Response",
+            "ViperFailure",
+            "ViperError",
+            "ErrorCode",
+            "FailureOrigin",
+            "OperationName",
+            "StageInputSelection",
+            "LocalRunPath",
+            "ViperCloudRunReference",
+            "RestoreRequestReference",
+            "dispatch",
+            "result_json_bytes",
+            *(
+                name
+                for name, model in api.SCHEMA_REGISTRY.items()
+                if model in api._MODELS
+            ),
+            *(
+                handler.__name__
+                for handler in HANDLER_REGISTRY.values()
+                if handler.__name__
+                not in ("run_request", "retry_request", "export_run")
+            ),
+        }
+    )
+    assert api.__all__ == expected
+    assert all(hasattr(api, name) for name in expected)
 
 
 def test_python_return_types_match_transport_payloads() -> None:
@@ -1146,34 +1183,80 @@ def test_api_failed_run_retains_durable_recovery_handles(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     operation: OperationName,
-    attempt_status: str,
+    attempt_status: Literal["failed", "cancelled", "preempted"],
 ) -> None:
     """Expose the failed attempt's actual paths and reference through dispatch."""
     journal = tmp_path / "journal.jsonl"
-    DurableJournal(journal).append(
-        "allocated", "allocated", recorded_at=datetime.now(UTC)
-    )
-    reference = RunFile.at(
+    started = datetime.now(UTC)
+    DurableJournal(journal).append("allocated", "allocated", recorded_at=started)
+    store = ArtifactStore(tmp_path)
+    # Persist two attempts so the public failure must report the latest one.
+    attempts: list[AttemptFile] = []
+    for attempt_id in (1, 2):
+        prefix = f"attempts/{attempt_id}"
+        (saved_journal,) = store.resolved_files(
+            {f"{prefix}/journal.jsonl": journal.read_bytes()}
+        )
+        completed = started + timedelta(seconds=1)
+        attempt = RunAttempt(
+            attempt_id=attempt_id,
+            purpose="run",
+            status=attempt_status,
+            started_at=started,
+            completed_at=completed,
+            resolved_stages=(),
+            invocations=(),
+            measurement_files=(),
+            log_files=(),
+            journal=JournalFile.at(
+                sha256=saved_journal.sha256,
+                bytes=saved_journal.bytes,
+                stored_at=saved_journal.stored_at,
+            ),
+            failure=AttemptFailure(
+                code="execution_failed"
+                if attempt_status == "failed"
+                else attempt_status,
+                stage_id="train",
+                message="execution interrupted",
+                occurred_at=completed,
+            ),
+        )
+        (saved,) = store.resolved_files(
+            {f"{prefix}/resolved.yaml": serialize_document(attempt)}
+        )
+        attempts.append(
+            AttemptFile.at(
+                sha256=saved.sha256, bytes=saved.bytes, stored_at=saved.stored_at
+            )
+        )
+        started = completed
+    plan = PlanFile.at(
         sha256="a" * 64,
         bytes=1,
         stored_at=StoredFile(
             snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="b" * 64),
-            path="resolved.yaml",
+            path="spec.yaml",
         ),
     )
-    attempt = SimpleNamespace(
-        attempt_id=2,
-        status=attempt_status,
-        failure=SimpleNamespace(code="execution_failed", stage_id="train"),
+    record = terminal_record(
+        plan=plan,
+        previous_attempts=tuple(attempts[:-1]),
+        attempt=attempt,
+        reference=attempts[-1],
+        completed_at=attempt.completed_at,
     )
-    result = RunExecutionResult.model_construct(
+    (terminal,) = store.resolved_files({"resolved.yaml": serialize_document(record)})
+    reference = RunFile.at(
+        sha256=terminal.sha256, bytes=terminal.bytes, stored_at=terminal.stored_at
+    )
+    result = RunExecutionResult(
+        record=record,
         latest_attempt=attempt,
         path=tmp_path / "resolved.yaml",
         journal_path=journal,
         reference=reference,
-        publication_path=None,
     )
-
     result._run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 
     def fail(*args: Any, **kwargs: Any) -> Any:

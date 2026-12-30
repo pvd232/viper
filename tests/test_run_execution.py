@@ -35,9 +35,12 @@ from tests._documentation import ROOT, code_blocks
 from tests.fixtures import (
     RECOVERY_PROGRAM,
     MemoryHub,
+    batch_entry,
     build_application,
+    build_result,
     corrupt_cached_file,
     discovered_copies,
+    freeze_protocol_plan,
     http_policy,
     http_request,
     hub_handler,
@@ -189,7 +192,6 @@ from viper.runs import (
     RunAttempt,
     RunPlan,
     RunResult,
-    RunStageRef,
 )
 from viper.runtime import (
     CUDAComputeSpec,
@@ -206,10 +208,8 @@ from viper.serialization import (
 from viper.stages import (
     ComputationApplication,
     ComputationResult,
-    DownloadApplication,
     StageImplementationRef,
     StageInvocationReceipt,
-    StageResult,
     TrainApplication,
 )
 from viper.storage import (
@@ -487,69 +487,6 @@ def test_failed_attempt_replaces_provisional_document(tmp_path: Path) -> None:
     assert recorded.status == "failed"
     assert recorded.failure == failed.failure
     assert reference.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def freeze_protocol_plan(
-    root: Path,
-    *,
-    stages: tuple[tuple[str, DownloadApplication | ComputationApplication], ...],
-    run_id: str = RUN_ID,
-    replicate_id: str = "r1",
-    source: GitSource,
-    env: LocalEnvironmentSpec | GCEEnvironmentSpec,
-) -> FrozenPlanFiles:
-    """Publish an already-constructed protocol plan for execution-focused tests."""
-    files: dict[str, bytes] = {}
-    references: list[RunStageRef] = []
-    run_root = f"experiments/example/runs/baseline/{run_id}"
-    for stage_id, spec in stages:
-        stage_path = f"{run_root}/stages/{stage_id}/spec.yaml"
-        raw = serialize_document(spec)
-        files[stage_path] = raw
-        references.append(
-            RunStageRef(
-                stage_id=stage_id,
-                spec=stage_path,
-                sha256=hashlib.sha256(raw).hexdigest(),
-                bytes=len(raw),
-            )
-        )
-    run = RunPlan(
-        run_id=run_id,
-        experiment_id="example",
-        variant_id="baseline",
-        replicate_id=replicate_id,
-        seed=7,
-        source=source,
-        env=env,
-        reproducibility=reproducibility(),
-        execution_policy="custom",
-        stages=tuple(references),
-        estimator=StageArtifactRef(stage_id=stages[-1][0], artifact_name=keys.MODEL),
-    )
-    run_path = f"{run_root}/spec.yaml"
-    run_raw = serialize_document(run)
-    files[run_path] = run_raw
-    store = ArtifactStore(root)
-    commit = store.snapshot(files).commit
-    paths = tuple(root / path for path in files)
-    for path, raw in zip(paths, files.values(), strict=True):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(raw)
-    return FrozenPlanFiles(
-        run=run,
-        reference=PlanFile.at(
-            sha256=hashlib.sha256(run_raw).hexdigest(),
-            bytes=len(run_raw),
-            stored_at=StoredFile(
-                snapshot=LocalStageResultSnapshotRef(
-                    workspace=store.repository_root, commit=commit
-                ),
-                path=run_path,
-            ),
-        ),
-        files=paths,
-    )
 
 
 @pytest.fixture(autouse=True)
@@ -1112,36 +1049,6 @@ def test_local_input_is_captured_by_attempt(tmp_path: Path) -> None:
     assert resolved.file.bytes == len(b"dataset")
 
 
-def _build_result(
-    store: ArtifactStore, spec: ComputationApplication, payloads: dict[str, bytes]
-) -> tuple[StageResultRef, StageResult]:
-    """Publish the inputs of a materialization test under their declared paths."""
-    (application,) = store.resolved_files(
-        {"stages/build/spec.yaml": serialize_document(spec)}
-    )
-    files = {spec.outputs[name].path: raw for name, raw in payloads.items()}
-    result = StageResult(
-        kind="build",
-        application=application,
-        artifacts={
-            name: ResolvedSingleFileArtifact(
-                relative_path=spec.outputs[name].relative_path,
-                file=snapshot_file(spec.outputs[name].path, raw),
-            )
-            for name, raw in payloads.items()
-        },
-        completed_at=datetime(2026, 9, 13, 0, 0, 30, tzinfo=UTC),
-    )
-    resolved_path = "stages/build/resolved.yaml"
-    raw = serialize_document(result)
-    reference = StageResultRef(
-        stage_id="build",
-        snapshot=store.snapshot({**files, resolved_path: raw}),
-        resolved_spec=snapshot_file(resolved_path, raw),
-    )
-    return reference, result
-
-
 def test_stored_input_reuses_verified_local_payload(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1169,17 +1076,14 @@ def test_stored_input_reuses_verified_local_payload(
     pointer_reference = PointerFile.at(
         sha256=saved.sha256, bytes=saved.bytes, stored_at=saved.stored_at
     )
-    stage = build_application(
-        "evaluate",
-        inputs={
-            f"reference_predictions{suffix}": StoredInputRef(
-                pointer=pointer_reference,
-                path=f"inputs/parity/historical_predictions{suffix}.npz",
-                data_role=DataRole.TRAIN,
-            )
-            for suffix in ("", "_copy")
-        },
-    )
+    inputs = {
+        f"reference_predictions{suffix}": StoredInputRef(
+            pointer=pointer_reference,
+            path=f"inputs/parity/historical_predictions{suffix}.npz",
+            data_role=DataRole.TRAIN,
+        )
+        for suffix in ("", "_copy")
+    }
     (prediction,) = store.resolved_files(
         {"artifact-store/predictions.npz": b"predictions"}
     )
@@ -1221,12 +1125,13 @@ def test_stored_input_reuses_verified_local_payload(
             RUN_ID,
             2,
             "evaluate",
-            stage,
+            inputs,
             {},
             {},
             {},
             fetcher,
             VerificationPolicy(trusted_source_repositories=frozenset()),
+            file_access="declared",
         )
 
     assert paths["reference_predictions"] == cached_predictions
@@ -1250,9 +1155,7 @@ def test_future_input_materializes_verified_producer_snapshot(
     workspace = AttemptWorkspace.create(root / ".viper/workspaces", RUN_ID, 1)
     store = ArtifactStore(root)
     producer_spec = build_application("build")
-    producer, producer_result = _build_result(
-        store, producer_spec, {"data": b"rebuilt"}
-    )
+    producer, producer_result = build_result(store, producer_spec, {"data": b"rebuilt"})
     artifact = producer_result.artifacts["data"]
     assert isinstance(artifact, ResolvedSingleFileArtifact)
     artifact_path = artifact.file.path
@@ -1264,12 +1167,9 @@ def test_future_input_materializes_verified_producer_snapshot(
         files=(VerifiedSnapshotFile(reference=artifact_file, local_path=local_path),),
         data_role=DataRole.TRAIN,
     )
-    stage = build_application(
-        "train",
-        inputs={
-            "data": StageArtifactRef(stage_id="build", artifact_name="data"),
-        },
-    )
+    inputs = {
+        "data": StageArtifactRef(stage_id="build", artifact_name="data"),
+    }
     monkeypatch.setattr(
         "viper.execution._materialization.verify_snapshot_artifact",
         lambda *args, **kwargs: verified,
@@ -1282,12 +1182,13 @@ def test_future_input_materializes_verified_producer_snapshot(
             RUN_ID,
             1,
             "train",
-            stage,
+            inputs,
             {"build": producer},
             {"build": producer_result},
             {"build": producer_spec},
             fetcher,
             VerificationPolicy(trusted_source_repositories=frozenset()),
+            file_access="declared",
         )
 
     assert paths["data"] == root / artifact_path
@@ -1302,21 +1203,14 @@ def test_stage_does_not_materialize_unused_bound_input(
     store = ArtifactStore(tmp_path)
     names = ("used", "unused")
     spec = build_application("build", outputs=names)
-    producer, result = _build_result(
-        store, spec, {"used": b"used", "unused": b"unused"}
-    )
+    producer, result = build_result(store, spec, {"used": b"used", "unused": b"unused"})
     unused_artifact = result.artifacts["unused"]
     assert isinstance(unused_artifact, ResolvedSingleFileArtifact)
     missing = resolve_snapshot_file_ref(producer.snapshot, unused_artifact.file)
     store.resolve(missing).unlink()
-    stage = build_application(
-        "train",
-        inputs={
-            name: StageArtifactRef(stage_id="build", artifact_name=name)
-            for name in names
-        },
-        file_access="unrestricted",
-    )
+    inputs = {
+        name: StageArtifactRef(stage_id="build", artifact_name=name) for name in names
+    }
     workspace = AttemptWorkspace.create(tmp_path / ".viper/workspaces", RUN_ID, 1)
     with RunFetcher(tmp_path, store, REPOSITORY) as fetcher:
         observed = Mock(wraps=fetcher.path)
@@ -1327,12 +1221,13 @@ def test_stage_does_not_materialize_unused_bound_input(
             RUN_ID,
             1,
             "train",
-            stage,
+            inputs,
             {"build": producer},
             {"build": result},
             {"build": spec},
             fetcher,
             VerificationPolicy(trusted_source_repositories=frozenset()),
+            file_access="unrestricted",
         )
         assert not paths
         assert set(references) == set(names)
@@ -1424,71 +1319,6 @@ def test_download_source_closure_runs_before_reuse_or_stage_process() -> None:
     assert resolution < closure < reuse < process
 
 
-def _batch_entry(
-    root: Path, run_id: str, replicate_id: str
-) -> tuple[Path, RunExecutionResult]:
-    """Prepare one validated success before the scheduler starts its threads."""
-    run_root = f"experiments/example/runs/baseline/{run_id}"
-    spec = build_application("build", outputs=(keys.MODEL,), run_root=run_root)
-    source = GitSource.model_validate({"repository": REPOSITORY, "commit": "a" * 40})
-    frozen = freeze_protocol_plan(
-        root,
-        run_id=run_id,
-        replicate_id=replicate_id,
-        stages=(("build", spec),),
-        source=source,
-        env=LocalEnvironmentSpec(
-            lockfile=GitFileRef(
-                repository=source.repository, commit=source.commit, path="uv.lock"
-            ),
-            python_env=python_environment(),
-        ),
-    )
-    store = ArtifactStore(root)
-    stage_ref, _ = _build_result(store, spec, {keys.MODEL: b"model"})
-    journal_path = f"{run_root}/attempts/1/journal.jsonl"
-    (journal,) = store.resolved_files({journal_path: b""})
-    attempt = RunAttempt(
-        attempt_id=1,
-        purpose="run",
-        status="succeeded",
-        started_at=datetime(2026, 9, 13, tzinfo=UTC),
-        completed_at=datetime(2026, 9, 13, 0, 1, tzinfo=UTC),
-        resolved_stages=(stage_ref,),
-        invocations=(),
-        measurement_files=(),
-        log_files=(),
-        journal=JournalFile.at(
-            sha256=journal.sha256, bytes=journal.bytes, stored_at=journal.stored_at
-        ),
-        failure=None,
-    )
-    (saved,) = store.resolved_files(
-        {f"{run_root}/attempts/1/resolved.yaml": serialize_document(attempt)}
-    )
-    record = terminal_record(
-        plan=frozen.reference,
-        previous_attempts=(),
-        attempt=attempt,
-        reference=AttemptFile.at(
-            sha256=saved.sha256, bytes=saved.bytes, stored_at=saved.stored_at
-        ),
-        completed_at=attempt.completed_at,
-    )
-    (terminal,) = store.resolved_files(
-        {f"{run_root}/resolved.yaml": serialize_document(record)}
-    )
-    return frozen.files[-1], RunExecutionResult(
-        record=record,
-        reference=RunFile.at(
-            sha256=terminal.sha256, bytes=terminal.bytes, stored_at=terminal.stored_at
-        ),
-        path=root / terminal.stored_at.path,
-        journal_path=root / journal_path,
-        latest_attempt=attempt,
-    )
-
-
 def test_run_many_retains_one_result_per_plan(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1508,7 +1338,7 @@ def test_run_many_retains_one_result_per_plan(
         "01ARZ3NDEKTSV4RRFFQ69G5FAX",
     )
     results = dict(
-        _batch_entry(tmp_path, run_id, f"replicate_{i}")
+        batch_entry(tmp_path, run_id, f"replicate_{i}")
         for i, run_id in enumerate(run_ids, 1)
     )
     paths = tuple(results)

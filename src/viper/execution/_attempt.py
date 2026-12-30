@@ -698,12 +698,13 @@ def execute_attempt(
                         run.run_id,
                         attempt_id,
                         stage_reference.stage_id,
-                        stage,
+                        stage.inputs,
                         completed,
                         completed_results,
                         loaded_stages,
                         fetcher,
                         policy,
+                        file_access=stage.file_access,
                     )
                     if stage.input_roots == "download":
                         download_source_closure = verify_download_source_closure(

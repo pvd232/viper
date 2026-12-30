@@ -20,10 +20,20 @@ import viper.execution as execution
 import viper.execution._batch as batch
 import viper.execution._materialization as materialization
 import viper.execution._metric as metric_execution
-from tests.fixtures import corrupt_cached_file
+from tests.fixtures import (
+    DocumentStore,
+    artifact_loader_ref,
+    batch_entry,
+    corrupt_cached_file,
+)
 from tests.test_authoring import _compiled_plan
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
-from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
+from tests.test_verification_acceptance import (
+    POLICY,
+    build_complete_fixture,
+    fetch_attempt,
+    publish_producer_run,
+)
 from viper import Artifact, artifact, metrics, ontology
 from viper._cloud import (
     GcsRepository,
@@ -58,13 +68,12 @@ from viper.evidence import (
     VerificationError,
     VerificationPolicy,
     VerifiedProducerRun,
-    VerifiedRunPlan,
     verified_input_identity,
 )
 from viper.execution._offload_worker import drain_once
 from viper.execution.errors import RunError
 from viper.execution.results import RunExecutionResult
-from viper.experiments import ExperimentSpec, VariantSpec
+from viper.experiments import ExperimentSpec
 from viper.outputs import OutputSpec
 from viper.references import (
     GitFileRef,
@@ -83,7 +92,7 @@ from viper.references import (
     storage_file,
 )
 from viper.roles import DataRole
-from viper.runs import RunAttempt, RunPlan, RunResult
+from viper.runs import RunPlan
 from viper.serialization import parse_yaml_bytes, serialize_document
 from viper.stages import ComputationApplication, ComputationResult, TrainApplication
 from viper.storage import (
@@ -118,20 +127,6 @@ def _workspace(root: Path) -> None:
     (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
 
 
-def _result(root: Path, operation: Path) -> RunExecutionResult:
-    """Supply a terminal result to tests of runner ownership."""
-    return RunExecutionResult.model_construct(
-        record=RunResult.model_construct(status="succeeded"),
-        reference=RunFile.model_construct(
-            kind="resolved_run",
-        ),
-        path=root / "resolved.yaml",
-        journal_path=root / "journal.jsonl",
-        latest_attempt=RunAttempt.model_construct(),
-        publication_path=operation,
-    )
-
-
 def test_native_freeze_admits_plan_without_constructing_cloud_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -161,13 +156,14 @@ def test_child_completion_does_not_close_parent_workflow(
     run_git(tmp_path, "init", "--quiet")
     for name in ("first.yaml", "second.yaml"):
         (tmp_path / name).write_text("plan")
+    _, terminal = batch_entry(tmp_path, "01ARZ3NDEKTSV4RRFFQ69G5FAV", "r1")
     observed = []
 
     def run(root: Path, path: Path, **kwargs: Any) -> RunExecutionResult:
         owner = kwargs["_session"]
         assert current_session() is owner
         observed.append(owner.operation_path)
-        return _result(root, owner.operation_path)
+        return terminal.model_copy(update={"publication_path": owner.operation_path})
 
     monkeypatch.setattr(execution, "_run", run)
     with workflow(tmp_path) as owner:
@@ -184,19 +180,9 @@ def test_failed_batch_does_not_authorize_cleanup(
 ) -> None:
     """Record returned batch failures even though the batch itself returns normally."""
     _workspace(tmp_path)
-    spec = RunPlan.model_construct(
-        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV", variant_id="baseline", replicate_id="r1"
-    )
-    monkeypatch.setattr(batch, "_load_run_spec", lambda root, path: (root / path, spec))
+    path, terminal = batch_entry(tmp_path, "01ARZ3NDEKTSV4RRFFQ69G5FAV", "r1")
     monkeypatch.setattr(
-        batch,
-        "_check_batch_plan",
-        lambda *args: (
-            PlanFile.model_construct(
-                kind="run_spec",
-            ),
-            {},
-        ),
+        batch, "_check_batch_plan", lambda *_: (terminal.record.spec, {})
     )
     monkeypatch.setattr(batch, "enroll_plan_inputs", lambda *args, **kwargs: None)
 
@@ -205,7 +191,7 @@ def test_failed_batch_does_not_authorize_cleanup(
 
     monkeypatch.setattr(batch, "execute_run", fail)
     with workflow(tmp_path) as owner:
-        result = batch.run_many(tmp_path, (Path("failed.yaml"),), _session=owner)
+        result = batch.run_many(tmp_path, (path,), _session=owner)
         assert result.runs[0].status == "failed"
         assert result.publication_path == owner.operation_path
         assert load_operation(owner.operation_path).status == "running"
@@ -217,9 +203,11 @@ def test_queued_input_is_held_before_its_consumer_starts(
 ) -> None:
     """Protect all admitted inputs before submitting any worker thread."""
     _workspace(tmp_path)
-    specs = tuple(
-        RunPlan.model_construct(run_id=run_id, variant_id="baseline", replicate_id="r1")
-        for run_id in ("01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAW")
+    results = dict(
+        batch_entry(tmp_path, run_id, f"r{index}")
+        for index, run_id in enumerate(
+            ("01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAW"), 1
+        )
     )
     identities = tuple(
         _FileIdentity(sha256=hashlib.sha256(bytes([index])).hexdigest(), bytes=1)
@@ -227,17 +215,10 @@ def test_queued_input_is_held_before_its_consumer_starts(
     )
     admitted = []
     trusted = frozenset({"https://example.com/approved"})
-    plans = tuple(
-        PlanFile.model_construct(kind="run_spec", sha256=identity.sha256)
-        for identity in identities
-    )
     monkeypatch.setattr(
         batch,
         "_check_batch_plan",
-        lambda root, path, spec, plan: (plans[specs.index(spec)], {}),
-    )
-    monkeypatch.setattr(
-        batch, "_load_run_spec", lambda root, path: (root / path, specs[int(path.stem)])
+        lambda root, path, spec, plan: (results[path].record.spec, {}),
     )
 
     with workflow(tmp_path) as owner:
@@ -247,13 +228,12 @@ def test_queued_input_is_held_before_its_consumer_starts(
         ) -> None:
             assert stages == {}
             assert trusted_source_repositories == trusted
-            index = specs.index(spec)
-            owner.hold(identities[index])
+            owner.hold(identities[len(admitted)])
             admitted.append(spec.run_id)
 
         def consume(root: Path, path: Path, **kwargs: Any) -> RunExecutionResult:
             assert kwargs["_session"] is owner
-            assert kwargs["plan"] is plans[int(path.stem)]
+            assert kwargs["plan"] is results[path].record.spec
             assert kwargs["trusted_source_repositories"] == trusted
             assert len(admitted) == 2
             with workflow(root, session=kwargs["_session"]):
@@ -261,13 +241,15 @@ def test_queued_input_is_held_before_its_consumer_starts(
                 for identity in identities:
                     with PayloadLocks(root).exclusive(identity) as acquired:
                         assert not acquired
-            return _result(root, owner.operation_path)
+            return results[path].model_copy(
+                update={"publication_path": owner.operation_path}
+            )
 
         monkeypatch.setattr(batch, "enroll_plan_inputs", admit)
         monkeypatch.setattr(batch, "execute_run", consume)
         result = batch.run_many(
             tmp_path,
-            (Path("0.yaml"), Path("1.yaml")),
+            tuple(results),
             max_concurrency=2,
             trusted_source_repositories=trusted,
             _session=owner,
@@ -380,21 +362,29 @@ def _reference_selection(
         )
     )
     selected = StageArtifactRef(stage_id="train", artifact_name="model")
-    run = RunPlan.model_construct(
-        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
-        experiment_id="example",
-        variant_id="baseline",
-        benchmark_id="holdout" if benchmarked else None,
-        estimator=selected,
-    )
-    spec = TrainApplication.model_construct(
-        outputs={
-            "model": OutputSpec.model_construct(
-                kind="bundle" if bundle else "file",
-                relative_path="model" if bundle else "weights.bin",
-                data_role=DataRole.TRAIN,
-            )
+    # Verify a complete producer in a separate store so the selected bytes
+    # remain absent from the workspace under test.
+    documents = DocumentStore()
+    _, records = publish_producer_run(documents)
+    template = verify_run_result(records["run"], policy=POLICY, fetcher=documents.fetch)
+    run = template.plan.run.model_copy(
+        update={
+            "experiment_id": "example",
+            "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "benchmark_id": "holdout" if benchmarked else None,
+            "estimator": selected,
         }
+    )
+    relative = "model" if bundle else "weights.bin"
+    output = OutputSpec(
+        kind="bundle" if bundle else "file",
+        path=f"artifacts/model/{relative}",
+        relative_path=relative,
+        loader=artifact_loader_ref("project/loader.py") if bundle else None,
+        data_role=DataRole.TRAIN,
+    )
+    spec = template.plan.stages["train"].model_copy(
+        update={"outputs": {"model": output}}
     )
     artifact = (
         ResolvedBundleArtifact(
@@ -408,23 +398,15 @@ def _reference_selection(
         else ResolvedSingleFileArtifact(relative_path="weights.bin", file=member)
     )
     stage = StageResultRef(stage_id="train", snapshot=snapshot, resolved_spec=resolved)
-    attempt = RunAttempt.model_construct(attempt_id=1, resolved_stages=(stage,))
+    attempt = template.attempts[0].model_copy(update={"resolved_stages": (stage,)})
+    result = template.resolved_stages["train"].model_copy(
+        update={"artifacts": {"model": artifact}}
+    )
     producer = VerifiedProducerRun(
-        result=RunResult.model_construct(successful_attempt_id=1),
-        plan=VerifiedRunPlan(
-            run=run,
-            reference=PlanFile.model_construct(
-                kind="run_spec",
-            ),
-            experiment=ExperimentSpec.model_construct(),
-            variant=VariantSpec.model_construct(),
-            benchmark=None,
-            stages={"train": spec},
-        ),
+        result=template.result,
+        plan=replace(template.plan, run=run, stages={"train": spec}),
         attempts=(attempt,),
-        resolved_stages={
-            "train": ComputationResult.model_construct(artifacts={"model": artifact})
-        },
+        resolved_stages={"train": result},
     )
     run_reference = RunFile.at(
         sha256="c" * 64,
@@ -901,16 +883,14 @@ def test_plan_rejects_cached_source_from_a_different_git_file(
     files[original.spec] = changed_raw
     files[f"{run_root(compiled[0])}/spec.yaml"] = serialize_document(changed_run)
     references = {ref.stored_at.path: ref for ref in store.resolved_files(files)}
-    terminal = RunResult.model_construct(
-        spec=PlanFile.model_validate(
-            references[f"{run_root(compiled[0])}/spec.yaml"].model_dump()
-        )
+    plan = PlanFile.model_validate(
+        references[f"{run_root(compiled[0])}/spec.yaml"].model_dump()
     )
     if cache_unrelated_bytes:
         store.resolved_files({"unrelated/source.py": other})
     with RunFetcher(tmp_path, store, str(changed_run.source.repository)) as fetcher:
         with pytest.raises(VerificationError, match="source verification"):
-            verify_run_plan(terminal.spec, fetcher=fetcher)
+            verify_run_plan(plan, fetcher=fetcher)
 
 
 def test_save_pause_matches_lean_deadline_witness(monkeypatch, tmp_path):

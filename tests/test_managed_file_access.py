@@ -14,8 +14,15 @@ import viper._workers.stages as stage_worker
 import viper.serialization as serialization
 from tests.fixtures import (
     artifact_loader_ref,
+    build_application,
     config_type_ref,
+    metric_spec,
     stage_implementation_ref,
+)
+from tests.test_verification_acceptance import (
+    MAIN_PLAN_COMMIT,
+    MAIN_SOURCE_COMMIT,
+    make_run,
 )
 from viper._storage_locks import PayloadLocks
 from viper._verification.attempt import _verify_declared_file_access
@@ -29,7 +36,7 @@ from viper.execution._stage import (
     _resolve_artifact,
     _resolved_output_paths,
 )
-from viper.metrics import MetricDependency, MetricSpec, ResolvedMetricDependency
+from viper.metrics import ResolvedMetricDependency
 from viper.outputs import OutputSpec
 from viper.references import (
     LocalStageResultSnapshotRef,
@@ -38,7 +45,7 @@ from viper.references import (
     _FileIdentity,
 )
 from viper.reuse import ReuseFileIdentity, ReuseInputIdentity
-from viper.stages import StageApplication, StageContextBinding
+from viper.stages import StageContextBinding
 from viper.worker import WorkerOutcome
 from viper.workspace import attempt_output_paths
 
@@ -212,29 +219,37 @@ def test_metric_child_holds_dependency_files_before_validation(
             path="predictions",
         ),
     )
-    dependency = MetricDependency(source="artifact", name="result", data_role="test")
+    metric = metric_spec("score", "evaluation")
+    (dependency,) = metric.dependencies
+    stage = build_application("build", outputs=("predictions",), metric_ids=("score",))
+    run = make_run(
+        experiment_id="example",
+        run_id=_RUN,
+        source_commit=MAIN_SOURCE_COMMIT,
+        plan_commit=MAIN_PLAN_COMMIT,
+        stage_specs=[("build", stage)],
+        estimator_stage_id="build",
+    )
     store = ".viper/metric-store"
     locks = PayloadLocks(tmp_path, store)
-    context = MetricWorkerContext.model_construct(
+    context = MetricWorkerContext(
         repository_root=tmp_path,
         reader_store=store,
         result_path=tmp_path / "result.json",
-        metric=MetricSpec.model_construct(
-            metric_id="score", signature="context", dependencies=(dependency,)
-        ),
-        stage=StageApplication.model_construct(metric_ids=("score",)),
+        run=run,
+        attempt_id=1,
+        stage_id="build",
+        purpose="measurement",
+        member_names=((None,),),
+        metric=metric,
+        stage=stage,
         dependencies=(
             ResolvedMetricDependency(dependency=dependency, files=(reference,)),
         ),
     )
     context_path = tmp_path / "context.json"
-    context_path.write_bytes(b"{}")
+    context_path.write_text(context.model_dump_json())
     monkeypatch.setenv("VIPER_METRIC_CONTEXT_PATH", str(context_path))
-    monkeypatch.setattr(
-        MetricWorkerContext,
-        "model_validate_json",
-        classmethod(lambda cls, value: context),
-    )
 
     def validation_boundary(*args: object) -> None:
         """Require the child lock before metric dependency validation begins."""

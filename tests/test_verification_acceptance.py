@@ -23,6 +23,7 @@ from pydantic import HttpUrl, TypeAdapter
 
 from tests.fixtures import (
     DocumentStore,
+    build_application,
     builtin_http,
     config_type_ref,
     config_type_source,
@@ -169,6 +170,7 @@ from viper.serialization import (
     serialize_document,
 )
 from viper.stages import (
+    ComputationApplication,
     ComputationApplicationUnion,
     ComputationResult,
     DownloadApplication,
@@ -181,7 +183,7 @@ from viper.stages import (
     _BuildOrDiagnosticApplication,
 )
 from viper.stages import EvalApplication as EvaluateSpec
-from viper.storage import ArtifactStore
+from viper.storage import ArtifactStore, snapshot_file
 from viper.verification import (
     verify_benchmark_result,
     verify_promoted_artifact,
@@ -2215,15 +2217,29 @@ def test_download_roots_keep_distinct_stage_receipts_with_shared_ids() -> None:
     assert len(receipt.roots["dataset"]) == 2
 
 
+def _consumer_run(stage_id: str, stage: ComputationApplication) -> RunPlan:
+    """Freeze the consumer declaration independently of its upstream run."""
+    return make_run(
+        experiment_id="example",
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAF",
+        source_commit=MAIN_SOURCE_COMMIT,
+        plan_commit=MAIN_PLAN_COMMIT,
+        stage_specs=[(stage_id, stage)],
+        estimator_stage_id=stage_id,
+    )
+
+
 def test_download_source_closure_rejects_external_input() -> None:
     """Reject a local input even when its bytes were captured immutably."""
-    stage = TrainApplication.model_construct(
+    stage = build_application(
+        "train",
+        outputs=(keys.MODEL,),
         inputs={
             "training_dataset": ExternalInputRef(
                 source="inputs/raw/dataset.bin",
                 data_role=DataRole.TRAIN,
             )
-        }
+        },
     )
     resolved = ResolvedExternalInputRef(
         source="inputs/raw/dataset.bin",
@@ -2235,7 +2251,7 @@ def test_download_source_closure_rejects_external_input() -> None:
         verification.verify_download_source_closure(
             "train",
             stage,
-            run=RunPlan.model_construct(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAA"),
+            run=_consumer_run("train", stage),
             attempt_id=1,
             resolved_inputs={"training_dataset": resolved},
             stage_specs={},
@@ -2281,8 +2297,9 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
         (f".viper/pointers/{producer_run.sha256}/train/{keys.MODEL}.pointer.yaml"),
         pointer,
     )
-    stage = _BuildOrDiagnosticApplication.model_construct(
-        kind="build",
+    stage = build_application(
+        "consumer",
+        outputs=(keys.MODEL,),
         inputs={
             "prior": StoredInputRef(
                 pointer=resolved,
@@ -2302,7 +2319,7 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
     receipt = verification.verify_download_source_closure(
         "consumer",
         stage,
-        run=RunPlan.model_construct(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAF"),
+        run=_consumer_run("consumer", stage),
         attempt_id=1,
         resolved_inputs={
             "prior": ResolvedProducerInputRef(
@@ -2427,14 +2444,12 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
     current_run = verified_source.plan.run.model_copy(
         update={"run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAC"}
     )
-    producer_spec = _BuildOrDiagnosticApplication.model_construct(
-        kind="build",
-        inputs={},
-        outputs=verified_source.plan.stages["train"].outputs,
-    )
+    producer_spec = build_application("train", outputs=(keys.MODEL,))
     assert isinstance(source_train, ComputationResult)
     assert isinstance(source_train.completion, ExecutedStageCompletion)
-    producer_result = ComputationResult.model_construct(
+    producer_result = ComputationResult(
+        application=source_train.application,
+        completed_at=source_train.completed_at,
         kind="build",
         completion=ReusedStageCompletion(
             receipt=reuse_reference, lockfile=source_train.completion.env.lockfile
@@ -2447,8 +2462,8 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         snapshot=source_stage.snapshot,
         resolved_spec=source_stage.resolved_spec,
     )
-    consumer_spec = _BuildOrDiagnosticApplication.model_construct(
-        kind="build",
+    consumer_spec = build_application(
+        "consumer",
         inputs={
             "model": StageArtifactRef(
                 stage_id="train",
@@ -2495,43 +2510,46 @@ def test_download_source_closure_rejects_future_cycle() -> None:
     assert isinstance(template_result, ComputationResult)
     assert template_result.kind == "train"
     template_artifact = template_result.artifacts[keys.MODEL]
-    template_output = verified.plan.stages["train"].outputs[keys.MODEL]
     stage_a_ref = template_stage_ref.model_copy(update={"stage_id": "stage_a"})
     stage_b_ref = template_stage_ref.model_copy(update={"stage_id": "stage_b"})
-    stage_a = _BuildOrDiagnosticApplication.model_construct(
-        kind="build",
+    stage_a = build_application(
+        "stage_a",
         inputs={
             "source": StageArtifactRef(
                 stage_id="stage_b",
                 artifact_name="out",
             )
         },
-        outputs={"out": template_output},
+        outputs=("out",),
     )
-    stage_b = _BuildOrDiagnosticApplication.model_construct(
-        kind="build",
+    stage_b = build_application(
+        "stage_b",
         inputs={
             "source": StageArtifactRef(
                 stage_id="stage_a",
                 artifact_name="out",
             )
         },
-        outputs={"out": template_output},
+        outputs=("out",),
     )
-    result_a = ComputationResult.model_construct(
+    result_a = ComputationResult(
+        application=template_result.application,
+        completed_at=template_result.completed_at,
         kind="build",
         completion=template_result.completion,
         inputs={"source": ResolvedProducerInputRef(producer=stage_b_ref, name="out")},
         artifacts={"out": template_artifact},
     )
-    result_b = ComputationResult.model_construct(
+    result_b = ComputationResult(
+        application=template_result.application,
+        completed_at=template_result.completed_at,
         kind="build",
         completion=template_result.completion,
         inputs={"source": ResolvedProducerInputRef(producer=stage_a_ref, name="out")},
         artifacts={"out": template_artifact},
     )
-    consumer = _BuildOrDiagnosticApplication.model_construct(
-        kind="build",
+    consumer = build_application(
+        "consumer",
         inputs={
             "source": StageArtifactRef(
                 stage_id="stage_a",
@@ -2578,15 +2596,17 @@ def test_download_source_closure_visits_shared_ancestry_once(
     for level in range(depth):
         stage_id = f"join_{level}"
         stage_ref = references["train"].model_copy(update={"stage_id": stage_id})
-        spec = _BuildOrDiagnosticApplication.model_construct(
-            kind="build",
+        spec = build_application(
+            stage_id,
             inputs={
                 name: StageArtifactRef(stage_id=previous, artifact_name=output_name)
                 for name in ("left", "right")
             },
-            outputs={"out": specs["train"].outputs[keys.MODEL]},
+            outputs=("out",),
         )
-        result = ComputationResult.model_construct(
+        result = ComputationResult(
+            application=template.application,
+            completed_at=template.completed_at,
             kind="build",
             completion=template.completion,
             inputs={
@@ -2603,8 +2623,8 @@ def test_download_source_closure_visits_shared_ancestry_once(
             result,
         )
         previous, output_name = stage_id, "out"
-    consumer = _BuildOrDiagnosticApplication.model_construct(
-        kind="build",
+    consumer = build_application(
+        "consumer",
         inputs={"source": StageArtifactRef(stage_id=previous, artifact_name="out")},
     )
     visited = 0
@@ -2686,8 +2706,12 @@ def test_external_input_identity_survives_execution(
     fetcher = _PathOnlyInputReader(local_path) if path_only else store.fetch
 
     verified = verify_external_inputs(
-        StageResultRef.model_construct(
-            stage_id=stage_id, snapshot=snapshot(snapshot_commit)
+        StageResultRef(
+            resolved_spec=snapshot_file(
+                f"stages/{stage_id}/resolved.yaml", b"stage metadata"
+            ),
+            stage_id=stage_id,
+            snapshot=snapshot(snapshot_commit),
         ),
         declared_inputs={"dataset": declared},
         resolved_inputs={"dataset": resolved},
@@ -2739,8 +2763,12 @@ def test_external_input_identity_rejects_tampering(
 
     with pytest.raises(VerificationError, match="input.local.identity"):
         verify_external_inputs(
-            StageResultRef.model_construct(
-                stage_id=stage_id, snapshot=snapshot(snapshot_commit)
+            StageResultRef(
+                resolved_spec=snapshot_file(
+                    f"stages/{stage_id}/resolved.yaml", b"stage metadata"
+                ),
+                stage_id=stage_id,
+                snapshot=snapshot(snapshot_commit),
             ),
             declared_inputs={"dataset": declared},
             resolved_inputs={"dataset": resolved},
@@ -4127,10 +4155,11 @@ def test_download_source_closure_shares_two_producer_branches() -> None:
             name=artifact_name,
             pointer=pointer,
         )
+    stage = build_application("consumer", inputs=inputs, outputs=(keys.MODEL,))
     receipt = verification.verify_download_source_closure(
         "consumer",
-        _BuildOrDiagnosticApplication.model_construct(kind="build", inputs=inputs),
-        run=RunPlan.model_construct(run_id="01ARZ3NDEKTSV4RRFFQ69G5FAF"),
+        stage,
+        run=_consumer_run("consumer", stage),
         attempt_id=1,
         resolved_inputs=resolved_inputs,
         stage_specs={},

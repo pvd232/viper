@@ -333,7 +333,7 @@ def prepare_products(rows: tuple[tuple[int, ...], ...]) -> _Schedule | None:
     if max(size, width) >= 1 << 32 or any(len(row) != width for row in rows):
         return None
     # Use Python integers for the certificate, before any narrowing.
-    peak = max(abs(int(x)) for row in rows for x in row)
+    peak = max(abs(x) for row in rows for x in row)
     if peak >= 1 << 63 or width * peak**2 >= 1 << 127:
         return None
     source = np.asarray(rows, dtype=np.int64)

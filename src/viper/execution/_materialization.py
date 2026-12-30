@@ -51,6 +51,7 @@ from ..http import (
 from ..ids import InputName, RunId, StageId
 from ..inputs import (
     ExternalInputRef,
+    InputRef,
     ResolvedExternalInputRef,
     ResolvedInputRef,
     ResolvedProducerInputRef,
@@ -72,10 +73,10 @@ from ..reuse import (
 )
 from ..serialization import parse_yaml_bytes, replace_synchronized
 from ..stages import (
-    ComputationApplication,
     DownloadApplication,
     DownloadResult,
     StageApplication,
+    StageFileAccessMode,
     StageResult,
 )
 from ..storage import ArtifactStore, snapshot_file, workflow
@@ -190,12 +191,14 @@ def resolve_inputs(
     run_id: RunId,
     attempt_id: int,
     stage_id: StageId,
-    stage: ComputationApplication,
+    inputs: Mapping[InputName, InputRef],
     completed: Mapping[StageId, StageResultRef],
     completed_results: Mapping[StageId, StageResult],
     stage_specs: Mapping[StageId, StageApplication],
     fetcher: RunFetcher,
     policy: VerificationPolicy,
+    *,
+    file_access: StageFileAccessMode,
 ) -> tuple[
     dict[InputName, ResolvedInputRef],
     dict[str, Path],
@@ -210,8 +213,8 @@ def resolve_inputs(
     produced: dict[InputName, tuple[ResolvedFileRef, ...]] = {}
     identities: list[ReuseInputIdentity] = []
     verified_runs: dict[RunFile, VerifiedProducerRun] = {}
-    eager = stage.file_access == "declared"
-    for name, input_ref in stage.inputs.items():
+    eager = file_access == "declared"
+    for name, input_ref in inputs.items():
         if isinstance(input_ref, StageArtifactRef):
             producer = completed.get(input_ref.stage_id)
             if producer is None:
