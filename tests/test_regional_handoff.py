@@ -1,13 +1,17 @@
 """Exercise the regional save fence and ordinary HF admission without network I/O."""
 
+import json
 from pathlib import Path
 
 import pytest
 
+from tests.test_cloud_service import _managed_hub, _PublicDataset
+from tests.test_gcs_storage import _Client, _client
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _offload, _workspace_save, api
 from viper._cloud import GcsRepository
 from viper._source import run_git
+from viper._storage_locks import PayloadLocks
 from viper._storage_registry import StorageRegistry, StorageRegistryError
 from viper.artifact_values import ResolvedSingleFileArtifact
 from viper.cloud import PublicationTarget, ViperCloud
@@ -186,3 +190,139 @@ def test_handoff_timeout(
     with pytest.raises(StorageRegistryError, match="closed"):
         ArtifactStore(tmp_path).write({"late": b"late"}, destination="local")
     assert api.save(root=tmp_path, handoff=True, timeout_seconds=5).handoff_operation
+
+
+@pytest.fixture
+def staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, _Client, str]:
+    """Use production adapters over an isolated fake GCS bucket and public Hub."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("VIPER_STAGING_BUCKET", "mantra-fixture")
+    monkeypatch.setenv(
+        "VIPER_HF_TOKEN_SECRET", "projects/fixture/secrets/dummy/versions/1"
+    )
+    monkeypatch.setenv("VIPER_HF_REPOSITORY", "owner/data")
+    run_git(tmp_path, "init", "-q")
+    (tmp_path / "viper.toml").write_text(
+        "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "viper://owner/models"\n'
+        '[viper_cloud]\nprovider = "gcs"\nbucket = "mantra-fixture"\n'
+    )
+    provider, fake = _client(tmp_path)
+    remote = _PublicDataset(tmp_path / "hub-cache")
+    hf = _managed_hub(tmp_path, remote)
+    monkeypatch.setattr(hf, "_download", remote.download)
+    monkeypatch.setattr(hf, "configure_offload", lambda: None)
+
+    def service(cls, root, target: PublicationTarget):
+        selected = provider if isinstance(target.repository, GcsRepository) else hf
+        return ViperCloud(root, target.repository, provider=selected)
+
+    monkeypatch.setattr(ViperCloud, "for_target", classmethod(service))
+    monkeypatch.setattr(_workspace_save, "start_publication_worker", drain_once)
+    ArtifactStore(tmp_path).write(
+        {"one.bin": b"first", "alias": b"first"}, destination="local"
+    )
+    result = api.save(root=tmp_path, handoff=True, timeout_seconds=5)
+    assert result.handoff_operation is not None
+    (key,) = [name for name in fake.value.objects if "/blobs/" in name]
+    fake.value.objects[key + "-sibling"] = (b"unrelated", {}, 999)
+    return result.handoff_operation, fake, key
+
+
+def test_cleanup(tmp_path: Path, staging: tuple[Path, _Client, str]) -> None:
+    """Reader and publication pins defer staging removal without reuploading."""
+    path, fake, key = staging
+    registry = StorageRegistry(tmp_path)
+    (inventory,) = registry.inventories()
+    before = dict(fake.value.objects)
+    with PayloadLocks(tmp_path).reader(inventory.source_files[0]):
+        assert drain_once(tmp_path, regional=path.parent.name) is not None
+        status = api.publication_status(root=tmp_path, operation_path=path)
+        assert status.status == "complete" and not status.cleaned
+        assert fake.value.objects == before
+    registry.pin_source(inventory.source, "another-publication")
+    drain_once(tmp_path, regional=path.parent.name)
+    assert not _offload.load_operation(path).cleaned
+    assert fake.value.objects == before
+    registry.unpin_source("another-publication")
+    drain_once(tmp_path, regional=path.parent.name)
+    assert api.publication_status(root=tmp_path, operation_path=path).cleaned
+    del before[key]
+    assert fake.value.objects == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "replacement",
+        "unowned",
+        "external",
+        "reopened",
+        "journal",
+        "digest",
+        "missing",
+        "target",
+        "closure",
+        "discovery",
+        "proof",
+    ],
+)
+def test_cleanup_rejects(
+    tmp_path: Path,
+    staging: tuple[Path, _Client, str],
+    fault: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject incomplete proof and byte-identical replacement generations."""
+    path, fake, key = staging
+    registry = StorageRegistry(tmp_path)
+    (inventory,) = registry.inventories()
+    with PayloadLocks(tmp_path).reader(inventory.source_files[0]):
+        drain_once(tmp_path, regional=path.parent.name)
+    operation = _offload.load_operation(path)
+    assert operation.published and not operation.cleaned
+    job_path = path.parent / "jobs" / f"{operation.jobs[0]}.json"
+    job = _offload.load_job(job_path)
+    if fault == "replacement":
+        raw, metadata, generation = fake.value.objects[key]
+        fake.value.objects[key] = (raw, metadata, generation + 1)
+    elif fault == "external":
+        monkeypatch.delenv("VIPER_STAGING_BUCKET")
+    elif fault == "unowned":
+        fake.value.objects[key][1].pop("viper-staging")
+    elif fault == "reopened":
+        registry.open_save_epoch()
+    elif fault == "journal":
+        (journal,) = [
+            p
+            for p in path.parent.parent.glob("*/journals/*.json")
+            if p.parent.parent != path.parent
+        ]
+        data = json.loads(journal.read_text())
+        data["versions"][job.source_copy_digest].pop("alias")
+        journal.write_text(json.dumps(data))
+    elif fault in ("digest", "missing"):
+        digest = None if fault == "missing" else "0" * 64
+        _offload.save_job(
+            job_path, job.model_copy(update={"source_copy_digest": digest})
+        )
+    elif fault == "target":
+        config = tmp_path / "viper.toml"
+        config.write_text(
+            config.read_text().replace("mantra-fixture", "external-bucket")
+        )
+    elif fault == "proof":
+        _offload.save_job(job_path, job.model_copy(update={"copies": ()}))
+    else:
+        update = (
+            {"status": "failed"}
+            if fault == "closure"
+            else {"published": False, "ready_at": 1e12}
+        )
+        _offload.save_operation(path, operation.model_copy(update=update))
+    before = dict(fake.value.objects)
+    drain_once(tmp_path, regional=path.parent.name)
+    assert fake.value.objects == before
+    assert not _offload.load_operation(path).cleaned

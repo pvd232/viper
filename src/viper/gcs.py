@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import re
 import sys
 import tempfile
 from bisect import bisect_left
@@ -14,7 +16,8 @@ from operator import attrgetter
 from pathlib import Path, PurePosixPath
 
 from google.api_core.exceptions import GoogleAPIError, NotFound, PreconditionFailed
-from google.auth.compute_engine import Credentials
+from google.auth.compute_engine import Credentials as Credentials
+from google.auth.transport.requests import AuthorizedSession as AuthorizedSession
 from google.cloud import storage
 from google.cloud.storage import transfer_manager
 from google.resumable_media.common import DataCorruption
@@ -291,7 +294,15 @@ class GcsProvider(ViperCloudProvider):
         """Create one object once and stream validated file-backed sources."""
         resolved = self._check_source(source, sha256, size)
         blob = self.bucket.blob(key)
-        blob.metadata = {"sha256": sha256, "bytes": str(size)}
+        metadata = {"sha256": sha256, "bytes": str(size)}
+        if (
+            path is not None
+            and os.environ.get("VIPER_STAGING_BUCKET") == self.bucket_name
+        ):
+            # Only a successful create may claim staging custody. Never patch
+            # existing bytes on reuse, including a concurrent creator's object.
+            metadata["viper-staging"] = self.bucket_name
+        blob.metadata = metadata
         emit = partial(
             self._emit_progress,
             key=key,
@@ -713,6 +724,40 @@ class GcsProvider(ViperCloudProvider):
         return self._load_manifest(
             snapshot.owner, snapshot.workspace, snapshot.revision
         )
+
+    def delete(self, reference: CloudFileRef, generation: str) -> None:
+        """Remove only a sealed payload at its recorded live generation."""
+        if not is_gcs_file(reference):
+            raise TypeError("GcsProvider requires a GCS member")
+        if not isinstance(generation, str) or not re.fullmatch(
+            "[1-9][0-9]*", generation
+        ):
+            raise ValueError("expected a positive GCS generation")
+        member = self._member(reference)
+        key = self._file_key(
+            reference.snapshot.owner, reference.snapshot.workspace, member.sha256
+        )
+        if os.environ.get("VIPER_STAGING_BUCKET") != self.bucket_name:
+            raise ViperCloudError("GCS bucket is not authorized for staging cleanup")
+        try:
+            live = self.bucket.blob(key)
+            live.reload(timeout=self.operation_timeout)
+            if str(live.generation) != generation:
+                raise ViperCloudError("GCS staging generation changed")
+            if (live.metadata or {}).get("viper-staging") != self.bucket_name:
+                raise ViperCloudError("GCS payload is not owned staging")
+            # A reloaded handle names a specific version. Use a fresh handle
+            # to condition removal on this generation still being current.
+            self.bucket.blob(key).delete(
+                if_generation_match=int(generation), timeout=self.operation_timeout
+            )
+        except NotFound:
+            # An earlier attempt may have lost the response after removal.
+            return
+        except PreconditionFailed as error:
+            raise ViperCloudError("GCS staging generation changed") from error
+        except GoogleAPIError as error:
+            raise ViperCloudError("GCS staging deletion failed") from error
 
     def file_version(self, reference: CloudFileRef) -> str | None:
         """Read the current object generation without downloading its contents."""

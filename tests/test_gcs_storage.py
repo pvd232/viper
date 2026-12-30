@@ -1216,3 +1216,80 @@ def test_verification_preserves_versions_and_limits_concurrency(
     del fake.value.objects[f"viper/machina/mantra/blobs/{members[-1].sha256}"]
     with pytest.raises(ViperCloudError, match="missing"):
         cloud.verify_copy_with_versions(copy)
+
+
+def test_delete_requires_the_sealed_member_and_exact_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject foreign coordinates and stale generations. Replay a lost response."""
+    monkeypatch.setenv("VIPER_STAGING_BUCKET", "mantra-fixture")
+    provider, fake = _client(tmp_path)
+    destination = ViperCloudDestination(owner="owner", workspace="models")
+    snapshot, (member,) = provider.publish(destination, {"payload": b"first"})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    location = snapshot_location(snapshot, member.path)
+    generation = provider.verify_file(location, member)
+    before = dict(fake.value.objects)
+    for invalid in ("", "0", "01", "-1", "1.0", "1\n"):
+        with pytest.raises(ValueError, match="generation"):
+            provider.delete(location, invalid)
+    for update in ({"bucket": "other"}, {"prefix": "elsewhere"}):
+        foreign = snapshot.model_copy(update=update)
+        with pytest.raises(ViperCloudError, match="another repository"):
+            provider.delete(snapshot_location(foreign, member.path), generation)
+    with pytest.raises(ViperCloudError, match="no requested file"):
+        provider.delete(snapshot_location(snapshot, "sibling"), generation)
+    with pytest.raises(ViperCloudError, match="generation changed"):
+        provider.delete(location, str(int(generation) + 1))
+    assert fake.value.objects == before
+    provider.delete(location, generation)
+    provider.delete(location, generation)
+    del before[f"viper/owner/models/blobs/{member.sha256}"]
+    assert fake.value.objects == before
+
+
+def test_staging_does_not_claim_preexisting_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reusing verified bytes cannot turn an external blob into owned staging."""
+    monkeypatch.delenv("VIPER_STAGING_BUCKET", raising=False)
+    provider, fake = _client(tmp_path)
+    destination = ViperCloudDestination(owner="owner", workspace="models")
+    snapshot, (member,) = provider.publish(destination, {"payload": b"first"})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    location = snapshot_location(snapshot, member.path)
+    generation = provider.verify_file(location, member)
+    with pytest.raises(ViperCloudError, match="not authorized"):
+        provider.delete(location, generation)
+    monkeypatch.setenv("VIPER_STAGING_BUCKET", "mantra-fixture")
+    provider.publish(destination, {"payload": b"first"})
+    with pytest.raises(ViperCloudError, match="not owned"):
+        provider.delete(location, generation)
+    assert provider.file_version(location) == generation
+    assert all(
+        "viper-staging" not in meta for _, meta, _ in fake.value.objects.values()
+    )
+
+
+def test_staging_replacement_between_check_and_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use the server precondition even after confirming ownership and generation."""
+    monkeypatch.setenv("VIPER_STAGING_BUCKET", "mantra-fixture")
+    provider, fake = _client(tmp_path)
+    destination = ViperCloudDestination(owner="owner", workspace="models")
+    snapshot, (member,) = provider.publish(destination, {"payload": b"first"})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    location = snapshot_location(snapshot, member.path)
+    generation = provider.verify_file(location, member)
+    original = _Blob.delete
+
+    def replace(blob: _Blob, *, if_generation_match: int, timeout: float) -> None:
+        raw, metadata, current = fake.value.objects[blob.name]
+        fake.value.objects[blob.name] = raw, metadata, current + 1
+        original(blob, if_generation_match=if_generation_match, timeout=timeout)
+
+    monkeypatch.setattr(_Blob, "delete", replace)
+    with pytest.raises(ViperCloudError, match="generation changed"):
+        provider.delete(location, generation)
+    assert provider.file_version(location) == str(int(generation) + 1)
