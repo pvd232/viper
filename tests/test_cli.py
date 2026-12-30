@@ -12,7 +12,6 @@ from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 from io import StringIO
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Literal
 
 import pytest
@@ -530,12 +529,12 @@ def test_artifact_listing_is_readable_and_json_stays_exact(
         "--root",
         str(tmp_path),
         "--run",
-        str(selected.run_id),
+        selected.run_id,
     ]
     assert main(arguments) == 0
     human = capsys.readouterr()
     assert "ARTIFACT" in human.out and "COMPLETED (UTC)" in human.out
-    assert str(selected.run_id) in human.out and other_id not in human.out
+    assert selected.run_id in human.out and other_id not in human.out
     assert "2026-01-01T00:00:00Z" in human.out
     assert "14 B" in human.out
     assert "EXPERIMENT PATH" in human.out
@@ -572,23 +571,23 @@ def test_catalog_browser_recent_exact_and_paginated(tmp_path, capsys) -> None:
     command = ["catalog", "--root", str(tmp_path)]
     assert main([*command, "--limit", "1"]) == 0
     output = capsys.readouterr().out
-    assert str(new.run_id) in output and str(old.run_id) not in output
+    assert new.run_id in output and old.run_id not in output
     continuation = shlex.split(output.split("Next page: ", 1)[1].strip())
     assert continuation[0] == "viper" and continuation[-2:] == ["--offset", "1"]
     assert main(continuation[1:]) == 0
-    assert str(old.run_id) in capsys.readouterr().out
+    assert old.run_id in capsys.readouterr().out
     assert main([*command, "--since", "2026-01-02T00:00:00Z"]) == 0
     output = capsys.readouterr().out
-    assert str(new.run_id) in output and str(old.run_id) not in output
-    assert main([*command, str(new.run.stored_at.path)]) == 0
+    assert new.run_id in output and old.run_id not in output
+    assert main([*command, new.run.stored_at.path]) == 0
     output = capsys.readouterr().out
-    assert str(new.run.stored_at.path) in output
-    assert "source:" in output and str(old.run_id) not in output
+    assert new.run.stored_at.path in output
+    assert "source:" in output and old.run_id not in output
     member = new.files[0].file
     for selector in ("new", member.path, str(tmp_path / member.path), member.sha256):
         assert main([*command, selector, "--details"]) == 0
         output = capsys.readouterr().out
-        assert member.sha256 in output and str(old.run_id) not in output
+        assert member.sha256 in output and old.run_id not in output
     assert main([*command, "--kind", "bundle"]) == 0
     assert "No matching artifacts" in capsys.readouterr().out
     assert main([*command, "--since", "banana"]) == 1
@@ -849,7 +848,7 @@ def test_artifact_listing_handles_empty_pages_and_pagination(tmp_path, capsys) -
                 "--root",
                 str(tmp_path),
                 "--run",
-                str(selected.run_id),
+                selected.run_id,
             ]
         )
         == 0
@@ -877,7 +876,7 @@ def test_artifact_completion_lookup_failure_preserves_rows_and_warnings(
     monkeypatch.setattr(cli, "dispatch", observed)
     assert main(["catalog", "artifacts", "--root", str(tmp_path)]) == 0
     captured = capsys.readouterr()
-    assert str(selected.run_id) in captured.out and "unknown" in captured.out
+    assert selected.run_id in captured.out and "unknown" in captured.out
     assert (
         "fixture warning" in captured.err
         and "Completion times unavailable" in captured.err
@@ -897,7 +896,7 @@ def test_artifact_status_human_output_distinguishes_policy_and_presence(
                 "--root",
                 str(tmp_path),
                 "--run",
-                str(selected.run_id),
+                selected.run_id,
                 "prepare.atlas",
                 "--paths",
             ]
@@ -995,7 +994,7 @@ def test_artifact_status_filters_show_all_matching_runs_and_cursor(
     output = capsys.readouterr().out
     assert first.artifact_name in output and second.artifact_name in output
     assert "prepare" in output
-    assert str(first.run_id) in output and str(second.run_id) in output
+    assert first.run_id in output and second.run_id in output
     assert "cell_qc" not in output
     assert main([*arguments, "--limit", "1"]) == 0
     output = capsys.readouterr().out
@@ -1005,9 +1004,8 @@ def test_artifact_status_filters_show_all_matching_runs_and_cursor(
     second_page = capsys.readouterr().out
     assert ("atlas" if first_name == "slim_atlas" else "slim_atlas") in second_page
     assert (
-        str(first.run_id if first_name == "slim_atlas" else second.run_id)
-        in second_page
-    )
+        first.run_id if first_name == "slim_atlas" else second.run_id
+    ) in second_page
     assert main(["catalog", "locate", "absent", "--root", str(tmp_path)]) == 0
     assert capsys.readouterr().out == "No matching artifacts.\n"
 
@@ -1293,7 +1291,7 @@ def test_restore_cli_selects_catalog_run_by_full_id() -> None:
 def test_catalog_positional_selectors_and_experiment_path(tmp_path, capsys) -> None:
     """Expose relative provenance paths without expanding the complete manifest."""
     artifact = catalog_artifact(tmp_path)
-    assert main(["catalog", "runs", str(artifact.run_id), "--root", str(tmp_path)]) == 0
+    assert main(["catalog", "runs", artifact.run_id, "--root", str(tmp_path)]) == 0
     output = capsys.readouterr().out
     assert "EXPERIMENT PATH" in output
     expected = Path(artifact.run.stored_at.path)
@@ -1303,7 +1301,7 @@ def test_catalog_positional_selectors_and_experiment_path(tmp_path, capsys) -> N
         expected = expected.parent
     assert str(expected) in output
     assert main(["catalog", "atlas", "cell_qc", "--root", str(tmp_path)]) == 0
-    assert str(artifact.run_id) in capsys.readouterr().out
+    assert artifact.run_id in capsys.readouterr().out
     assert (
         main(["catalog", "locate", "atlas", "--offset", "-1", "--root", str(tmp_path)])
         == 1
@@ -1416,11 +1414,11 @@ def test_selected_results_preview_verified_local_json(tmp_path, capsys, monkeypa
     assert "ARTIFACT VALUES" in default and "atlas.hold=0.632" in default
     assert "MEASUREMENTS" not in default and "LATEST METRICS" not in default
     assert "BENCHMARK" not in default
-    assert main(["catalog", "results", str(run.run_id), "--root", str(tmp_path)]) == 0
+    assert main(["catalog", "results", run.run_id, "--root", str(tmp_path)]) == 0
     assert "atlas.hold=0.632" in capsys.readouterr().out
     other = tmp_path / "indexed"
     other.mkdir()
-    assert main(["catalog", "results", str(run.run_id), "--root", str(other)]) == 0
+    assert main(["catalog", "results", run.run_id, "--root", str(other)]) == 0
     assert "atlas.hold=0.632" in capsys.readouterr().out
     destination = tmp_path / "evidence"
     assert main([*command, "--output", str(destination)]) == 0
@@ -1478,12 +1476,11 @@ def test_results_export_cites_every_page_without_overwriting(tmp_path, capsys):
     assert "--output requires catalog results" in capsys.readouterr().err
 
 
-def test_citations_bind_exact_numeric_fields_and_definition(tmp_path, monkeypatch):
-    """Each citation selects an original numeric word, never a run or guessed value."""
+def _measured_result(tmp_path: Path, expected: dict[str, float]) -> CatalogResult:
+    """Record a named metric and expose the same fields through its catalog row."""
     item = catalog_artifact(tmp_path)
     run = Catalog(tmp_path).runs().items[0]
     store = ArtifactStore(tmp_path)
-    expected = {"tune": 0.67, "hold": -0.0}
     with store.transaction(write=True) as records:
         data = records.publish(o.Data(format="text", content=b"input"))
         producer = records.begin_call(
@@ -1511,13 +1508,21 @@ def test_citations_bind_exact_numeric_fields_and_definition(tmp_path, monkeypatc
         origin="executed",
         measured_at=run.completed_at,
     )
-    view = CatalogResult(
+    return CatalogResult(
         run=run,
         outputs=(item,),
         latest_measurements=(row,),
         measurement_count=1,
         benchmarks=(),
     )
+
+
+def test_citations_bind_exact_numeric_fields_and_definition(tmp_path, monkeypatch):
+    """Each citation selects an original numeric word, never a run or guessed value."""
+    expected = {"tune": 0.67, "hold": -0.0}
+    view = _measured_result(tmp_path, expected)
+    reference = view.latest_measurements[0].citation
+    store = ArtifactStore(tmp_path)
     entries = publication.citations((view,), root=tmp_path)
     assert len(entries) == 3
     methods = {key: v for key, v in entries.items() if isinstance(v, MetricCitation)}
@@ -1531,7 +1536,9 @@ def test_citations_bind_exact_numeric_fields_and_definition(tmp_path, monkeypatc
     with store.transaction() as records:
         for v in values:
             v.verify(records)
-            assert records.resolve(v.reference) == dict(result.fields)[v.field]
+            assert records.resolve(v.reference) == int.from_bytes(
+                struct.pack(">d", expected[v.field]), "big"
+            )
             assert v.definition_key in methods
             assert ResultCitation.model_validate_json(v.model_dump_json()) == v
         for method in methods.values():
@@ -1553,30 +1560,20 @@ def test_citations_bind_exact_numeric_fields_and_definition(tmp_path, monkeypatc
     assert b"Value 0.67" in bib and b"Value -0.0" in bib
     assert b"metric definition" in bib
     assert all(len(key) == 11 and key.startswith("vp:") for key in entries)
-    monkeypatch.setattr(
-        publication, "_citation_key", lambda ref: "vp:00000000"
-    )
+    monkeypatch.setattr(publication, "_citation_key", lambda ref: "vp:00000000")
     with pytest.raises(VerificationError, match="citation key collision"):
         publication.citations((view,), root=tmp_path)
 
 
-def test_metric_receipt_only_suppresses_exact_native_duplicate():
+def test_metric_receipt_only_suppresses_exact_native_duplicate(tmp_path: Path):
     """The same named values are displayed once; unmatched receipts remain visible."""
     row = {
         "metric_id": "pearson_delta",
         "seed": 1,
         "results": {"hold": {"model": 0.63}},
     }
-    item = SimpleNamespace(
-        latest_measurements=(
-            SimpleNamespace(
-                stage_id="score",
-                metric_id="pearson_delta",
-                value={"seed_1_hold_model": 0.63},
-            ),
-        )
-    )
-    assert cli._covered_metric_receipt([row], item, "score")
+    item = _measured_result(tmp_path, {"seed_1_hold_model": 0.63})
+    assert cli._covered_metric_receipt([row], item, "prepare")
     assert not cli._covered_metric_receipt([row], item, "other")
     row["results"]["hold"]["model"] = 0.64
-    assert not cli._covered_metric_receipt([row], item, "score")
+    assert not cli._covered_metric_receipt([row], item, "prepare")

@@ -18,6 +18,10 @@ Use an existing cloud bucket or repository and authenticate before training.
 
 ## Choose a repository and destination
 
+Every workspace must declare a destination. If an existing `viper.toml` omits
+it, add `destination = "local"` under `[storage]` to keep results on disk, or
+configure a cloud destination as shown below.
+
 Install the selected cloud integration in your activated environment
 (`viper-provenance[torch,gcs]` or `viper-provenance[torch,hf]`).
 For GCS, authenticate:
@@ -206,7 +210,10 @@ A catalog artifact supplies its immutable run reference and exact stage and
 output names. The saved YAML form instead selects the frozen plan's estimator.
 For another output, call `artifact(run_path, name)`. If several stages
 use the same name, supply `artifact(run_path, name, stage=stage_id)`.
-A benchmarked estimator requires passed benchmark evidence.
+To reuse a benchmarked estimator, supply confirmation for the same run.
+VIPER accepts `verified` when the benchmark checks reproducibility alone and
+`passed` when the benchmark also specifies performance criteria.
+Missing or failed confirmation prevents reuse.
 The accessor discovers its registered canonical result when available; supply
 `benchmark_result` explicitly for separately available evidence. See
 [benchmark confirmation](metrics-and-benchmarks.md).
@@ -525,8 +532,8 @@ workspace configuration remain unchanged.
 and `connections`. Choose disk limits from the discovered graph and the available
 working disk. The copy process checks space before loading source artifacts.
 It uses a task-owned cache, serial file transfers, and a shared HTTP pool.
-Hub 0.x uses a bounded requests pool per origin; Hub 1.x and 2.x use their
-respective HTTPX transport.
+For Hugging Face Hub 2.x, `connections` limits both the total number of
+connections and the number of idle connections the client keeps open.
 The dedicated process sets `HF_HUB_DISABLE_XET=1` to keep transfer connections
 under that pool's control. Source file paths and shared caches remain intact.
 

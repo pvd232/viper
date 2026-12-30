@@ -4,6 +4,7 @@ _batch_publication.py,Publication,execution,,independent observation,Bind a summ
 _benchmark_store.py,PromotionDurabilityError,failure,,independent observation,Reconcile a visible selection before retrying a failed sync via @exception
 _benchmark_store.py,Settings,policy,,independent observation,Resolve the configured filename for the default selection via current
 _benchmark_store.py,Store,implementation,,independent observation,Keep the default head separate from named selections via head
+_cli_render.py,CliFormatter,implementation,,independent observation,Offer a continuation only when another page is available via page
 _cloud.py,ViperCloudError,failure,,independent observation,Handle a provider failure separately from invalid local input via @exception
 _cloud.py,MissingGcsPayload,failure,,independent observation,Restage missing payloads only on a recoverable miss via @exception
 _cloud.py,CloudRateLimitError,failure,,independent observation,Permit the first retry at five seconds when the provider delay has elapsed via __init__
@@ -317,7 +318,7 @@ evidence.py,VerificationError,failure,,independent observation,Route invalid evi
 evidence.py,VerificationPolicy,verification,,independent observation,Permit execution for the canonical source repository via trusted_source_repositories
 evidence.py,MetricExecutionReceipt,evidence,MetricExecutionReceipt,independent observation,Admit only a production worker in the measurement position via purpose
 evidence.py,MetricVerificationReceipt,verification,,independent observation,Compare an independent result to zero under exact equality via recomputation
-evidence.py,VerifiedSnapshotFile,evidence,,independent observation,Use memory or read the verified local file via content
+evidence.py,VerifiedSnapshotFile,evidence,,independent observation,Reuse a bundle only when its last member is in place under the workspace root via local_path
 evidence.py,VerifiedArtifact,evidence,VerifiedArtifact VerifiedInput,independent observation,Match a training dependency on identical bytes via data_role
 evidence.py,VerifiedRunPlan,evidence,VerifiedRunPlan,independent observation,Resolve a planned stage before any attempt via stages
 evidence.py,VerifiedProducerRun,evidence,VerifiedProducerRun,independent observation,Resolve a completed producer in a run with two planned stages via resolved_stages
@@ -441,6 +442,8 @@ outputs.py,OutputDraft,signature,,independent observation,Require a loader for a
 outputs.py,OutputSpec,signature,,independent observation,Pin the output to its declared storage member via path
 preflight.py,PreflightCheck,verification,,independent observation,Classify a blocking preflight failure via status
 preflight.py,PreflightReport,view,,independent observation,Admit the plan only when every blocking check passed via ready
+publication.py,MetricCitation,reference,,independent observation,Require a metric definition rather than an unrelated producer via definition
+publication.py,ResultCitation,reference,,independent observation,Select the cited field of a result with multiple measurements via field
 publication.py,_Claim,view,,independent observation,Reject a different result reference with identical displayed numbers via result
 publication.py,Paper,implementation,,independent observation,Keep a macro bound to its chosen field even when two fields display the same value via bind
 randomness.py,PythonRNGState,value,,independent observation,Return a cached Python Gaussian without advancing the stream via gaussian_cache
@@ -487,6 +490,7 @@ runs.py,RunAttempt,execution,,independent observation,Associate an invocation wi
 runs.py,RunStageRef,reference,,independent observation,Resolve a stage under its frozen spec path via resolve
 runs.py,RunPlan,definition,,independent observation,Keep the declared order of stage invocations via stages
 runs.py,RunResult,result,,independent observation,Require a selected terminal attempt after success via successful_attempt_id
+runs.py,ExternalRun,provenance,,independent observation,Reject duplicate paths in the retained evidence via evidence
 runtime.py,GCEProvisioningRef,reference,GCEProvisioningRef,independent observation,Resolve an image name in the boot image namespace via kind
 runtime.py,PythonDistributionObservation,observation,PythonDistributionObservation,independent observation,Locate the installed distribution at the interpreter root via root
 runtime.py,PythonEnvironmentDiagnosis,policy,PythonDistributionConflict,independent observation,Detect conflicting versions of one normalized package via distributions

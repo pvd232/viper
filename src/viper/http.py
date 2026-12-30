@@ -9,13 +9,13 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from threading import Thread
-from typing import Annotated, Any, BinaryIO, Generic, Literal, Protocol, TypeVar, cast
+from typing import Annotated, Any, BinaryIO, Literal, Protocol, cast
 from urllib.parse import urljoin
 
 import httpx
@@ -283,8 +283,6 @@ class ResolvedHttpRetrieval(ProtocolModel):
         return self
 
 
-HttpConfigT = TypeVar("HttpConfigT", bound=HttpConfig)
-DecoratedHttp = TypeVar("DecoratedHttp", bound=Callable[..., object])
 _HTTP_URL_ADAPTER = TypeAdapter(HttpUrl)
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _PERSISTED_RESPONSE_HEADERS = frozenset(
@@ -305,7 +303,7 @@ class HttpRetrievalError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class HttpContext(Generic[HttpConfigT]):
+class HttpContext[HttpConfigT: HttpConfig]:
     """Supply one HTTP implementation with its request and destination."""
 
     request: HttpRequestSpec
@@ -325,7 +323,7 @@ class HttpResult:
     response: ObservedHttpResponse
 
 
-class CustomHttpDraft(BaseModel, Generic[HttpConfigT]):
+class CustomHttpDraft[HttpConfigT: HttpConfig](BaseModel):
     """Hold one configured workspace HTTP callable before freezing."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
@@ -339,7 +337,7 @@ HttpDraft = BuiltinHttpImplementationSpec | CustomHttpDraft[Any]
 
 
 @dataclass(frozen=True)
-class HttpDefinition(Generic[HttpConfigT]):
+class HttpDefinition[HttpConfigT: HttpConfig]:
     """Store authoring metadata attached to one workspace HTTP callable."""
 
     id: HumanId
@@ -347,7 +345,7 @@ class HttpDefinition(Generic[HttpConfigT]):
     executables: tuple[ExternalExecutableSpec, ...]
 
 
-class HttpCallable(Protocol[HttpConfigT]):
+class HttpCallable[HttpConfigT: HttpConfig](Protocol):
     """Describe the callable interface shared by workspace HTTP implementations."""
 
     def __call__(
@@ -358,10 +356,10 @@ class HttpCallable(Protocol[HttpConfigT]):
         ...
 
 
-def http(
+def http[DecoratedHttp: Callable[..., object]](
     *,
     id: HumanId,
-    config: type[HttpConfigT] = HttpConfig,
+    config: type[HttpConfig] = HttpConfig,
     executables: tuple[ExternalExecutableSpec, ...] = (),
 ) -> Callable[[DecoratedHttp], DecoratedHttp]:
     """Declare one workspace-owned HTTP callable with its config type."""
@@ -584,7 +582,7 @@ def _open_response(
     *,
     transport: httpx.HTTPTransport | None = None,
     identity_encoding: bool = False,
-) -> Iterator[httpx.Response]:
+) -> Generator[httpx.Response]:
     """Open a policy-checked response, inspecting redirects before contact."""
     current_url = context.request.url
     try:

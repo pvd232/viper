@@ -9,16 +9,15 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from fractions import Fraction
-from typing import TypeAlias
 
 import numpy as np
 
 from . import _portable_radix as radix
 from . import _portable_screen as screen
 
-_Array: TypeAlias = np.ndarray
-_Plan: TypeAlias = tuple[str, Callable[[], _Array]]
-_Round: TypeAlias = Callable[[_Array, int], _Array]
+type _Array = np.ndarray
+type _Plan = tuple[str, Callable[[], _Array]]
+type _Round = Callable[[_Array, int], _Array]
 
 
 def digit_planes(a: _Array, top: int, bits: int, count: int) -> list[_Array]:
@@ -87,7 +86,7 @@ def _integers(z: _Array) -> _Array:
 
 
 def _radix(op: str, raw: list[_Array], finish: _Round) -> _Plan | None:
-    width = int(raw[0].shape[1])
+    width = raw[0].shape[1]
     lg = width.bit_length()
     exponents = [np.frexp(x)[1] for x in raw]
     top = max(int(e.max()) for e in exponents)

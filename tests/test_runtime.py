@@ -151,7 +151,8 @@ def test_scalar_alternatives_reject_legacy_cpu_and_numpy_records() -> None:
         with pytest.raises(ValidationError):
             adapter.validate_python(legacy)
     with pytest.raises(ValidationError):
-        runtime.CUDAComputeSpec.model_validate({"model": "L4", "count": 0})
+        invalid: dict[str, object] = {"model": "L4", "count": 0}
+        runtime.CUDAComputeSpec.model_validate(invalid)
 
 
 def test_diagnosis_is_derived_and_same_version_roots_are_unambiguous(

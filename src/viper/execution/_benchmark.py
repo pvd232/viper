@@ -244,11 +244,7 @@ def benchmark(
             result_reference = ArtifactStore(root).write(
                 {result_relative_path: result_raw}
             )[result_relative_path]
-            reference = BenchmarkFile.at(
-                sha256=result_reference.sha256,
-                bytes=result_reference.bytes,
-                stored_at=result_reference.stored_at,
-            )
+            reference = BenchmarkFile.from_file(result_reference)
             persist_terminal_reference(result_path, reference)
         publication.record_terminal(reference)
         publication.note_result(result.status != "failed")

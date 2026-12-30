@@ -34,7 +34,7 @@ def _publish(root: Path, binary: Path, owner: diagnostics.Origin) -> ResolvedFil
 def published(tmp_path_factory: pytest.TempPathFactory, checker: Path):
     """Keep a single real publication for the read-only tests."""
     root = tmp_path_factory.mktemp("published")
-    (root / "viper.toml").touch()
+    (root / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     owner = diagnostics.new_origin("portable")
     with ProcessPoolExecutor(
         max_workers=1, mp_context=multiprocessing.get_context("spawn")
@@ -119,7 +119,7 @@ def test_public_metric_reads(local, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_missing_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Unregistered observations cannot restore their own authority."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "viper.toml").touch()
+    (tmp_path / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     owner = diagnostics.new_origin("portable")
     path = tmp_path / owner.file
     path.parent.mkdir(parents=True)
@@ -158,7 +158,7 @@ def test_registry_commit_required(
     tmp_path: Path, checker: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A dependency publication failure must leave no retrievable metric."""
-    (tmp_path / "viper.toml").touch()
+    (tmp_path / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     owner = diagnostics.new_origin("portable")
 
     def refuse(*args, **kwargs):

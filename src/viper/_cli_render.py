@@ -200,7 +200,7 @@ def render_artifacts(
             (
                 item.artifact_name,
                 item.stage_id,
-                str(item.run_id),
+                item.run_id,
                 _experiment_path(item.run),
                 _size(sum(member.file.bytes for member in item.files)),
                 completed.astimezone(UTC)
@@ -330,7 +330,7 @@ def render_artifact_status(
             (
                 item.artifact.artifact_name,
                 item.artifact.stage_id,
-                str(item.artifact.run_id),
+                item.artifact.run_id,
                 _experiment_path(item.artifact.run),
                 _size(sum(member.file.file.bytes for member in item.members)),
                 item.preference or "unregistered",
@@ -398,7 +398,7 @@ def render_execution(result: ExecutionReceipt) -> str:
             rows.append(("Error", status.error))
     else:
         rows = [
-            ("Run", str(result.run_id)),
+            ("Run", result.run_id),
             ("Status", "verified"),
             ("Attempt", str(result.attempt_id)),
             ("Result", str(result.resolved_run)),
@@ -468,7 +468,7 @@ def render_catalog_page(
         )
         rows = [
             (
-                str(item.run_id),
+                item.run_id,
                 item.experiment_id,
                 _experiment_path(item.run),
                 item.variant_id,
@@ -498,7 +498,7 @@ def render_catalog_page(
         )
         rows = [
             (
-                str(item.run.run_id),
+                item.run.run_id,
                 item.run.experiment_id,
                 item.run.status,
                 tuple(
@@ -550,7 +550,7 @@ def render_catalog_page(
         )
         rows = [
             (
-                str(item.run_id),
+                item.run_id,
                 _experiment_path(item.run),
                 item.stage_id,
                 item.metric_id,

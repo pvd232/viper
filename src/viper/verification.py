@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
-from typing import Generic, Literal, Protocol, TypeVar, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from . import keys
 from ._verification.attempt import (
@@ -59,6 +59,7 @@ from .evidence import (
     VerifiedProducerRun,
     VerifiedRunPlan,
     VerifiedRunResult,
+    attempt_local_stages,
     build_stage_reuse_key,
     interrupted_recomputed_stage,
     verified_input_identity,
@@ -126,26 +127,22 @@ __all__ = [
 ]
 
 
-_Key = TypeVar("_Key", bound=Hashable)
-_Proof = TypeVar("_Proof")
-
-
-class _ProofWalk(Generic[_Key, _Proof]):
+class _ProofWalk[Key: Hashable, Proof]:
     """Memoize completed recursive proofs, rejecting active dependency cycles."""
 
     def __init__(self, cycle_error: str) -> None:
         """Give this walk a distinct proof and cycle-detection scope."""
         self.cycle_error = cycle_error
-        self.completed: dict[_Key, _Proof] = {}
+        self.completed: dict[Key, Proof] = {}
         self.active: set[Hashable] = set()
 
     def walk(
         self,
-        key: _Key,
-        prove: Callable[[], _Proof],
+        key: Key,
+        prove: Callable[[], Proof],
         *,
         cycle_key: Hashable | None = None,
-    ) -> _Proof:
+    ) -> Proof:
         """Evaluate each proof once and cache successful complete results."""
         identity = key if cycle_key is None else cycle_key
         if identity in self.active:
@@ -364,7 +361,7 @@ def verify_download_source_closure(
         selected_output: str,
     ) -> tuple[VerifiedDownloadSource, ...]:
         reference, spec, result = context.stage(producer_stage_id)
-        key = (str(context.run.run_id), context.attempt_id, reference, selected_output)
+        key = (context.run.run_id, context.attempt_id, reference, selected_output)
 
         def prove() -> tuple[VerifiedDownloadSource, ...]:
             """Establish the Download roots of this selected output."""
@@ -573,11 +570,11 @@ def expected_reused_files(
         if source[artifact_name].kind != target[artifact_name].kind:
             raise VerificationError("reused source and target artifact kinds differ")
         source_by_path = {
-            _artifact_relative_path(str(file.path)): file
+            _artifact_relative_path(file.path): file
             for file in source_files[artifact_name]
         }
         target_by_path = {
-            _artifact_relative_path(str(file.path)): file
+            _artifact_relative_path(file.path): file
             for file in target_files[artifact_name]
         }
         if set(source_by_path) != set(target_by_path):
@@ -600,7 +597,7 @@ def _metric_references(
     prefix = f"/{directory}/{stage_id}."
     suffix = ".jsonl" if directory == "measurements" else ".yaml"
     for reference in references:
-        path = str(reference.stored_at.path)
+        path = reference.stored_at.path
         if prefix not in path or not path.endswith(suffix):
             continue
         metric_id = path.split(prefix, 1)[1].removesuffix(suffix)
@@ -709,6 +706,13 @@ def verify_stage_reuse(
     """Verify one reuse receipt across its source, key, files, and metrics."""
     if receipt.key.stage_id != target_stage.stage_id:
         raise VerificationError("reuse receipt and target stage IDs differ")
+    # Source and target can have different result bindings for identical files.
+    # Check both frozen plans, including receipts created by older runners.
+    if any(
+        receipt.key.stage_id in attempt_local_stages(plan)
+        for plan in (source.plan, target_plan)
+    ):
+        raise VerificationError("attempt-local results require execution")
     if receipt.source_run != source_reference:
         raise VerificationError("reuse receipt selects a different source run")
     expected_source_path = f"{run_root(source.plan.run)}/resolved.yaml"
@@ -1247,9 +1251,9 @@ def select_artifact_in_run(
             raise VerificationError(
                 "artifact pointer benchmark result is outside the canonical run path"
             )
-        if benchmark_result.status != "passed":
+        if benchmark_result.status not in ("verified", "passed"):
             raise VerificationError(
-                "artifact pointer benchmark result must have passed"
+                "artifact pointer benchmark result must be verified or passed"
             )
         if (
             benchmark_result.run.sha256 != pointer.run.sha256
@@ -1305,7 +1309,7 @@ def verify_producer_artifact(
             fetcher=fetcher,
         )
     verified_artifact = verify_snapshot_artifact(
-        producer_stage,
+        producer_stage.snapshot,
         artifact,
         data_role=declaration.data_role,
         fetcher=fetcher,
@@ -1429,7 +1433,10 @@ def _verify_producer_inputs(
                 if not verify_payloads:
                     continue
                 verified = verify_snapshot_artifact(
-                    reference, artifact, data_role=output.data_role, fetcher=fetcher
+                    reference.snapshot,
+                    artifact,
+                    data_role=output.data_role,
+                    fetcher=fetcher,
                 )
             else:
                 pointer = _read_stored_pointer(
@@ -1763,12 +1770,9 @@ def _verify_attempt_evidence(
         stage = plan.stages[stage_id]
         assert isinstance(stage, ComputationApplication)
         verified_external = verify_external_inputs(
-            attempt,
-            plan.run,
-            stage_id,
-            resolved_stage,
-            stage,
             stage_references[stage_id],
+            declared_inputs=stage.inputs,
+            resolved_inputs=resolved_stage.inputs,
             fetcher=fetcher,
         )
         if verified_external:

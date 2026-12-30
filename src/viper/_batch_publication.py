@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -220,7 +220,7 @@ def publish(
     checker: str,
     verify: _Verifier,
     reason: str,
-) -> Iterator[Publication]:
+) -> Generator[Publication]:
     """Commit dependent results together and retain dispatch on failure."""
     store = ArtifactStore(root)
     rows, scope = _checked(values, verify)

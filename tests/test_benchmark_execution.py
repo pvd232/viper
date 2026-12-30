@@ -3,7 +3,7 @@
 import hashlib
 from contextlib import nullcontext
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -44,7 +44,6 @@ from viper.api import execute_benchmark as execute_benchmark_application
 from viper.artifact_values import StageArtifactRef
 from viper.benchmark import (
     ArtifactComparisonReceipt,
-    BenchmarkResult,
     BenchmarkSpec,
     MetricCriterion,
 )
@@ -56,7 +55,6 @@ from viper.catalog import (
 )
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import (
-    MetricExecutionReceipt,
     MetricVerificationReceipt,
     VerificationError,
     VerificationPolicy,
@@ -68,22 +66,19 @@ from viper.inputs import StoredInputRef
 from viper.metrics import FloatComparator
 from viper.outputs import OutputSpec
 from viper.references import (
-    ArtifactRef,
     BenchmarkFile,
-    BenchmarkSpecFile,
     LocalStageResultSnapshotRef,
     PointerFile,
     ResolvedFileRef,
-    RunFile,
     StageResultSnapshotRef,
     StoredFile,
     is_local_file,
     snapshot_for,
 )
 from viper.roles import DataRole
-from viper.runs import AttemptFile, RunStageRef
+from viper.runs import RunStageRef
 from viper.runtime import JaxReproducibilitySpec, NumPyReproducibilitySpec
-from viper.serialization import document_digest, serialize_document
+from viper.serialization import document_digest, parse_yaml_bytes, serialize_document
 from viper.stages import DownloadApplication, EvalApplication
 from viper.storage import ArtifactStore, ViperCloudDestination, snapshot_file
 
@@ -117,18 +112,40 @@ def _pointer(path: str) -> PointerFile:
     )
 
 
-def _metric(value: float) -> MetricVerificationReceipt:
-    """Build the metric fields consumed by benchmark assembly."""
-    return MetricVerificationReceipt.model_construct(
-        citation=ArtifactRef(digest="1" * 64),
-        recomputation=MetricExecutionReceipt.model_construct(value=value),
-        comparator=FloatComparator(),
+def _metric(
+    template: MetricVerificationReceipt, value: float
+) -> MetricVerificationReceipt:
+    """Keep both executions in agreement when varying a benchmark value."""
+    return MetricVerificationReceipt(
+        citation=template.citation,
+        production=template.production.model_copy(update={"value": value}),
+        recomputation=template.recomputation.model_copy(update={"value": value}),
+        comparator=template.comparator,
         passed=True,
+        completed_at=template.completed_at,
     )
 
 
-def test_benchmark_records_metrics_before_criteria() -> None:
+@pytest.fixture
+def benchmark_evidence() -> tuple[
+    MetricVerificationReceipt, tuple[ArtifactComparisonReceipt, ...]
+]:
+    """Read the actual receipt and comparisons from the same candidate run."""
+    benchmark, _, store = build_benchmark_fixture(threshold=None)
+    reference = benchmark.metrics[0].candidate_verification
+    receipt = MetricVerificationReceipt.model_validate(
+        parse_yaml_bytes(store.fetch(reference.stored_at))
+    )
+    return receipt, benchmark.artifacts
+
+
+def test_benchmark_records_metrics_before_criteria(
+    benchmark_evidence: tuple[
+        MetricVerificationReceipt, tuple[ArtifactComparisonReceipt, ...]
+    ],
+) -> None:
     """Record every metric while attaching a criterion only where declared."""
+    template, artifacts = benchmark_evidence
     benchmark = BenchmarkSpec(
         benchmark_id="holdout",
         eval_id="eval",
@@ -140,12 +157,12 @@ def test_benchmark_records_metrics_before_criteria() -> None:
         ),
     )
     candidate = {
-        "loss": (_file("candidate-loss.yaml"), _metric(0.2)),
-        "accuracy": (_file("candidate-accuracy.yaml"), _metric(0.95)),
+        "loss": (_file("candidate-loss.yaml"), _metric(template, 0.2)),
+        "accuracy": (_file("candidate-accuracy.yaml"), _metric(template, 0.95)),
     }
     confirmation = {
-        "loss": (_file("confirmation-loss.yaml"), _metric(0.2)),
-        "accuracy": (_file("confirmation-accuracy.yaml"), _metric(0.95)),
+        "loss": (_file("confirmation-loss.yaml"), _metric(template, 0.2)),
+        "accuracy": (_file("confirmation-accuracy.yaml"), _metric(template, 0.95)),
     }
 
     metrics = benchmark_metric_results(benchmark, candidate, confirmation)
@@ -157,19 +174,20 @@ def test_benchmark_records_metrics_before_criteria() -> None:
     assert (
         benchmark_status(
             benchmark,
-            (
-                ArtifactComparisonReceipt.model_construct(
-                    candidate_digest="a" * 64, confirmation_digest="a" * 64
-                ),
-            ),
+            artifacts,
             metrics,
         )
         == "passed"
     )
 
 
-def test_benchmark_status_covers_verified_and_failed_results() -> None:
+def test_benchmark_status_covers_verified_and_failed_results(
+    benchmark_evidence: tuple[
+        MetricVerificationReceipt, tuple[ArtifactComparisonReceipt, ...]
+    ],
+) -> None:
     """Separate criterion-free verification from threshold or parity failure."""
+    template, artifacts = benchmark_evidence
     test = _pointer("inputs/datasets/holdout/test.pointer.yaml")
     splits = {"split": _pointer("inputs/benchmarks/holdout/split.pointer.yaml")}
     verified = BenchmarkSpec(
@@ -180,15 +198,9 @@ def test_benchmark_status_covers_verified_and_failed_results() -> None:
         metric_ids=("accuracy",),
     )
     files = {
-        "accuracy": (_file("accuracy.yaml"), _metric(0.95)),
+        "accuracy": (_file("accuracy.yaml"), _metric(template, 0.95)),
     }
     metrics = benchmark_metric_results(verified, files, files)
-    artifacts = (
-        ArtifactComparisonReceipt.model_construct(
-            candidate_digest="a" * 64, confirmation_digest="a" * 64
-        ),
-    )
-
     assert benchmark_status(verified, artifacts, metrics) == "verified"
 
     threshold = verified.model_copy(
@@ -208,7 +220,7 @@ def test_benchmark_status_covers_verified_and_failed_results() -> None:
     mismatch = benchmark_metric_results(
         verified,
         files,
-        {"accuracy": (_file("confirmation.yaml"), _metric(0.94))},
+        {"accuracy": (_file("confirmation.yaml"), _metric(template, 0.94))},
     )
     assert benchmark_status(verified, artifacts, mismatch) == "failed"
 
@@ -223,26 +235,15 @@ def test_api_returns_the_verified_benchmark_result(
         encoding="utf-8",
     )
     run_git(tmp_path, "init")
-    result = BenchmarkResult.model_construct(
-        benchmark=BenchmarkSpecFile.model_construct(
-            kind="benchmark_spec",
-        ),
-        run=RunFile.model_construct(
-            kind="resolved_run",
-        ),
-        confirmation=AttemptFile.model_construct(
-            kind="resolved_attempt",
-        ),
-        artifacts=(),
-        metrics=(),
-        status="verified",
-        completed_at=datetime.now(UTC),
-    )
+    result, _, _ = build_benchmark_fixture(threshold=None)
+    raw = serialize_document(result)
     result_path = tmp_path / "benchmark.result.yaml"
     execution_result = BenchmarkExecutionResult(
         record=result,
-        reference=BenchmarkFile.model_construct(
-            kind="benchmark_result",
+        reference=BenchmarkFile.at(
+            sha256=hashlib.sha256(raw).hexdigest(),
+            bytes=len(raw),
+            stored_at=_file(result_path.name).stored_at,
         ),
         path=result_path,
     )
@@ -284,10 +285,10 @@ def test_benchmark_reuses_verified_execution(
     """Recover an indexed benchmark and reject changed source evidence."""
     fixture, candidate, store = build_benchmark_fixture()
     confirmation = fetch_attempt(store, fixture.confirmation)
-    candidate_path = tmp_path / str(fixture.run.stored_at.path)
+    candidate_path = tmp_path / fixture.run.stored_at.path
     candidate_path.parent.mkdir(parents=True)
     candidate_path.write_bytes(store.fetch(fixture.run.stored_at))
-    benchmark_path = tmp_path / str(fixture.benchmark.stored_at.path)
+    benchmark_path = tmp_path / fixture.benchmark.stored_at.path
     benchmark_path.parent.mkdir(parents=True)
     benchmark_path.write_bytes(store.fetch(fixture.benchmark.stored_at))
     (tmp_path / "viper.toml").write_text(
@@ -312,6 +313,9 @@ def test_benchmark_reuses_verified_execution(
         return store.fetch(location)
 
     store.registry_store = ArtifactStore(tmp_path)
+    # The benchmark publishes local records, but the two attempts' artifact
+    # files still live in the fixture store.
+    monkeypatch.setattr(fetch, "path", store.path, raising=False)
     monkeypatch.setattr(fetch, "metric_records", store.metric_records, raising=False)
     monkeypatch.setattr(
         fetch, "list_snapshot_files", store.list_snapshot_files, raising=False
@@ -485,8 +489,14 @@ def test_benchmark_rejects_changed_confirmation_after_stage_verification() -> No
 
 
 @pytest.mark.parametrize("change", ("failed", "comparator", "missing"))
-def test_benchmark_metric_results_require_consistent_evidence(change: str) -> None:
+def test_benchmark_metric_results_require_consistent_evidence(
+    change: str,
+    benchmark_evidence: tuple[
+        MetricVerificationReceipt, tuple[ArtifactComparisonReceipt, ...]
+    ],
+) -> None:
     """Reject failed, incompatible, or missing metric verification evidence."""
+    template, _ = benchmark_evidence
     spec = BenchmarkSpec(
         benchmark_id="holdout",
         eval_id="eval",
@@ -494,8 +504,8 @@ def test_benchmark_metric_results_require_consistent_evidence(change: str) -> No
         splits={"split": _pointer("inputs/benchmarks/holdout/split.pointer.yaml")},
         metric_ids=("loss",),
     )
-    candidate = {"loss": (_file("candidate.yaml"), _metric(0.2))}
-    receipt = _metric(0.2)
+    candidate = {"loss": (_file("candidate.yaml"), _metric(template, 0.2))}
+    receipt = _metric(template, 0.2)
     if change == "failed":
         receipt = receipt.model_copy(update={"passed": False})
     elif change == "comparator":

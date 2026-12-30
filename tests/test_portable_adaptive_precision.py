@@ -94,6 +94,19 @@ def test_all_ties(kind, fmt, monkeypatch):
     assert seen == [len(a)]
 
 
+@pytest.mark.parametrize("p,q", [(65537, 1), (1, 65537)])
+def test_binary32_lattice_width(monkeypatch, p, q):
+    """Large integer operands must not promote a binary32 result to binary64."""
+    monkeypatch.setattr(c.radix, "_LIB", None)
+    a = np.array([1, 2, 3], dtype=np.float32)
+    plan = _shift(a, "binary32", p, q)
+    assert plan.route == "lattice32"
+    result = plan.run()
+    assert isinstance(result, np.ndarray) and result.dtype == np.float32
+    expected = _expect([_fraction(x) + Fraction(p, q) for x in a], np.float32)
+    assert result.tobytes() == expected.tobytes()
+
+
 @pytest.mark.parametrize("kind,fmt", _WIDTHS)
 @pytest.mark.parametrize("p,q", [(1, 3), (-2, 5), (13, 37), (1, 257), (1, 8)])
 def test_shift_domains(kind, fmt, p, q):

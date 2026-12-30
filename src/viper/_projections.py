@@ -21,6 +21,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._benchmark_store.PromotionDurabilityError': ('failure', ()),  # noqa: E501
     'viper._benchmark_store.Settings': ('policy', (('storage', 'directory'), ('storage', 'results'), ('storage', 'current'), ('selector', 'name'))),  # noqa: E501
     'viper._benchmark_store.Store': ('implementation', ()),  # noqa: E501
+    'viper._cli_render.CliFormatter': ('implementation', ()),  # noqa: E501
     'viper._cloud.ViperCloudError': ('failure', ()),  # noqa: E501
     'viper._cloud.MissingGcsPayload': ('failure', ()),  # noqa: E501
     'viper._cloud.CloudRateLimitError': ('failure', ()),  # noqa: E501
@@ -334,7 +335,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.evidence.VerificationPolicy': ('verification', (('evidence', 'trusted_source_repositories'),)),  # noqa: E501
     'viper.evidence.MetricExecutionReceipt': ('evidence', (('context', 'schema_version'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('definition', 'metric_id'), ('producer', 'stage_id'), ('evidence', 'purpose'), ('evidence', 'implementation'), ('evidence', 'config_type'), ('arguments', 'config'), ('arguments', 'dependencies'), ('evidence', 'startup'), ('evidence', 'execution_context'), ('evidence', 'python_env'), ('evidence', 'value'), ('producer', 'started_at'), ('producer', 'completed_at'), ('evidence', 'outcome'))),  # noqa: E501
     'viper.evidence.MetricVerificationReceipt': ('verification', (('context', 'schema_version'), ('source', 'citation'), ('evidence', 'production'), ('evidence', 'recomputation'), ('constraints', 'comparator'), ('evidence', 'passed'), ('producer', 'completed_at'))),  # noqa: E501
-    'viper.evidence.VerifiedSnapshotFile': ('evidence', (('evidence', 'reference'), ('evidence', 'content'), ('storage', 'local_path'))),  # noqa: E501
+    'viper.evidence.VerifiedSnapshotFile': ('evidence', (('evidence', 'reference'), ('storage', 'local_path'))),  # noqa: E501
     'viper.evidence.VerifiedArtifact': ('evidence', (('source', 'artifact'), ('storage', 'files'), ('evidence', 'data_role'), ('evidence', 'references'))),  # noqa: E501
     'viper.evidence.VerifiedRunPlan': ('evidence', (('producer', 'run'), ('evidence', 'reference'), ('evidence', 'experiment'), ('evidence', 'variant'), ('evidence', 'benchmark'), ('evidence', 'stages'))),  # noqa: E501
     'viper.evidence.VerifiedProducerRun': ('evidence', (('evidence', 'result'), ('definition', 'plan'), ('evidence', 'attempts'), ('evidence', 'resolved_stages'))),  # noqa: E501
@@ -458,6 +459,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.outputs.OutputSpec': ('signature', (('context', 'kind'), ('storage', 'path'), ('constraints', 'relative_path'), ('constraints', 'loader'), ('constraints', 'data_role'), ('constraints', 'entity'))),  # noqa: E501
     'viper.preflight.PreflightCheck': ('verification', (('evidence', 'code'), ('evidence', 'status'), ('evidence', 'target'), ('evidence', 'message'))),  # noqa: E501
     'viper.preflight.PreflightReport': ('view', (('producer', 'run_id'), ('fields', 'checks'))),  # noqa: E501
+    'viper.publication.MetricCitation': ('reference', (('context', 'kind'), ('selector', 'metric_id'), ('evidence', 'reference'), ('definition', 'definition'), ('context', 'year'))),  # noqa: E501
+    'viper.publication.ResultCitation': ('reference', (('context', 'kind'), ('selector', 'metric_id'), ('selector', 'field'), ('evidence', 'reference'), ('value', 'value'), ('definition', 'definition'), ('producer', 'run_id'), ('source', 'source_commit'), ('context', 'year'), ('evidence', 'evidence_status'))),  # noqa: E501
     'viper.publication._Claim': ('view', (('definition', 'plan'), ('evidence', 'scope'), ('source', 'result'), ('evidence', 'verification'), ('evidence', 'origin_checker'), ('fields', 'rows'))),  # noqa: E501
     'viper.publication.Paper': ('implementation', ()),  # noqa: E501
     'viper.randomness.PythonRNGState': ('value', (('context', 'version'), ('value', 'internal_state'), ('value', 'gaussian_cache'))),  # noqa: E501
@@ -504,6 +507,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runs.RunStageRef': ('reference', (('producer', 'stage_id'), ('definition', 'spec'), ('source', 'sha256'), ('source', 'bytes'))),  # noqa: E501
     'viper.runs.RunPlan': ('definition', (('context', 'schema_version'), ('producer', 'run_id'), ('definition', 'experiment_id'), ('definition', 'variant_id'), ('definition', 'replicate_id'), ('definition', 'benchmark_id'), ('definition', 'seed'), ('source', 'source'), ('definition', 'env'), ('definition', 'reproducibility'), ('definition', 'execution_policy'), ('definition', 'stages'), ('definition', 'estimator'))),  # noqa: E501
     'viper.runs.RunResult': ('result', (('context', 'schema_version'), ('definition', 'spec'), ('fields', 'status'), ('evidence', 'attempts'), ('fields', 'successful_attempt_id'), ('producer', 'completed_at'))),  # noqa: E501
+    'viper.runs.ExternalRun': ('provenance', (('context', 'schema_version'), ('producer', 'original_id'), ('source', 'source'), ('arguments', 'seed'), ('arguments', 'config'), ('context', 'status'), ('context', 'completed_at'), ('value', 'reported_metrics'), ('evidence', 'evidence'))),  # noqa: E501
     'viper.runtime.GCEProvisioningRef': ('reference', (('context', 'kind'), ('source', 'project'), ('selector', 'name'), ('source', 'id'))),  # noqa: E501
     'viper.runtime.PythonDistributionObservation': ('observation', (('selector', 'name'), ('context', 'version'), ('storage', 'root'))),  # noqa: E501
     'viper.runtime.PythonEnvironmentDiagnosis': ('policy', (('constraints', 'interpreter'), ('constraints', 'python_version'), ('constraints', 'search_paths'), ('constraints', 'distributions'))),  # noqa: E501

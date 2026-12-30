@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import Mock
 
-import httpx
 import pytest
 from huggingface_hub import HfApi
+from huggingface_hub.utils import httpx as hub_http
 
+from tests.fixtures import corrupt_cached_file
 from viper._cloud import (
     HuggingFaceRepository,
     LocalSource,
@@ -252,7 +253,7 @@ def test_corrupt_shared_cache_is_repaired_on_the_next_execution(
     reference = resolve_snapshot_file_ref(cloud.snapshot, cloud.members[0])
     first = ArtifactStore(tmp_path)
     path = first.resolve(reference, cloud=cast(ViperCloud, cloud))
-    path.write_bytes(b"changed")
+    corrupt_cached_file(path, b"changed")
 
     restored = ArtifactStore(tmp_path).resolve(reference, cloud=cast(ViperCloud, cloud))
     assert restored == path
@@ -266,7 +267,7 @@ def test_republishing_exact_bytes_repairs_shared_cache_without_new_refs(
     """Local publication can repair its verified cache without changing identity."""
     store = ArtifactStore(tmp_path)
     reference = store.resolved_files({"weights.bin": b"weights"})[0]
-    store.resolve(reference).write_bytes(b"changed")
+    corrupt_cached_file(store.resolve(reference), b"changed")
 
     assert store.resolved_files({"weights.bin": b"weights"})[0] == reference
     assert store.read(reference) == b"weights"
@@ -447,7 +448,7 @@ def test_fetcher_propagates_invalid_active_registry_before_legacy_fallback(
 def _huggingface_cloud(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> tuple[ViperCloud, ResolvedFileRef, httpx.Client, list[str]]:
+) -> tuple[ViperCloud, ResolvedFileRef, hub_http.Client, list[str]]:
     """Use the actual HF streaming provider with mocked metadata and HTTP bytes."""
     payload = b"weights"
     member = snapshot_file("weights.bin", payload)
@@ -479,12 +480,12 @@ def _huggingface_cloud(
 
     requests: list[str] = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: hub_http.Request) -> hub_http.Response:
         """Serve the single immutable payload through the streaming HTTP path."""
         requests.append(request.url.path)
-        return httpx.Response(200, content=payload, request=request)
+        return hub_http.Response(200, content=payload, request=request)
 
-    client = httpx.Client(transport=httpx.MockTransport(respond))
+    client = hub_http.Client(transport=hub_http.MockTransport(respond))
     monkeypatch.setattr(provider, "_download", download_metadata)
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     cloud = ViperCloud(

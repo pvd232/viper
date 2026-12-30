@@ -6,7 +6,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from fractions import Fraction
 from pathlib import Path
-from typing import TypeAlias
 
 from pydantic import BaseModel, TypeAdapter
 
@@ -24,9 +23,9 @@ from ._portable_projection import (
 )
 from .evidence import VerificationError
 
-Expr: TypeAlias = ex.VectorExpr | ex.ScalarExpr
+type Expr = ex.VectorExpr | ex.ScalarExpr
 _expr = TypeAdapter(Expr)
-Value: TypeAlias = Fraction | tuple[Fraction, ...]
+type Value = Fraction | tuple[Fraction, ...]
 
 
 @dataclass(frozen=True)
@@ -204,7 +203,7 @@ def _check_bindings(c: ProjectedCall | bank.Demand, p: Projection) -> None:
         raise VerificationError("VR-MAP missing, extra or reordered binding")
 
 
-CheckedLeaves: TypeAlias = dict[int, tuple[object, type, dict[str, object]]]
+type CheckedLeaves = dict[int, tuple[object, type, dict[str, object]]]
 
 
 def _parameter(leaf: ex.Input | ex.Mean, known: CheckedLeaves) -> ex.Input | ex.Mean:

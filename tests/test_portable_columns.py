@@ -22,6 +22,13 @@ def _op(op, x, y):
     return t.Binary(op=op, left=x, right=y)
 
 
+def _array(plan: cc.Program) -> np.ndarray:
+    """Binary-output programs must return an array, even for exact inputs."""
+    result = plan.run()
+    assert isinstance(result, np.ndarray)
+    return result
+
+
 def _ref(plan):
     value = plan.run()
     assert isinstance(value, cc.Exact)
@@ -179,7 +186,7 @@ def test_cancellation(kind, native, monkeypatch):
         with ThreadPoolExecutor(3) as pool:
             assert all(
                 np.array_equal(z, np.ones(32))
-                for z in pool.map(lambda _: p.run(), range(6))
+                for z in pool.map(lambda _: _array(p), range(6))
             )
         assert _ref(cc.prepare(node, cols)) == (Q(1),) * 32
 
@@ -248,14 +255,14 @@ def test_total_unary_plans(kind, fmt):
     assert plan.route == "single-" + fmt
     expected = np.square(a)
     a[:] = 0
-    assert np.array_equal(plan.run(), expected)
+    assert np.array_equal(_array(plan), expected)
     inv = t.Power(base=_X, exponent=-1)
     with pytest.raises(ZeroDivisionError):
         cc.prepare(inv, {"x": cc.Column(a)}, fmt)
     b = np.array([-4, 7, 9], kind)
     plan = cc.prepare(inv, {"x": cc.Column(b)}, fmt)
     assert plan.route == "direct-reciprocal"
-    assert np.array_equal(plan.run(), kind(1) / b)
+    assert np.array_equal(_array(plan), kind(1) / b)
 
 
 @pytest.mark.parametrize(
@@ -341,7 +348,7 @@ def test_fusions_match_only_bound_variables():
     for series, want in [(mapped, 5), (zipped, 13)]:
         node = t.Reduce(op="sum", source=series)
         assert _ref(cc.prepare(node, cols)) == (Q(want),)
-        assert np.array_equal(cc.prepare(node, cols, "binary64").run(), [want])
+        assert np.array_equal(_array(cc.prepare(node, cols, "binary64")), [want])
     bad = t.Coordinates(vector=t.VectorInput(binding="v", axis=axis[::-1]))
     for src in (
         t.Map(source=a, body=t.Power(base=_Z, exponent=2)),
@@ -379,7 +386,7 @@ def test_projection_keeps_fresh_outputs_and_axis_checks():
     assert isinstance(z, np.ndarray)
     z[:] = 0
     source[:] = 3
-    assert np.array_equal(plan.run(), [1.0, 2.0])
+    assert np.array_equal(_array(plan), [1.0, 2.0])
     with pytest.raises(ValueError):
         cc.prepare(node, {"x": cc.Column(source, axis=axis[::-1])}, "binary64")
 

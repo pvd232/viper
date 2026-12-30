@@ -17,9 +17,10 @@ from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Generic, Literal, TypeVar, cast, overload
+from typing import Annotated, Any, Literal, cast, overload
 
 import numpy as np
+from numpy.__config__ import show as numpy_config
 from pydantic import Field, model_validator
 
 from . import _jax_runtime
@@ -441,17 +442,14 @@ class PythonEnvSpec(ProtocolModel):
         return self
 
 
-_Lock = TypeVar("_Lock", GitFileRef, ResolvedFileRef[GitFileRef])
-
-
-class GCEEnvironment(ProtocolModel, Generic[_Lock]):
+class GCEEnvironment[Lock: (GitFileRef, ResolvedFileRef[GitFileRef])](ProtocolModel):
     """Declare the requested Google Compute Engine env."""
 
     kind: Literal["gce"] = "gce"
     provisioning: GCEProvisioningRef
     machine_type: NonEmptyStr
     compute: ComputeSpec
-    lockfile: _Lock
+    lockfile: Lock
     python_env: PythonEnvSpec
 
 
@@ -459,12 +457,12 @@ GCEEnvSpec = GCEEnvironment[GitFileRef]
 ResolvedGCEEnv = GCEEnvironment[ResolvedFileRef[GitFileRef]]
 
 
-class LocalEnvironment(ProtocolModel, Generic[_Lock]):
+class LocalEnvironment[Lock: (GitFileRef, ResolvedFileRef[GitFileRef])](ProtocolModel):
     """Declare a local development env fixed by one lockfile."""
 
     kind: Literal["local"] = "local"
     compute: ComputeSpec = "cpu"
-    lockfile: _Lock
+    lockfile: Lock
     python_env: PythonEnvSpec
 
 
@@ -1116,7 +1114,7 @@ def observe_process_startup(
 
 def _numpy_build_dependency(name: str) -> NativeLibraryContext:
     """Read one BLAS or LAPACK identity from NumPy's build configuration."""
-    configuration = np.show_config(mode="dicts")
+    configuration = numpy_config(mode="dicts")
     assert isinstance(configuration, Mapping)
     dependencies = configuration.get("Build Dependencies", {})
     dependency: Mapping[str, Any] = {}
@@ -1132,7 +1130,7 @@ def _numpy_build_dependency(name: str) -> NativeLibraryContext:
 
 def _instruction_features() -> tuple[str, ...]:
     """Read the enabled SIMD extensions reported by NumPy."""
-    configuration = np.show_config(mode="dicts")
+    configuration = numpy_config(mode="dicts")
     assert isinstance(configuration, Mapping)
     simd = configuration.get("SIMD Extensions", {})
     features: list[str] = []

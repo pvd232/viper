@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any, Generic, Literal, TypeVar, cast
+from typing import Annotated, Any, Literal, cast
 
 import numpy as np
 from pydantic import (
@@ -82,7 +82,6 @@ from .runtime import (
     validate_execution_environment,
 )
 
-ConfigT = TypeVar("ConfigT", bound=Config)
 StageFileAccessMode = Literal["unrestricted", "declared"]
 
 
@@ -118,7 +117,7 @@ class _StageMetrics(Mapping[DecoratedMetric, MetricHandle]):
 
 
 @dataclass(frozen=True, slots=True)
-class StageContext(Generic[ConfigT]):
+class StageContext[ConfigT: Config]:
     """Give a running stage access to its declared inputs and outputs.
 
     Read declared files with context.input_file(name) and directories with
@@ -636,11 +635,8 @@ StageResultUnion = Annotated[
 ]
 
 
-DecoratedStage = TypeVar("DecoratedStage", bound=Callable[..., None])
-
-
 @dataclass(frozen=True)
-class StageDefinition(Generic[ConfigT]):
+class StageDefinition[ConfigT: Config]:
     """Store the stage kind and config class attached by one decorator."""
 
     kind: str
@@ -651,9 +647,9 @@ class StageDefinitionError(RuntimeError):
     """Report an invalid decorated stage or frozen implementation identity."""
 
 
-def _stage_decorator(
+def _stage_decorator[DecoratedStage: Callable[..., None]](
     kind: str,
-    config_type: type[ConfigT],
+    config_type: type[Config],
 ) -> Callable[[DecoratedStage], DecoratedStage]:
     """Create one stage decorator with fixed authoring metadata."""
     if not issubclass(config_type, Config):
@@ -686,29 +682,37 @@ def _stage_decorator(
     return decorate
 
 
-def build(*, config: type[BuildConfig]) -> Callable[[DecoratedStage], DecoratedStage]:
+def build[DecoratedStage: Callable[..., None]](
+    *, config: type[BuildConfig]
+) -> Callable[[DecoratedStage], DecoratedStage]:
     """Declare one build-stage callable."""
     return _stage_decorator("build", config)
 
 
-def embed(*, config: type[EmbedConfig]) -> Callable[[DecoratedStage], DecoratedStage]:
+def embed[DecoratedStage: Callable[..., None]](
+    *, config: type[EmbedConfig]
+) -> Callable[[DecoratedStage], DecoratedStage]:
     """Declare one embedding-stage callable."""
     return _stage_decorator("embed", config)
 
 
-def diagnostic(
+def diagnostic[DecoratedStage: Callable[..., None]](
     *, config: type[DiagnosticConfig]
 ) -> Callable[[DecoratedStage], DecoratedStage]:
     """Declare one terminal diagnostic-stage callable."""
     return _stage_decorator("diagnostic", config)
 
 
-def train(*, config: type[TrainConfig]) -> Callable[[DecoratedStage], DecoratedStage]:
+def train[DecoratedStage: Callable[..., None]](
+    *, config: type[TrainConfig]
+) -> Callable[[DecoratedStage], DecoratedStage]:
     """Declare one training-stage callable."""
     return _stage_decorator("train", config)
 
 
-def eval(*, config: type[EvalConfig]) -> Callable[[DecoratedStage], DecoratedStage]:
+def eval[DecoratedStage: Callable[..., None]](
+    *, config: type[EvalConfig]
+) -> Callable[[DecoratedStage], DecoratedStage]:
     """Declare one eval-stage callable."""
     return _stage_decorator("eval", config)
 

@@ -47,7 +47,7 @@ def published(tmp_path_factory: pytest.TempPathFactory, checker: Path):
     """Retain independent measurements that exercise both kinds of rounding loss."""
     root = tmp_path_factory.mktemp("science")
     with chdir(root):
-        (root / "viper.toml").touch()
+        (root / "viper.toml").write_text('[storage]\ndestination = "local"\n')
         path = root / "inputs.npz"
         plan = examples._comparison(checker, path)
         metric = plan
@@ -218,7 +218,7 @@ def test_summary_evidence(data):
 def test_failed_group(tmp_path: Path, checker: Path, monkeypatch):
     """Retain an explicit failure group even when no producer returned a number."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "viper.toml").touch()
+    (tmp_path / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     ref = diagnose({"all": (("x", None, "missing fit"),)})
     result = portable.audit(ref)
     assert isinstance(result, ontology.ReferenceResult)
@@ -403,7 +403,7 @@ def test_wrong_exact_same_bits(data, monkeypatch):
 def test_saved_workflow_in_guide(tmp_path: Path, checker: Path, monkeypatch):
     """Run every published saved-result example against a real retained measurement."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "viper.toml").touch()
+    (tmp_path / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     path = tmp_path / "source.npz"
     plan = _example(checker, path)
     result_id = plan.measure(artifact=path, checker=checker)

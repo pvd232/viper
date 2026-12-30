@@ -1,7 +1,7 @@
 """Bind exact CPU work to the lifetime of one authenticated worker request."""
 
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, is_dataclass
@@ -122,7 +122,7 @@ def _capture(request: cs.Request) -> tuple[cs.Request, Callable[[], None]]:
 @contextmanager
 def session(
     request: cs.Request, *, output: Literal["scalar", "mean"], uses: int = 1
-) -> Iterator[Callable[[cs.Request], Fraction]]:
+) -> Generator[Callable[[cs.Request], Fraction]]:
     """Prepare a private snapshot once. A different request needs its own admission."""
     if type(request) is not cs.Request or type(uses) is not int or uses < 1:
         raise VerificationError("VR-USE invalid admission")

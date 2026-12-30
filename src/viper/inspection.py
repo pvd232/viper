@@ -145,7 +145,7 @@ def _load_plan(
             stage = checked_stage_document(reference, stage_path.read_bytes())
         except (PathError, WorkspaceError) as exc:
             raise InspectionError(f"stage {reference.stage_id!r}: {exc}") from exc
-        stages[str(reference.stage_id)] = stage.model_dump(mode="json")
+        stages[reference.stage_id] = stage.model_dump(mode="json")
     document = {
         "run": run.model_dump(mode="json"),
         "stage_specs": stages,
@@ -274,16 +274,16 @@ def _verified_run_document(verified: VerifiedRunResult) -> dict[str, Any]:
             None if plan.benchmark is None else plan.benchmark.model_dump(mode="json")
         ),
         "stage_specs": {
-            str(stage_id): plan.stages[stage_id].model_dump(mode="json")
+            stage_id: plan.stages[stage_id].model_dump(mode="json")
             for stage_id in sorted(plan.stages, key=str)
         },
         "resolved_stages": {
-            str(stage_id): verified.resolved_stages[stage_id].model_dump(mode="json")
+            stage_id: verified.resolved_stages[stage_id].model_dump(mode="json")
             for stage_id in sorted(verified.resolved_stages, key=str)
         },
         "measurements": measurements,
         "stage_reuse": {
-            str(stage_id): receipt.model_dump(mode="json")
+            stage_id: receipt.model_dump(mode="json")
             for stage_id, receipt in sorted(verified.reuse.items())
         },
     }
@@ -313,7 +313,7 @@ def lineage(verified: VerifiedRunResult) -> RunLineage:
     nodes: dict[str, LineageNode] = {}
     edges: list[LineageEdge] = []
     for stage_reference in verified.plan.run.stages:
-        stage_id = str(stage_reference.stage_id)
+        stage_id = stage_reference.stage_id
         stage = verified.plan.stages[stage_reference.stage_id]
         stage_node = f"stage:{stage_id}"
         receipt = verified.reuse.get(stage_reference.stage_id)
@@ -341,7 +341,7 @@ def lineage(verified: VerifiedRunResult) -> RunLineage:
             nodes[source_node] = LineageNode(
                 node_id=source_node,
                 kind="source_run",
-                path=str(receipt.source_run.stored_at.path),
+                path=receipt.source_run.stored_at.path,
             )
             edges.append(
                 LineageEdge(
@@ -448,7 +448,7 @@ def lineage(verified: VerifiedRunResult) -> RunLineage:
             kind="metric_result",
             metric_id=metric_id,
             citation=citation,
-            path=str(reference.stored_at.path),
+            path=reference.stored_at.path,
         )
         edges.append(
             LineageEdge(

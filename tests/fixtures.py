@@ -1,50 +1,73 @@
 """Shared protocol objects used by independent test modules."""
 
-import hashlib
+from __future__ import annotations
+
 import random
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Mapping
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from hashlib import sha1, sha256
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
-import httpx
-import huggingface_hub
-import requests
 from huggingface_hub.errors import HfHubHTTPError
 from huggingface_hub.hf_api import RepoFile, RepoFolder
+from huggingface_hub.utils import httpx as hub_http
 
-from viper import config
+from tests.git_repository import REPOSITORY
+from viper import config, keys, ontology
 from viper._cloud import (
     SnapshotCopy,
     ViperCloudDestination,
     ViperCloudProvider,
 )
+from viper._measurement import metric_evidence, metric_evidence_path, metric_snapshot
 from viper._metric_signature import ArraySignature
+from viper._verified_cache import VerifiedObjectCache
 from viper.artifact_values import ResolvedSingleFileArtifact, StageArtifactRef
-from viper.authoring import _spec_path
+from viper.authoring import FrozenPlanFiles, _spec_path
 from viper.benchmark import BenchmarkSpec
 from viper.catalog import Catalog, CatalogArtifact, CatalogFile, CatalogRun
 from viper.config import ConfigTypeRef
 from viper.evidence import VerificationPolicy
+from viper.execution._publication import terminal_record
+from viper.execution.results import RunExecutionResult
 from viper.experiments import ExperimentSpec, VariantSpec
 from viper.http import (
     BuiltinHttpImplementationSpec,
     HttpRequestSpec,
     HttpRetrievalPolicy,
 )
-from viper.huggingface import hub_http_module
+from viper.inputs import InputRef
 from viper.metrics import FloatComparator, MetricDependency, MetricKind, MetricSpec
+from viper.outputs import OutputSpec
 from viper.randomness import (
     LegacyNumPyRNGState,
     MainProcessRNGState,
     PCG64GeneratorState,
     PythonRNGState,
 )
-from viper.references import ArtifactRef, CallableRef, GitFileRef, RunFile, StorageRef
+from viper.references import (
+    ArtifactRef,
+    CallableRef,
+    GcsStageResultSnapshotRef,
+    GitFileRef,
+    GitSource,
+    HuggingFaceStageResultSnapshotRef,
+    LocalStageResultSnapshotRef,
+    PlanFile,
+    ResolvedFileRef,
+    RunFile,
+    StageResultRef,
+    StorageRef,
+    StoredFile,
+    snapshot_for,
+)
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -52,9 +75,11 @@ from viper.resume import (
 )
 from viper.retention import RetentionPreference
 from viper.roles import DataRole
-from viper.runs import RunPlan
+from viper.runs import AttemptFile, JournalFile, RunAttempt, RunPlan, RunStageRef
 from viper.runtime import (
+    GCEEnvSpec,
     GeneratorInitializationReceipt,
+    LocalEnvSpec,
     ProcessStartupReceipt,
     ReproducibilitySpec,
     RuntimeControlsReceipt,
@@ -67,10 +92,125 @@ from viper.runtime import (
     observe_python_env as observe_python_environment,
 )
 from viper.serialization import document_digest, serialize_document, write_synchronized
-from viper.stages import StageImplementationRef
-from viper.storage import ArtifactStore
+from viper.stages import (
+    ComputationApplication,
+    DownloadApplication,
+    StageFileAccessMode,
+    StageImplementationRef,
+    StageResult,
+    _BuildOrDiagnosticApplication,
+)
+from viper.storage import ArtifactStore, snapshot_file
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
+
+
+def corrupt_cached_file(path: Path, raw: bytes) -> None:
+    """Check cache protection before deliberately overwriting the same inode."""
+    assert not path.stat().st_mode & 0o222
+    path.chmod(0o600)
+    path.write_bytes(raw)
+
+
+class DocumentStore:
+    """Store immutable test documents by their complete storage identity."""
+
+    def __init__(self) -> None:
+        """Initialize an empty in-memory document store."""
+        self.documents: dict[tuple[str, str, str, str, str], bytes] = {}
+        self.registry_store: ArtifactStore | None = None
+        self._directory = TemporaryDirectory(prefix="viper-test-")
+
+    @staticmethod
+    def key(location: StorageRef) -> tuple[str, str, str, str, str]:
+        """Return the immutable storage identity used as the document key."""
+        snapshot = snapshot_for(location)
+        if isinstance(snapshot, LocalStageResultSnapshotRef):
+            return (
+                snapshot.kind,
+                snapshot.store,
+                snapshot.commit,
+                location.path,
+                "",
+            )
+        if isinstance(snapshot, GcsStageResultSnapshotRef):
+            return (
+                snapshot.kind,
+                f"{snapshot.owner}/{snapshot.workspace}",
+                snapshot.revision,
+                location.path,
+                "",
+            )
+        return (
+            snapshot.kind,
+            str(snapshot.repository),
+            snapshot.commit,
+            location.path,
+            getattr(snapshot, "repo_type", ""),
+        )
+
+    def put(self, location: StorageRef, raw: bytes) -> None:
+        """Store exact bytes at one immutable location."""
+        self.documents[self.key(location)] = raw
+
+    @property
+    def fetch(self) -> DocumentStore:
+        """Expose both the file reader and the sealed metric evidence reader."""
+        return self
+
+    @contextmanager
+    def metric_records(
+        self, refs: tuple[ontology.ArtifactRef, ...], location: StoredFile
+    ) -> Generator[ontology.Records]:
+        """Recover the exact ordered evidence beside this measurement stream."""
+        evidence = location.model_copy(
+            update={"path": metric_evidence_path(location.path)}
+        )
+        raw = self.fetch(evidence)
+        with closing(sqlite3.connect(":memory:")) as db:
+            records = metric_snapshot(db, raw)
+            if metric_evidence(records, refs) != raw:
+                raise ontology.PublicationError(
+                    "different metric evidence or publication order"
+                )
+            yield records
+            if self.registry_store is not None:
+                with self.registry_store.transaction(write=True) as destination:
+                    destination.retain(db)
+
+    def __call__(self, location: StorageRef) -> bytes:
+        """Retrieve exact bytes from one immutable location."""
+        return self.documents[self.key(location)]
+
+    def path(self, reference: ResolvedFileRef) -> Path:
+        """Materialize fixture bytes and record their identity ."""
+        raw = self(reference.stored_at)
+        path = Path(self._directory.name) / sha256(raw).hexdigest()
+        if not path.exists():
+            path.write_bytes(raw)
+        return VerifiedObjectCache.verify_path(reference, path)
+
+    def read_executable_source(
+        self, location: GitFileRef, policy: VerificationPolicy
+    ) -> bytes:
+        """Model a trusted Git reader for synthetic fixture source files."""
+        assert policy.permits_source(location.repository)
+        return self.fetch(location)
+
+    def list_snapshot_files(
+        self,
+        snapshot: HuggingFaceStageResultSnapshotRef | LocalStageResultSnapshotRef,
+    ) -> tuple[str, ...]:
+        """List every file stored in one simulated immutable snapshot."""
+        if isinstance(snapshot, LocalStageResultSnapshotRef):
+            prefix = (snapshot.kind, snapshot.store, snapshot.commit)
+        else:
+            prefix = (
+                snapshot.kind,
+                snapshot.repository,
+                snapshot.commit,
+            )
+        return tuple(sorted(key[3] for key in self.documents if key[:3] == prefix))
 
 
 class SyntheticSourceReader:
@@ -96,19 +236,11 @@ def hub_http_error(
     message: str, status: int, headers: dict[str, str] | None = None
 ) -> HfHubHTTPError:
     """Build an HTTP error using the installed Hub SDK's native response."""
-    url = "https://hub.test/commit"
-    response: Any
-    if hasattr(huggingface_hub, "set_client_factory"):
-        transport = hub_http_module()
-        response = transport.Response(
-            status, headers=headers, request=transport.Request("POST", url)
-        )
-    else:
-        response = requests.Response()
-        response.status_code = status
-        response.headers.update(headers or {})
-        response.url = url
-        response.request = requests.Request("POST", url).prepare()
+    response = hub_http.Response(
+        status,
+        headers=headers,
+        request=hub_http.Request("POST", "https://hub.test/commit"),
+    )
     return HfHubHTTPError(message, response=response)
 
 
@@ -148,7 +280,7 @@ def config_type_ref(kind: str) -> ConfigTypeRef:
         owner="workspace",
         path=f"project/config/{kind}.py",
         symbol=class_name,
-        sha256=hashlib.sha256(raw).hexdigest(),
+        sha256=sha256(raw).hexdigest(),
         bytes=len(raw),
     )
 
@@ -183,8 +315,38 @@ def stage_implementation_ref(
     return StageImplementationRef(
         path=path,
         symbol=symbol,
-        sha256=hashlib.sha256(raw).hexdigest(),
+        sha256=sha256(raw).hexdigest(),
         bytes=len(raw),
+    )
+
+
+def build_application(
+    stage_id: str,
+    *,
+    inputs: Mapping[str, InputRef] | None = None,
+    outputs: tuple[str, ...] = ("data",),
+    metric_ids: tuple[str, ...] = (),
+    file_access: StageFileAccessMode = "declared",
+    run_root: str = "experiments/example/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+) -> ComputationApplication:
+    """Build a validated file-producing stage for tests that do not train a model."""
+    return _BuildOrDiagnosticApplication(
+        kind="build",
+        implementation=stage_implementation_ref(f"project/{stage_id}.py"),
+        config_type=config_type_ref("build"),
+        config=config.BuildConfig(),
+        inputs=dict(inputs or {}),
+        metric_ids=metric_ids,
+        file_access=file_access,
+        outputs={
+            name: OutputSpec(
+                path=f"{run_root}/artifacts/{stage_id}/{name}/{name}.bin",
+                relative_path=f"{name}.bin",
+                loader=None,
+                data_role=DataRole.TRAIN,
+            )
+            for name in outputs
+        },
     )
 
 
@@ -198,7 +360,7 @@ def artifact_loader_ref(
     return CallableRef(
         path=path,
         symbol=symbol,
-        sha256=hashlib.sha256(raw).hexdigest(),
+        sha256=sha256(raw).hexdigest(),
         bytes=len(raw),
     )
 
@@ -214,7 +376,7 @@ def http_request(
         {
             "url": url,
             "version": version,
-            "expected_body_sha256": hashlib.sha256(body).hexdigest(),
+            "expected_body_sha256": sha256(body).hexdigest(),
             "expected_body_bytes": len(body),
         }
     )
@@ -350,7 +512,7 @@ def metric_spec(
     implementation = CallableRef(
         path=f"project/metrics/{kind}/{metric_id}.py",
         symbol="compute",
-        sha256=hashlib.sha256(source).hexdigest(),
+        sha256=sha256(source).hexdigest(),
         bytes=len(source),
     )
     if kind == "evaluation":
@@ -448,11 +610,11 @@ class MemoryHub:
         for operation in operations:
             with operation.as_file() as source:
                 files[operation.path_in_repo] = source.read()
-        digest = hashlib.sha1()
+        digest = sha1()
         digest.update(self.head.encode())
         for name, raw in sorted(files.items()):
             digest.update(name.encode())
-            digest.update(hashlib.sha256(raw).digest())
+            digest.update(sha256(raw).digest())
         self.head = digest.hexdigest()
         self.commits[self.head] = files
         self.messages[self.head] = kwargs.get("commit_message", "")
@@ -472,9 +634,7 @@ class MemoryHub:
         files = self.commits[revision]
         if path in files:
             raw = files[path]
-            return [
-                RepoFile(path=path, size=len(raw), oid=hashlib.sha1(raw).hexdigest())
-            ]
+            return [RepoFile(path=path, size=len(raw), oid=sha1(raw).hexdigest())]
         if any(name.startswith(f"{path}/") for name in files):
             return [RepoFolder(path=path, oid="0" * 40)]
         return []
@@ -491,7 +651,7 @@ class MemoryHub:
         """Enumerate files at a pinned commit beneath a directory."""
         assert recursive
         return [
-            RepoFile(path=path, size=len(raw), oid=hashlib.sha1(raw).hexdigest())
+            RepoFile(path=path, size=len(raw), oid=sha1(raw).hexdigest())
             for path, raw in sorted(self.commits[revision].items())
             if path.startswith(f"{path_in_repo}/")
         ]
@@ -511,11 +671,11 @@ class MemoryHub:
         path.write_bytes(raw)
         return path
 
-    def response(self, request: httpx.Request) -> httpx.Response:
+    def response(self, request: hub_http.Request) -> hub_http.Response:
         """Serve an exact commit through an in-memory HTTP connection."""
         _, selected = request.url.path.split("/resolve/", 1)
         commit, path = selected.split("/", 1)
-        return httpx.Response(200, content=self.commits[commit][path])
+        return hub_http.Response(200, content=self.commits[commit][path])
 
 
 def hub_handler(api: MemoryHub, requests: list[str]) -> type[BaseHTTPRequestHandler]:
@@ -555,7 +715,7 @@ def hub_handler(api: MemoryHub, requests: list[str]) -> type[BaseHTTPRequestHand
                 return
             self.send_response(200)
             self.send_header("Content-Length", str(len(raw)))
-            self.send_header("ETag", '"' + hashlib.sha256(raw).hexdigest() + '"')
+            self.send_header("ETag", '"' + sha256(raw).hexdigest() + '"')
             self.send_header("X-Repo-Commit", commit)
             self.end_headers()
             if body:
@@ -718,3 +878,161 @@ def catalog_artifact(
         for location in store.registry.locations(member):
             (root / location.path).unlink()
     return item
+
+
+def freeze_protocol_plan(
+    root: Path,
+    *,
+    stages: tuple[tuple[str, DownloadApplication | ComputationApplication], ...],
+    run_id: str = "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    replicate_id: str = "r1",
+    source: GitSource,
+    env: LocalEnvSpec | GCEEnvSpec,
+) -> FrozenPlanFiles:
+    """Publish an already-constructed protocol plan for execution-focused tests."""
+    files: dict[str, bytes] = {}
+    references: list[RunStageRef] = []
+    run_root = f"experiments/example/runs/baseline/{run_id}"
+    for stage_id, spec in stages:
+        stage_path = f"{run_root}/stages/{stage_id}/spec.yaml"
+        raw = serialize_document(spec)
+        files[stage_path] = raw
+        references.append(
+            RunStageRef(
+                stage_id=stage_id,
+                spec=stage_path,
+                sha256=sha256(raw).hexdigest(),
+                bytes=len(raw),
+            )
+        )
+    run = RunPlan(
+        run_id=run_id,
+        experiment_id="example",
+        variant_id="baseline",
+        replicate_id=replicate_id,
+        seed=7,
+        source=source,
+        env=env,
+        reproducibility=reproducibility(),
+        execution_policy="custom",
+        stages=tuple(references),
+        estimator=StageArtifactRef(stage_id=stages[-1][0], artifact_name=keys.MODEL),
+    )
+    run_path = f"{run_root}/spec.yaml"
+    run_raw = serialize_document(run)
+    files[run_path] = run_raw
+    store = ArtifactStore(root)
+    commit = store.snapshot(files).commit
+    paths = tuple(root / path for path in files)
+    for path, raw in zip(paths, files.values(), strict=True):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+    return FrozenPlanFiles(
+        run=run,
+        reference=PlanFile.at(
+            sha256=sha256(run_raw).hexdigest(),
+            bytes=len(run_raw),
+            stored_at=StoredFile(
+                snapshot=LocalStageResultSnapshotRef(
+                    workspace=store.repository_root, commit=commit
+                ),
+                path=run_path,
+            ),
+        ),
+        files=paths,
+    )
+
+
+def build_result(
+    store: ArtifactStore, spec: ComputationApplication, payloads: dict[str, bytes]
+) -> tuple[StageResultRef, StageResult]:
+    """Publish the inputs of a materialization test under their declared paths."""
+    (application,) = store.resolved_files(
+        {"stages/build/spec.yaml": serialize_document(spec)}
+    )
+    files = {spec.outputs[name].path: raw for name, raw in payloads.items()}
+    result = StageResult(
+        kind="build",
+        application=application,
+        artifacts={
+            name: ResolvedSingleFileArtifact(
+                relative_path=spec.outputs[name].relative_path,
+                file=snapshot_file(spec.outputs[name].path, raw),
+            )
+            for name, raw in payloads.items()
+        },
+        completed_at=datetime(2026, 9, 13, 0, 0, 30, tzinfo=UTC),
+    )
+    resolved_path = "stages/build/resolved.yaml"
+    raw = serialize_document(result)
+    reference = StageResultRef(
+        stage_id="build",
+        snapshot=store.snapshot({**files, resolved_path: raw}),
+        resolved_spec=snapshot_file(resolved_path, raw),
+    )
+    return reference, result
+
+
+def batch_entry(
+    root: Path, run_id: str, replicate_id: str
+) -> tuple[Path, RunExecutionResult]:
+    """Prepare one validated success before the scheduler starts its threads."""
+    run_root = f"experiments/example/runs/baseline/{run_id}"
+    spec = build_application("build", outputs=(keys.MODEL,), run_root=run_root)
+    source = GitSource.model_validate({"repository": REPOSITORY, "commit": "a" * 40})
+    frozen = freeze_protocol_plan(
+        root,
+        run_id=run_id,
+        replicate_id=replicate_id,
+        stages=(("build", spec),),
+        source=source,
+        env=LocalEnvSpec(
+            lockfile=GitFileRef(
+                repository=source.repository, commit=source.commit, path="uv.lock"
+            ),
+            python_env=python_environment(),
+        ),
+    )
+    store = ArtifactStore(root)
+    stage_ref, _ = build_result(store, spec, {keys.MODEL: b"model"})
+    journal_path = f"{run_root}/attempts/1/journal.jsonl"
+    (journal,) = store.resolved_files({journal_path: b""})
+    attempt = RunAttempt(
+        attempt_id=1,
+        purpose="run",
+        status="succeeded",
+        started_at=datetime(2026, 9, 13, tzinfo=UTC),
+        completed_at=datetime(2026, 9, 13, 0, 1, tzinfo=UTC),
+        resolved_stages=(stage_ref,),
+        invocations=(),
+        measurement_files=(),
+        log_files=(),
+        journal=JournalFile.at(
+            sha256=journal.sha256, bytes=journal.bytes, stored_at=journal.stored_at
+        ),
+        failure=None,
+    )
+    (saved,) = store.resolved_files(
+        {f"{run_root}/attempts/1/resolved.yaml": serialize_document(attempt)}
+    )
+    record = terminal_record(
+        plan=frozen.reference,
+        previous_attempts=(),
+        attempt=attempt,
+        reference=AttemptFile.at(
+            sha256=saved.sha256, bytes=saved.bytes, stored_at=saved.stored_at
+        ),
+        completed_at=attempt.completed_at,
+    )
+    (terminal,) = store.resolved_files(
+        {f"{run_root}/resolved.yaml": serialize_document(record)}
+    )
+    return frozen.files[-1], RunExecutionResult(
+        record=record,
+        reference=RunFile.at(
+            sha256=terminal.sha256, bytes=terminal.bytes, stored_at=terminal.stored_at
+        ),
+        path=root / terminal.stored_at.path,
+        journal_path=root / journal_path,
+        latest_attempt=attempt,
+    )

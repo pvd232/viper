@@ -64,7 +64,7 @@ records from repeating that call, such as eight separate pairs of results.
 | [Batch.lean](../../lean/Batch.lean) | Check that each repetition has its own file and execution IDs. Prove when workers can reuse previous checks. |
 | [BenchmarkSelection.lean](../../lean/BenchmarkSelection.lean) | Prove admission, exact aggregation and selection history properties for verified benchmark results. |
 | [MetricAddress.lean](../../lean/MetricAddress.lean) | Keep the original file and call number when results are filtered or sorted. |
-| [StageProvenance.lean](../../lean/StageProvenance.lean) | Check that each stage uses an earlier output from the same attempt and that the recorded calls match the work completed. |
+| [StageProvenance.lean](../../lean/StageProvenance.lean) | Check same-attempt dependencies and invocation records. Prove the native stage decision from frozen metric and input declarations, including renaming invariance. |
 
 ### Numerical semantics and verification
 
@@ -162,7 +162,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [ids.py](../../src/viper/ids.py) | Validated identifier types shared by VIPER provenance records. |
 | [serialization.py](../../src/viper/serialization.py) | Serialize VIPER records and parse YAML and JSON with unique field names. |
 | [references.py](../../src/viper/references.py) | Define immutable storage and exact-file references. |
-| [evidence.py](../../src/viper/evidence.py) | Describe checked experiment records and which repositories may supply code. |
+| [evidence.py](../../src/viper/evidence.py) | Describe checked experiment records, trusted code sources and dependencies on certified stage results. |
 | [repository.py](../../src/viper/repository.py) | Discover and validate the root of a Git-backed VIPER workspace. |
 | [_git_proof.py](../../src/viper/_git_proof.py) | Check whether file contents correspond to a path in a specific Git commit. |
 | [_modules.py](../../src/viper/_modules.py) | Load a workspace module and restore the previous Python import state. |
@@ -340,7 +340,7 @@ that the runtime observer saw every event.
 | [_portable_batch.py](../../src/viper/_portable_batch.py) | Authenticate each call and replay the complete ordered response before returning a batch. |
 | [_portable_sharing.py](../../src/viper/_portable_sharing.py) | Build and check a shared graph while retaining the original authenticated uses. |
 | [_portable_scheduling.py](../../src/viper/_portable_scheduling.py) | Schedule original calls and suppress every field of each failed batch. |
-| [_binaries.py](../../src/viper/_binaries.py) | Locate installed CPU kernels and Lean checkers, or their build directories in a source checkout. |
+| [_binaries.py](../../src/viper/_binaries.py) | Locate native code and decode the pair of stage IDs returned by Lean. |
 | [_portable_checker.py](../../src/viper/_portable_checker.py) | Bind a Lean executable to its expected file identity and check its response. |
 | [_portable_projection.py](../../src/viper/_portable_projection.py) | Read keyed matrices and assigned tensors and verify the selected rows in Lean. |
 | [_portable_run.py](../../src/viper/_portable_run.py) | Publish verified measurements and resolve authorized artifact addresses. |
@@ -492,6 +492,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_cloud_discovery.py](../../tests/test_cloud_discovery.py) | Observe discovery using independent stores and a shared cloud provider. |
 | [test_cloud_service.py](../../tests/test_cloud_service.py) | Acceptance tests for provider-neutral ViperCloud dispatch. |
 | [test_export.py](../../tests/test_export.py) | Test exporting completed runs and verifying their files offline. |
+| [test_external_run.py](../../tests/test_external_run.py) | Check external execution records and their evidence. |
 | [test_gcs_storage.py](../../tests/test_gcs_storage.py) | Test the Google Cloud Storage adapter against a local substitute for the service. |
 | [test_http_retrieval.py](../../tests/test_http_retrieval.py) | Test saved HTTP requests, download implementations, and download records. |
 | [test_managed_file_access.py](../../tests/test_managed_file_access.py) | Check managed paths, child reader protection and durable control-file writes. |

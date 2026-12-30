@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from fractions import Fraction
+from operator import index
 
 import numpy as np
 import pytest
@@ -124,8 +125,8 @@ def test_shift_search():
     """Compare the staircase against every shift pair and optimal block packing."""
     rng = np.random.default_rng(241717)
     for _ in range(80):
-        a, b = (int(rng.integers(1, 1 << int(k))) for k in rng.integers(12, 61, 2))
-        n = int(rng.integers(1, 20001))
+        a, b = (index(rng.integers(1, 1 << int(k))) for k in rng.integers(12, 61, 2))
+        n = index(rng.integers(1, 20001))
         direct = wide.LIMIT // (a * b)
         capacity = 2 * direct
         for shift in range(a.bit_length() + 1):

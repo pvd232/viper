@@ -17,9 +17,15 @@ class _File:
     def __init__(self, data: bytes):
         self.data = data
 
-    def open(self):
+    def open(self) -> BytesIO:
         """Open the evidence bytes."""
         return BytesIO(self.data)
+
+    def read_bytes(self) -> bytes:
+        return self.data
+
+    def read_text(self, encoding: str = "utf-8") -> str:
+        return self.data.decode(encoding)
 
 
 def _record(data: bytes = b"historical log") -> ExternalRun:

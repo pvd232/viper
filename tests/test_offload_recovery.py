@@ -751,7 +751,9 @@ def test_workflow_publishes_git_proof_and_restores_after_source_eviction(
     """Normal queued publication carries source bytes and their pinned Git proof."""
     original = tmp_path / "original"
     original.mkdir()
-    (original / "viper.toml").write_text("[storage]\noffload = true\n")
+    (original / "viper.toml").write_text(
+        '[storage]\ndestination = "local"\noffload = true\n'
+    )
     relative = "src/module.py"
     (original / "src").mkdir()
     (original / relative).write_bytes(raw)
@@ -820,7 +822,9 @@ def test_workflow_publishes_git_proof_and_restores_after_source_eviction(
 
     fresh = tmp_path / "fresh"
     fresh.mkdir()
-    (fresh / "viper.toml").write_text("[storage]\noffload = true\n")
+    (fresh / "viper.toml").write_text(
+        '[storage]\ndestination = "local"\noffload = true\n'
+    )
     forbidden = Mock(
         side_effect=AssertionError("Git must not be needed after proof import")
     )

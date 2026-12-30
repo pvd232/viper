@@ -39,7 +39,7 @@ def test_attempt_binds_result(tmp_path: Path, checker: Path, monkeypatch):
         file=f"{run.run_id}/attempts/{attempt.attempt_id}/{stage}/observations.json",
     )
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "viper.toml").touch()
+    (tmp_path / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     source = tmp_path / "inputs.npz"
     plan = examples._example(checker, source)
     result_id = _portable_run.execute(
@@ -106,7 +106,7 @@ def test_failed_numerical_check_writes_nothing(
 ):
     """Require verified answers before storing even the audit dependencies."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "viper.toml").touch()
+    (tmp_path / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     path = tmp_path / "input.npz"
     plan = examples._example(checker, path)
     launch = diagnostics._worker_bytes

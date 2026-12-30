@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from collections.abc import Mapping
 from contextlib import closing, nullcontext
 from datetime import UTC, datetime
@@ -30,8 +32,6 @@ from tests.fixtures import (
     artifact_loader_ref,
     config_type_ref,
     config_type_source,
-    http_policy,
-    http_request,
     metric_source,
     metric_spec,
     python_environment,
@@ -42,6 +42,8 @@ from tests.fixtures import (
     verification_policy,
 )
 from tests.git_repository import run_git
+from tests.test_verification_acceptance import POLICY as PRODUCER_POLICY
+from tests.test_verification_acceptance import DocumentStore, publish_producer_run
 from viper import (
     _methods,
     _metric_records,
@@ -126,7 +128,7 @@ from viper.references import (
     is_huggingface_file,
 )
 from viper.repository import RootError, read_local_git_source, read_source
-from viper.reuse import ExecutedStageCompletion, ReusedStageCompletion
+from viper.reuse import ExecutedStageCompletion, ReusedStageCompletion, ReuseFile
 from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
@@ -134,7 +136,6 @@ from viper.runs import (
     JournalFile,
     RunAttempt,
     RunPlan,
-    RunResult,
     RunStageRef,
 )
 from viper.runtime import (
@@ -153,7 +154,6 @@ from viper.serialization import document_digest, semantic_document_digest
 from viper.stages import (
     ComputationApplicationUnion,
     ComputationResult,
-    DownloadApplication,
     DownloadResult,
     EvalApplication,
     StageApplicationUnion,
@@ -162,7 +162,7 @@ from viper.stages import (
     TrainApplication,
     _BuildOrDiagnosticApplication,
 )
-from viper.storage import ArtifactStore
+from viper.storage import ArtifactStore, snapshot_file
 from viper.verification import (
     VerificationSession,
     _ProofWalk,
@@ -170,6 +170,7 @@ from viper.verification import (
     _verify_producer_inputs,
     verify_pointer_producer,
     verify_producer_artifact,
+    verify_run_result,
     verify_stored_input_selections,
 )
 from viper.workspace import stored_input_path
@@ -378,9 +379,9 @@ def run_spec(
             )
         )
         if isinstance(spec, TrainApplication):
-            documents[str(spec.implementation.path)] = b"def fit(context):\n    pass\n"
+            documents[spec.implementation.path] = b"def fit(context):\n    pass\n"
         elif isinstance(spec, _BuildOrDiagnosticApplication) and spec.kind == "build":
-            documents[str(spec.implementation.path)] = (
+            documents[spec.implementation.path] = (
                 b"def build_prior(context):\n    pass\n"
             )
 
@@ -450,6 +451,58 @@ def train_spec(*, future_prior: bool = False) -> TrainApplication:
                 loader=loader_ref("resume_state"),
                 data_role=DataRole.TRAIN,
             ),
+        },
+    )
+
+
+def evaluation_spec(metric_ids: tuple[str, ...]) -> EvalApplication:
+    """Declare a complete evaluation with the first metric as its objective."""
+    return EvalApplication(
+        file_access="declared",
+        implementation=stage_implementation_ref(
+            "analysis/predict.py",
+            b"def predict(context):\n    pass\n",
+            symbol="predict",
+        ),
+        config_type=config_type_ref("evaluate"),
+        eval_id="replogle_predictions",
+        metric_ids=metric_ids,
+        objective=MetricObjectiveSpec(
+            metric_id=metric_ids[0],
+            direction="max",
+        ),
+        split_inputs=("perturbation_split",),
+        inputs={
+            "model": StageArtifactRef(
+                stage_id="train",
+                artifact_name=keys.MODEL,
+            ),
+            "test": StoredInputRef(
+                kind="stored",
+                pointer=resolved_pointer(
+                    "inputs/datasets/replogle_test/current.pointer.yaml"
+                ),
+                path="inputs/datasets/replogle_test/dataset.h5ad",
+                data_role=DataRole.BENCHMARK,
+            ),
+            "perturbation_split": StoredInputRef(
+                kind="stored",
+                pointer=resolved_pointer(
+                    "inputs/benchmarks/replogle/test_split.pointer.yaml"
+                ),
+                path="inputs/benchmarks/replogle/test_split.json",
+                data_role=DataRole.BENCHMARK,
+            ),
+        },
+        config=config.EvalConfig(),
+        outputs={  # pyright: ignore[reportArgumentType]
+            "predictions": OutputSpec(
+                kind="file",
+                path=(f"{RUN_ROOT}/artifacts/evaluate/predictions/predictions.json"),
+                relative_path="predictions.json",
+                loader=loader_ref("json_file"),
+                data_role=DataRole.BENCHMARK,
+            )
         },
     )
 
@@ -563,6 +616,22 @@ def invocation_evidence(
 class FileVerificationTests(unittest.TestCase):
     """Verify byte identity, artifact loading, and resume records."""
 
+    def _verified_artifact(
+        self, declaration: OutputSpec, content: bytes
+    ) -> VerifiedArtifact:
+        """Build a single-file artifact backed by a test-owned local file ."""
+        dir = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(dir) / "artifact.bin"
+        path.write_bytes(content)
+        ref = snapshot_file(declaration.path, content)
+        return VerifiedArtifact(
+            artifact=ResolvedSingleFileArtifact(
+                relative_path=declaration.relative_path, file=ref
+            ),
+            data_role=declaration.data_role,
+            files=(VerifiedSnapshotFile(reference=ref, local_path=path),),
+        )
+
     def test_artifact_loader_receives_read_only_file(self) -> None:
         """Verify that artifact loaders receive immutable file values."""
         directory = tempfile.TemporaryDirectory()
@@ -612,7 +681,7 @@ class FileVerificationTests(unittest.TestCase):
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path,
             file=SnapshotFileRef(
-                path=str(declaration.path),
+                path=declaration.path,
                 sha256=sha256(content),
                 bytes=len(content),
             ),
@@ -666,13 +735,13 @@ class FileVerificationTests(unittest.TestCase):
             )
 
     def test_plain_file_checks_content_without_a_worker(self) -> None:
-        """Check both in-memory and local files, including same-length changes."""
+        """Verify a local file and reject same-length changes without a worker ."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.MODEL].model_copy(update={"loader": None})
         content = b"abcd"
         saved = SnapshotFileRef(
-            path=str(declaration.path), sha256=sha256(content), bytes=len(content)
+            path=declaration.path, sha256=sha256(content), bytes=len(content)
         )
         resolved = ResolvedSingleFileArtifact(
             relative_path=declaration.relative_path, file=saved
@@ -695,13 +764,14 @@ class FileVerificationTests(unittest.TestCase):
         ):
             path = Path(directory) / "renamed.bin"
             path.write_bytes(content)
-            check(VerifiedSnapshotFile(reference=saved, content=content))
-            check(VerifiedSnapshotFile(reference=saved, local_path=path))
+            file = VerifiedSnapshotFile(reference=saved, local_path=path)
+
+            check(file)
+
             path.write_bytes(b"abce")
             with self.assertRaises(VerificationError):
-                check(VerifiedSnapshotFile(reference=saved, local_path=path))
-            with self.assertRaises(VerificationError):
-                check(VerifiedSnapshotFile(reference=saved, content=b"abce"))
+                check(file)
+
             worker.assert_not_called()
 
     def test_artifact_loader_requires_explicit_source_trust(self) -> None:
@@ -710,24 +780,7 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=str(declaration.path),
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(
-                VerifiedSnapshotFile(
-                    reference=resolved.file,
-                    content=content,
-                ),
-            ),
-        )
+        verified = self._verified_artifact(declaration, content)
 
         with self.assertRaisesRegex(VerificationError, "explicitly trusted"):
             load_verified_artifact(
@@ -745,19 +798,8 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=str(declaration.path),
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(VerifiedSnapshotFile(reference=resolved.file, content=content),),
-        )
+        verified = self._verified_artifact(declaration, content)
+
         tampered = bytearray(DEFAULT_ARTIFACT_LOADER_SOURCE)
         tampered[-2] = ord(" ")
 
@@ -783,19 +825,7 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=str(declaration.path),
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(VerifiedSnapshotFile(reference=resolved.file, content=content),),
-        )
+        verified = self._verified_artifact(declaration, content)
 
         with self.assertRaisesRegex(VerificationError, "artifact.loadability"):
             load_verified_artifact(
@@ -819,19 +849,7 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=str(declaration.path),
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(VerifiedSnapshotFile(reference=resolved.file, content=content),),
-        )
+        verified = self._verified_artifact(declaration, content)
 
         with self.assertRaisesRegex(
             VerificationError,
@@ -869,19 +887,8 @@ class FileVerificationTests(unittest.TestCase):
         buffer = BytesIO()
         torch.save(saved.model_dump(mode="python"), buffer)
         content = buffer.getvalue()
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=str(declaration.path),
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(VerifiedSnapshotFile(reference=resolved.file, content=content),),
-        )
+        verified = self._verified_artifact(declaration, content)
+
         validation = load_verified_artifact(
             run,
             declaration,
@@ -898,25 +905,7 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
-
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=str(declaration.path),
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(
-                VerifiedSnapshotFile(
-                    reference=resolved.file,
-                    content=content,
-                ),
-            ),
-        )
+        verified = self._verified_artifact(declaration, content)
 
         resume_value = resume_state(
             workers=2,
@@ -946,24 +935,8 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=str(declaration.path),
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(
-                VerifiedSnapshotFile(
-                    reference=resolved.file,
-                    content=content,
-                ),
-            ),
-        )
+        verified = self._verified_artifact(declaration, content)
+
         baseline = resume_state()
         rng = baseline.main_process_rng
         mismatches = (
@@ -1082,31 +1055,34 @@ class FileVerificationTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             ).stdout.strip()
-            location = GitFileRef.model_construct(
-                kind="git",
-                repository=repository.as_uri(),
-                commit=commit,
-                path="record.txt",
-            )
-
+            location = git_file("record.txt", commit=commit)
             checkout = Path(directory) / "cached-checkout"
-            self.assertEqual(
-                fetch_git_file_bytes(location, checkout=checkout), expected
-            )
-            subprocess.run(
-                ("git", "-C", checkout, "remote", "remove", "origin"),
-                check=True,
-            )
-            (checkout / ".git/FETCH_HEAD").unlink()
-            self.assertEqual(
-                fetch_git_file_bytes(location, checkout=checkout), expected
-            )
+            # Keep the hosted identity on the protocol object. Only the test
+            # transport redirects Git to the temporary SHA-256 repository.
+            with unittest.mock.patch.dict(
+                os.environ,
+                {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": f"url.{repository.as_uri()}.insteadOf",
+                    "GIT_CONFIG_VALUE_0": str(location.repository),
+                },
+            ):
+                self.assertEqual(
+                    fetch_git_file_bytes(location, checkout=checkout), expected
+                )
+                subprocess.run(
+                    ("git", "-C", checkout, "remote", "remove", "origin"), check=True
+                )
+                (checkout / ".git/FETCH_HEAD").unlink()
+                self.assertEqual(
+                    fetch_git_file_bytes(location, checkout=checkout), expected
+                )
             ssh = "git@github.com:example/viper-project.git"
             subprocess.run(
                 ("git", "-C", checkout, "remote", "set-url", "origin", ssh),
                 check=True,
             )
-            hosted = git_file("record.txt", commit=commit)
+            hosted = location
             config_bytes = (checkout / ".git/config").read_bytes()
             self.assertEqual(fetch_git_file_bytes(hosted, checkout=checkout), expected)
             self.assertEqual((checkout / ".git/config").read_bytes(), config_bytes)
@@ -1178,10 +1154,9 @@ class RunAndStageVerificationTests(unittest.TestCase):
             bytes=len(raw),
             stored_at=git_file(f"{RUN_ROOT}/spec.yaml"),
         )
-        record = RunResult.model_construct(spec=run_reference)
 
         self.assertEqual(
-            verify_run_spec(record.spec, fetcher=lambda _: raw),
+            verify_run_spec(run_reference, fetcher=lambda _: raw),
             run,
         )
 
@@ -1192,18 +1167,11 @@ class RunAndStageVerificationTests(unittest.TestCase):
             )
 
         duplicate_raw = raw + b"seed: 43\n"
-        duplicate_record = record.model_copy(
-            update={
-                "spec": run_reference.model_copy(
-                    update={
-                        "sha256": sha256(duplicate_raw),
-                        "bytes": len(duplicate_raw),
-                    }
-                )
-            }
+        duplicate_reference = run_reference.model_copy(
+            update={"sha256": sha256(duplicate_raw), "bytes": len(duplicate_raw)}
         )
         with self.assertRaisesRegex(VerificationError, "not a valid RunPlan"):
-            verify_run_spec(duplicate_record.spec, fetcher=lambda _: duplicate_raw)
+            verify_run_spec(duplicate_reference, fetcher=lambda _: duplicate_raw)
 
     def test_resolved_run_spec_uses_the_source_repository(self) -> None:
         """Verify that resolved run spec uses the source repository."""
@@ -1224,16 +1192,12 @@ class RunAndStageVerificationTests(unittest.TestCase):
         location = location.model_copy(
             update={"repository": "https://github.com/example/other"}
         )
-        record = RunResult.model_construct(
-            spec=PlanFile.at(
-                sha256=sha256(raw),
-                bytes=len(raw),
-                stored_at=location,
-            )
+        run_reference = PlanFile.at(
+            sha256=sha256(raw), bytes=len(raw), stored_at=location
         )
 
         with self.assertRaisesRegex(VerificationError, "one Git repository"):
-            verify_run_spec(record.spec, fetcher=lambda _: raw)
+            verify_run_spec(run_reference, fetcher=lambda _: raw)
 
     def test_stage_plan_loads_named_future_artifact(self) -> None:
         """Verify that stage plan loads named future artifact."""
@@ -1355,7 +1319,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             kind="train",
             application=run.stages[0].resolve(git_file(f"{RUN_ROOT}/spec.yaml")),
             completion=ExecutedStageCompletion(
-                source=resolved_git(source_raw, str(spec.implementation.path)),
+                source=resolved_git(source_raw, spec.implementation.path),
                 env=resolved_environment(lock_raw),
                 execution_context=execution_context(),
                 startup=startup_receipt(run),
@@ -1384,7 +1348,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=spec.outputs[keys.MODEL].relative_path,
                     file=SnapshotFileRef(
-                        path=str(spec.outputs[keys.MODEL].path),
+                        path=spec.outputs[keys.MODEL].path,
                         sha256=sha256(model_raw),
                         bytes=len(model_raw),
                     ),
@@ -1393,7 +1357,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=spec.outputs[keys.RESUME_STATE].relative_path,
                     file=SnapshotFileRef(
-                        path=str(spec.outputs[keys.RESUME_STATE].path),
+                        path=spec.outputs[keys.RESUME_STATE].path,
                         sha256=sha256(resume_raw),
                         bytes=len(resume_raw),
                     ),
@@ -1427,11 +1391,11 @@ class RunAndStageVerificationTests(unittest.TestCase):
         attempt_ref, attempt_raw = attempt_reference(attempt)
         documents = {
             f"{RUN_ROOT}/stages/train/resolved.yaml": resolved_raw,
-            str(spec.implementation.path): source_raw,
+            spec.implementation.path: source_raw,
             invocation.stored_at.path: invocation_raw,
             "uv.lock": lock_raw,
-            str(spec.outputs[keys.MODEL].path): model_raw,
-            str(spec.outputs[keys.RESUME_STATE].path): resume_raw,
+            spec.outputs[keys.MODEL].path: model_raw,
+            spec.outputs[keys.RESUME_STATE].path: resume_raw,
             "project/loaders/parameters.py": loader_raw,
             "project/loaders/resume_state.py": loader_raw,
             attempt_ref.stored_at.path: attempt_raw,
@@ -1570,8 +1534,28 @@ class RunAndStageVerificationTests(unittest.TestCase):
                     resolved_stages={},
                     fetcher=lambda location: documents[location.path],
                 )
-        reused = ComputationResult.model_construct(
-            completion=ReusedStageCompletion.model_construct()
+        reused = ComputationResult(
+            kind="train",
+            application=run.stages[0].resolve(git_file(f"{RUN_ROOT}/spec.yaml")),
+            completion=ReusedStageCompletion(
+                receipt=ReuseFile.at(
+                    sha256="a" * 64,
+                    bytes=1,
+                    stored_at=StoredFile(
+                        snapshot=stage.snapshot, path="stages/train/reuse.yaml"
+                    ),
+                ),
+                lockfile=resolved_git(b"lock", "uv.lock"),
+            ),
+            inputs={},
+            artifacts={
+                name: ResolvedSingleFileArtifact(
+                    relative_path=output.relative_path,
+                    file=snapshot_file(output.path, b"weights"),
+                )
+                for name, output in spec.outputs.items()
+            },
+            completed_at=measured_at,
         )
         self.assertEqual(
             verify_attempt_files(
@@ -1637,7 +1621,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
 
     def test_direct_eval_measurements_are_singular(self) -> None:
         """Check each declaration independently at stage exit and attempt replay."""
-        stage = EvalApplication.model_construct(metric_ids=("loss", "score"))
+        stage = evaluation_spec(("loss", "score"))
         for count in (0, 2):
             with self.assertRaisesRegex(VerificationError, "exactly one.*score"):
                 require_stage_measurements(
@@ -1760,7 +1744,7 @@ def test_field_dependency_correspondence() -> None:
     def accepts(check, *args) -> bool:
         try:
             check(*args)
-        except (ValueError, VerificationError):
+        except ValueError:
             return False
         return True
 
@@ -2131,7 +2115,7 @@ def test_stage_receipts_require_the_original_occurrences(
     """Recover distinct equal readings only from the ordered, sealed evidence."""
     workspace = tmp_path / "producing"
     workspace.mkdir()
-    (workspace / "viper.toml").touch()
+    (workspace / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     path = workspace / "observations.jsonl"
     sink = metrics.MeasurementSink(
         path, run_id=RUN_ID, attempt_id=1, stage_id="train", metric_id="loss"
@@ -2751,56 +2735,7 @@ class RunPlanRelationshipTests(unittest.TestCase):
     def test_benchmark_matches_evaluation_inputs_splits_and_metrics(self) -> None:
         """Verify that benchmark matches evaluation inputs splits and metrics."""
         train = train_spec().model_copy(update={"file_access": "declared"})
-        evaluation = EvalApplication(
-            file_access="declared",
-            implementation=stage_implementation_ref(
-                "analysis/predict.py",
-                b"def predict(context):\n    pass\n",
-                symbol="predict",
-            ),
-            config_type=config_type_ref("evaluate"),
-            eval_id="replogle_predictions",
-            metric_ids=("pearson_correlation",),
-            objective=MetricObjectiveSpec(
-                metric_id="pearson_correlation",
-                direction="max",
-            ),
-            split_inputs=("perturbation_split",),
-            inputs={
-                "model": StageArtifactRef(
-                    stage_id="train",
-                    artifact_name=keys.MODEL,
-                ),
-                "test": StoredInputRef(
-                    kind="stored",
-                    pointer=resolved_pointer(
-                        "inputs/datasets/replogle_test/current.pointer.yaml"
-                    ),
-                    path="inputs/datasets/replogle_test/dataset.h5ad",
-                    data_role=DataRole.BENCHMARK,
-                ),
-                "perturbation_split": StoredInputRef(
-                    kind="stored",
-                    pointer=resolved_pointer(
-                        "inputs/benchmarks/replogle/test_split.pointer.yaml"
-                    ),
-                    path="inputs/benchmarks/replogle/test_split.json",
-                    data_role=DataRole.BENCHMARK,
-                ),
-            },
-            config=config.EvalConfig(),
-            outputs={  # pyright: ignore[reportArgumentType]
-                "predictions": OutputSpec(
-                    kind="file",
-                    path=(
-                        f"{RUN_ROOT}/artifacts/evaluate/predictions/predictions.json"
-                    ),
-                    relative_path="predictions.json",
-                    loader=loader_ref("json_file"),
-                    data_role=DataRole.BENCHMARK,
-                )
-            },
-        )
+        evaluation = evaluation_spec(("pearson_correlation",))
 
         run, _ = run_spec([("train", train), ("evaluate", evaluation)])
         run = run.model_copy(update={"benchmark_id": "replogle_strict"})
@@ -3159,7 +3094,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             run,
             "train",
             train,
-            inputs={"prior": str(build.outputs["prior"].path)},
+            inputs={"prior": build.outputs["prior"].path},
             started_at=datetime(2026, 8, 21, 12, 25, tzinfo=UTC),
             completed_at=datetime(2026, 8, 21, 12, 35, tzinfo=UTC),
         )
@@ -3169,7 +3104,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             completion=ExecutedStageCompletion(
                 source=resolved_git(
                     build_source_raw,
-                    str(build.implementation.path),
+                    build.implementation.path,
                 ),
                 env=resolved_environment(lock_raw),
                 execution_context=execution_context(),
@@ -3183,7 +3118,7 @@ class FutureInputVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=build.outputs["prior"].relative_path,
                     file=SnapshotFileRef(
-                        path=str(build.outputs["prior"].path),
+                        path=build.outputs["prior"].path,
                         sha256=sha256(prior_raw),
                         bytes=len(prior_raw),
                     ),
@@ -3197,7 +3132,7 @@ class FutureInputVerificationTests(unittest.TestCase):
             completion=ExecutedStageCompletion(
                 source=resolved_git(
                     train_source_raw,
-                    str(train.implementation.path),
+                    train.implementation.path,
                 ),
                 env=resolved_environment(lock_raw),
                 execution_context=execution_context(),
@@ -3215,7 +3150,7 @@ class FutureInputVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=train.outputs[keys.MODEL].relative_path,
                     file=SnapshotFileRef(
-                        path=str(train.outputs[keys.MODEL].path),
+                        path=train.outputs[keys.MODEL].path,
                         sha256="1" * 64,
                         bytes=1,
                     ),
@@ -3224,7 +3159,7 @@ class FutureInputVerificationTests(unittest.TestCase):
                     kind="file",
                     relative_path=train.outputs[keys.RESUME_STATE].relative_path,
                     file=SnapshotFileRef(
-                        path=str(train.outputs[keys.RESUME_STATE].path),
+                        path=train.outputs[keys.RESUME_STATE].path,
                         sha256="2" * 64,
                         bytes=1,
                     ),
@@ -3257,21 +3192,24 @@ class FutureInputVerificationTests(unittest.TestCase):
                 ),
             }
         )
+        store = DocumentStore()
+        store.put(
+            StoredFile(
+                snapshot=producer_stage.snapshot, path=build.outputs["prior"].path
+            ),
+            prior_raw,
+        )
         failed_verified = _verify_producer_inputs(
             {"build": resolved_build, "train": resolved_train},
             {"build": build, "train": train},
             attempt=failed_attempt,
             session=VerificationSession(
                 POLICY,
-                RecordResolver(
-                    lambda location: {str(build.outputs["prior"].path): prior_raw}[
-                        location.path
-                    ]
-                ),
+                RecordResolver(store.fetch),
             ),
         )
         self.assertEqual(
-            failed_verified["train"]["prior"].files[0].content,
+            failed_verified["train"]["prior"].files[0].local_path.read_bytes(),
             prior_raw,
         )
 
@@ -3285,14 +3223,15 @@ def test_pointer_producer_reuses_structural_proof_without_payloads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Do not recursively reverify one immutable producer in the same execution."""
-    run_reference = RunFile.model_construct(
-        kind="resolved_run",
-        sha256="d" * 64,
-        bytes=1,
-        stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
+    store = DocumentStore()
+    reference, records = publish_producer_run(store)
+    pointer = ArtifactPointer(
+        run=reference,
+        artifact=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
     )
-    pointer = ArtifactPointer.model_construct(run=run_reference)
-    placeholder: Any = object()
+    template = verify_run_result(
+        records["run"], policy=PRODUCER_POLICY, fetcher=store.fetch
+    )
     calls = 0
 
     def verify_once(*args: object, **kwargs: object) -> VerifiedProducerRun:
@@ -3301,8 +3240,8 @@ def test_pointer_producer_reuses_structural_proof_without_payloads(
         del args, kwargs
         calls += 1
         return VerifiedProducerRun(
-            result=placeholder,
-            plan=placeholder,
+            result=template.result,
+            plan=template.plan,
             attempts=(),
             resolved_stages={},
         )
@@ -3328,7 +3267,7 @@ def test_pointer_producer_reuses_structural_proof_without_payloads(
     assert first is second
     assert restrictive is not first
     assert calls == 2
-    assert first.result is placeholder
+    assert first.result is template.result
     assert first.resolved_stages == {}
     assert not hasattr(first, "inputs")
 
@@ -3338,13 +3277,10 @@ def test_pointer_producer_structure_skips_unselected_payloads(
 ) -> None:
     """Verify producer structure while leaving artifact bytes to the selector."""
     resolved_raw = b"resolved run"
-    pointer = ArtifactPointer.model_construct(
-        run=RunFile.model_construct(
-            kind="resolved_run",
-            sha256=hashlib.sha256(resolved_raw).hexdigest(),
-            bytes=len(resolved_raw),
-            stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
-        )
+    reference = RunFile.at(
+        sha256=hashlib.sha256(resolved_raw).hexdigest(),
+        bytes=len(resolved_raw),
+        stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
     )
     resolved_run = SimpleNamespace(
         spec=object(),
@@ -3388,7 +3324,7 @@ def test_pointer_producer_structure_skips_unselected_payloads(
     monkeypatch.setattr("viper.verification.verify_attempt_stages", verify_stages)
 
     producer = _verify_pointer_producer_structure(
-        pointer.run,
+        reference,
         session=VerificationSession(
             POLICY, RecordResolver(lambda location: resolved_raw)
         ),
@@ -3402,20 +3338,21 @@ def test_selected_download_retrieval_rejects_unaccepted_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reject invalid HTTP policy before requesting selected artifact bytes."""
-    request = http_request()
-    retrieval = SimpleNamespace(
-        request=request,
-        response=SimpleNamespace(response_url=request.url, status=404),
+    store = DocumentStore()
+    reference, records = publish_producer_run(store)
+    producer = verify_run_result(
+        records["run"], policy=PRODUCER_POLICY, fetcher=store.fetch
     )
-    stage = DownloadApplication.model_construct(policy=http_policy())
-    resolved = DownloadResult.model_construct(retrievals={"dataset": retrieval})
-    pointer = ArtifactPointer.model_construct(
-        artifact=StageArtifactRef(stage_id="download", artifact_name="dataset")
+    pointer = ArtifactPointer(
+        run=reference,
+        artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
     )
-    producer: Any = SimpleNamespace(plan=SimpleNamespace(stages={"download": stage}))
-    monkeypatch.setattr(
-        "viper.verification.select_artifact_in_run",
-        lambda *args, **kwargs: (None, None, resolved, None, None),
+    resolved = producer.resolved_stages["download"]
+    assert isinstance(resolved, DownloadResult)
+    # Change only the status after verifying the original producer.
+    retrieval = resolved.retrievals["dataset"]
+    resolved.retrievals["dataset"] = retrieval.model_copy(
+        update={"response": retrieval.response.model_copy(update={"status": 404})}
     )
 
     def reject_fetch(*args: object, **kwargs: object) -> None:
@@ -3437,13 +3374,11 @@ def test_pointer_producer_rejects_active_run_cycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reject a producer graph cycle before caching an incomplete proof."""
-    pointer = ArtifactPointer.model_construct(
-        run=RunFile.model_construct(
-            kind="resolved_run",
-            sha256="d" * 64,
-            bytes=1,
-            stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
-        )
+    pointer = ArtifactPointer(
+        run=RunFile.at(
+            sha256="d" * 64, bytes=1, stored_at=git_file(f"{RUN_ROOT}/resolved.yaml")
+        ),
+        artifact=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
     )
 
     def visit_self(*args, **kwargs):

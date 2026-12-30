@@ -1998,7 +1998,7 @@ def _render(
         for entry in batch.runs:
             print(
                 CliFormatter.fields(
-                    str(entry.run_id),
+                    entry.run_id,
                     ("Variant", entry.variant_id),
                     ("Replicate", entry.replicate_id),
                     ("Status", entry.status),

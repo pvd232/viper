@@ -6,6 +6,7 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from tests import _compiler as p
 from tests import _sharing_cases
@@ -338,7 +339,7 @@ def test_energy_general():
     if energy._LIB is None:
         pytest.skip("optional energy kernel is absent")
     rng = np.random.default_rng(97531)
-    cases = [
+    cases: list[NDArray[np.int64]] = [
         np.zeros((7, 3, 5), dtype=np.int64),
         np.array([-(1 << 31), (1 << 31) - 1, -(1 << 45)], dtype=np.int64),
         np.full(17, (1 << 61) + 1, dtype=np.int64),
@@ -363,13 +364,15 @@ def test_energy_general():
 
 def test_energy_guards():
     """Refuse a narrowing cast or an accumulator without a sufficient bound."""
-    for a in (
+    # Exercise both invalid magnitudes and non-integer storage.
+    invalid: tuple[np.ndarray, ...] = (
         np.array([], dtype=np.int64),
         np.array([-(1 << 63)], dtype=np.int64),
         np.array([1 << 62], dtype=np.int64),
         np.full(64, 1 << 61, dtype=np.int64),
         np.array([2.5]),
-    ):
+    )
+    for a in invalid:
         assert energy.prepare(a, 1, 4) is None
 
 

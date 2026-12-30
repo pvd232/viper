@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import TypeVar
 
 from viper._schema import SHA256
 
@@ -317,16 +316,13 @@ def terminal_type(
     return RunFile if match[1] == "resolved.yaml" else BenchmarkFile
 
 
-_Record = TypeVar("_Record", bound=ProtocolModel)
-
-
-def _read_record(
+def _read_record[Record: ProtocolModel](
     target: PublicationTarget,
     cloud: ViperCloud,
     directory: RelPath,
     path: RelPath,
-    model: type[_Record],
-) -> _Record:
+    model: type[Record],
+) -> Record:
     """Read a record and verify its digest key and encoding."""
     raw = cloud.provider.read_discovery(target.destination, path)
     if raw is None:
@@ -340,14 +336,14 @@ def _read_record(
     return record
 
 
-def read_records(
+def read_records[Record: ProtocolModel](
     clients: Iterable[tuple[PublicationTarget, ViperCloud]],
     directory: RelPath,
-    model: type[_Record],
-) -> Iterator[_Record]:
+    model: type[Record],
+) -> Iterator[Record]:
     """Read unique records in one discovery directory."""
     directory = validate_repo_rel_path(directory)
-    seen: set[_Record] = set()
+    seen: set[Record] = set()
     for target, cloud in clients:
         for path in cloud.provider.iter_discovery(target.destination, directory):
             record = _read_record(target, cloud, directory, path, model)

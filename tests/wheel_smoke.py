@@ -9,6 +9,7 @@ from viper import _portable_energy as energy
 from viper import _portable_radix as radix
 from viper import _portable_screen as screen
 from viper import metrics
+from viper._binaries import result_pair
 from viper._portable_run import installed_checker
 from viper.runtime import resolve_plan_policy
 
@@ -23,6 +24,17 @@ def main() -> None:
     native = Path(metrics.__file__).resolve().parent / "_native"
     assert installed_checker() == native / "verifyPortableOutput"
     assert screen.available()
+    # Exercise the Lean export from the wheel without a local compiler or adapter.
+    assert result_pair(
+        2,
+        2,
+        3,
+        producer_stage=True,
+        consumer_stage=True,
+        dependencies=False,
+        array=True,
+        specification=True,
+    ) == (2, 3)
     for lib, name in ((energy._LIB, "energy"), (radix._LIB, "radix")):
         assert lib is not None and Path(lib._name) == native / f"{name}.so"
     # The squared distance between [1] and [0] is exactly binary32 1.0.

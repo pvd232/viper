@@ -85,7 +85,7 @@ runtime,VerificationError,raise,Route invalid evidence separately from an unrela
 runtime,VerificationPolicy,trusted_source_repositories,Permit execution for the canonical source repository,"[""example/model""] / []",True,False
 runtime,MetricExecutionReceipt,purpose,Admit only a production worker in the measurement position,"""measurement"" / ""verification""",True,False
 runtime,MetricVerificationReceipt,recomputation,Compare an independent result to zero under exact equality,0 / 1,True,False
-runtime,VerifiedSnapshotFile,content,Use memory or read the verified local file,"""payload"" / null",True,False
+runtime,VerifiedSnapshotFile,local_path,Reuse a bundle only when its last member is in place under the workspace root,"[""project"",""model"",""weights.bin""] / [""project"",""cache"",""weights.bin""]",True,False
 runtime,VerifiedArtifact,data_role,Match a training dependency on identical bytes,"""train"" / ""test""",True,False
 runtime,VerifiedRunPlan,stages,Resolve a planned stage before any attempt,"[""train""] / [""evaluate""]",True,False
 runtime,VerifiedProducerRun,resolved_stages,Resolve a completed producer in a run with two planned stages,"[""train"",""evaluate""] / [""evaluate""]",True,False
@@ -485,6 +485,10 @@ behavior,verification._ProofWalk,walk,Reject reentry on an active owner even wit
 behavior,verification.VerificationSession,verify_producer,Keep structural producer proofs separate from execution results,"""structural proof"" / ""execution proof""",True,False
 behavior,workspace.RunWorkspaceLock,acquire,Prevent simultaneous run ownership across different attempts,false / true,True,False
 behavior,workspace.AttemptWorkspace,resolve,Reject a resolved path outside this attempt even if its name matches,"[""attempt-1"",""logs""] / [""attempt-2"",""logs""]",True,False
+behavior,_cli_render.CliFormatter,page,Offer a continuation only when another page is available,"""cursor"" / """"",True,False
+behavior,publication.MetricCitation,definition,Require a metric definition rather than an unrelated producer,"""metric"" / ""train""",True,False
+behavior,publication.ResultCitation,field,Select the cited field of a result with multiple measurements,"""hold"" / ""tune""",True,False
+behavior,runs.ExternalRun,evidence,Reject duplicate paths in the retained evidence,"[""trial.log"",""scores.json""] / [""trial.log"",""trial.log""]",True,False
 behavior,catalog.CatalogScanResult,unregistered,Identify a local terminal missing matching snapshot inventory even when no new sources were indexed,"[""run/resolved.yaml""] / []",True,False
 behavior,catalog.CatalogResult,outputs,Distinguish a run with a recorded output from one without an output,"[""output""] / []",True,False
 behavior,api._Operation,__call__,Unwrap a single response payload for Python while preserving a structured success,"""Response"" / ""RunCompletion""",True,False

@@ -65,7 +65,9 @@ class _CleanupCase:
         """Build the persisted state presented to the cleanup worker."""
         self.root = root.resolve(strict=True)
         root = self.root
-        (root / "viper.toml").write_text("[storage]\noffload = true\n")
+        (root / "viper.toml").write_text(
+            '[storage]\ndestination = "local"\noffload = true\n'
+        )
         self.storage = ArtifactStore(root)
         self.raw = b"model weights"
         self.source = self.storage.snapshot({"weights.bin": self.raw})
@@ -295,11 +297,11 @@ def test_inherit_reads_current_global_setting(
     """Changing the global default after queueing takes effect at deletion."""
     case = cleanup_case
     settings = case.root / "viper.toml"
-    settings.write_text("[storage]\noffload = false\n")
+    settings.write_text('[storage]\ndestination = "local"\noffload = false\n')
 
     assert not case.cleanup()
     assert case.path.exists()
-    settings.write_text("[storage]\noffload = true\n")
+    settings.write_text('[storage]\ndestination = "local"\noffload = true\n')
     assert case.cleanup()
 
 
@@ -454,7 +456,9 @@ def test_verified_cloud_read_offloads_with_portable_file_proof(
 ) -> None:
     """One verified download needs no fabricated proof for unread snapshot files."""
     root = tmp_path.resolve(strict=True)
-    (root / "viper.toml").write_text("[storage]\noffload = true\n")
+    (root / "viper.toml").write_text(
+        '[storage]\ndestination = "local"\noffload = true\n'
+    )
     provider = InMemoryViperCloudProvider(root)
     cloud = ViperCloud(root, GcsRepository(bucket=provider.bucket), provider=provider)
     snapshot, members = cloud.publish(

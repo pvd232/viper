@@ -283,7 +283,14 @@ def citations(
         return entries
     with ArtifactStore(root).transaction() as records:
         for item in items:
-            observations = [
+            observations: list[
+                tuple[
+                    MetricId,
+                    o.ArtifactRef,
+                    float | dict[str, float],
+                    Literal["recorded", "certified", "benchmark"],
+                ]
+            ] = [
                 (
                     m.metric_id,
                     m.citation,

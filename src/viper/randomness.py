@@ -188,8 +188,8 @@ def capture_legacy_numpy_state() -> LegacyNumPyRNGState:
 
     return LegacyNumPyRNGState(
         keys=tuple(int(value) for value in keys),
-        position=int(position),
-        has_gaussian=1 if int(has_gaussian) == 1 else 0,
+        position=position,
+        has_gaussian=1 if has_gaussian == 1 else 0,
         cached_gaussian=float(cached_gaussian),
     )
 

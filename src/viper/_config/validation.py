@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from typing import cast
@@ -64,7 +64,7 @@ def load_config_type(
     expected_base: type[Config],
     *,
     import_root: Path | None = None,
-) -> Iterator[type[Config]]:
+) -> Generator[type[Config]]:
     """Load a selected config class while retaining its workspace import scope."""
     with ExitStack() as imports:
         try:
@@ -78,7 +78,7 @@ def load_config_type(
             raise ConfigValidationError(
                 f"config type must subclass {expected_base.__name__}"
             )
-        yield cast(type[Config], value)
+        yield value
 
 
 def instantiate_config(
@@ -132,4 +132,4 @@ def _installed_config_type(
         raise ConfigValidationError(
             f"config type must subclass {expected_base.__name__}"
         )
-    return cast(type[Config], value)
+    return value

@@ -96,6 +96,7 @@ def _candidate_wheel(tmp_path: Path) -> Path:
             for name in (
                 "energy.so",
                 "radix.so",
+                "stage_reuse.so",
                 "verifyPortableOutput",
                 "verifyScreen",
                 "LICENSE",

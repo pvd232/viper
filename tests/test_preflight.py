@@ -82,7 +82,8 @@ def test_preflight_reports_in_process_config_validation(
         assert Path.cwd() == caller
         calls.append(values)
         if not valid:
-            Constrained.model_validate({"count": 0})
+            invalid: dict[str, object] = {"count": 0}
+            Constrained.model_validate(invalid)
         return instantiate(path, reference, values, base, **kwargs)
 
     monkeypatch.setattr(preflight, "instantiate_config", validate)

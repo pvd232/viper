@@ -411,7 +411,7 @@ def test_geometry_wire_domain() -> None:
 def test_geometry_depth() -> None:
     """Charge one level each for the dot, tabulation and initial scalar."""
     zero = _literal(Fraction(0))["expression"]
-    cell = zero
+    cell: dict[str, object] = zero
     for _ in range(61):
         cell = dict(op="add", left=cell, right=zero)
     row = dict(op="tabulate", axis=["x"], cells=[cell])
@@ -519,7 +519,7 @@ def test_series_alignment() -> None:
 
 def test_series_depth() -> None:
     """Budget one level per map in addition to count, coordinates and tabulate."""
-    source = _coordinates()
+    source: dict[str, object] = _coordinates()
     zero = _literal(Fraction(0))["expression"]
     for _ in range(61):
         source = dict(op="map", source=source, body=zero)

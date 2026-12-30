@@ -1,7 +1,7 @@
 """Confine framework local-storage access during an MCP request."""
 
 import os
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -18,7 +18,7 @@ def local_scope_root() -> Path | None:
 
 
 @contextmanager
-def scoped_local_resolution(root: Path) -> Iterator[None]:
+def scoped_local_resolution(root: Path) -> Generator[None]:
     """Keep the same local workspace throughout a framework operation."""
     previous = local_scope_root()
     if previous is not None and previous != root:

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import chain, combinations, islice
-from typing import Generic, Self, TypeVar
+from typing import Self
 
 from ._portable_sharing import Address, Graph, Node, Op
 from .evidence import VerificationError
@@ -211,30 +211,27 @@ def _cost(program: Program, prices: Prices, epochs: tuple[int, ...]) -> int:
     return total
 
 
-_Option = TypeVar("_Option")
-
-
 @dataclass(frozen=True, slots=True)
-class Decision(Generic[_Option]):
+class Decision[Option]:
     """Record what actually ran, including its position in the candidate list.
 
     Replay compares the submitted winner with a fresh choice. Deriving the
     submitted index from the costs would mask a worker that used another plan.
     """
 
-    options: tuple[_Option, ...]
+    options: tuple[Option, ...]
     costs: tuple[int, ...]
     winner: int
 
     @classmethod
-    def choose(cls, options: tuple[_Option, ...], costs: tuple[int, ...]) -> Self:
+    def choose(cls, options: tuple[Option, ...], costs: tuple[int, ...]) -> Self:
         """Select the first minimum without dropping repeated candidates."""
         if not options or len(options) != len(costs):
             raise ValueError("expected one cost per candidate")
         return cls(options, costs, costs.index(min(costs)))
 
     @property
-    def selected(self) -> _Option:
+    def selected(self) -> Option:
         """Follow the recorded occurrence, even when two candidates agree."""
         return self.options[self.winner]
 

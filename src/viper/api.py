@@ -17,12 +17,9 @@ from pathlib import Path
 from typing import (
     Annotated,
     Any,
-    Generic,
     Literal,
-    ParamSpec,
     Protocol,
     Self,
-    TypeVar,
     cast,
     get_args,
     get_type_hints,
@@ -328,21 +325,17 @@ class SuccessModel(APIModel):
     warnings: tuple[str, ...] = ()
 
 
-_Op = TypeVar("_Op", bound=OperationName)
-_Payload = TypeVar("_Payload")
-
-
-class Response(SuccessModel, Generic[_Op, _Payload]):
+class Response[Op: OperationName, Payload](SuccessModel):
     """Bind one operation to its typed result."""
 
-    operation: _Op
-    result: _Payload
+    operation: Op
+    result: Payload
 
 
-class StageValidation(SuccessModel, Generic[_Op]):
+class StageValidation[Op: OperationName](SuccessModel):
     """Return the stage kind at the supplied path."""
 
-    operation: _Op
+    operation: Op
     path: Path
     stage_kind: str
 
@@ -383,10 +376,10 @@ class FreezeStagePlanSuccess(SuccessModel):
     publication_path: Path | None = None
 
 
-class RunCompletion(SuccessModel, Generic[_Op]):
+class RunCompletion[Op: OperationName](SuccessModel):
     """Identify the verified attempt and its publication independently of the call."""
 
-    operation: _Op
+    operation: Op
     run_id: RunId
     attempt_id: int = Field(ge=1)
     resolved_run: Path
@@ -414,7 +407,7 @@ class RunCompletion(SuccessModel, Generic[_Op]):
         )
 
     @classmethod
-    def from_execution(cls, operation: _Op, result: RunExecutionResult) -> Self:
+    def from_execution(cls, operation: Op, result: RunExecutionResult) -> Self:
         """Take terminal identity only from the verified execution handoff."""
         attempt = result.record.successful_attempt_id
         assert attempt is not None
@@ -585,10 +578,7 @@ ValidateResolvedStageSuccess = StageValidation[Literal["validate_resolved_stage"
 ValidateStageSuccess = StageValidation[Literal["validate_stage"]]
 
 
-_ModelT = TypeVar("_ModelT", bound=BaseModel)
-
-
-def _load_model(path: Path, model_type: type[_ModelT]) -> _ModelT:
+def _load_model[ModelT: BaseModel](path: Path, model_type: type[ModelT]) -> ModelT:
     """Load one local YAML document through its concrete Pydantic model."""
     return model_type.model_validate(parse_yaml_bytes(path.read_bytes()))
 
@@ -719,8 +709,6 @@ HANDLER_REGISTRY: dict[OperationName, Handler] = {}
 _IMPLEMENTATIONS: dict[OperationName, Handler] = {}
 OPERATION_EFFECTS: dict[OperationName, OperationEffect] = {}
 REQUEST_REGISTRY: dict[OperationName, TypeAdapter[dict[str, Any]]] = {}
-_P = ParamSpec("_P")
-_R = TypeVar("_R", bound=SuccessModel)
 _LOCAL = frozenset({"fetcher", "left_fetcher", "right_fetcher"})
 
 
@@ -792,12 +780,14 @@ class _Operation(Protocol):
     """Preserve keyword completion while exposing the operation's direct value."""
 
     @overload
-    def __call__(
-        self, handler: Callable[_P, Response[_Op, _Payload]], /
-    ) -> Callable[_P, _Payload]: ...
+    def __call__[**P, Op: OperationName, Payload](
+        self, handler: Callable[P, Response[Op, Payload]], /
+    ) -> Callable[P, Payload]: ...
 
     @overload
-    def __call__(self, handler: Callable[_P, _R], /) -> Callable[_P, _R]: ...
+    def __call__[**P, R: SuccessModel](
+        self, handler: Callable[P, R], /
+    ) -> Callable[P, R]: ...
 
 
 def _operation(name: OperationName, effect: OperationEffect) -> _Operation:
@@ -1555,19 +1545,16 @@ def _policy(repositories: frozenset[str]) -> VerificationPolicy:
     return VerificationPolicy(trusted_source_repositories=repositories)
 
 
-_VerifiedT = TypeVar("_VerifiedT")
-
-
-def _verify_document(
+def _verify_document[ModelT: BaseModel, VerifiedT](
     path: Path,
     root: Path | None,
     trusted_source_repositories: frozenset[str],
     operation: OperationName,
-    model: type[_ModelT],
-    verify: Callable[..., _VerifiedT],
+    model: type[ModelT],
+    verify: Callable[..., VerifiedT],
     fetcher: StorageFetcher | None,
     **error_details: Any,
-) -> _VerifiedT:
+) -> VerifiedT:
     """Load and independently verify one saved protocol document."""
     repository_root = _root(root or path.absolute(), operation)
     fetcher = _local_fetcher(repository_root, fetcher)
@@ -2422,27 +2409,112 @@ def result_json_bytes(result: APIModel) -> bytes:
     return f"{result.model_dump_json()}\n".encode()
 
 
-__all__ = sorted(
-    {
-        "APIModel",
-        "SuccessModel",
-        "Response",
-        "ViperFailure",
-        "ViperError",
-        "ErrorCode",
-        "FailureOrigin",
-        "OperationName",
-        "StageInputSelection",
-        "LocalRunPath",
-        "ViperCloudRunReference",
-        "RestoreRequestReference",
-        "dispatch",
-        "result_json_bytes",
-        *(name for name, model in SCHEMA_REGISTRY.items() if model in _MODELS),
-        *(
-            handler.__name__
-            for handler in HANDLER_REGISTRY.values()
-            if handler.__name__ not in ("run_request", "retry_request", "export_run")
-        ),
-    }
-)
+# Keep these names explicit for type checkers. The registry test guards drift.
+__all__ = [
+    "APIModel",
+    "ArtifactPolicySuccess",
+    "ArtifactStatusSuccess",
+    "BuildPaperSuccess",
+    "CapabilitiesSuccess",
+    "CatalogPullSuccess",
+    "CatalogRebuildSuccess",
+    "CatalogScanSuccess",
+    "CatalogTagSuccess",
+    "CatalogTagsSuccess",
+    "CompareRunsSuccess",
+    "EnvDoctorSuccess",
+    "ErrorCode",
+    "ExecuteBenchmarkSuccess",
+    "ExecuteStageSuccess",
+    "ExportPointerSuccess",
+    "ExportRunSuccess",
+    "FailureOrigin",
+    "FinalizeRunSuccess",
+    "FreezeStagePlanSuccess",
+    "InitWorkspaceSuccess",
+    "KnowledgeRefreshSuccess",
+    "KnowledgeSearchSuccess",
+    "LineageSuccess",
+    "LocalRunPath",
+    "OperationName",
+    "PlanDiffSuccess",
+    "PreflightSuccess",
+    "PublicationStatusSuccess",
+    "PublishKnowledgeSuccess",
+    "PublishRunJournalSuccess",
+    "Response",
+    "RestoreRequestReference",
+    "RestoreSuccess",
+    "RetryPublicationSuccess",
+    "RetrySuccess",
+    "RunManySuccess",
+    "RunSuccess",
+    "SaveSuccess",
+    "SchemaSuccess",
+    "SearchArtifactsSuccess",
+    "SearchBenchmarksSuccess",
+    "SearchMeasurementsSuccess",
+    "SearchResultsSuccess",
+    "SearchRunsSuccess",
+    "StageInputSelection",
+    "StatusSuccess",
+    "SuccessModel",
+    "ValidateResolvedStageSuccess",
+    "ValidateRunSpecSuccess",
+    "ValidateStageSuccess",
+    "VerifyBenchmarkSuccess",
+    "VerifyPaperSuccess",
+    "VerifyPointerSuccess",
+    "VerifyRunSuccess",
+    "ViperCloudRunReference",
+    "ViperError",
+    "ViperFailure",
+    "WorkspaceStatusSuccess",
+    "artifact_policy",
+    "artifact_status",
+    "build_paper",
+    "catalog_pull",
+    "catalog_rebuild",
+    "catalog_scan",
+    "catalog_tag",
+    "catalog_tags",
+    "compare_runs",
+    "dispatch",
+    "env_doctor",
+    "execute_benchmark",
+    "execute_stage",
+    "export_pointer",
+    "export_run",
+    "finalize_run",
+    "freeze_stage_plan",
+    "get_capabilities",
+    "get_schema",
+    "init_workspace",
+    "knowledge_refresh",
+    "lineage",
+    "plan_diff",
+    "preflight",
+    "publication_status",
+    "publish_knowledge",
+    "publish_run_journal",
+    "restore_artifacts",
+    "result_json_bytes",
+    "retry_publication",
+    "run_many",
+    "save",
+    "search_artifacts",
+    "search_benchmarks",
+    "search_knowledge",
+    "search_measurements",
+    "search_results",
+    "search_runs",
+    "status",
+    "validate_resolved_stage",
+    "validate_run_spec",
+    "validate_stage",
+    "verify_benchmark",
+    "verify_paper",
+    "verify_pointer",
+    "verify_run",
+    "workspace_status",
+]

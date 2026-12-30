@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
@@ -87,7 +87,7 @@ def ensure_directory_synchronized(path: Path) -> None:
 @contextmanager
 def synchronized_writer(
     path: Path, *, replace_existing: bool = False
-) -> Iterator[BinaryIO]:
+) -> Generator[BinaryIO]:
     """Publish a synchronized stream after its writer completes successfully."""
     if not path.parent.is_dir():
         ensure_directory_synchronized(path.parent)

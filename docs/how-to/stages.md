@@ -377,7 +377,14 @@ result is indexed. Existing specifications that record `reuse="never"` retain
 that policy. After saving a successful verified run, VIPER automatically
 adds its stages to the workspace catalog and retains earlier entries.
 A later run discovers an identical stage through that automatic registration.
-The v5 bound-computation digest identifies the scientific binding independently
+
+If a stage exposes certified results through an output, VIPER executes that
+stage and each direct consumer of that output in the current attempt. This
+also applies on retry, even if the consumer only reads the file. The plan
+determines whether `context.result()` is available before any worker runs.
+Other stages remain eligible for reuse.
+
+The v6 bound-computation digest identifies the scientific binding independently
 of the stage name and storage address. The catalog also requires a matching
 stage name for reuse so measurement ownership remains explicit. A single-file
 input contributes its byte count and SHA-256; a bundle contributes its exact

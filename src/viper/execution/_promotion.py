@@ -243,7 +243,7 @@ def publish_exact_graph(
     for copy in verified:
         _register_verified_copy(store, copy)
     published = tuple(
-        RunFile.model_validate(_copied_file(reference, copies).model_dump())
+        RunFile.from_file(_copied_file(reference, copies))
         for reference in inventory.roots
     )
     terminals = (
@@ -253,10 +253,7 @@ def publish_exact_graph(
             for reference in inventory.supporting_roots
             if isinstance(reference, (RunFile, BenchmarkFile))
         ),
-        *(
-            BenchmarkFile.model_validate(used[location].model_dump())
-            for location, _ in benchmarks
-        ),
+        *(BenchmarkFile.from_file(used[location]) for location, _ in benchmarks),
     )
     register_discovery(
         cloud,

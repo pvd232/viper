@@ -88,7 +88,7 @@ def _execute_program(root: Path) -> subprocess.CompletedProcess[str]:
     return completed
 
 
-@pytest.mark.documentation(("docs/reference/api.md", "python", (0, 10)))
+@pytest.mark.documentation(("docs/reference/api.md", "python", (0, 11)))
 def test_api_reference_authors_and_executes_a_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -105,7 +105,7 @@ def test_api_reference_authors_and_executes_a_run(
     assert result_path.is_file()
     monkeypatch.chdir(root)
     (root / "config").mkdir(exist_ok=True)
-    snippet = python_blocks((ROOT / "docs/reference/api.md").read_text())[10]
+    snippet = python_blocks((ROOT / "docs/reference/api.md").read_text())[11]
     values = {"run_id": result_path.parent.name}
     exec(snippet, values)
     model = artifact(result_path, root=root)
@@ -114,7 +114,7 @@ def test_api_reference_authors_and_executes_a_run(
     assert json.loads(model.read_text())["weight"] == pytest.approx(2, abs=1e-5)
 
 
-@pytest.mark.documentation(("docs/reference/api.md", "python", (11,)))
+@pytest.mark.documentation(("docs/reference/api.md", "python", (12,)))
 def test_api_reference_validates_a_stage_and_discovers_capabilities(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -122,7 +122,7 @@ def test_api_reference_validates_a_stage_and_discovers_capabilities(
     (tmp_path / "stage").mkdir()
     shutil.copy(ROOT / "tests/data/download_stage.yaml", tmp_path / "stage/spec.yaml")
     monkeypatch.chdir(tmp_path)
-    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[11]
+    program = python_blocks((ROOT / "docs/reference/api.md").read_text())[12]
     namespace: dict[str, Any] = {"__name__": "__main__"}
     exec(compile(program, "docs/reference/api.md", "exec"), namespace)
     result = namespace["result"]
@@ -175,11 +175,11 @@ def test_explanation_metric_records_the_printed_measurement(tmp_path: Path) -> N
         "metric": metric,
         "measure": measure,
     }
-    for index in (0, 1):
-        exec(
-            compile(blocks[index], "docs/explanation/how-viper-works.md", "exec"),
-            namespace,
-        )
+    # The metric compiler reads the function's source from its code filename.
+    program = tmp_path / "documented_metric.py"
+    source = "\n\n".join(blocks[:2])
+    program.write_text(source)
+    exec(compile(source, str(program), "exec"), namespace)
     declared = namespace["mse"]
     assert isinstance(declared, MetricDraft)
     assert declared.implementation is namespace["training_mse"]
@@ -259,16 +259,30 @@ def test_release_storage_example_writes_and_reads_exact_bytes(
     assert ArtifactStore(root).read(reference) == b"example"
 
 
+@pytest.mark.documentation(("docs/reference/api.md", "python", (5,)))
+def test_documented_paper_citation() -> None:
+    """Check the example binds the requested field to the selected run."""
+    paper = create_autospec(publication.Paper, instance=True)
+    snippet = python_blocks((ROOT / "docs/reference/api.md").read_text())[5]
+    exec(snippet, {"paper": paper, "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV"})
+    paper.cite.assert_called_once_with(
+        "p7.hold.pearson_delta",
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        metric_id="pearson_delta",
+        field="mean_hold",
+    )
+
+
 @pytest.mark.documentation(
-    ("docs/reference/api.md", "python", (5, 6, 7)),
+    ("docs/reference/api.md", "python", (6, 7, 8)),
     ("docs/engineering/field-provenance.md", "python", (0,)),
 )
 def test_documented_computation_fields() -> None:
     """Run the registered methods, then follow the selected field across stage calls."""
     snippets = python_blocks((ROOT / "docs/reference/api.md").read_text())
     values: dict[str, Any] = {"__name__": __name__}
-    exec(snippets[5], values)
-    exec(snippets[7], values)
+    exec(snippets[6], values)
+    exec(snippets[8], values)
     assert values["prediction_error"](np.array([1, 3]), np.array([0, 2])) == 1
 
     # Only a stage can issue references. Keep a distinct selected field
@@ -278,7 +292,7 @@ def test_documented_computation_fields() -> None:
     fit.assignments.ref = fit.ref.select.return_value
     context.evaluate.side_effect = [fit, values["score"], values["score"]]
     values["context"] = context
-    exec(snippets[6], values)
+    exec(snippets[7], values)
     fit.ref.select.assert_called_once_with("assignments")
     guide = ROOT / "docs/engineering/field-provenance.md"
     exec(python_blocks(guide.read_text())[0], values)

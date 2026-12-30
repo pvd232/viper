@@ -28,7 +28,7 @@ verified run evidence
 Install `viper-provenance==0.7.6b5` from the
 [preview release](https://github.com/pvd232/viper/releases/tag/preview-0.7.6b5).
 Each wheel includes both Lean verifiers and the exact CPU kernels. The
-installation needs Python 3.11 or newer. The packaged binaries run without
+installation needs Python 3.12 or newer. The packaged binaries run without
 a compiler, a Lean installation or a VIPER checkout.
 
 On Linux x86-64 with glibc 2.34 or newer, run
@@ -59,7 +59,7 @@ use application-owned checkpoints. The `gcs`, `hf`, `journal`, `jax`, and
 
 ## Run the CPU quickstart
 
-VIPER requires Python 3.11 or newer. Install [uv](https://docs.astral.sh/uv/getting-started/installation/),
+VIPER requires Python 3.12 or newer. Install [uv](https://docs.astral.sh/uv/getting-started/installation/),
 then clone the current examples and install their locked dependencies:
 
 ```bash

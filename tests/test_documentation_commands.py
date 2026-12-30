@@ -207,7 +207,7 @@ def test_documented_run_commands_execute(
         "path/to/resolved.yaml": str(result.path),
         "path/to/spec.yaml": str(result.path.with_name("spec.yaml")),
         "RUN_PATH": str(result.path),
-        "RUN_ID": str(result.run_id),
+        "RUN_ID": result.run_id,
         "https://github.com/example/my-workspace": REPOSITORY,
         "https://github.com/example/workspace": REPOSITORY,
     }
@@ -272,7 +272,7 @@ def test_documented_run_commands_execute(
             elif arguments[:2] == ["catalog", "retention"]:
                 assert "Artifact policy" in captured.out and "atlas" in captured.out
             else:
-                assert str(result.run_id) in captured.out
+                assert result.run_id in captured.out
                 assert "atlas" in captured.out
 
     atlas = artifact(result.reference, "atlas", stage="download", root=root)
@@ -454,9 +454,7 @@ def test_export_pointer_round_trip_from_real_run(
     snippets = code_blocks((ROOT / "docs/reference/cli.md").read_text(), "bash")
     export, _, destination = snippets[5].partition(" > ")
     command = shlex.split(
-        export.replace("RUN_ID", str(run.run_id)).replace(
-            "train.model", "download.model"
-        )
+        export.replace("RUN_ID", run.run_id).replace("train.model", "download.model")
     )[1:]
     assert main(command) == 0
     raw = capsys.readouterr().out

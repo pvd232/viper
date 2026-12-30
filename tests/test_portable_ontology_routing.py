@@ -447,6 +447,12 @@ def test_complete_library_has_consumer_evidence() -> None:
         "benchmarks.Result",
         "benchmarks.Promotion",
         "benchmarks._Audit",
+        "_cli_render.CliFormatter",
+        "catalog.CatalogResult",
+        "catalog.CatalogScanResult",
+        "publication.MetricCitation",
+        "publication.ResultCitation",
+        "runs.ExternalRun",
     }
     names = {r["name"] for r in cases}
     assert selections <= names

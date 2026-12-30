@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
 from pathlib import Path
-from typing import Any, TypeAlias
+from typing import Any
 
 import numpy as np
 from pydantic import TypeAdapter
@@ -28,8 +28,8 @@ from ._portable_tree import Constant, ScalarInput
 from .evidence import VerificationError
 from .references import _FileIdentity
 
-_Array: TypeAlias = np.ndarray
-_Axis: TypeAlias = tuple[str, ...]
+type _Array = np.ndarray
+type _Axis = tuple[str, ...]
 _SCHEMA = TypeAdapter(tree.Node)
 _OPS = {"add": np.add, "sub": np.subtract, "mul": np.multiply, "div": np.divide}
 
@@ -141,7 +141,7 @@ class _Node:
     width: int = 0
 
 
-_Term: TypeAlias = int | _Node
+type _Term = int | _Node
 
 
 def _bound(x: _Term) -> int:
@@ -1065,9 +1065,9 @@ def _direct(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
         raise ZeroDivisionError("undefined rational expression")
     zeros = None
     if t.op in ("mul", "div"):
-        mask = a == 0
+        mask = np.equal(a, 0)
         if t.op == "mul":
-            mask |= b == 0
+            mask |= np.equal(b, 0)
         if mask.any():
             zeros = mask
     call = partial(_OPS[t.op], a, b)
@@ -1431,7 +1431,13 @@ def _emit(b: _Builder, q: _Ratio, size: int, output: str, arg: Any) -> Program:
             n = np.full(size, n, dtype=dtype)
         d = q.d if isinstance(q.d, int) else terms[1]
         if direct:
-            z = n if isinstance(d, int) and d == 1 else np.divide(n, d)
+            # NumPy 1.x can promote float32 arrays when a Python integer is
+            # large. The lattice bound guarantees exact operands at this width.
+            z = (
+                n.astype(dtype, copy=False)
+                if isinstance(d, int) and d == 1
+                else np.divide(n, d, dtype=dtype)
+            )
             # Every nonzero magnitude is at least 2^-53 in this route.
             # Rational zero has a unique representation even after multiplication.
             if not isinstance(d, int) or any(

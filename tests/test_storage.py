@@ -11,6 +11,7 @@ import pytest
 from pydantic import HttpUrl, ValidationError
 
 import viper.execution._restore as restore_module
+from tests.fixtures import corrupt_cached_file
 from tests.test_verification_acceptance import (
     build_benchmark_fixture,
     build_complete_fixture,
@@ -552,7 +553,7 @@ def test_local_references_survive_an_identical_store_rebuild(tmp_path: Path) -> 
     } == {rebuilt.resolve(reference.stored_at)}
     assert RunFetcher(tmp_path, rebuilt, "").read(reference) == b"model bytes"
 
-    rebuilt.resolve(reference.stored_at).write_bytes(b"wrong bytes")
+    corrupt_cached_file(rebuilt.resolve(reference.stored_at), b"wrong bytes")
     with pytest.raises(VerificationError, match="SHA-256 mismatch"):
         RunFetcher(tmp_path, rebuilt, "").read(reference)
 
@@ -925,7 +926,7 @@ def test_new_execution_checks_a_previously_read_local_file(
 
     getattr(trusted, method)(reference)
     path = trusted.path(reference)
-    path.write_bytes(b"other artifact")
+    corrupt_cached_file(path, b"other artifact")
 
     with pytest.raises(VerificationError, match="SHA-256 mismatch"):
         getattr(trusted, method)(reference)
@@ -1366,7 +1367,7 @@ def test_restore_rejects_corrupt_source_before_publishing_any_destination(
     store, planned = _restore_plan(
         tmp_path, {"artifacts/first.bin": b"first", "artifacts/second.bin": b"second"}
     )
-    store.resolve(planned[1].reference).write_bytes(b"corrupt")
+    corrupt_cached_file(store.resolve(planned[1].reference), b"corrupt")
     with RunFetcher(tmp_path, store, "") as fetcher:
         with pytest.raises(RestoreError, match="recorded identity"):
             _restore_files(fetcher, planned)
@@ -1387,7 +1388,7 @@ def test_restore_cleans_partial_copy_before_publication(
         destination.write(source.read(1))
         if failure == "read":
             raise OSError("interrupted copy")
-        source_path.write_bytes(b"changed")
+        corrupt_cached_file(source_path, b"changed")
 
     monkeypatch.setattr(restore_module.shutil, "copyfileobj", interrupted_copy)
     expected = OSError if failure == "read" else RestoreError

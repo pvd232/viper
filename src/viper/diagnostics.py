@@ -10,11 +10,11 @@ from __future__ import annotations
 import hashlib
 import secrets
 import sys
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 from . import _subprocess as subprocess
 from ._cloud import canonical_json_bytes
@@ -87,7 +87,7 @@ __all__ = [
 
 
 @contextmanager
-def session(*, reuse_workers: bool = False) -> Iterator[None]:
+def session(*, reuse_workers: bool = False) -> Generator[None]:
     """Share file checks and optionally two private workers for one frozen plan."""
     state = _diagnostic_session.Session(reuse_workers)
     token = _diagnostic_session.current.set(state)
@@ -180,13 +180,9 @@ def plan(
     )
 
 
-_Job = TypeVar("_Job", bound=ProtocolModel)
-_Result = TypeVar("_Result")
-
-
-def _run_pair(
-    job: _Job, dispatch: Callable[[_Job], _Result]
-) -> tuple[_Result, _Result]:
+def _run_pair[JobT: ProtocolModel, Result](
+    job: JobT, dispatch: Callable[[JobT], Result]
+) -> tuple[Result, Result]:
     """Launch independent measurement and verification processes concurrently."""
     verification = job.model_copy(update={"purpose": "verification"})
     with ThreadPoolExecutor(max_workers=2) as pool:

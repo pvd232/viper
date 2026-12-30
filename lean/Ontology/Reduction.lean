@@ -206,6 +206,10 @@ def changes : List Reduction := [
 /-- Independently enumerate compiler and API additions since the baseline. The original 624
 declarations and their mandatory reductions remain fixed. -/
 def compiler : List Qualified := [
+  ("_cli_render.py", "CliFormatter"),
+  ("publication.py", "MetricCitation"),
+  ("publication.py", "ResultCitation"),
+  ("runs.py", "ExternalRun"),
   ("catalog.py", "CatalogScanResult"),
   ("catalog.py", "CatalogResult"),
   ("api.py", "_Operation"),

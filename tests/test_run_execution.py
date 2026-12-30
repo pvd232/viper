@@ -15,7 +15,7 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,8 +25,8 @@ from typing import Any, cast
 from unittest.mock import Mock
 from uuid import UUID
 
-import httpx
 import pytest
+from huggingface_hub.utils import httpx as hub_http
 from pydantic import ValidationError
 
 import viper.api as run_api
@@ -36,7 +36,12 @@ from tests._documentation import ROOT, code_blocks
 from tests.fixtures import (
     RECOVERY_PROGRAM,
     MemoryHub,
+    batch_entry,
+    build_application,
+    build_result,
+    corrupt_cached_file,
     discovered_copies,
+    freeze_protocol_plan,
     http_policy,
     http_request,
     hub_handler,
@@ -173,6 +178,7 @@ from viper.references import (
     is_gcs_file,
     is_huggingface_file,
     is_local_file,
+    output_pointer_path,
     resolve_snapshot_file_ref,
     snapshot_for,
     snapshot_location,
@@ -188,7 +194,6 @@ from viper.runs import (
     RunAttempt,
     RunPlan,
     RunResult,
-    RunStageRef,
 )
 from viper.runtime import (
     CUDAComputeSpec,
@@ -206,7 +211,6 @@ from viper.serialization import (
 from viper.stages import (
     ComputationApplication,
     ComputationResult,
-    DownloadApplication,
     StageImplementationRef,
     StageInvocationReceipt,
     TrainApplication,
@@ -238,9 +242,13 @@ RUN_ROOT = f"experiments/example/runs/baseline/{RUN_ID}"
 
 
 @pytest.mark.parametrize("consumer_name", ("original.npz", "bank.npz", "bank"))
-def test_reuse_identity_ignores_the_consumer_filename(consumer_name: str) -> None:
+def test_reuse_identity_ignores_the_consumer_filename(
+    consumer_name: str, tmp_path: Path
+) -> None:
     """Keep the content identity stable when a stored input is renamed."""
     payload = b"saved control program bank"
+    local_path = tmp_path / "original.npz"
+    local_path.write_bytes(payload)
     reference = SnapshotFileRef(
         path="experiments/producer/artifacts/original.npz",
         sha256=hashlib.sha256(payload).hexdigest(),
@@ -250,7 +258,7 @@ def test_reuse_identity_ignores_the_consumer_filename(consumer_name: str) -> Non
     value = VerifiedArtifact(
         data_role=DataRole.TRAIN,
         artifact=artifact,
-        files=(VerifiedSnapshotFile(reference=reference, content=payload),),
+        files=(VerifiedSnapshotFile(reference=reference, local_path=local_path),),
     )
 
     identity = verified_input_identity("control_program_bank", value)
@@ -301,9 +309,8 @@ def test_trusted_source_repositories_reach_run_execution(
     trusted = frozenset({"https://example.com/prior.git"})
     observed: dict[str, object] = {}
 
-    def execute(root: Path, path: Path, **kwargs) -> RunExecutionResult:
+    def execute(root: Path, path: Path, **kwargs) -> None:
         observed.update(root=root, path=path, **kwargs)
-        return RunExecutionResult.model_construct()
 
     monkeypatch.setattr(execution_module, "_run", execute)
     repository_root = Path(__file__).parents[1]
@@ -324,9 +331,8 @@ def test_trusted_source_repositories_reach_retry_execution(
     trusted = frozenset({"https://example.com/prior.git"})
     observed: dict[str, object] = {}
 
-    def retry(root: Path, path: Path, **kwargs) -> RunExecutionResult:
+    def retry(root: Path, path: Path, **kwargs) -> None:
         observed.update(root=root, path=path, **kwargs)
-        return RunExecutionResult.model_construct()
 
     monkeypatch.setattr(execution_module, "_run", retry)
     repository_root = Path(__file__).parents[1]
@@ -484,66 +490,6 @@ def test_failed_attempt_replaces_provisional_document(tmp_path: Path) -> None:
     assert recorded.status == "failed"
     assert recorded.failure == failed.failure
     assert reference.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def freeze_protocol_plan(
-    root: Path,
-    *,
-    stages: tuple[tuple[str, DownloadApplication | TrainApplication], ...],
-    source: GitSource,
-    env: LocalEnvironmentSpec | GCEEnvironmentSpec,
-) -> FrozenPlanFiles:
-    """Publish an already-constructed protocol plan for execution-focused tests."""
-    files: dict[str, bytes] = {}
-    references: list[RunStageRef] = []
-    for stage_id, spec in stages:
-        stage_path = f"{RUN_ROOT}/stages/{stage_id}/spec.yaml"
-        raw = serialize_document(spec)
-        files[stage_path] = raw
-        references.append(
-            RunStageRef(
-                stage_id=stage_id,
-                spec=stage_path,
-                sha256=hashlib.sha256(raw).hexdigest(),
-                bytes=len(raw),
-            )
-        )
-    run = RunPlan(
-        run_id=RUN_ID,
-        experiment_id="example",
-        variant_id="baseline",
-        replicate_id="r1",
-        seed=7,
-        source=source,
-        env=env,
-        reproducibility=reproducibility(),
-        execution_policy="custom",
-        stages=tuple(references),
-        estimator=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
-    )
-    run_path = f"{RUN_ROOT}/spec.yaml"
-    run_raw = serialize_document(run)
-    files[run_path] = run_raw
-    store = ArtifactStore(root)
-    commit = store.snapshot(files).commit
-    paths = tuple(root / path for path in files)
-    for path, raw in zip(paths, files.values(), strict=True):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(raw)
-    return FrozenPlanFiles(
-        run=run,
-        reference=PlanFile.at(
-            sha256=hashlib.sha256(run_raw).hexdigest(),
-            bytes=len(run_raw),
-            stored_at=StoredFile(
-                snapshot=LocalStageResultSnapshotRef(
-                    workspace=store.repository_root, commit=commit
-                ),
-                path=run_path,
-            ),
-        ),
-        files=paths,
-    )
 
 
 @pytest.fixture(autouse=True)
@@ -1115,42 +1061,39 @@ def test_stored_input_reuses_verified_local_payload(
     """Share a verified prior-run file without another input payload copy."""
     root = tmp_path / "project"
     root.mkdir()
-    pointer_raw = b"pointer"
-    pointer_reference = PointerFile.model_construct(
-        kind="artifact_pointer",
-        sha256=hashlib.sha256(pointer_raw).hexdigest(),
-        bytes=len(pointer_raw),
-        stored_at=StoredFile.model_construct(
-            path=(
-                f".viper/pointers/{'a' * 64}/predict/raw_gene_predictions.pointer.yaml"
-            )
+    store = ArtifactStore(root)
+    (published,) = store.resolved_files({"resolved.yaml": b"producer"})
+    run = RunFile.at(
+        sha256=published.sha256, bytes=published.bytes, stored_at=published.stored_at
+    )
+    pointer = ArtifactPointer(
+        run=run,
+        artifact=StageArtifactRef(
+            stage_id="predict", artifact_name="raw_gene_predictions"
         ),
     )
-    stage = TrainApplication.model_construct(
-        file_access="declared",
-        inputs={
-            "reference_predictions": StoredInputRef.model_construct(
-                pointer=pointer_reference,
-                path="inputs/parity/historical_predictions.npz",
-                data_role=DataRole.TRAIN,
-                materialization="attempt_workspace",
-            ),
-            "reference_predictions_copy": StoredInputRef.model_construct(
-                pointer=pointer_reference,
-                path="inputs/parity/historical_predictions_copy.npz",
-                data_role=DataRole.TRAIN,
-                materialization="attempt_workspace",
-            ),
-        },
+    path = output_pointer_path(
+        run_digest=run.sha256,
+        producer_stage_id="predict",
+        output_name="raw_gene_predictions",
     )
-    snapshot = SnapshotFileRef(
-        path="artifact-store/predictions.npz",
-        sha256=hashlib.sha256(b"predictions").hexdigest(),
-        bytes=len(b"predictions"),
+    (saved,) = store.resolved_files({path: serialize_document(pointer)})
+    pointer_reference = PointerFile.at(
+        sha256=saved.sha256, bytes=saved.bytes, stored_at=saved.stored_at
     )
-    cached_predictions = root / ".viper/store/objects/predictions"
-    cached_predictions.parent.mkdir(parents=True)
-    cached_predictions.write_bytes(b"predictions")
+    inputs = {
+        f"reference_predictions{suffix}": StoredInputRef(
+            pointer=pointer_reference,
+            path=f"inputs/parity/historical_predictions{suffix}.npz",
+            data_role=DataRole.TRAIN,
+        )
+        for suffix in ("", "_copy")
+    }
+    (prediction,) = store.resolved_files(
+        {"artifact-store/predictions.npz": b"predictions"}
+    )
+    snapshot = prediction.snapshot_member()
+    cached_predictions = store.resolve(prediction)
     verified = VerifiedArtifact(
         artifact=ResolvedSingleFileArtifact(
             relative_path="historical_predictions.npz",
@@ -1164,17 +1107,10 @@ def test_stored_input_reuses_verified_local_payload(
         ),
         data_role=DataRole.TRAIN,
     )
-    producer_run = RunFile.model_construct(
-        kind="resolved_run", sha256="b" * 64, bytes=1
-    )
-    monkeypatch.setattr(
-        "viper.execution._materialization.parse_yaml_bytes",
-        lambda raw: ArtifactPointer.model_construct(
-            run=producer_run,
-            artifact=StageArtifactRef(
-                stage_id="predict", artifact_name="raw_gene_predictions"
-            ),
-        ),
+    producer = StageResultRef(
+        stage_id="predict",
+        snapshot=store.snapshot({"stages/predict/resolved.yaml": b"producer"}),
+        resolved_spec=snapshot_file("stages/predict/resolved.yaml", b"producer"),
     )
     verified_runs = []
     monkeypatch.setattr(
@@ -1183,39 +1119,25 @@ def test_stored_input_reuses_verified_local_payload(
     )
     monkeypatch.setattr(
         "viper.execution._materialization.verify_producer_artifact",
-        lambda *args, **kwargs: (
-            StageResultRef.model_construct(
-                stage_id="predict",
-                snapshot=LocalStageResultSnapshotRef.model_construct(),
-                resolved_spec=snapshot,
-            ),
-            verified,
-        ),
+        lambda *args, **kwargs: (producer, verified),
     )
     workspace = AttemptWorkspace.create(root / ".viper/workspaces", RUN_ID, 2)
 
-    class Fetcher:
-        """Supply the resolved pointer through the verified-read interface."""
-
-        def __call__(self, location: object) -> bytes:
-            return pointer_raw
-
-        def read(self, reference: object) -> bytes:
-            return pointer_raw
-
-    _, paths, _, _, _ = resolve_inputs(
-        root,
-        workspace,
-        RUN_ID,
-        2,
-        "evaluate",
-        stage,
-        {},
-        {},
-        {},
-        Fetcher(),  # type: ignore[arg-type]
-        VerificationPolicy(trusted_source_repositories=frozenset()),
-    )
+    with RunFetcher(root, store, REPOSITORY) as fetcher:
+        _, paths, _, _, _ = resolve_inputs(
+            root,
+            workspace,
+            RUN_ID,
+            2,
+            "evaluate",
+            inputs,
+            {},
+            {},
+            {},
+            fetcher,
+            VerificationPolicy(trusted_source_repositories=frozenset()),
+            file_access="declared",
+        )
 
     assert paths["reference_predictions"] == cached_predictions
     assert paths["reference_predictions_copy"] == cached_predictions
@@ -1236,59 +1158,43 @@ def test_future_input_materializes_verified_producer_snapshot(
     root = tmp_path / "project"
     root.mkdir()
     workspace = AttemptWorkspace.create(root / ".viper/workspaces", RUN_ID, 1)
-    artifact_path = "experiments/example/runs/base/run/artifacts/build/data/data.bin"
-    artifact_file = SnapshotFileRef(
-        path=artifact_path,
-        sha256=hashlib.sha256(b"rebuilt").hexdigest(),
-        bytes=len(b"rebuilt"),
-    )
-    artifact = ResolvedSingleFileArtifact(
-        relative_path="data.bin",
-        file=artifact_file,
-    )
+    store = ArtifactStore(root)
+    producer_spec = build_application("build")
+    producer, producer_result = build_result(store, producer_spec, {"data": b"rebuilt"})
+    artifact = producer_result.artifacts["data"]
+    assert isinstance(artifact, ResolvedSingleFileArtifact)
+    artifact_path = artifact.file.path
+    artifact_file = artifact.file
+    local_path = tmp_path / "producer.bin"
+    local_path.write_bytes(b"rebuilt")
     verified = VerifiedArtifact(
         artifact=artifact,
-        files=(VerifiedSnapshotFile(reference=artifact_file, content=b"rebuilt"),),
+        files=(VerifiedSnapshotFile(reference=artifact_file, local_path=local_path),),
         data_role=DataRole.TRAIN,
     )
-    producer = StageResultRef.model_construct(
-        stage_id="build",
-        snapshot=LocalStageResultSnapshotRef.model_construct(),
-        resolved_spec=artifact_file,
-    )
-    stage = TrainApplication.model_construct(
-        file_access="declared",
-        inputs={
-            "data": StageArtifactRef(stage_id="build", artifact_name="data"),
-        },
-    )
-    producer_spec = SimpleNamespace(
-        outputs={
-            "data": OutputSpec.model_construct(
-                path=artifact_path,
-                data_role=DataRole.TRAIN,
-            )
-        }
-    )
-    producer_result = SimpleNamespace(artifacts={"data": artifact})
+    inputs = {
+        "data": StageArtifactRef(stage_id="build", artifact_name="data"),
+    }
     monkeypatch.setattr(
         "viper.execution._materialization.verify_snapshot_artifact",
         lambda *args, **kwargs: verified,
     )
 
-    _, paths, _, _, _ = resolve_inputs(
-        root,
-        workspace,
-        RUN_ID,
-        1,
-        "train",
-        stage,
-        {"build": producer},
-        {"build": producer_result},  # type: ignore[dict-item]
-        {"build": producer_spec},  # type: ignore[dict-item]
-        SimpleNamespace(),  # type: ignore[arg-type]
-        VerificationPolicy(trusted_source_repositories=frozenset()),
-    )
+    with RunFetcher(root, store, REPOSITORY) as fetcher:
+        _, paths, _, _, _ = resolve_inputs(
+            root,
+            workspace,
+            RUN_ID,
+            1,
+            "train",
+            inputs,
+            {"build": producer},
+            {"build": producer_result},
+            {"build": producer_spec},
+            fetcher,
+            VerificationPolicy(trusted_source_repositories=frozenset()),
+            file_access="declared",
+        )
 
     assert paths["data"] == root / artifact_path
     assert paths["data"].read_bytes() == b"rebuilt"
@@ -1300,44 +1206,16 @@ def test_stage_does_not_materialize_unused_bound_input(
 ) -> None:
     """Bind both exact producer values, but restore only the opened value."""
     store = ArtifactStore(tmp_path)
-    snapshot = store.snapshot(
-        {
-            "artifacts/build/used.bin": b"used",
-            "artifacts/build/unused.bin": b"unused",
-            "stages/build/resolved.yaml": b"receipt",
-        }
-    )
-    members = {file.path: file for file in store.snapshot_files(snapshot)}
-    producer = StageResultRef(
-        stage_id="build",
-        snapshot=snapshot,
-        resolved_spec=members["stages/build/resolved.yaml"],
-    )
     names = ("used", "unused")
-    artifacts = {
-        name: ResolvedSingleFileArtifact(
-            relative_path=f"{name}.bin",
-            file=members[f"artifacts/build/{name}.bin"],
-        )
-        for name in names
-    }
-    missing = resolve_snapshot_file_ref(snapshot, artifacts["unused"].file)
+    spec = build_application("build", outputs=names)
+    producer, result = build_result(store, spec, {"used": b"used", "unused": b"unused"})
+    unused_artifact = result.artifacts["unused"]
+    assert isinstance(unused_artifact, ResolvedSingleFileArtifact)
+    missing = resolve_snapshot_file_ref(producer.snapshot, unused_artifact.file)
     store.resolve(missing).unlink()
-    stage = TrainApplication.model_construct(
-        inputs={
-            name: StageArtifactRef(stage_id="build", artifact_name=name)
-            for name in names
-        },
-        file_access="unrestricted",
-    )
-    spec = SimpleNamespace(
-        outputs={
-            name: OutputSpec.model_construct(
-                path=artifact.file.path, data_role=DataRole.TRAIN
-            )
-            for name, artifact in artifacts.items()
-        }
-    )
+    inputs = {
+        name: StageArtifactRef(stage_id="build", artifact_name=name) for name in names
+    }
     workspace = AttemptWorkspace.create(tmp_path / ".viper/workspaces", RUN_ID, 1)
     with RunFetcher(tmp_path, store, REPOSITORY) as fetcher:
         observed = Mock(wraps=fetcher.path)
@@ -1348,12 +1226,13 @@ def test_stage_does_not_materialize_unused_bound_input(
             RUN_ID,
             1,
             "train",
-            stage,
+            inputs,
             {"build": producer},
-            {"build": SimpleNamespace(artifacts=artifacts)},  # type: ignore[dict-item]
-            {"build": spec},  # type: ignore[dict-item]
+            {"build": result},
+            {"build": spec},
             fetcher,
             VerificationPolicy(trusted_source_repositories=frozenset()),
+            file_access="unrestricted",
         )
         assert not paths
         assert set(references) == set(names)
@@ -1460,28 +1339,20 @@ def test_run_many_retains_one_result_per_plan(
         assert stages == {}
 
     monkeypatch.setattr(_batch, "enroll_plan_inputs", admit)
-    plan = PlanFile.model_construct(
-        kind="run_spec",
-    )
-    monkeypatch.setattr(_batch, "_check_batch_plan", lambda *args: (plan, {}))
-    paths = tuple(tmp_path / f"{name}.yaml" for name in ("first", "second", "third"))
     run_ids = (
         "01ARZ3NDEKTSV4RRFFQ69G5FAV",
         "01ARZ3NDEKTSV4RRFFQ69G5FAW",
         "01ARZ3NDEKTSV4RRFFQ69G5FAX",
     )
-    specs = {
-        path: RunPlan.model_construct(
-            run_id=run_id,
-            variant_id="baseline",
-            replicate_id=f"replicate_{index}",
-        )
-        for index, (path, run_id) in enumerate(zip(paths, run_ids, strict=True), 1)
-    }
+    results = dict(
+        batch_entry(tmp_path, run_id, f"replicate_{i}")
+        for i, run_id in enumerate(run_ids, 1)
+    )
+    paths = tuple(results)
     monkeypatch.setattr(
         _batch,
-        "_load_run_spec",
-        lambda root, path: (path, specs[path]),
+        "_check_batch_plan",
+        lambda root, path, spec, plan: (results[path].record.spec, {}),
     )
     lock = threading.Lock()
     active = 0
@@ -1489,7 +1360,7 @@ def test_run_many_retains_one_result_per_plan(
 
     def execute(root: Path, path: Path, **kwargs) -> RunExecutionResult:
         nonlocal active, maximum
-        assert kwargs["plan"] is plan
+        assert kwargs["plan"] is results[path].record.spec
         assert kwargs["trusted_source_repositories"] == trusted
         with lock:
             active += 1
@@ -1499,10 +1370,7 @@ def test_run_many_retains_one_result_per_plan(
             active -= 1
         if path == paths[1]:
             raise RunError("planned failure")
-        return RunExecutionResult.model_construct(
-            path=path.with_suffix(".resolved.yaml"),
-            journal_path=path.with_suffix(".jsonl"),
-        )
+        return results[path]
 
     monkeypatch.setattr(_batch, "execute_run", execute)
 
@@ -1516,6 +1384,12 @@ def test_run_many_retains_one_result_per_plan(
         "succeeded",
     )
     assert tuple(item.run_spec_path for item in continued.runs) == paths
+    assert tuple(item.run_id for item in continued.runs) == run_ids
+    assert tuple(item.result for item in continued.runs) == (
+        results[paths[0]],
+        None,
+        results[paths[2]],
+    )
 
     stopped = _batch.run_many(
         tmp_path,
@@ -1556,9 +1430,7 @@ def test_run_many_retains_one_result_per_plan(
         elif path == paths[1]:
             assert started.wait(timeout=10)
             raise RunError("planned concurrent failure")
-        return RunExecutionResult.model_construct(
-            path=path.with_suffix(".resolved.yaml")
-        )
+        return results[path]
 
     monkeypatch.setattr(_batch, "wait", wait_with_release)
     monkeypatch.setattr(_batch, "execute_run", execute_with_pending_run)
@@ -2205,7 +2077,7 @@ def test_graph_companion_requires_membership_and_checked_bytes(
         else:
             member = store.snapshot_files(snapshot)[0]
             path = store.resolve(resolve_snapshot_file_ref(snapshot, member).stored_at)
-            path.write_bytes(b"CORRUPT!")
+            corrupt_cached_file(path, b"CORRUPT!")
             with pytest.raises(
                 RunPromotionError, match="source run graph is unavailable"
             ):
@@ -2666,7 +2538,7 @@ def test_transitive_source_admission_precedes_payload_access(
             path.unlink()
 
     @contextmanager
-    def consumer_draft() -> Iterator[RunPlanDraft]:
+    def consumer_draft() -> Generator[RunPlanDraft]:
         """Freeze the currently imported two-hop dependency closure."""
         with load_module(root / "consumer.py", root=root) as (module, _):
             yield plan(
@@ -3311,7 +3183,7 @@ def test_retry_setup_failure_releases_run_lock(tmp_path: Path) -> None:
     stored_at = failed.record.attempts[-1].stored_at
     assert is_local_file(stored_at)
     stored_attempt = ArtifactStore(root).resolve(stored_at)
-    stored_attempt.write_bytes(stored_attempt.read_bytes() + b"\n")
+    corrupt_cached_file(stored_attempt, stored_attempt.read_bytes() + b"\n")
 
     for _ in range(2):
         with pytest.raises(RunAdmissionError, match="attempt.identity") as rejected:
@@ -3822,7 +3694,7 @@ def test_verified_reuse_skips_stage_process(
                     {
                         "workspace": str(root),
                         "source_key": document_digest(item.run),
-                        "run_id": str(item.run_id),
+                        "run_id": item.run_id,
                         "terminal_path": item.run.stored_at.path,
                     }
                 )
@@ -4045,7 +3917,7 @@ def test_republication_preserves_files_and_follows_new_references(
     inventory = PromotionInventory(roots=(case.selected,), required_files={})
     before = case.cloud.provider.uploads.copy()
     destination = ViperCloudDestination(owner="machina", workspace="models")
-    with httpx.Client(transport=httpx.MockTransport(responses)) as client:
+    with hub_http.Client(transport=hub_http.MockTransport(responses)) as client:
         monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
         with (
             RunFetcher(tmp_path, ArtifactStore(tmp_path), REPOSITORY) as fetcher,
@@ -4142,7 +4014,7 @@ def test_republication_obeys_resource_limits(
         HuggingFaceRepository(repository="owner/additional", repo_type="dataset"),
         provider=provider,
     )
-    client = httpx.Client(transport=httpx.MockTransport(api.response))
+    client = hub_http.Client(transport=hub_http.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     monkeypatch.setattr(
         "viper.huggingface._configure_transfer_network", lambda connections: None
@@ -4268,7 +4140,7 @@ def test_republication_rejects_changed_manifest_identity(
     )
     monkeypatch.setattr(provider, "_download", api.download)
     cloud = ViperCloud(tmp_path, repository, provider=provider)
-    client = httpx.Client(transport=httpx.MockTransport(api.response))
+    client = hub_http.Client(transport=hub_http.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     monkeypatch.setattr(ViperCloud, "for_reference", lambda *args: cloud)
     store = ArtifactStore(tmp_path)
@@ -4407,7 +4279,7 @@ def test_copy_worker_resumes_and_restores_a_model(
     monkeypatch.setattr(
         "viper.huggingface._configure_transfer_network", lambda connections: None
     )
-    client = httpx.Client(transport=httpx.MockTransport(api.response))
+    client = hub_http.Client(transport=hub_http.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     original_raw = ArtifactStore(case.root).read(case.selected.stored_at)
     (another,) = ArtifactStore(case.root).resolved_files(

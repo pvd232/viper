@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import tomllib
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal
 
 from pydantic import (
     Field,
@@ -66,7 +65,7 @@ from ._offload import (
 from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
 from ._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from ._storage_registry import StorageRegistry
-from ._verified_cache import VerifiedObjectCache
+from ._verified_cache import VerifiedObjectCache, install_readonly, protect_cached_file
 from .artifact_values import ResolvedSingleFileArtifact
 from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationError
@@ -93,8 +92,6 @@ from .repository import PathError, find_root, resolve_path
 from .serialization import document_digest, synchronize_directory, write_synchronized
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
-_Record = TypeVar("_Record")
-_Terminal = TypeVar("_Terminal", RunFile, BenchmarkFile)
 
 
 class LocalStoreError(RuntimeError):
@@ -238,13 +235,13 @@ class ArtifactStore:
         """
         return _records.Records.transaction(self.registry, write=write)
 
-    def read_record(
+    def read_record[Record](
         self,
         ref: _records.ArtifactRef,
-        expected: type[_Record],
+        expected: type[Record],
         *,
         producer: _records.ArtifactRef | None = None,
-    ) -> _Record:
+    ) -> Record:
         """Authenticate a record's type and optional producer in one read.
 
         Use metrics.load(ref) to recover a measurement and its numerical evidence.
@@ -303,9 +300,9 @@ class ArtifactStore:
             self._discovery_clients = tuple(clients)
         return self._discovery_clients
 
-    def discover_terminal(
-        self, path: RelPath, model: type[_Terminal]
-    ) -> _Terminal | None:
+    def discover_terminal[Terminal: (RunFile, BenchmarkFile)](
+        self, path: RelPath, model: type[Terminal]
+    ) -> Terminal | None:
         """Find the original reference for a run or benchmark result."""
         if terminal_type(path) is not model:
             raise VerificationError("discovery terminal path is invalid")
@@ -547,7 +544,7 @@ class ArtifactStore:
             self.hold(reference)
             source = sources[member.path]
             if isinstance(source, bytes):
-                path = self._objects.verified_path(reference)
+                path = self._objects.lookup(reference)
                 if path is None:
                     self._objects.write(reference, source)
                     path = self._objects.path(reference)
@@ -647,21 +644,20 @@ class ArtifactStore:
         VerifiedObjectCache.verify_path(reference, original_path)
         if original_path.is_relative_to(self.repository_root):
             relative = original_path.relative_to(self.repository_root).as_posix()
-            if any(
-                alias.path == relative and not alias.retired
-                for alias in record.locations.get(member.path, ())
-            ):
+            for alias in record.locations.get(member.path, ()):
+                if alias.path != relative or alias.retired:
+                    continue
+                if alias.custody == "cache" and protect_cached_file(
+                    reference, original_path
+                ):
+                    self.registry.record_materialization(member, original_path)
                 self.record_path(reference, original_path)
                 return original_path
-        installed = self._objects.verified_path(reference)
+        installed = self._objects.lookup(reference)
         if installed is None:
             temporary = self._objects.temporary_path(reference)
             try:
-                try:
-                    os.link(original_path, temporary)
-                except OSError:
-                    shutil.copyfile(original_path, temporary)
-                    VerifiedObjectCache.verify_path(reference, temporary)
+                install_readonly(reference, original_path, temporary)
                 installed = self._objects.adopt_verified_path(reference, temporary)
             finally:
                 temporary.unlink(missing_ok=True)
@@ -996,7 +992,10 @@ class ArtifactStore:
                     if as_bytes
                     else VerifiedObjectCache.verify_path(reference, path)
                 )
-                if observed != alias.observed_stat and record is not None:
+                replaced = alias.custody == "cache" and protect_cached_file(
+                    reference, path
+                )
+                if replaced or (observed != alias.observed_stat and record is not None):
                     self.registry.record_materialization(
                         member, path, custody=alias.custody
                     )
@@ -1014,7 +1013,7 @@ class ArtifactStore:
             and not self.task_owned_cache
             else self.downloads
         )
-        cached = cache.read(reference) if as_bytes else cache.verified_path(reference)
+        cached = cache.read(reference) if as_bytes else cache.lookup(reference)
         if cached is not None:
             if not self.task_owned_cache and record is not None:
                 self.registry.record_materialization(
@@ -1289,7 +1288,7 @@ def _publish_git_sources(root: Path, session: PublicationSession) -> None:
             continue
         if git_proof_backing(store.registry, proof) is not None:
             continue
-        path = store._objects.verified_path(reference)
+        path = store._objects.lookup(reference)
         if path is None:
             raise VerificationError(
                 "verified Git source disappeared before publication"
@@ -1400,7 +1399,7 @@ def import_publication_copies(
                 # Separate from retention's shared reader locks, so readers of
                 # independent payloads can progress while this one is materialized.
                 with file_lock(lock):
-                    installed = store._objects.verified_path(original)
+                    installed = store._objects.lookup(original)
                     if installed is not None and not reuse:
                         if (
                             cloud.provider.verify_reusable_file(

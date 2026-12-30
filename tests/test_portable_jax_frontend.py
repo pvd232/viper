@@ -80,8 +80,14 @@ def test_stale_specialization():
     }
     plan = portable.compile(report, **groups)
     assert plan.route == "portable"
-    with jax.enable_x64(not jax.config.x64_enabled), pytest.raises(VerificationError):
-        portable.evaluate(plan)
+    # The locked JAX versions expose different context managers for this flag.
+    original = jax.config.read("jax_enable_x64")
+    try:
+        jax.config.update("jax_enable_x64", not original)
+        with pytest.raises(VerificationError):
+            portable.evaluate(plan)
+    finally:
+        jax.config.update("jax_enable_x64", original)
 
 
 @pytest.mark.parametrize(

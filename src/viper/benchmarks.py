@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from fractions import Fraction
@@ -196,7 +196,7 @@ class _Audit:
         return Member(
             plan.run.run_id,
             plan.run.seed,
-            str(ref.stored_at.path),
+            ref.stored_at.path,
             ref.sha256,
             spec.sha256,
             plan.benchmark.benchmark_id,
@@ -273,7 +273,7 @@ class _Audit:
 @contextmanager
 def _audit(
     root: Path | None, trusted_source_repositories: frozenset[str] | None
-) -> Iterator[_Audit]:
+) -> Generator[_Audit]:
     """Confine implicit trust to local history in the active workspace."""
     policy, local = run_source_policy(None, trusted_source_repositories)
     if local is not None:

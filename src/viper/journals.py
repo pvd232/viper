@@ -478,9 +478,7 @@ def publish_run_journal(
     reference = ArtifactStore(root).resolved_files(
         {path.relative_to(root).as_posix(): raw}
     )[0]
-    run = RunFile.at(
-        sha256=reference.sha256, bytes=reference.bytes, stored_at=reference.stored_at
-    )
+    run = RunFile.from_file(reference)
     return publish_completed_journal(root, run, verified)
 
 
