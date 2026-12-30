@@ -105,7 +105,9 @@ notes from the completed result. Run completion invokes capture automatically;
 | `input()` | `ExternalInputDraft` or `InputBinding` | Name a local file with `path=`, or an upstream artifact with `source=`. |
 | `download()` | `StageDraft` | Declare a runner-owned HTTP retrieval stage. |
 | `stage()` | `StageDraft` | Connect a decorated function to config, inputs, outputs, metrics, an objective, and an optional input-root policy. |
-| `factor()` | `FactorDraft` | Declare the permitted levels of one experimental factor. |
+| `factor(levels=("small", "large"))` | `FactorDraft` | Declare the ordered levels of one experimental factor. |
+| `factor("width", levels={"small": 64, "large": 128})` | `Factor[int]` | Bind values to levels. Pass `.declaration()` to the matrix and use `.select(levels)` to read the selected value. |
+| `Param[T]` | Field annotation | In a Pydantic model generic over `Phase`, the `Draft` specialization validates every factor level against `T`. The default specialization accepts only concrete values of type `T`. |
 | `FactorDraft.level()` | `tuple[FactorId, LevelId]` | Select a permitted level while retaining its factor's name. |
 | `matrix()` | `tuple[VariantDraft, ...]` | Build one variant for every factor-level combination. |
 | `variant()` | `VariantDraft` | Declare one reusable stage graph and estimator artifact. |
@@ -242,6 +244,12 @@ Download stage. Execution calls `verify_download_source_closure()` before stage 
 or process startup and retains its `DownloadSourceClosureReceipt` in the resolved stage
 record. The walk reads the immutable provenance receipts; payload checks belong
 to artifact verification.
+
+When calling `verify_download_source_closure()` directly, pass the consuming
+stage ID as the first argument. Use `run_id=run.run_id` and `attempt_id` to
+identify the attempt. Supply `declared_inputs=stage.inputs` from the plan and
+`resolved_inputs` from that attempt. The verifier checks that the input names
+match before tracing each binding to its source.
 
 The [download-and-training program](../../examples/download_training.py) enables
 this policy. [Declared file access](../how-to/stages.md#enforce-declared-file-access)
@@ -934,6 +942,15 @@ knowledge records. Journal parsing and encoding belong to publication.
 | `viper.test_impact` | Repository-neutral selection from source declarations to observing tests |
 | `viper.gcs` | Google Cloud Storage provider and publish-restore probing |
 | `viper.huggingface` | Hugging Face repository provider |
+
+### Custom readers for verification
+
+The default reader in `viper.api.verify_run()` supplies verified local paths.
+Custom fetchers can return bytes for metadata. When verification reaches a
+stage artifact or a captured input, the fetcher must also implement
+`path(reference: ResolvedFileRef) -> Path`. Verify the file's digest and size
+against the reference before returning the path. Keep that file available for
+the lifetime of any returned verification evidence.
 
 ## ViperCloud
 

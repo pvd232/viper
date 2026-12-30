@@ -1599,7 +1599,7 @@ private def m__verification____init__ : Module :=
 
 private def m__verification__attempt : Module :=
   ⟨"_verification/attempt.py", [
-
+    ⟨"_StageSnapshot", .implementation, ["Protocol"], [], ["stage_id", "snapshot"]⟩
   ], ["_verify_effective_env", "_verify_declared_file_access", "_verify_invocations", "verify_download_retrieval", "verify_download_identities", "verify_input_application", "verify_producer_binding", "verify_stage_application", "verify_attempt_stages", "verify_attempt_journal", "interrupted_metric_stage", "stage_metric_records", "_verify_measurement_stream", "require_stage_measurements", "_verify_stage_dependencies", "_read_measurements", "_stage_links", "_verify_completeness", "_verify_logs", "verify_attempt_files", "verify_measurement_stage_times", "verify_external_inputs"]⟩
 
 private def m__verification__diagnostic : Module :=
@@ -1979,11 +1979,14 @@ private def m_authoring : Module :=
       ⟨"reproducibility", .definition, (.name "RuntimeSpec"), none⟩,
       ⟨"execution_policy", .definition, (.name "ExecutionMode"), (some "Field(description='Policy selected during authoring')")⟩
     ], []⟩,
-    ⟨"_Resolved", .representation, [], [], []⟩,
-    ⟨"Draft", .representation, [], [], []⟩,
-    ⟨"Factor", .definition, ["FactorDraft", "Draft", "Generic[_Value]"], [
-      ⟨"values", .arguments, (.specialize "tuple" [(.name "_Value"), (.name "...")]), none⟩
-    ], []⟩,
+    ⟨"_Resolved", .value, [], [], []⟩,
+    ⟨"Draft", .value, [], [], []⟩,
+    ⟨"Factor", .definition, ["BaseModel", "Draft", "Generic[_Value]"], [
+      ⟨"factor_id", .definition, (.name "FactorId"), none⟩,
+      ⟨"levels", .definition, (.specialize "Annotated" [(.specialize "Mapping" [(.name "LevelId"), (.name "_Value")]), (.name "Field(min_length=2)"), (.name "AfterValidator(MappingProxyType)"), (.name "PlainSerializer(lambda levels: dict(levels))")]), none⟩
+    ], ["declaration", "select", "__bool__"]⟩,
+    ⟨"_ParamSchema", .implementation, [], [], ["__get_pydantic_core_schema__"]⟩,
+    ⟨"Param", .definition, [], [], ["__class_getitem__"]⟩,
     ⟨"FrozenPlanFiles", .value, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunPlan"), (some "Field(description='Compiled run specification saved by freezing.')")⟩,
       ⟨"reference", .value, (.name "PlanFile"), (some "Field(description='Immutable reference to the saved run specification.')")⟩,
@@ -1991,7 +1994,7 @@ private def m_authoring : Module :=
       ⟨"publication_path", .value, (.either (.name "Path") (.name "None")), (some "Field(default=None, description='Durable publication operation for the saved plan.')")⟩
     ], ["stage_path"]⟩,
     ⟨"StageSelectionError", .failure, ["ValueError"], [], []⟩
-  ], ["_python_source", "_callable_reference", "_config_reference", "_freeze_http", "_new_run_id", "factor", "matrix", "variant", "replicate", "experiment_version_id", "_named_drafts", "experiment", "_resolve_plan_environment", "plan", "_spec_path", "_freeze_input", "_freeze_output", "_freeze_stage", "input", "input", "input", "input", "_stage_inputs", "download", "stage", "_compile_metric", "_compile_metrics", "_compile_variant", "_compile_plan", "_compile_graph", "freeze_run_plan", "_save_compiled_plan", "_stage_output", "freeze_stage_plan", "expand"]⟩
+  ], ["_python_source", "_callable_reference", "_config_reference", "_freeze_http", "_new_run_id", "factor", "factor", "factor", "matrix", "variant", "replicate", "experiment_version_id", "_named_drafts", "experiment", "_resolve_plan_environment", "plan", "_spec_path", "_freeze_input", "_freeze_output", "_freeze_stage", "input", "input", "input", "input", "_stage_inputs", "download", "stage", "_compile_metric", "_compile_metrics", "_compile_variant", "_compile_plan", "_compile_graph", "freeze_run_plan", "_save_compiled_plan", "_stage_output", "freeze_stage_plan", "expand"]⟩
 
 private def m_benchmark : Module :=
   ⟨"benchmark.py", [

@@ -103,7 +103,11 @@ prior-run `StoredInputRef` producers, and exact stage-reuse sources. It rejects
 agree. The walk reads the selected receipt branch. Payload and unrelated-stage
 verification belong to their own checks. The retained `DownloadSourceClosureReceipt` records
 every visited node and edge plus the Download roots for each direct consumer input.
-Terminal run verification repeats the receipt walk and rejects a substituted receipt.
+Intermediate edges share the input node identified by the producing stage's
+receipt digest. Only the stage being checked uses `receipt:current`.
+Terminal verification rebuilds the full graph. It also accepts the exact earlier
+v1 encoding, where an intermediate input had separate nodes for incoming and
+outgoing edges. Combining the two encodings in one receipt fails verification.
 
 ## File references
 

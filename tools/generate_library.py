@@ -971,22 +971,33 @@ def review(
     publication = previous[:-56][-len(publication_keys) :]
     if {(p, n) for p, n, *_ in publication} != publication_keys:
         raise ValueError("changed catalog and publication decision coverage")
+    factor_keys = {
+        ("authoring.py", "_Resolved"),
+        ("authoring.py", "Draft"),
+        ("authoring.py", "Factor"),
+        ("authoring.py", "_ParamSchema"),
+        ("authoring.py", "Param"),
+    }
+    before_publication = previous[:-56][: -len(publication_keys)]
+    if {(p, n) for p, n, *_ in before_publication[-len(factor_keys) :]} != factor_keys:
+        raise ValueError("changed typed factor decision coverage")
     compiler = {(p, n) for p, n, *_ in previous[-56:]}
     additions = "\n".join(f"{p}:{n}" for p, n in sorted(compiler))
     if hashlib.sha256(additions.encode()).hexdigest() != (
         "fd0d422b839b68cbb8729e6b34b8347593de255a6e3a0d8236a73f5eb4d28631"
     ):
         raise ValueError("changed compiler decision coverage")
-    # The saved input retains its original inventory position. Its read view
-    # and the completed-run output lookup each require a separate witness.
+    # Keep the original saved input in place. Its read view, completed-run
+    # output lookup and captured input snapshot each have separate witnesses.
     artifact_keys = {
+        ("_verification/attempt.py", "_StageSnapshot"),
         ("benchmark.py", "_SavedInput"),
         ("artifact_values.py", "Artifact"),
         ("execution/results.py", "_RunOutputs"),
     }
     historical = ("benchmark.py", "RunArtifactDraft")
     if not artifact_keys <= extra or historical in extra:
-        raise ValueError("changed saved output decision coverage")
+        raise ValueError("changed artifact decision coverage")
     original = (
         extra
         - compiler
@@ -995,6 +1006,7 @@ def review(
         - storage_keys
         - authoring_keys
         - publication_keys
+        - factor_keys
     ) | {historical}
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(original))
     expected = "6cc327c4a8ba915a57c28848a55dcfa299e0d1ef88d500226b634a91bf78eb64"

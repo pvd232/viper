@@ -881,6 +881,19 @@ def group4 : List Boundary := [
 /-- Compiler and API additions retain a separate, ordered inventory. The original
 four cohorts keep their own decision coverage and their original digest. -/
 def compiler : List Boundary := [
+  ⟨"_verification/attempt.py", "_StageSnapshot", "stage_id", "Reject a captured input from a different stage in the same snapshot",
+    test "train" "other" (fun stage => "inputs/" ++ stage ++ "/dataset.bin" == "inputs/train/dataset.bin")⟩,
+  ⟨"authoring.py", "_Resolved", "@marker", "Require concrete values in the default configuration phase",
+    test "resolved" "draft" (· == "resolved")⟩,
+  ⟨"authoring.py", "Draft", "@marker", "Permit a factor binding only in a draft configuration",
+    test "draft" "resolved" (· == "draft")⟩,
+  ⟨"authoring.py", "Factor", "select", "Select the value bound to a named level independently of level order",
+    test [("wide",256),("narrow",64)] [("wide",64),("narrow",256)]
+      (fun levels => levels.lookup "wide" == some 256)⟩,
+  ⟨"authoring.py", "_ParamSchema", "__get_pydantic_core_schema__", "Reject an invalid level before any cell is selected",
+    test [64,128] [64,0] (fun widths => widths.all (· > 0))⟩,
+  ⟨"authoring.py", "Param", "__class_getitem__", "Carry the declared value type into validation of a factor binding",
+    test "bool" "int" (· == "bool")⟩,
   ⟨"_cli_render.py", "CliFormatter", "page", "Offer a continuation only when another page is available",
     test "cursor" "" (fun cursor => !cursor.isEmpty)⟩,
   ⟨"publication.py", "MetricCitation", "definition", "Require a metric definition rather than an unrelated producer",
@@ -1094,26 +1107,17 @@ def storageDecisions : List Boundary := [
     test "expected" "changed" (exactKey "expected")⟩
 ]
 
-/-- Phase markers constrain the type parameter of an authored configuration. -/
-def authoringDecisions : List Boundary := [
-  ⟨"authoring.py", "_Resolved", "@phase", "Default a configuration to the executable phase",
-    test "_Resolved" "Draft" (exactKey "_Resolved")⟩,
-  ⟨"authoring.py", "Draft", "@phase", "Distinguish symbolic factors from resolved values",
-    test "Draft" "_Resolved" (exactKey "Draft")⟩,
-  ⟨"authoring.py", "Factor", "values", "Bind each level to its corresponding typed value",
-    test [1,2] [2,1] (fun xs => xs.head? == some 1)⟩
-]
-
 def boundaries : List Boundary :=
-  group1 ++ group2 ++ group3 ++ group4 ++ compiler ++ storageDecisions ++ authoringDecisions
+  group1 ++ group2 ++ group3 ++ group4 ++ compiler ++ storageDecisions
 
 def linked (b : Boundary) (path : String) (d : Declaration) : Bool :=
   Runtime.key b == (path,d.name) &&
     ((fields d).contains b.slot || d.methods.contains b.slot ||
       (b.slot == "@exception" && d.concept == .failure && !d.bases.isEmpty) ||
-      (b.slot == "@phase" && path == "authoring.py" && d.concept == .representation &&
-        d.bases.isEmpty && d.fields.isEmpty && d.methods.isEmpty) ||
-      (b.slot == "@base" && !d.bases.isEmpty))
+      (b.slot == "@base" && !d.bases.isEmpty) ||
+      -- An empty phase marker carries only its nominal identity.
+      (b.slot == "@marker" && d.concept == .value && d.bases.isEmpty &&
+        (fields d).isEmpty && d.methods.isEmpty))
 
 def accepts (lib : List Mapping.Module) : Bool :=
   (boundaries.map Runtime.key).eraseDups.length == boundaries.length &&

@@ -220,6 +220,7 @@ _storage_registry.py,StorageRegistry,implementation,_ArtifactVersion,independent
 _subprocess.py,Popen,implementation,,independent observation,Reject shell execution on the spawn bridge via __init__
 _terminal.py,RestoreError,failure,,independent observation,Map restoration verification failure before reporting success via @exception
 _torch_runtime.py,TorchRuntime,implementation,,independent observation,Choose ordinal zero only when its model matches the request via select_cuda_device
+_verification/attempt.py,_StageSnapshot,implementation,,independent observation,Reject a captured input from a different stage in the same snapshot via stage_id
 _verification/storage.py,RecordResolver,implementation,,independent observation,Memoize decoding under the reference and decoder together via resolve
 _verification/storage.py,_FileReader,implementation,,independent observation,Choose a verified byte read for a caller which consumes bytes via read
 _verification/storage.py,_ExecutableSourceReader,implementation,,independent observation,Reject code from an unapproved repository even with matching file bytes via read_executable_source
@@ -278,9 +279,11 @@ authoring.py,FactorDraft,definition,,independent observation,Reject a level abse
 authoring.py,VariantDraft,definition,,independent observation,Assign a factor to its original variant cell via levels
 authoring.py,ExperimentDraft,definition,,independent observation,Require a declared size axis on every variant via validate_variants
 authoring.py,RunPlanDraft,definition,,independent observation,Select the replicate whose seed will enter the run via replicate
-authoring.py,_Resolved,representation,,independent observation,Default a configuration to the executable phase via @phase
-authoring.py,Draft,representation,,independent observation,Distinguish symbolic factors from resolved values via @phase
-authoring.py,Factor,definition,,independent observation,Bind each level to its corresponding typed value via values
+authoring.py,_Resolved,value,,independent observation,Require concrete values in the default configuration phase via @marker
+authoring.py,Draft,value,,independent observation,Permit a factor binding only in a draft configuration via @marker
+authoring.py,Factor,definition,,independent observation,Select the value bound to a named level independently of level order via select
+authoring.py,_ParamSchema,implementation,,independent observation,Reject an invalid level before any cell is selected via __get_pydantic_core_schema__
+authoring.py,Param,definition,,independent observation,Carry the declared value type into validation of a factor binding via __class_getitem__
 authoring.py,FrozenPlanFiles,value,,independent observation,Expose a single application path only for one stage via stage_path
 authoring.py,StageSelectionError,failure,,independent observation,Reject an incomplete stage selection at the API boundary via @exception
 benchmark.py,MetricCriterion,definition,MetricCriterion,independent observation,Apply a threshold of 3 to a measured score of 4 via comparison

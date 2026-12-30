@@ -9,6 +9,7 @@ from collections.abc import Generator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
+from typing import Protocol
 
 from .._measurement import (
     citations,
@@ -55,6 +56,7 @@ from ..references import (
     PlanFile,
     ResolvedFileRef,
     StageResultRef,
+    StageResultSnapshotRef,
     StoredFile,
     is_local_file,
     mismatch,
@@ -1040,8 +1042,22 @@ def verify_measurement_stage_times(
             )
 
 
+class _StageSnapshot(Protocol):
+    """Identify the stage and snapshot that hold its captured inputs."""
+
+    @property
+    def stage_id(self) -> StageId:
+        """Identify the stage in the captured input path."""
+        ...
+
+    @property
+    def snapshot(self) -> StageResultSnapshotRef:
+        """Locate the files captured by that stage."""
+        ...
+
+
 def verify_external_inputs(
-    stage_ref: StageResultRef,
+    stage_ref: _StageSnapshot,
     *,
     declared_inputs: Mapping[InputName, InputRef],
     resolved_inputs: Mapping[InputName, ResolvedInputRef],

@@ -13,18 +13,22 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Generic, Literal, overload
+from typing import TYPE_CHECKING, Annotated, Any, Generic, Literal, get_args, overload
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
+    GetCoreSchemaHandler,
+    PlainSerializer,
     SerializeAsAny,
     TypeAdapter,
     ValidationInfo,
     field_validator,
     model_validator,
 )
+from pydantic_core import core_schema
 from typing_extensions import TypeVar
 
 from . import keys
@@ -488,9 +492,8 @@ class _Resolved:
 class Draft:
     """Mark an unresolved factor or the phase of a symbolic configuration."""
 
-    # Configurations are executable unless a factor makes them symbolic.
 
-
+# Configurations are executable unless a factor makes them symbolic.
 Phase = TypeVar("Phase", _Resolved, Draft, default=_Resolved)
 
 # Factor values must remain invariant. A Boolean factor cannot
@@ -498,19 +501,106 @@ Phase = TypeVar("Phase", _Resolved, Draft, default=_Resolved)
 _Value = TypeVar("_Value")
 
 
-class Factor(FactorDraft, Draft, Generic[_Value]):  # noqa: UP046
-    """Bind typed values to the named levels of an experimental factor ."""
+class Factor(BaseModel, Draft, Generic[_Value]):  # noqa: UP046
+    """Bind each level ID to one typed value."""
 
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        strict=True,
+    )
 
-    values: tuple[_Value, ...]
+    factor_id: FactorId
+
+    levels: Annotated[
+        Mapping[LevelId, _Value],
+        Field(min_length=2),
+        AfterValidator(MappingProxyType),
+        PlainSerializer(lambda levels: dict(levels)),
+    ]
+
+    def declaration(self) -> FactorDraft:
+        """Expose the ordered level names to the experiment."""
+        return FactorDraft(
+            factor_id=self.factor_id,
+            levels=tuple(self.levels),
+        )
+
+    def select(self, levels: Mapping[FactorId, LevelId]) -> _Value:
+        """Read this factor's value for the selected matrix cell."""
+        if self.factor_id not in levels:
+            raise ValueError(f"missing factor {self.factor_id!r}")
+
+        level = levels[self.factor_id]
+
+        if level not in self.levels:
+            raise ValueError(f"unknown level {level!r} for factor {self.factor_id!r}")
+
+        return self.levels[level]
+
+    def __bool__(self) -> bool:
+        """Prevent silent branching on an unresolved factor."""
+        raise TypeError("resolve factors before testing their values")
 
 
+@overload
+def factor[T](
+    factor_id: FactorId,
+    *,
+    levels: Mapping[LevelId, T],
+) -> Factor[T]: ...
+
+
+@overload
 def factor(
-    factor_id: FactorId | None = None, *, levels: tuple[LevelId, ...]
-) -> FactorDraft:
-    """Declare one experimental factor."""
+    factor_id: FactorId | None = None,
+    *,
+    levels: tuple[LevelId, ...],
+) -> FactorDraft: ...
+
+
+def factor[T](
+    factor_id: FactorId | None = None,
+    *,
+    levels: tuple[LevelId, ...] | Mapping[LevelId, T],
+) -> FactorDraft | Factor[T]:
+    """Declare level names or bind a value to each named level."""
+    if isinstance(levels, Mapping):
+        if factor_id is None:
+            raise ValueError("a typed factor requires a name")
+
+        return Factor(factor_id=factor_id, levels=levels)
+
     return FactorDraft(factor_id=factor_id, levels=levels)
+
+
+class _ParamSchema[T, P]:
+    """Validate a setting according to its enclosing config's phase."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source_type: object, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        """Validate every draft level and require a concrete value at execution."""
+        value_type, phase = get_args(source_type)
+        value = handler.generate_schema(value_type)
+        if phase is not Draft:
+            return value
+
+        binding = Factor.__class_getitem__(value_type)
+        return core_schema.union_schema([value, handler.generate_schema(binding)])
+
+
+if TYPE_CHECKING:
+    type Param[T] = T | Factor[T]
+else:
+
+    class Param:
+        """Let Pydantic substitute the enclosing config's phase."""
+
+        def __class_getitem__(cls, value_type: object) -> object:
+            """Bind the field to the phase shared by the enclosing configuration."""
+            return _ParamSchema[value_type, Phase]
 
 
 MatrixFactory = Callable[[Mapping[FactorId, LevelId]], VariantDraft]
