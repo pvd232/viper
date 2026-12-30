@@ -80,7 +80,6 @@ from viper.references import (
     LocalStageResultSnapshotRef,
     PlanFile,
     ResolvedFileRef,
-    RunFile,
     SnapshotFileRef,
     StageResultRef,
     StoredFile,
@@ -105,7 +104,7 @@ from viper.storage import (
     snapshot_file,
     workflow,
 )
-from viper.verification import verify_run_result
+from viper.verification import verify_pointer_producer, verify_run_result
 
 
 @pytest.fixture(autouse=True)
@@ -363,16 +362,12 @@ def _reference_selection(
     # Verify a complete producer in a separate store so the selected bytes
     # remain absent from the workspace under test.
     documents = DocumentStore()
-    _, records = publish_producer_run(documents)
-    template = verify_run_result(records["run"], policy=POLICY, fetcher=documents.fetch)
-    run = template.plan.run.model_copy(
-        update={
-            "experiment_id": "example",
-            "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            "benchmark_id": "holdout" if benchmarked else None,
-            "estimator": selected,
-        }
-    )
+    reference, _ = publish_producer_run(documents)
+    pointer = ArtifactPointer(run=reference, artifact=selected)
+    template = verify_pointer_producer(pointer, policy=POLICY, fetcher=documents.fetch)
+    run = template.plan.run
+    if benchmarked:
+        run = run.model_copy(update={"benchmark_id": "holdout"})
     relative = "model" if bundle else "weights.bin"
     output = OutputSpec(
         kind="bundle" if bundle else "file",
@@ -400,21 +395,12 @@ def _reference_selection(
     result = template.resolved_stages["train"].model_copy(
         update={"artifacts": {"model": artifact}}
     )
-    producer = VerifiedProducerRun(
-        result=template.result,
+    producer = replace(
+        template,
         plan=replace(template.plan, run=run, stages={"train": spec}),
         attempts=(attempt,),
         resolved_stages={"train": result},
     )
-    run_reference = RunFile.at(
-        sha256="c" * 64,
-        bytes=20,
-        stored_at=StoredFile(
-            snapshot=LocalStageResultSnapshotRef(workspace=root, commit="d" * 64),
-            path=f"experiments/example/runs/baseline/{run.run_id}/resolved.yaml",
-        ),
-    )
-    pointer = ArtifactPointer(run=run_reference, artifact=selected)
     return (
         RunFetcher(root, store, "https://example.com/project.git"),
         pointer,
@@ -625,9 +611,10 @@ def test_reference_selection_keeps_the_benchmark_estimator_guard(
 def test_artifact_path_requires_a_tracked_workflow(tmp_path: Path) -> None:
     """Prevent an owning helper from evicting a path before its caller uses it."""
     _workspace(tmp_path)
-    _, pointer, _, _ = _reference_selection(tmp_path)
+    reference, _ = publish_producer_run(DocumentStore())
+    selected = StageArtifactRef(stage_id="train", artifact_name="model")
     with pytest.raises(ValueError, match="active storage.workflow"):
-        artifact_access.artifact_path(pointer.run, pointer.artifact, root=tmp_path)
+        artifact_access.artifact_path(reference, selected, root=tmp_path)
 
 
 def test_native_reuse_keeps_the_existing_original_without_another_payload(

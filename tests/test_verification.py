@@ -96,7 +96,6 @@ from viper.evidence import (
     VerificationError,
     VerificationPolicy,
     VerifiedArtifact,
-    VerifiedProducerRun,
     VerifiedSnapshotFile,
 )
 from viper.experiments import (
@@ -125,6 +124,7 @@ from viper.references import (
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    StorageRef,
     StoredFile,
     is_huggingface_file,
 )
@@ -171,7 +171,6 @@ from viper.verification import (
     _verify_producer_inputs,
     verify_pointer_producer,
     verify_producer_artifact,
-    verify_run_result,
     verify_stored_input_selections,
 )
 from viper.workspace import stored_input_path
@@ -3217,120 +3216,69 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_pointer_producer_reuses_structural_proof_without_payloads(
+def test_pointer_producer_reuses_structural_proof_with_same_policy(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Do not recursively reverify one immutable producer in the same execution."""
-    store = DocumentStore()
-    reference, records = publish_producer_run(store)
-    pointer = ArtifactPointer(
-        run=reference,
-        artifact=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
-    )
-    template = verify_run_result(
-        records["run"], policy=PRODUCER_POLICY, fetcher=store.fetch
-    )
-    calls = 0
+    with RunFetcher(tmp_path, ArtifactStore(tmp_path), str(REPOSITORY)) as cache:
 
-    def verify_once(*args: object, **kwargs: object) -> VerifiedProducerRun:
-        """Return one expensive producer proof and count its executions."""
-        nonlocal calls
-        del args, kwargs
-        calls += 1
-        return VerifiedProducerRun(
-            result=template.result,
-            plan=template.plan,
-            attempts=(),
-            resolved_stages={},
+        class CachedDocuments(DocumentStore):
+            """Read the published records with the execution cache under test."""
+
+            read_verified_producer = cache.read_verified_producer
+            remember_verified_producer = cache.remember_verified_producer
+
+        store = CachedDocuments()
+        reference, records = publish_producer_run(store)
+        pointer = ArtifactPointer(
+            run=reference,
+            artifact=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
         )
+        with unittest.mock.patch(
+            "viper.verification._verify_pointer_producer_structure",
+            wraps=_verify_pointer_producer_structure,
+        ) as prove:
+            first = verify_pointer_producer(
+                pointer, policy=PRODUCER_POLICY, fetcher=store
+            )
+            second = verify_pointer_producer(
+                pointer, policy=PRODUCER_POLICY, fetcher=store
+            )
+            prove.assert_called_once()
+            restrictive = verify_pointer_producer(
+                pointer,
+                policy=VerificationPolicy(trusted_source_repositories=frozenset()),
+                fetcher=store,
+            )
 
-    monkeypatch.setattr(
-        "viper.verification._verify_pointer_producer_structure",
-        verify_once,
-    )
-    fetcher = RunFetcher(
-        tmp_path,
-        ArtifactStore(tmp_path),
-        str(REPOSITORY),
-    )
-
-    first = verify_pointer_producer(pointer, policy=POLICY, fetcher=fetcher)
-    second = verify_pointer_producer(pointer, policy=POLICY, fetcher=fetcher)
-    restrictive = verify_pointer_producer(
-        pointer,
-        policy=VerificationPolicy(trusted_source_repositories=frozenset()),
-        fetcher=fetcher,
-    )
-
-    assert first is second
-    assert restrictive is not first
-    assert calls == 2
-    assert first.result is template.result
-    assert first.resolved_stages == {}
-    assert not hasattr(first, "inputs")
+        assert first is second
+        assert restrictive is not first
+        assert prove.call_count == 2
+        assert first.result == records["run"]
+        assert set(first.resolved_stages) == {"download", "train"}
+        assert not hasattr(first, "inputs")
 
 
-def test_pointer_producer_structure_skips_unselected_payloads(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_pointer_producer_structure_skips_unselected_payloads() -> None:
     """Verify producer structure while leaving artifact bytes to the selector."""
-    resolved_raw = b"resolved run"
-    reference = RunFile.at(
-        sha256=hashlib.sha256(resolved_raw).hexdigest(),
-        bytes=len(resolved_raw),
-        stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
-    )
-    resolved_run = SimpleNamespace(
-        spec=object(),
-        status="succeeded",
-        successful_attempt_id=1,
-    )
-    stage_reference = SimpleNamespace(stage_id="build")
-    run = SimpleNamespace(
-        estimator=SimpleNamespace(stage_id="build", artifact_name="dataset"),
-        stages=(stage_reference,),
-    )
-    plan = SimpleNamespace(run=run, reference=object(), stages={"build": object()})
-    attempt = SimpleNamespace(
-        attempt_id=1, status="succeeded", resolved_stages=(stage_reference,)
-    )
-    stage = SimpleNamespace(artifacts={"dataset": object()})
-    received_payload_modes: list[bool] = []
 
-    monkeypatch.setattr(
-        "viper.verification.RunResult.model_validate",
-        lambda raw: resolved_run,
-    )
-    monkeypatch.setattr(
-        "viper.verification.verify_run_plan",
-        lambda *args, **kwargs: plan,
-    )
-    monkeypatch.setattr(
-        "viper.verification.verify_run_attempt_references",
-        lambda *args, **kwargs: (attempt,),
-    )
-    monkeypatch.setattr(
-        "viper.verification.verify_attempt_journal",
-        lambda *args, **kwargs: None,
-    )
+    class MetadataOnlyStore(DocumentStore):
+        """Fail on any attempt to read artifact bytes during structural verification."""
 
-    def verify_stages(*args: object, **kwargs: object) -> dict[str, object]:
-        del args
-        received_payload_modes.append(bool(kwargs["verify_payloads"]))
-        return {"build": stage}
+        def __call__(self, location: StorageRef) -> bytes:
+            assert "/artifacts/" not in location.path
+            return super().__call__(location)
 
-    monkeypatch.setattr("viper.verification.verify_attempt_stages", verify_stages)
-
+    store = MetadataOnlyStore()
+    reference, records = publish_producer_run(store)
     producer = _verify_pointer_producer_structure(
         reference,
-        session=VerificationSession(
-            POLICY, RecordResolver(lambda location: resolved_raw)
-        ),
+        session=VerificationSession(PRODUCER_POLICY, RecordResolver(store.fetch)),
     )
 
-    assert producer.resolved_stages == {"build": stage}
-    assert received_payload_modes == [False]
+    assert producer.result == records["run"]
+    assert set(producer.resolved_stages) == {"download", "train"}
+    assert keys.MODEL in producer.resolved_stages["train"].artifacts
 
 
 def test_selected_download_retrieval_rejects_unaccepted_status(
@@ -3338,13 +3286,13 @@ def test_selected_download_retrieval_rejects_unaccepted_status(
 ) -> None:
     """Reject invalid HTTP policy before requesting selected artifact bytes."""
     store = DocumentStore()
-    reference, records = publish_producer_run(store)
-    producer = verify_run_result(
-        records["run"], policy=PRODUCER_POLICY, fetcher=store.fetch
-    )
+    reference, _ = publish_producer_run(store)
     pointer = ArtifactPointer(
         run=reference,
         artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
+    )
+    producer = verify_pointer_producer(
+        pointer, policy=PRODUCER_POLICY, fetcher=store.fetch
     )
     resolved = producer.resolved_stages["download"]
     assert isinstance(resolved, DownloadResult)
