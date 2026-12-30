@@ -8,7 +8,12 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import DOMAIN_BY_MODULE, TIER_BY_MODULE
-from tests.sharding import parse_shard, shard_nodeids, verify_manifests
+from tests.sharding import (
+    parse_shard,
+    recorded_timings,
+    shard_nodeids,
+    verify_manifests,
+)
 from viper import _subprocess as subprocess
 from viper.repository import PathError, resolve_execution_path, resolve_path
 
@@ -139,3 +144,27 @@ def test_shards_cover_the_selected_collection(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="collected different"):
         verify_manifests(paths, count)
+
+
+def test_timing_shards_balance_slow_examples() -> None:
+    """Pair long examples with short ones independent of collection order."""
+    costs = {"a": 9000, "b": 3000, "c": 7000, "d": 1000}
+    nodes = list(costs)
+    assert shard_nodeids(nodes, 1, 2, costs) == {"a", "d"}
+    assert shard_nodeids(nodes[::-1], 2, 2, costs) == {"b", "c"}
+    assert shard_nodeids([*nodes, "new"], 1, 2, costs) == {"a", "d", "new"}
+    with pytest.raises(ValueError, match="duplicate"):
+        shard_nodeids([*nodes, "a"], 1, 2, costs)
+
+
+def test_recorded_timings_preserve_parameter_ids(tmp_path: Path) -> None:
+    """Ignore failed and skipped samples and combine successful observations."""
+    (tmp_path / "results.xml").write_text(
+        "<testsuite>"
+        '<testcase classname="tests.test_cli" name="test_run[a/b.py]" time="2"/>'
+        '<testcase classname="tests.test_cli" name="test_run[a/b.py]" time="4"/>'
+        '<testcase classname="tests.test_cli" name="test_bad"><failure/></testcase>'
+        '<testcase classname="tests.test_cli" name="test_skip"><skipped/></testcase>'
+        "</testsuite>"
+    )
+    assert recorded_timings([tmp_path]) == {"tests/test_cli.py::test_run[a/b.py]": 3000}

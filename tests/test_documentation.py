@@ -481,8 +481,27 @@ def test_portable_build_examples() -> None:
     packed = (ROOT / "docs/engineering/packed-diagnostics.md").read_text()
     radix = (ROOT / "docs/engineering/radix.md").read_text()
     build, checks = code_blocks(packed, "sh")
+    # Check the printed pytest invocations without rerunning these suites inside
+    # a contract test. The integration gate owns execution of each collected ID.
+    targets: set[str] = set()
     for script in (build, *code_blocks(radix, "bash"), checks):
-        subprocess.run(["bash", "-ec", script], cwd=ROOT, check=True)
+        commands = []
+        for line in script.splitlines():
+            if line.startswith("python -m pytest "):
+                assert line.startswith("python -m pytest -q tests/")
+                targets.update(shlex.split(line)[4:])
+            else:
+                commands.append(line)
+        subprocess.run(["bash", "-ec", "\n".join(commands)], cwd=ROOT, check=True)
+    assert targets == {
+        "tests/test_packed_diagnostics.py",
+        "tests/test_portable_radix.py",
+    }
+    subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--collect-only", *sorted(targets)],
+        cwd=ROOT,
+        check=True,
+    )
     examples = python_blocks(radix)
     # Prepare a real authorized call and two opposite signed projections in a
     # fresh interpreter so the newly built native library is visible.

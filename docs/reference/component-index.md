@@ -412,6 +412,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | File | Responsibility |
 | --- | --- |
 | [__init__.py](../../tests/__init__.py) | Mark the test package so fixtures and helpers can be imported consistently. |
+| [__main__.py](../../tests/__main__.py) | Run a pytest selection on local workers and verify exact coverage. |
 | [conftest.py](../../tests/conftest.py) | Classify every test module by validation cost and owned domain. |
 | [fixtures.py](../../tests/fixtures.py) | Shared protocol objects used by independent test modules. |
 | [git_repository.py](../../tests/git_repository.py) | Provide Git repository operations shared by execution acceptance tests. |

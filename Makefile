@@ -1,4 +1,6 @@
 PYTHON ?= python
+WORKERS ?= $(shell $(PYTHON) -c "import os; print(min(8, os.cpu_count() or 1))")
+PYTEST = $(PYTHON) -m tests --workers $(WORKERS) -- tests -q
 
 .PHONY: stage-reuse check check-fast check-integration check-release check-live check-lean
 
@@ -11,13 +13,18 @@ check-fast: stage-reuse
 	ruff check setup.py src/viper tests
 	ruff format --check setup.py src/viper tests
 	pyrefly check --python-interpreter-path "$$($(PYTHON) -c 'import sys; print(sys.executable)')"
-	$(PYTHON) -m pytest tests -q -m "unit or contract"
+	$(PYTEST) -m "unit or contract"
 
-check-integration: stage-reuse
-	$(PYTHON) -m pytest tests -q -m "integration and not live_cuda"
+.PHONY: native-test-kernels
+native-test-kernels:
+	$(PYTHON) -m viper._portable_radix
+	$(PYTHON) -m viper._portable_energy
 
-check-release: stage-reuse
-	$(PYTHON) -m pytest tests -q -m "not live_cuda"
+check-integration: stage-reuse native-test-kernels
+	$(PYTEST) -m "integration and not live_cuda"
+
+check-release: stage-reuse native-test-kernels
+	$(PYTEST) -m "not live_cuda"
 
 check-live:
 	VIPER_LIVE_CUDA=1 $(PYTHON) -m pytest tests -q -m live_cuda
