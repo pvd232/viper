@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
+import shlex
 import sys
 from argparse import ArgumentParser
 from contextlib import redirect_stdout
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from difflib import get_close_matches
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Literal, NoReturn
 
 from . import _benchmark_cli
 from ._cli_render import (
+    CliFormatter,
     ExecutionReceipt,
     render_artifact_status,
     render_artifacts,
@@ -31,8 +35,11 @@ from .api import (
     ArtifactStorageStatus,
     CatalogArtifact,
     CatalogPage,
-    CatalogRefreshSuccess,
-    CatalogSyncSuccess,
+    CatalogPullSuccess,
+    CatalogRebuildSuccess,
+    CatalogScanSuccess,
+    CatalogTagsSuccess,
+    CatalogTagSuccess,
     CompareRunsSuccess,
     EnvDoctorSuccess,
     ExportPointerSuccess,
@@ -46,6 +53,7 @@ from .api import (
     SaveSuccess,
     SearchBenchmarksSuccess,
     SearchMeasurementsSuccess,
+    SearchResultsSuccess,
     SearchRunsSuccess,
     SuccessModel,
     VerifyBenchmarkSuccess,
@@ -55,17 +63,22 @@ from .api import (
     dispatch,
     result_json_bytes,
 )
+from .artifact_values import ArtifactPointer, StageArtifactRef
 from .catalog import (
     ArtifactQuery,
     BenchmarkQuery,
+    CatalogResult,
     MeasurementQuery,
     RunQuery,
     _query_key,
 )
 from .inspection import Change, RunLineage
+from .publication import citations as citations_from_results
+from .references import resolve_snapshot_file_ref
 from .repository import RootError, find_root
 from .runtime import PythonEnvironmentDiagnosis
-from .serialization import document_digest
+from .serialization import document_digest, write_synchronized
+from .storage import ArtifactStore
 
 RootArg = Literal["root", "left_root", "right_root"]
 
@@ -85,7 +98,9 @@ _COMMAND_GROUPS = (
             "artifact-status",
             "artifact-policy",
             "restore",
-            "catalog-sync",
+            "catalog-pull",
+            "catalog-tags",
+            "catalog-tag",
             "publication-status",
             "retry-publication",
         ),
@@ -109,6 +124,7 @@ _COMMAND_GROUPS = (
         "Find and inspect evidence",
         (
             "search-runs",
+            "search-results",
             "search-measurements",
             "search-benchmarks",
             "compare-runs",
@@ -116,7 +132,8 @@ _COMMAND_GROUPS = (
             "lineage",
             "export-pointer",
             "export-run",
-            "catalog-refresh",
+            "catalog-rebuild",
+            "catalog-scan",
         ),
     ),
     (
@@ -141,8 +158,11 @@ _COMMAND_GROUPS = (
 # Canonical command paths translate to private parser operation names. The
 # operation registry is independent of the public command grammar.
 _COMMAND_PATHS = {
-    ("catalog", "sync"): ("catalog-sync",),
-    ("catalog", "rebuild"): ("catalog-refresh",),
+    ("catalog", "pull"): ("catalog-pull",),
+    ("catalog", "scan"): ("catalog-scan",),
+    ("catalog", "tags"): ("catalog-tags",),
+    ("catalog", "tag"): ("catalog-tag",),
+    ("catalog", "rebuild"): ("catalog-rebuild",),
     ("catalog", "locate"): ("artifact-status",),
     ("catalog", "retention"): ("artifact-policy",),
     ("catalog", "restore"): ("restore",),
@@ -167,7 +187,7 @@ _COMMAND_PATHS = {
     ("run", "progress"): ("status",),
     ("plan", "check"): ("preflight",),
 }
-_CATALOG_COLLECTIONS = ("artifacts", "runs", "measurements", "benchmarks")
+_CATALOG_COLLECTIONS = ("artifacts", "runs", "results", "measurements", "benchmarks")
 
 
 def _command_path(words: list[str], *, for_help: bool = False) -> list[str]:
@@ -177,12 +197,14 @@ def _command_path(words: list[str], *, for_help: bool = False) -> list[str]:
             "status",
             "policy",
             "refresh",
+            "sync",
             "trace",
         }:
             replacement = {
                 "status": "catalog locate",
                 "policy": "catalog retention",
                 "refresh": "catalog rebuild",
+                "sync": "catalog pull",
                 "trace": "run trace",
             }[words[1]]
             raise CliParseError(
@@ -230,7 +252,7 @@ def _command_help(commands: argparse._SubParsersAction) -> str:
             "",
             "Examples:",
             "  viper save                              Publish unsaved artifacts",
-            "  viper save --dry-run                       Preview pending publication",
+            "  viper save --plan                       Preview pending publication",
             "  viper catalog atlas                     Find an artifact",
             "  viper catalog runs --since 24h          Find recent runs",
             "  viper catalog locate atlas   Check local/cloud availability",
@@ -275,6 +297,15 @@ class ViperArgumentParser(ArgumentParser):
         if self.prog == "viper":
             words = list(sys.argv[1:] if args is None else args)
             prefix = ["--json"] if words[:1] == ["--json"] else []
+            if words[len(prefix) : len(prefix) + 1] == ["--version"]:
+                try:
+                    installed = version("viper-provenance")
+                except PackageNotFoundError as error:
+                    raise CliParseError(
+                        "VIPER package metadata is unavailable"
+                    ) from error
+                print(f"{self.prog} {installed}")
+                self.exit(0)
             args = [*prefix, *_command_path(words[len(prefix) :])]
         return super().parse_args(args, namespace)
 
@@ -516,13 +547,23 @@ _SEARCH_FILTERS = {
 }
 _QUERY_FIELDS = {
     field for filters in _SEARCH_FILTERS.values() for _, field, _ in filters
-} | {"run_ids", "variant_ids", "experiment_id", "limit", "cursor", "kind", "sha256"}
+} | {
+    "run_ids",
+    "variant_ids",
+    "experiment_id",
+    "limit",
+    "cursor",
+    "kind",
+    "sha256",
+    "tags",
+}
 
 
 def _add_catalog_filters(parser: ArgumentParser, command: str) -> None:
     """Expose common selectors without requiring users to construct JSON."""
     for flag, field, meaning in (
         ("run", "run_ids", "full run ID"),
+        ("tag", "tags", "run tag"),
         ("variant", "variant_ids", "variant ID"),
         *_SEARCH_FILTERS[command],
     ):
@@ -554,6 +595,21 @@ def _add_catalog_filters(parser: ArgumentParser, command: str) -> None:
     )
 
 
+def _add_catalog_dates(parser: ArgumentParser) -> None:
+    """Expose one date grammar for searches and bulk tag membership."""
+    parser.add_argument(
+        "--since",
+        help="completion since today, yesterday, 30m, 2h, 7d, 1w, "
+        "a local calendar date or an ISO-8601 timestamp",
+    )
+    parser.add_argument(
+        "--until", help="exclusive completion cutoff: local date or ISO-8601 timestamp"
+    )
+    parser.add_argument(
+        "--date", help="completion on a local calendar date, today or yesterday"
+    )
+
+
 def build_parser() -> ArgumentParser:
     """Build the VIPER command parser and its API subcommands."""
     parser = ViperArgumentParser(
@@ -567,6 +623,12 @@ def build_parser() -> ArgumentParser:
         action="store_true",
         dest="json_output",
         help="emit one compact typed result or failure on stdout",
+    )
+    parser.add_argument(
+        "--version",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="show the installed VIPER version and exit",
     )
     commands = parser.add_subparsers(
         dest="command",
@@ -724,19 +786,19 @@ def build_parser() -> ArgumentParser:
         "(default: continue scheduling)",
     )
 
-    catalog_refresh = rooted(
-        "catalog-refresh",
+    catalog_rebuild = rooted(
+        "catalog-rebuild",
         "verify terminal runs and rebuild the local catalog",
         infer=True,
         trust="required",
     )
-    catalog_refresh.add_argument(
+    catalog_rebuild.add_argument(
         "run_paths",
         nargs="+",
         type=Path,
         help="terminal run YAML paths to verify and index",
     )
-    catalog_refresh.add_argument(
+    catalog_rebuild.add_argument(
         "--benchmarks",
         dest="benchmark_paths",
         nargs="*",
@@ -746,7 +808,46 @@ def build_parser() -> ArgumentParser:
         "(default: no benchmark results)",
     )
 
-    rooted("catalog-sync", "verify and index new cloud results", trust="optional")
+    rooted("catalog-pull", "verify and index new cloud results", trust="optional")
+    rooted(
+        "catalog-scan", "verify and index local results", trust="optional"
+    ).add_argument(
+        "--details",
+        dest="show_paths",
+        action="store_true",
+        help="list terminal files without inventory or journal evidence",
+    )
+
+    rooted("catalog-tags", "list run tags", infer=True)
+    tag = rooted("catalog-tag", "edit run tags", infer=True)
+    tag.add_argument(
+        "action",
+        choices=("create", "add", "remove", "rename", "delete"),
+        help="tag operation",
+    )
+    tag.add_argument("name", help="tag name")
+    tag.add_argument("members", nargs="*", help="run IDs, or the new name for rename")
+    _add_catalog_dates(tag)
+    tag.add_argument(
+        "--tag",
+        dest="tags",
+        action="append",
+        default=argparse.SUPPRESS,
+        help="select runs already carrying this tag; repeat to intersect",
+    )
+    tag.add_argument(
+        "--experiment",
+        dest="experiment_id",
+        default=argparse.SUPPRESS,
+        help="select runs by exact experiment ID",
+    )
+    tag.add_argument(
+        "--status",
+        dest="statuses",
+        action="append",
+        default=argparse.SUPPRESS,
+        help="select runs by terminal status; repeat to include several statuses",
+    )
 
     catalog = rooted(
         "catalog", "browse recent verified artifacts and provenance", infer=True
@@ -757,11 +858,7 @@ def build_parser() -> ArgumentParser:
         help="optional collection followed by exact artifact names, run IDs, "
         "metric IDs, or benchmark IDs",
     )
-    catalog.add_argument(
-        "--since",
-        help="run completion window: 30m, 2h, 7d, 1w, "
-        "or an absolute ISO-8601 UTC timestamp",
-    )
+    _add_catalog_dates(catalog)
     catalog.add_argument(
         "--query",
         type=parse_query,
@@ -790,19 +887,30 @@ def build_parser() -> ArgumentParser:
         default=argparse.SUPPRESS,
         help="exact artifact path relative to the workspace",
     )
+    catalog.add_argument(
+        "--output",
+        type=Path,
+        dest="results_output",
+        help="export matching results and BibTeX citations into DIR",
+        metavar="DIR",
+    )
     _add_catalog_filters(catalog, "catalog")
     catalog.epilog = (
-        "Collections: artifacts, runs, measurements, benchmarks\n\n"
+        "Collections: artifacts, runs, results, measurements, benchmarks\n\n"
         "Examples:\n"
         "  viper catalog --since 24h\n"
         "  viper catalog control_programs --details\n"
         "  viper catalog runs --since 7d\n"
+        "  viper catalog results --since 24h\n"
         "  viper catalog measurements loss\n"
         "  viper catalog experiments/.../resolved.yaml\n"
         "  viper run trace RUN_ID --trust REPOSITORY\n\n"
         "Management:\n"
-        "  catalog sync       Index published results\n"
+        "  catalog pull       Index published results\n"
+        "  catalog scan       Index local publication journals\n"
         "  catalog rebuild    Rebuild the verified index\n"
+        "  catalog tags       List editable run tags\n"
+        "  catalog tag        Create, add, remove, rename or delete tags\n"
         "  catalog locate     Inspect storage availability\n"
         "  catalog retention     Set artifact retention\n"
         "  catalog restore    Recover published artifacts\n"
@@ -924,7 +1032,7 @@ def build_parser() -> ArgumentParser:
 
     save = rooted("save", "publish all unsaved tracked artifacts and wait")
     save.add_argument(
-        "--dry-run",
+        "--plan",
         dest="plan",
         action="store_true",
         help="show pending work without uploading",
@@ -940,7 +1048,7 @@ def build_parser() -> ArgumentParser:
         "copies are reused; unfinished publication operations are resumed.\n"
         "Examples:\n"
         "  viper save\n"
-        "  viper save --dry-run\n"
+        "  viper save --plan\n"
         "  viper save --timeout 600 --json"
     )
 
@@ -1143,23 +1251,43 @@ CLI_OPERATION_REGISTRY = {
 }
 
 
-def _catalog_window(value: str) -> str:
-    """Resolve a relative window once, or accept a timezone-aware absolute cutoff."""
+def _catalog_day(value: str) -> date:
+    """Resolve a local calendar date, including today and yesterday."""
+    if value in {"today", "yesterday"}:
+        return date.today() - timedelta(days=value == "yesterday")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError("expected YYYY-MM-DD, today or yesterday")
+    return date.fromisoformat(value)
+
+
+def _midnight(day: date) -> datetime:
+    """Convert local midnight to UTC using the offset on that specific date."""
+    return datetime.combine(day, time.min).astimezone(UTC)
+
+
+def _catalog_window(value: str, *, flag: str = "--since") -> datetime:
+    """Resolve a relative window, local calendar day or absolute cutoff."""
     relative = re.fullmatch(r"([1-9][0-9]*)([mhdw])", value)
     try:
-        if relative:
+        if relative and flag == "--since":
             amount, unit = relative.groups()
             seconds = int(amount) * {"m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
-            cutoff = datetime.now(UTC) - timedelta(seconds=seconds)
-        else:
-            cutoff = datetime.fromisoformat(value)
-            if cutoff.tzinfo is None:
-                raise ValueError("timezone required")
-        return cutoff.astimezone(UTC).isoformat()
+            return datetime.now(UTC) - timedelta(seconds=seconds)
+        if value in {"today", "yesterday"} or re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return _midnight(_catalog_day(value))
+        cutoff = datetime.fromisoformat(value)
+        if cutoff.tzinfo is None:
+            raise ValueError("timezone required")
+        return cutoff.astimezone(UTC)
     except (ValueError, OverflowError) as exc:
         raise CliParseError(
-            "--since requires a positive duration (30m, 2h, 7d, 1w) "
+            f"{flag} requires a local calendar date, today, yesterday, "
             "or a timezone-aware ISO timestamp"
+            + (
+                ", or a positive duration (30m, 2h, 7d, 1w)"
+                if flag == "--since"
+                else ""
+            )
         ) from exc
 
 
@@ -1182,13 +1310,41 @@ def _catalog_logical_path(selector: str, root: Path | None) -> tuple[str, Path]:
         ) from exc
 
 
+def _catalog_dates(values: dict[str, Any], query: dict[str, Any]) -> None:
+    """Intersect calendar dates and explicit completion bounds."""
+    since, until, day = (values.pop(name) for name in ("since", "until", "date"))
+    if since is not None or until is not None or day is not None:
+        starts = []
+        ends = []
+        if since is not None:
+            starts.append(_catalog_window(since))
+        if until is not None:
+            ends.append(_catalog_window(until, flag="--until"))
+        if day is not None:
+            try:
+                selected = _catalog_day(day)
+                starts.append(_midnight(selected))
+                ends.append(_midnight(selected + timedelta(days=1)))
+            except (ValueError, OverflowError) as exc:
+                raise CliParseError(
+                    "--date requires YYYY-MM-DD, today or yesterday"
+                ) from exc
+        for field, bounds, select in (
+            ("completed_after", starts, max),
+            ("completed_before", ends, min),
+        ):
+            if bounds:
+                if field in query and query[field] is not None:
+                    bounds.append(_catalog_window(query.pop(field), flag="--query"))
+                query[field] = select(bounds).isoformat()
+
+
 def _catalog_command(values: dict[str, Any]) -> str:
     """Translate explicit collection operands into the corresponding typed query."""
     selectors = list(values.pop("selectors"))
     kind = (
         selectors.pop(0) if selectors and selectors[0] in _CATALOG_COLLECTIONS else None
     )
-    since = values.pop("since")
     query = values["query"].copy()
 
     def add(field: str, value: Any) -> None:
@@ -1216,13 +1372,22 @@ def _catalog_command(values: dict[str, Any]) -> str:
                 add("path", logical)
             selectors = []
     kind = kind or "artifacts"
-    if kind == "runs" and "run_ids" in values:
-        raise CliParseError("run IDs are positional in catalog runs")
+    if values.pop("results_output", None) is not None:
+        if kind != "results":
+            raise CliParseError("--output requires catalog results")
+        if values.get("offset") is not None or query.get("cursor") is not None:
+            raise CliParseError(
+                "--output exports all matching results; omit pagination offsets"
+            )
+        query.setdefault("completed_before", datetime.now(UTC).isoformat())
+    if kind in {"runs", "results"} and "run_ids" in values:
+        raise CliParseError(f"run IDs are positional in catalog {kind}")
     if selectors:
         add(
             {
                 "artifacts": "artifact_names",
                 "runs": "run_ids",
+                "results": "run_ids",
                 "measurements": "metric_ids",
                 "benchmarks": "benchmark_ids",
             }[kind],
@@ -1232,8 +1397,7 @@ def _catalog_command(values: dict[str, Any]) -> str:
         logical, root = _catalog_logical_path(values.pop("path"), values["root"])
         values["root"] = root
         add("path", logical)
-    if since is not None:
-        add("completed_after", _catalog_window(since))
+    _catalog_dates(values, query)
     query.setdefault("newest_first", True)
     if "limit" not in query and "limit" not in values:
         query["limit"] = 20
@@ -1275,6 +1439,24 @@ def _operation_and_payload(
             values["path"] = path
     if command == "catalog":
         command = _catalog_command(values)
+    if command == "catalog-tag":
+        members = values.pop("members")
+        query = {
+            key: values.pop(key)
+            for key in ("tags", "experiment_id", "statuses")
+            if key in values
+        }
+        _catalog_dates(values, query)
+        if query:
+            if members:
+                raise CliParseError("use run IDs or tag query filters, not both")
+            values["query"] = query
+        elif values["action"] == "rename":
+            if len(members) != 1:
+                raise CliParseError("rename requires exactly one new tag name")
+            values["new_name"] = members[0]
+        else:
+            values["run_ids"] = members
     operation = CLI_OPERATION_REGISTRY[command]
     if operation == "export_pointer":
         selector = values.pop("selector")
@@ -1304,6 +1486,7 @@ def _operation_and_payload(
         "search_artifacts",
         "artifact_status",
         "search_runs",
+        "search_results",
         "search_measurements",
         "search_benchmarks",
     }:
@@ -1345,6 +1528,7 @@ def _operation_and_payload(
                 "search_artifacts": ArtifactQuery,
                 "artifact_status": ArtifactQuery,
                 "search_runs": RunQuery,
+                "search_results": RunQuery,
                 "search_measurements": MeasurementQuery,
                 "search_benchmarks": BenchmarkQuery,
             }[operation]
@@ -1409,7 +1593,7 @@ def _render_lineage(graph: RunLineage, focus: tuple[str, str] | None) -> str:
                 if edge.target == current and edge.source not in selected:
                     selected.add(edge.source)
                     pending.append(edge.source)
-    lines = [f"Run {graph.run_id} · verified lineage"]
+    lines = [CliFormatter.fields("Verified lineage", ("Run", graph.run_id))]
     for node in graph.nodes:
         if node.node_id not in selected or node.kind != "stage":
             continue
@@ -1424,21 +1608,274 @@ def _render_lineage(graph: RunLineage, focus: tuple[str, str] | None) -> str:
             if edge.target == node.node_id and edge.source in selected:
                 upstream = nodes[edge.source]
                 lines.append(
-                    f"  {edge.relation}: {upstream.node_id} · {upstream.path or '-'}"
+                    f"  {edge.relation}: {upstream.node_id}"
+                    f"\n    Path: {upstream.path or '-'}"
                 )
                 for parent in graph.edges:
                     if parent.target == upstream.node_id and parent.source in selected:
                         dependency = nodes[parent.source]
                         lines.append(
                             f"    {parent.relation}: {dependency.node_id}"
-                            f" · {dependency.path or '-'}"
+                            f"\n      Path: {dependency.path or '-'}"
                         )
             elif edge.source == node.node_id and edge.target in selected:
                 output = nodes[edge.target]
                 lines.append(
-                    f"  {edge.relation}: {output.node_id} · {output.path or '-'}"
+                    f"  {edge.relation}: {output.node_id}"
+                    f"\n    Path: {output.path or '-'}"
                 )
     return "\n".join(lines)
+
+
+def _next_catalog_page(
+    arguments: list[str], query: dict[str, Any], cursor: str | None
+) -> str | None:
+    """Copy the original query, replacing only pagination and relative dates."""
+    if cursor is None:
+        return None
+    offset = cursor.rpartition(":")[2]
+    if not offset.isascii() or not offset.isdecimal():
+        return None
+    boundary = arguments.index("--") if "--" in arguments else len(arguments)
+    words = arguments[:boundary]
+    dates = {"--date", "--since", "--until"}
+    freeze_dates = any(word.partition("=")[0] in dates for word in words)
+    result = ["viper"]
+    i = 0
+    while i < len(words):
+        word = words[i]
+        flag, equals, value = word.partition("=")
+        if flag in dates | {"--offset", "--query"}:
+            if not equals:
+                i += 1
+                value = words[i]
+            if flag == "--query":
+                advanced = parse_query(value)
+                advanced.pop("cursor", None)
+                if freeze_dates:
+                    advanced.pop("completed_after", None)
+                    advanced.pop("completed_before", None)
+                if advanced:
+                    result.extend(
+                        ("--query", json.dumps(advanced, separators=(",", ":")))
+                    )
+        else:
+            result.append(word)
+        i += 1
+    if freeze_dates:
+        for flag, field in (
+            ("--since", "completed_after"),
+            ("--until", "completed_before"),
+        ):
+            if query.get(field):
+                result.extend((flag, str(query[field])))
+    result.extend(("--offset", offset))
+    result.extend(arguments[boundary:])
+    return shlex.join(result)
+
+
+def _numeric_values(value: Any, path: str) -> list[str]:
+    """Extract labeled finite numeric JSON leaves, preserving their field paths."""
+    if isinstance(value, dict):
+        return [
+            leaf
+            for key, child in value.items()
+            for leaf in _numeric_values(child, f"{path}.{key}")
+        ]
+    if isinstance(value, list):
+        return [
+            leaf
+            for index, child in enumerate(value)
+            for leaf in _numeric_values(child, f"{path}[{index}]")
+        ]
+    if isinstance(value, bool):
+        return []
+    if isinstance(value, int):
+        return [f"{path}={value}"]
+    if isinstance(value, float) and math.isfinite(value):
+        return [f"{path}={value:.7g}"]
+    return []
+
+
+def _covered_metric_receipt(value: Any, item: CatalogResult, stage_id: str) -> bool:
+    """Suppress a receipt only when its declared result fields match the metric."""
+    rows = value if isinstance(value, list) else [value]
+    if not rows:
+        return False
+    projected: dict[str, dict[str, float]] = {}
+
+    def fields(obj: Any, prefix: str) -> dict[str, float]:
+        if isinstance(obj, dict):
+            return {
+                key: number
+                for name, child in obj.items()
+                for key, number in fields(
+                    child, f"{prefix}_{name}" if prefix else name
+                ).items()
+            }
+        if type(obj) in (float, int) and math.isfinite(obj):
+            return {prefix: float(obj)}
+        raise ValueError("not a named numeric result")
+
+    try:
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("metric_id"), str):
+                return False
+            if not isinstance(row.get("results"), dict) or not row["results"]:
+                return False
+            prefix = ""
+            if "seed" in row:
+                if type(row["seed"]) is not int:
+                    return False
+                prefix = f"seed_{row['seed']}"
+            named = fields(row["results"], prefix)
+            target = projected.setdefault(row["metric_id"], {})
+            if not named or target.keys() & named.keys():
+                return False
+            target.update(named)
+    except (ValueError, OverflowError, RecursionError):
+        return False
+    native = {
+        metric.metric_id: metric.value
+        for metric in item.latest_measurements
+        if metric.stage_id == stage_id and isinstance(metric.value, dict)
+    }
+    return bool(projected) and all(
+        native.get(name) == values for name, values in projected.items()
+    )
+
+
+def _result_json_output(
+    items: tuple[CatalogResult, ...], root: Path | None, *, details: bool
+) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...]]:
+    """Extract compact local JSON result values; details retain the full JSON."""
+    values = {}
+    sections = []
+    remaining = 128 * 1024
+    store = None
+    for item in items:
+        fields = []
+        for artifact in item.outputs:
+            for member in artifact.files:
+                if not member.file.path.endswith(".json"):
+                    continue
+                name = artifact.artifact_name
+                title = f"JSON artifact: {artifact.stage_id}.{name} ({item.run.run_id})"
+                if member.file.bytes > min(8 * 1024, remaining):
+                    fields.append(f"{name}: size limit")
+                    if details:
+                        sections.append(f"{title}\n  Preview omitted (size limit).")
+                    continue
+                reference = resolve_snapshot_file_ref(member.snapshot, member.file)
+                try:
+                    if store is None:
+                        store = ArtifactStore(root)
+                    raw, _ = store.read_local(reference)
+                    value = json.loads(raw)
+                except (OSError, ValueError, RuntimeError):
+                    fields.append(f"{name}: local JSON unavailable")
+                    if details:
+                        sections.append(f"{title}\n  Verified local JSON unavailable.")
+                    continue
+                remaining -= len(raw)
+                if not _covered_metric_receipt(value, item, artifact.stage_id):
+                    numbers = _numeric_values(value, name)
+                    fields.extend(numbers[:24])
+                    if len(numbers) > 24:
+                        fields.append(f"{name}: {len(numbers) - 24} more (--details)")
+                if details:
+                    lines = json.dumps(value, indent=2).splitlines()
+                    sections.append(
+                        title + "\n" + "\n".join(f"  {line}" for line in lines)
+                    )
+        values[document_digest(item.run.run)] = tuple(fields)
+    return values, tuple(sections)
+
+
+def _export_results(
+    output: Path, response: SearchResultsSuccess, payload: dict[str, Any]
+) -> SearchResultsSuccess | ViperFailure:
+    """Export indexed evidence and compact local JSON without hydrating payloads."""
+    items = list(response.result.items)
+    warnings = list(response.warnings)
+    cursor = response.result.next_cursor
+    seen = set()
+    while cursor is not None:
+        if cursor in seen:
+            raise ValueError("catalog returned a repeated cursor")
+        seen.add(cursor)
+        page = dispatch(
+            "search_results",
+            {**payload, "query": {**payload["query"], "cursor": cursor}},
+        )
+        if isinstance(page, ViperFailure):
+            return page
+        assert isinstance(page, SearchResultsSuccess)
+        items.extend(page.result.items)
+        warnings.extend(page.warnings)
+        cursor = page.result.next_cursor
+    if len({document_digest(item.run.run) for item in items}) != len(items):
+        raise ValueError("catalog changed during export; retry the query")
+    store = None
+    results = []
+    for item in items:
+        citations = []
+        for artifact in item.outputs:
+            pointer = ArtifactPointer(
+                run=artifact.run,
+                artifact=StageArtifactRef(
+                    stage_id=artifact.stage_id, artifact_name=artifact.artifact_name
+                ),
+            )
+            members = []
+            for member in artifact.files:
+                if not member.file.path.endswith(".json"):
+                    continue
+                record = {"path": member.file.path, "sha256": member.file.sha256}
+                if member.file.bytes > 8 * 1024:
+                    record["status"] = "size_limit"
+                else:
+                    try:
+                        if store is None:
+                            store = ArtifactStore(payload.get("root"))
+                        raw, _ = store.read_local(
+                            resolve_snapshot_file_ref(member.snapshot, member.file)
+                        )
+                        json.loads(raw)
+                        # Retain exact source text without rounding numeric values.
+                        record.update(
+                            status="verified_local", content=raw.decode("utf-8")
+                        )
+                    except (OSError, ValueError, RuntimeError):
+                        record["status"] = "unavailable"
+                members.append(record)
+            citations.append(
+                {"pointer": pointer.model_dump(mode="json"), "json_members": members}
+            )
+        results.append({**item.model_dump(mode="json"), "citations": citations})
+    # The immutable ledger preserves the selection and exact evidence identities.
+    ledger = {
+        "query": {
+            k: v for k, v in payload["query"].items() if k not in {"cursor", "limit"}
+        },
+        "results": results,
+        "warnings": warnings,
+    }
+    entries = citations_from_results(tuple(items), root=payload.get("root"))
+    files = {"evidence.bib": "\n".join(v.bibtex() for v in entries.values()).encode()}
+    files["results.json"] = (json.dumps(ledger, indent=2, default=str) + "\n").encode()
+    for name, raw in files.items():
+        path = output / name
+        if path.exists() and path.read_bytes() != raw:
+            raise FileExistsError(f"refusing to replace different bytes at {path}")
+    for name, raw in files.items():
+        write_synchronized(output / name, raw)
+    return response.model_copy(
+        update={
+            "result": CatalogPage[CatalogResult](items=tuple(items)),
+            "warnings": tuple(warnings),
+        }
+    )
 
 
 def _render(
@@ -1447,6 +1884,9 @@ def _render(
     json_output: bool,
     completion_times: dict[str, datetime] | None = None,
     show_paths: bool = False,
+    next_page: str | None = None,
+    sections: tuple[str, ...] = (),
+    artifact_values: dict[str, tuple[str, ...]] | None = None,
 ) -> int:
     """Write one result to its declared channel and return an exit status."""
     if json_output:
@@ -1469,31 +1909,100 @@ def _render(
     elif isinstance(result, EnvDoctorSuccess):
         print(render_environment(result.result))
     elif isinstance(
-        result, SearchRunsSuccess | SearchMeasurementsSuccess | SearchBenchmarksSuccess
+        result,
+        SearchRunsSuccess
+        | SearchResultsSuccess
+        | SearchMeasurementsSuccess
+        | SearchBenchmarksSuccess,
     ):
-        print(render_catalog_page(result.result))
+        print(
+            render_catalog_page(
+                result.result,
+                next_page=next_page,
+                sections=sections,
+                artifact_values=artifact_values,
+            )
+        )
         for warning in result.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
+    elif isinstance(result, (CatalogTagsSuccess, CatalogTagSuccess)):
+        if not result.result:
+            print("No tags")
+        else:
+            print(
+                CliFormatter.fields(
+                    "Tags",
+                    *(
+                        (name, f"{len(ids)} {'run' if len(ids) == 1 else 'runs'}")
+                        for name, ids in result.result.items()
+                    ),
+                )
+            )
     elif isinstance(result, ArtifactPolicySuccess):
         print(
-            f"Artifact policy: {result.artifact.stage_id}."
-            f"{result.artifact.artifact_name} · {result.preference}"
+            CliFormatter.fields(
+                "Artifact policy",
+                (
+                    "Artifact",
+                    f"{result.artifact.stage_id}.{result.artifact.artifact_name}",
+                ),
+                ("Preference", result.preference),
+            )
         )
     elif isinstance(result, RestoreSuccess):
         for artifact in result.result.artifacts:
             print(f"{artifact.selector.stage_id}.{artifact.selector.artifact_name}:")
             for file in artifact.files:
-                print(f"  {file.status.replace('_', ' ')} · {file.path}")
-    elif isinstance(result, CatalogSyncSuccess | CatalogRefreshSuccess):
+                print(f"  {file.status.replace('_', ' ')}: {file.path}")
+    elif isinstance(
+        result, CatalogPullSuccess | CatalogRebuildSuccess | CatalogScanSuccess
+    ):
         catalog = result.result
-        print(f"Catalog: {catalog.accepted} accepted · {catalog.rejected} rejected")
-        print(f"Database: {catalog.database}")
+        receipt = [
+            CliFormatter.fields(
+                "Catalog",
+                ("Accepted", catalog.accepted),
+                ("Rejected", catalog.rejected),
+                ("Database", catalog.database),
+            )
+        ]
+        if isinstance(result, CatalogScanSuccess):
+            scan = result.result
+            receipt.extend(
+                (
+                    CliFormatter.fields(
+                        "Journal references",
+                        ("Total", scan.journal_references),
+                        ("Already indexed", scan.already_indexed),
+                    ),
+                    CliFormatter.fields(
+                        "Local terminals",
+                        ("Total", scan.terminal_files),
+                        ("Without inventory", len(scan.unregistered)),
+                        ("Without journal reference", len(scan.unjournaled)),
+                    ),
+                )
+            )
+            if show_paths:
+                for label, paths in (
+                    ("Without inventory", scan.unregistered),
+                    ("Without journal reference", scan.unjournaled),
+                ):
+                    if paths:
+                        receipt.append(
+                            "\n".join((label, *(f"  {path}" for path in paths)))
+                        )
+        print(CliFormatter.blocks(*receipt))
     elif isinstance(result, RunManySuccess):
         batch = result.result
         for entry in batch.runs:
             print(
-                f"{entry.run_id} · {entry.variant_id}/{entry.replicate_id}"
-                f" · {entry.status}"
+                CliFormatter.fields(
+                    entry.run_id,
+                    ("Variant", entry.variant_id),
+                    ("Replicate", entry.replicate_id),
+                    ("Status", entry.status),
+                )
             )
             if entry.failure:
                 print(f"  {entry.failure.message}")
@@ -1506,17 +2015,25 @@ def _render(
         print(f"Preflight: {'ready' if report.ready else 'blocked'}")
         for check in report.checks:
             if check.status != "pass":
-                print(f"  {check.status}: {check.target} · {check.message}")
+                print(f"  {check.status}: {check.target}\n    {check.message}")
     elif isinstance(result, VerifyRunSuccess):
-        print(f"Verified run {result.run_id} · {result.run_status}")
         print(
-            f"Stages: {len(result.stage_ids)} · "
-            f"Measurements: {result.measurement_count}"
+            CliFormatter.fields(
+                "Verified run",
+                ("Run", result.run_id),
+                ("Status", result.run_status),
+                ("Stages", len(result.stage_ids)),
+                ("Measurements", result.measurement_count),
+            )
         )
     elif isinstance(result, VerifyBenchmarkSuccess):
         print(
-            f"Verified benchmark {result.benchmark_id} · {result.benchmark_status}"
-            f" · run {result.run_id}"
+            CliFormatter.fields(
+                "Verified benchmark",
+                ("Benchmark", result.benchmark_id),
+                ("Status", result.benchmark_status),
+                ("Run", result.run_id),
+            )
         )
     elif isinstance(result, InitWorkspaceSuccess):
         print(f"Initialized workspace: {result.repository_root}")
@@ -1524,22 +2041,30 @@ def _render(
             print(f"  {file}")
     elif isinstance(result, WorkspaceStatusSuccess):
         status = result.result
-        print(f"Workspace: {status.root}")
-        print(f"Destination: {status.destination}")
-        print(
-            f"Snapshots: {status.snapshots} tracked · {status.resident} cloud-backed "
-            f"· {status.unsaved} unsaved"
-        )
-        print(
-            f"Publication: {status.active_operations} active · "
-            f"{status.pending_operations} pending · {status.failed_operations} failed"
-        )
-        print(
-            f"Ontology: {status.ontology_records} records · "
-            f"{status.ontology_bindings} bindings · "
-            f"{status.ontology_unsaved_records} records and "
-            f"{status.ontology_unsaved_bindings} bindings unpacked"
-        )
+        receipt = [
+            CliFormatter.fields(
+                "Workspace", ("Root", status.root), ("Destination", status.destination)
+            ),
+            CliFormatter.fields(
+                "Snapshots",
+                ("Tracked", status.snapshots),
+                ("Cloud-backed", status.resident),
+                ("Unsaved", status.unsaved),
+            ),
+            CliFormatter.fields(
+                "Publication",
+                ("Active", status.active_operations),
+                ("Pending", status.pending_operations),
+                ("Failed", status.failed_operations),
+            ),
+            CliFormatter.fields(
+                "Ontology",
+                ("Records", status.ontology_records),
+                ("Bindings", status.ontology_bindings),
+                ("Unpacked records", status.ontology_unsaved_records),
+                ("Unpacked bindings", status.ontology_unsaved_bindings),
+            ),
+        ]
         if (
             status.unsaved
             or status.pending_operations
@@ -1547,22 +2072,36 @@ def _render(
             or status.ontology_unsaved_records
             or status.ontology_unsaved_bindings
         ):
-            print("Run viper save to publish pending artifacts.")
+            receipt.append("Run viper save to publish pending artifacts.")
+        print(CliFormatter.blocks(*receipt))
     elif isinstance(result, SaveSuccess):
         saved = result.result
-        print(
-            f"Save: {saved.status} · {saved.resident} already resident · "
-            f"{saved.unsaved} snapshot(s) needed saving · "
-            f"{saved.pending_operations} pending publication(s)"
-        )
-        print(
-            f"Ontology delta: {saved.ontology_records} records · "
-            f"{saved.ontology_bindings} bindings"
-        )
-        for path in saved.incomplete_operations:
-            print(f"  Incomplete: {path}")
+        receipt = [
+            CliFormatter.fields(
+                "Save",
+                ("Status", saved.status),
+                ("Already resident", saved.resident),
+                ("Snapshots needing save", saved.unsaved),
+                ("Pending publications", saved.pending_operations),
+            ),
+            CliFormatter.fields(
+                "Ontology delta",
+                ("Records", saved.ontology_records),
+                ("Bindings", saved.ontology_bindings),
+            ),
+        ]
+        if saved.incomplete_operations:
+            receipt.append(
+                "\n".join(
+                    (
+                        "Incomplete",
+                        *(f"  {path}" for path in saved.incomplete_operations),
+                    )
+                )
+            )
         if saved.status == "plan":
-            print("Preview only. Run viper save to publish.")
+            receipt.append("Preview only. Run viper save to publish.")
+        print(CliFormatter.blocks(*receipt))
     elif isinstance(result, Response) and result.operation in {
         "build_paper",
         "verify_paper",
@@ -1578,9 +2117,17 @@ def _render(
         ],
     ):
         if isinstance(result, Response) and result.operation == "search_artifacts":
-            print(render_artifacts(result.result, completion_times or {}))
+            print(
+                render_artifacts(
+                    result.result, completion_times or {}, next_page=next_page
+                )
+            )
         elif isinstance(result, Response) and result.operation == "artifact_status":
-            print(render_artifact_status(result.result, show_paths=show_paths))
+            print(
+                render_artifact_status(
+                    result.result, show_paths=show_paths, next_page=next_page
+                )
+            )
         else:
             print(render_execution(result))
         for warning in result.warnings:
@@ -1615,6 +2162,17 @@ def main(argv: list[str] | None = None) -> int:
     help_words = arguments[1:] if json_output else arguments
     expanded = help_words
     try:
+        if (
+            help_words == ["catalog", "help"]
+            or len(help_words) == 3
+            and help_words[0] == "catalog"
+            and help_words[-1] == "help"
+            and (
+                help_words[1] in _CATALOG_COLLECTIONS
+                or tuple(help_words[:2]) in _COMMAND_PATHS
+            )
+        ):
+            help_words = ["help", *help_words[:-1]]
         if not arguments or help_words[:1] == ["help"]:
             target = _help_parser(
                 parser,
@@ -1624,6 +2182,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         expanded = _command_path(help_words)
         if not json_output and expanded in (
+            ["catalog"],
             ["paper"],
             ["knowledge"],
             ["env"],
@@ -1742,6 +2301,26 @@ def main(argv: list[str] | None = None) -> int:
                 result = dispatch(operation, payload)
         else:
             result = dispatch(operation, payload)
+    if (
+        isinstance(result, SearchResultsSuccess)
+        and getattr(parsed, "results_output", None) is not None
+    ):
+        try:
+            result = _export_results(parsed.results_output, result, payload)
+        except (OSError, ValueError, RuntimeError) as exc:
+            result = ViperFailure(
+                operation=operation,
+                origin="cli",
+                code="invalid_request",
+                message=str(exc),
+            )
+        if isinstance(result, SearchResultsSuccess) and not parsed.json_output:
+            print(
+                f"Exported {len(result.result.items)} runs to "
+                f"{parsed.results_output / 'results.json'}"
+                f"\nBibTeX: {parsed.results_output / 'evidence.bib'}"
+            )
+            return 0
     if isinstance(result, CompareRunsSuccess) and parsed.summary_output is not None:
         _write_json_sidecar(parsed.summary_output, _compare_runs_summary(result))
     completion_times = None
@@ -1787,26 +2366,68 @@ def main(argv: list[str] | None = None) -> int:
             ):
                 for item in result.result.items:
                     if isinstance(item, CatalogArtifact):
-                        print(f"{item.stage_id}.{item.artifact_name} · {item.run_id}")
+                        print(
+                            f"{item.stage_id}.{item.artifact_name}"
+                            f"\n  Run: {item.run_id}"
+                        )
                         print(f"  manifest: {item.run.stored_at.path}")
-                        print(f"  kind: {item.kind} · role: {item.data_role}")
+                        print(f"  kind: {item.kind}\n  role: {item.data_role}")
                         for member in item.files:
-                            print(f"  {member.file.path} · sha256:{member.file.sha256}")
+                            print(
+                                f"  {member.file.path}"
+                                f"\n    sha256: {member.file.sha256}"
+                            )
+                    elif isinstance(item, CatalogResult):
+                        print(
+                            f"{item.run.run_id}"
+                            f"\n  Manifest: {item.run.run.stored_at.path}"
+                        )
+                        for artifact in item.outputs:
+                            print(f"  {artifact.stage_id}.{artifact.artifact_name}")
+                            for member in artifact.files:
+                                print(
+                                    f"    {member.file.path}"
+                                    f"\n      sha256: {member.file.sha256}"
+                                )
                     elif operation == "search_runs":
-                        print(f"{item.run_id} · {item.run.stored_at.path}")
+                        print(f"{item.run_id}\n  Manifest: {item.run.stored_at.path}")
                         print(
                             f"  source: {item.source_commit}"
-                            f" · manifest sha256:{item.run.sha256}"
+                            f"\n  manifest sha256: {item.run.sha256}"
                         )
                         print(f"  environment sha256:{item.env_sha256}")
-            cutoff = payload["query"].get("completed_after")
-            if cutoff and result.result.next_cursor:
-                print(f"Continue using --since {cutoff} and the offset below.")
+    artifact_values, sections = (
+        _result_json_output(
+            result.result.items,
+            payload.get("root"),
+            details=getattr(parsed, "show_paths", False),
+        )
+        if not parsed.json_output and isinstance(result, SearchResultsSuccess)
+        else ({}, ())
+    )
+    next_page = (
+        _next_catalog_page(arguments, payload["query"], result.result.next_cursor)
+        if not parsed.json_output
+        and operation
+        in {
+            "search_artifacts",
+            "artifact_status",
+            "search_runs",
+            "search_results",
+            "search_measurements",
+            "search_benchmarks",
+        }
+        and isinstance(result, Response)
+        else None
+    )
     return _render(
         result,
         json_output=parsed.json_output,
         completion_times=completion_times,
         show_paths=getattr(parsed, "show_paths", False),
+        next_page=next_page,
+        sections=sections,
+        artifact_values=artifact_values,
     )
 
 

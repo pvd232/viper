@@ -54,8 +54,8 @@ including in read mode. Loaded code retains the server process's permissions.
 Find indexed runs with search_runs, then query search_measurements by run_ids
 and search_artifacts by experiment, stage or output. Results are paginated;
 retain filters and cursor. Restart pagination when the catalog changes. For
-an absent catalog, use catalog_sync for cloud results or obtain saved run
-paths and approval for catalog_refresh.
+an absent catalog, use catalog_scan for local journals, catalog_pull for cloud
+results, or obtain saved run paths and approval for catalog_rebuild.
 
 Before executing a committed plan, obtain source and execution approval and
 inspect preflight.ready and its checks. Run and retry wait for terminal
@@ -116,7 +116,7 @@ def tool_registry(access: AccessMode = "read") -> tuple[types.Tool, ...]:
             description = (
                 "List this connection's permitted operations and installed schemas."
             )
-        elif operation == "catalog_refresh":
+        elif operation == "catalog_rebuild":
             description += (
                 " Include all runs and benchmarks that should remain indexed."
             )

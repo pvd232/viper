@@ -13,7 +13,9 @@ from viper.storage import ArtifactStore
 
 def test_store_record_access(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Single operations use the owning workspace and check the selected type."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     child = tmp_path / "notebooks"
     child.mkdir()
     monkeypatch.chdir(child)

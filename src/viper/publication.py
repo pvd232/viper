@@ -2,14 +2,18 @@
 
 import hashlib
 import json
+import math
 import re
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 from graphlib import CycleError, TopologicalSorter
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import Field, field_validator, model_validator
 
 from . import _methods, _metric_records, _paper_build, _registered, _result, metrics
 from . import ontology as o
@@ -18,9 +22,450 @@ from ._ontology import Result
 from ._rate_compiler import RatePlan
 from ._rational_spec import RationalPlan
 from ._registered import RegisteredPlan
+from ._schema import GitCommit, NonEmptyStr, ProtocolModel
+from .catalog import CatalogResult
 from .evidence import VerificationError
+from .ids import MetricId, RunId
+from .serialization import document_digest, replace_synchronized, unique_json_object
+from .storage import ArtifactStore
 
-__all__ = ["Paper", "document", "figure", "method", "table", "verify", "verify_result"]
+__all__ = [
+    "MetricCitation",
+    "ResultCitation",
+    "Paper",
+    "citations",
+    "document",
+    "figure",
+    "method",
+    "table",
+    "verify",
+    "verify_result",
+]
+
+
+def _bib_text(text: str) -> str:
+    """Escape literal names for standard BibTeX/LaTeX."""
+    return text.replace("\n", " ").translate(
+        str.maketrans(
+            {
+                "\\": r"\textbackslash{}",
+                "{": r"\{",
+                "}": r"\}",
+                "#": r"\#",
+                "$": r"\$",
+                "%": r"\%",
+                "&": r"\&",
+                "_": r"\_",
+                "^": r"\textasciicircum{}",
+                "~": r"\textasciitilde{}",
+            }
+        )
+    )
+
+
+def _citation_key(ref: o.ArtifactRef) -> str:
+    """Give a compact display key; the full reference remains authoritative."""
+    return f"vp:{document_digest(ref)[:8]}"
+
+
+def _bib_digest(digest: str) -> str:
+    """Retain all hexadecimal characters while allowing LaTeX line breaks."""
+    return r"\allowbreak{}".join(digest[i : i + 16] for i in range(0, len(digest), 16))
+
+
+def _bibtex(key: str, metric: MetricId, year: int, title: str, note: str) -> str:
+    return (
+        f"@misc{{{key},\n"
+        f"  title = {{{{{title}}}}},\n"
+        f"  year = {{{year}}},\n"
+        f"  key = {{VIPER {_bib_text(metric)}}},\n"
+        "  howpublished = {VIPER evidence record},\n"
+        f"  note = {{{note}}}\n"
+        "}\n"
+    )
+
+
+class MetricCitation(ProtocolModel):
+    """Serialize an original metric definition for a methods citation."""
+
+    kind: Literal["metric"] = "metric"
+    metric_id: MetricId
+    reference: o.ArtifactRef
+    definition: o.Definition
+    year: int = Field(strict=True, ge=1)
+
+    @model_validator(mode="after")
+    def check_identity(self) -> "MetricCitation":
+        """Match the reference to its immutable metric definition."""
+        if self.definition.purpose != "metric" or self.reference != o.reference(
+            self.definition
+        ):
+            raise ValueError("citation does not identify its metric definition")
+        return self
+
+    @property
+    def key(self) -> str:
+        """Derive a stable BibTeX key from the immutable reference."""
+        return _citation_key(self.reference)
+
+    def verify(self, records: o.Records) -> None:
+        """Authenticate the referenced record in the original registry."""
+        if records.read(self.reference, o.Definition) != self.definition:
+            raise VerificationError("changed metric definition")
+
+    def bibtex(self) -> str:
+        """Serialize this citation as a standard BibTeX entry."""
+        return _bibtex(
+            self.key,
+            self.metric_id,
+            self.year,
+            f"{_bib_text(self.metric_id)} (metric definition)",
+            f"Definition {_bib_digest(self.reference.digest)}; "
+            f"implementation {_bib_digest(self.definition.implementation)}",
+        )
+
+    def bibitem(self, key: str | None = None) -> str:
+        """Render a compact bibliography item from the immutable method."""
+        return (
+            rf"\bibitem{{{key or self.key}}}VIPER. "
+            rf"\emph{{{_bib_text(self.metric_id.replace('_', ' '))} "
+            "(metric definition)}. "
+            f"Metric definition, {self.year}."
+        )
+
+
+def _citation_value(result: Result, name: str, value: float) -> None:
+    """Require the selected finite binary64 word, including the sign of zero."""
+    original = result[name]
+    if type(value) is int:
+        matches = value == original
+    else:
+        matches = (
+            type(value) is float
+            and original is not None
+            and value.hex() == original.hex()
+        )
+    if original is None or not math.isfinite(original) or not matches:
+        raise ValueError(f"nonfinite or changed cited value: {name}")
+
+
+class ResultCitation(ProtocolModel):
+    """Serialize exactly one numerical field of an existing metric result."""
+
+    kind: Literal["result"] = "result"
+    metric_id: MetricId
+    field: NonEmptyStr
+    reference: o.ArtifactRef
+    value: float = Field(strict=True, allow_inf_nan=False)
+    definition: o.ArtifactRef
+    run_id: RunId
+    source_commit: GitCommit
+    year: int = Field(strict=True, ge=1)
+    evidence_status: Literal["recorded", "certified", "benchmark"]
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def check_numeric(cls, value: object) -> object:
+        """Reject booleans and integers that cannot be represented exactly."""
+        if type(value) is int:
+            try:
+                if float(value) == value:
+                    return value
+            except OverflowError:
+                pass
+        elif type(value) is float and math.isfinite(value):
+            return value
+        raise ValueError("citation requires one finite binary64 value")
+
+    @model_validator(mode="after")
+    def check_selection(self) -> "ResultCitation":
+        """Require exactly one field and a whole producer definition."""
+        if (
+            not self.reference.selector
+            or self.reference.selector[-1] != self.field
+            or self.definition.selector
+        ):
+            raise ValueError(
+                "citation must select one numerical field and a whole definition"
+            )
+        return self
+
+    @property
+    def key(self) -> str:
+        """Derive a stable BibTeX key from the immutable reference."""
+        return _citation_key(self.reference)
+
+    @property
+    def definition_key(self) -> str:
+        """Derive the corresponding method citation key."""
+        return _citation_key(self.definition)
+
+    def verify(self, records: o.Records) -> None:
+        """Check value and producer identity, without recertifying the computation."""
+        result = records.read(
+            o.ArtifactRef(
+                digest=self.reference.digest, selector=self.reference.selector[:-1]
+            ),
+            Result,
+        )
+        call = records.read(result.producer, o.Application)
+        if (
+            call.definition != self.definition
+            or records.read(self.definition, o.Definition).purpose != "metric"
+        ):
+            raise VerificationError("changed citation definition")
+        _citation_value(result, self.field, self.value)
+
+    def bibtex(self) -> str:
+        """Serialize this citation as a standard BibTeX entry."""
+        return _bibtex(
+            self.key,
+            self.metric_id,
+            self.year,
+            f"{_bib_text(self.metric_id)}: {_bib_text(self.field)}",
+            f"Value {self.value!r} ({self.evidence_status}); run {self.run_id}; "
+            f"evidence {_bib_digest(self.reference.digest)}; "
+            f"selector {_bib_text(json.dumps(self.reference.selector))}; "
+            f"source commit {_bib_digest(self.source_commit)}",
+        )
+
+    def bibitem(self, key: str | None = None) -> str:
+        """Render a compact numeric bibliography entry without dropping evidence."""
+        title = _bib_text(f"{self.metric_id}: {self.field}".replace("_", " "))
+        return (
+            rf"\bibitem{{{key or self.key}}}VIPER. \emph{{{title}}}. "
+            f"Experiment record, {self.year}. Recorded value: {self.value!r}. "
+            rf"Run \texttt{{{self.run_id}}}."
+        )
+
+
+def _citation_fields(
+    records: o.Records, ref: o.ArtifactRef, expected: float | dict[str, float]
+) -> tuple[o.ArtifactRef, o.Definition, tuple[tuple[str, float], ...]]:
+    """Authenticate the original result and its definition; reject changed values."""
+    result = records.read(ref, o.Result)
+    call = records.read(result.producer, o.Application)
+    definition = records.read(call.definition, o.Definition)
+    if definition.purpose != "metric" or call.definition.selector:
+        raise ValueError("citation does not identify a metric definition")
+    fields = tuple(name for name, _ in result.fields)
+    if len(set(fields)) != len(fields) or not fields:
+        raise ValueError("ambiguous metric fields")
+    if isinstance(expected, dict):
+        if set(expected) != set(fields):
+            raise ValueError("cited fields differ from the original result")
+        values = tuple((name, expected[name]) for name in fields)
+    elif len(fields) == 1:
+        values = ((fields[0], expected),)
+    else:
+        raise ValueError("select a named metric field")
+    for name, value in values:
+        _citation_value(result, name, value)
+    return call.definition, definition, values
+
+
+def citations(
+    items: tuple[CatalogResult, ...], *, root: Path | None = None
+) -> dict[str, MetricCitation | ResultCitation]:
+    """Project authenticated numeric observations and their existing definitions."""
+    entries: dict[str, MetricCitation | ResultCitation] = {}
+
+    def add(citation: MetricCitation | ResultCitation) -> None:
+        previous = entries.get(citation.key)
+        if previous is not None and (
+            type(previous) is not type(citation)
+            or previous.reference != citation.reference
+        ):
+            raise VerificationError(f"citation key collision: {citation.key}")
+        entries.setdefault(citation.key, citation)
+
+    if not any(item.latest_measurements or item.benchmarks for item in items):
+        return entries
+    with ArtifactStore(root).transaction() as records:
+        for item in items:
+            observations: list[
+                tuple[
+                    MetricId,
+                    o.ArtifactRef,
+                    float | dict[str, float],
+                    Literal["recorded", "certified", "benchmark"],
+                ]
+            ] = [
+                (
+                    m.metric_id,
+                    m.citation,
+                    m.value,
+                    "certified"
+                    if m.observation and m.observation.status == "certified"
+                    else "recorded",
+                )
+                for m in item.latest_measurements
+            ]
+            for benchmark in item.benchmarks:
+                for metric in benchmark.metrics:
+                    observations.extend(
+                        (
+                            (
+                                metric.metric_id,
+                                metric.candidate_citation,
+                                metric.candidate_value,
+                                "benchmark",
+                            ),
+                            (
+                                metric.metric_id,
+                                metric.confirmation_citation,
+                                metric.confirmation_value,
+                                "benchmark",
+                            ),
+                        )
+                    )
+            for metric_id, ref, value, status in observations:
+                try:
+                    definition_ref, definition, fields = _citation_fields(
+                        records, ref, value
+                    )
+                except (ValueError, o.PublicationError) as exc:
+                    raise VerificationError(f"invalid cited result: {exc}") from exc
+                method = MetricCitation(
+                    metric_id=metric_id,
+                    reference=definition_ref,
+                    definition=definition,
+                    year=item.run.completed_at.year,
+                )
+                add(method)
+                for name, number in fields:
+                    citation = ResultCitation(
+                        metric_id=metric_id,
+                        field=name,
+                        reference=ref.select(name),
+                        value=number,
+                        definition=definition_ref,
+                        run_id=item.run.run_id,
+                        source_commit=item.run.source_commit,
+                        year=item.run.completed_at.year,
+                        evidence_status=status,
+                    )
+                    add(citation)
+    return entries
+
+
+def _load_citations(ledger: Path) -> dict[str, MetricCitation | ResultCitation]:
+    """Derive citations from the exported catalog results, never a duplicate ledger."""
+    try:
+        rows = json.loads(ledger.read_bytes(), object_pairs_hook=unique_json_object)[
+            "results"
+        ]
+        items = tuple(
+            CatalogResult.model_validate(
+                {k: v for k, v in row.items() if k != "citations"}
+            )
+            for row in rows
+        )
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise VerificationError("invalid results ledger") from exc
+    return citations(items)
+
+
+def _named_citation_refs(path: Path) -> dict[str, o.ArtifactRef]:
+    """Read authored names mapped only to immutable evidence references."""
+    if not path.exists():
+        return {}
+    try:
+        raw = tomllib.loads(path.read_text())
+        references = {}
+        for name, value in raw.items():
+            _validate_citation_name(name)
+            references[name] = o.ArtifactRef.model_validate(value)
+        return references
+    except (OSError, TypeError, ValueError) as exc:
+        raise VerificationError(f"invalid citation bindings: {path.name}") from exc
+
+
+def _validate_citation_name(name: str) -> None:
+    """Keep paper keys usable in TeX and separate from generated hash keys."""
+    if not re.fullmatch(r"[a-z][a-z0-9_.-]*", name):
+        raise ValueError(f"invalid semantic citation name: {name}")
+
+
+def _named_citations(
+    entries: dict[str, MetricCitation | ResultCitation], path: Path
+) -> dict[str, MetricCitation | ResultCitation]:
+    """Resolve names by full reference, never by display digest or numeric value."""
+    by_ref = {item.reference: item for item in entries.values()}
+    selected = {}
+    for name, ref in _named_citation_refs(path).items():
+        if ref not in by_ref:
+            raise VerificationError(f"citation binding is absent from results: {name}")
+        selected[name] = by_ref[ref]
+    return selected
+
+
+def _compile_citations(
+    source: Path, ledger: Path
+) -> tuple[bytes, list[dict[str, str]]] | None:
+    """Compile requested bibliography keys after registry verification."""
+    if not source.is_file():
+        return None  # Paper build checks the source after binding replay.
+    text = re.sub(r"(?<!\\)%[^\n]*", "", source.read_text())
+    keys = re.findall(r"\\viperitem\s*\{([^{}]+)\}", text)
+    values = re.findall(r"\\vpcite\s*\{([^{}]+)\}\s*\{([^{}]+)\}", text)
+    if len(values) != len(re.findall(r"\\vpcite\b", text)):
+        raise VerificationError("vpcite requires a citation key and format")
+    if any(key not in keys for key, _ in values):
+        raise VerificationError("vpcite requires a matching viperitem")
+    if not keys:
+        return None
+    if len(keys) != len(set(keys)):
+        raise VerificationError("duplicate viperitem key")
+    entries = _load_citations(ledger)
+    entries.update(_named_citations(entries, ledger.with_name("citations.toml")))
+    commands = [
+        r"\newcommand{\viperitem}[1]{%" + "\n"
+        r"  \ifcsname viperitem:#1\endcsname%" + "\n"
+        r"    \csname viperitem:#1\endcsname%" + "\n"
+        r"  \else\PackageError{viper}{Unknown citation #1}{Compile citations first}\fi%"
+        + "\n"
+        "}\n"
+    ]
+    if values:
+        commands.append(
+            r"\newcommand{\vpcite}[2]{%" + "\n"
+            r"  \ifcsname vpcite:#1:#2\endcsname%" + "\n"
+            r"    \csname vpcite:#1:#2\endcsname~\cite{#1}%" + "\n"
+            r"  \else\PackageError{viper}{Unknown value #1 #2}{Compile first}\fi%"
+            + "\n}\n"
+        )
+    bindings = []
+    for key in keys:
+        citation = entries.get(key)
+        if citation is None:
+            raise VerificationError(f"unknown or changed citation: {key}")
+        commands.append(
+            rf"\expandafter\def\csname viperitem:{key}\endcsname"
+            f"{{{citation.bibitem(key)}}}" + "\n"
+        )
+        bindings.append(
+            {"kind": "citation", "key": key, "citation": citation.model_dump_json()}
+        )
+    for key, spec in dict.fromkeys(values):
+        citation = entries[key]
+        if not isinstance(citation, ResultCitation):
+            raise VerificationError("vpcite requires a numerical result citation")
+        if spec == "exact":
+            value = repr(citation.value)
+        elif re.fullmatch(r"\.[0-9]{1,2}[fp]", spec):
+            # Percent signs are TeX comment markers, so use p in the source.
+            fmt = spec.replace("p", "%")
+            value = Paper._format(Fraction.from_float(citation.value), fmt)
+        else:
+            raise VerificationError("vpcite format must be exact, .4f or .2p")
+        commands.append(
+            rf"\expandafter\def\csname vpcite:{key}:{spec}\endcsname" + f"{{{value}}}\n"
+        )
+        bindings.append(
+            {"kind": "citation_value", "key": key, "format": spec, "value": value}
+        )
+    return "".join(commands).encode("utf-8"), bindings
 
 
 @dataclass(frozen=True)
@@ -430,9 +875,11 @@ def verify(content: bytes, *, computation: Callable[..., Any], result: Result) -
 
 
 class Paper:
-    """Bind LaTeX commands to pinned, independently replayed stage results."""
+    """Compile verified numerical bindings and authenticated bibliography items."""
 
-    def __init__(self, source: str | Path) -> None:
+    def __init__(
+        self, source: str | Path, *, results: str | Path | None = None
+    ) -> None:
         """Select a trusted TeX source that inputs the adjacent metrics.tex."""
         workspace = local_scope_root()
         self._source = (workspace or Path.cwd()) / source
@@ -440,9 +887,66 @@ class Paper:
             workspace.resolve()
         ):
             raise ValueError("paper source must be inside the active workspace")
+        self._results = (
+            (workspace or Path.cwd()) / results
+            if results is not None
+            else (
+                self._source.parent.parent
+                if self._source.parent.name == "latex"
+                else self._source.parent
+            )
+            / "evidence"
+            / "results.json"
+        )
+        if workspace is not None and not self._results.resolve().is_relative_to(
+            workspace.resolve()
+        ):
+            raise ValueError("results ledger must be inside the active workspace")
         self._bindings: dict[
             str, tuple[Callable[..., Any], o.ArtifactRef, str, str | None]
         ] = {}
+
+    def cite(
+        self,
+        name: str,
+        *,
+        run_id: RunId,
+        metric_id: MetricId,
+        field: str | None = "value",
+    ) -> o.ArtifactRef:
+        """Bind a paper-specific name to one exact result or its method.
+
+        Require a unique run, metric and field in the exported results. Use
+        field=None for the metric definition. Existing names cannot be moved.
+        """
+        _validate_citation_name(name)
+        entries = _load_citations(self._results)
+        matches = {
+            item.definition if field is None else item.reference
+            for item in entries.values()
+            if isinstance(item, ResultCitation)
+            and (item.run_id, item.metric_id) == (run_id, metric_id)
+            and (field is None or item.field == field)
+        }
+        if len(matches) != 1:
+            raise VerificationError(
+                "citation requires exactly one matching evidence reference"
+            )
+        ref = next(iter(matches))
+        path = self._results.with_name("citations.toml")
+        named = _named_citation_refs(path)
+        if name in named:
+            if named[name] != ref:
+                raise VerificationError(f"citation name already bound: {name}")
+            return ref
+        named[name] = ref
+        text = "".join(
+            f"[{json.dumps(key)}]\ndigest = {json.dumps(value.digest)}\n"
+            f"selector = {json.dumps(value.selector, ensure_ascii=False)}\n\n"
+            for key, value in sorted(named.items())
+        )
+        replace_synchronized(path, text.encode("utf-8"))
+        return ref
 
     def bind(
         self,
@@ -501,8 +1005,10 @@ class Paper:
         decimal = f".{remainder:0{places}d}" if places else ""
         return f"{sign}{whole}{decimal}" + (r"\%" if percent else "")
 
-    def _render(self) -> tuple[bytes, list[dict[str, str]]]:
-        if not self._bindings:
+    def _render(
+        self, citations: list[dict[str, str]] | None = None
+    ) -> tuple[bytes, list[dict[str, str]]]:
+        if not self._bindings and not citations:
             raise ValueError(
                 "bind at least one result before building or verifying a paper"
             )
@@ -539,12 +1045,41 @@ class Paper:
                     "value": str(value),
                 }
             )
-        return "".join(commands).encode("ascii"), bindings
+        return ("".join(commands) or "% VIPER metrics\n").encode("ascii"), [
+            *bindings,
+            *(citations or []),
+        ]
+
+    def compile_citations(self) -> Path:
+        """Compile selected viperitem entries to the adjacent citations.tex."""
+        compiled = _compile_citations(self._source, self._results)
+        if compiled is None:
+            raise ValueError("paper does not request any viperitem citations")
+        output = self._source.with_name("citations.tex")
+        if (
+            output == self._source
+            or output.is_symlink()
+            or (output.exists() and not output.is_file())
+        ):
+            raise VerificationError("citation output must be a regular file")
+        _paper_build._publish(output, compiled[0])
+        return output
 
     def build(self, *, logo: bool = False) -> Path:
         """Replay claims and compile the PDF with an optional last-page coil."""
-        return _paper_build.build(self._source, *self._render(), logo=logo)
+        compiled = _compile_citations(self._source, self._results)
+        return _paper_build.build(
+            self._source,
+            *self._render(compiled[1] if compiled else None),
+            logo=logo,
+            citations=compiled[0] if compiled else None,
+        )
 
     def verify(self) -> Path:
         """Replay the bindings and check the existing paper against its receipt."""
-        return _paper_build.verify(self._source, *self._render())
+        compiled = _compile_citations(self._source, self._results)
+        return _paper_build.verify(
+            self._source,
+            *self._render(compiled[1] if compiled else None),
+            citations=compiled[0] if compiled else None,
+        )

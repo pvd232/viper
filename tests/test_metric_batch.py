@@ -204,7 +204,9 @@ def test_batch_infers_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Resolve issue, publication and replay against the same enclosing workspace."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     nested = tmp_path / "nested"
     nested.mkdir()
     monkeypatch.chdir(nested)

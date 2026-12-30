@@ -17,7 +17,8 @@ Run these commands from the workspace, or supply `--root /path/to/workspace`.
 The catalog is the verified local index; browsing does not fetch artifact payloads.
 
 ```bash
-viper catalog
+viper catalog                         # collections, commands and filters
+viper catalog artifacts
 viper catalog --since 24h
 viper catalog control_programs
 viper catalog runs --since 7d
@@ -43,13 +44,19 @@ Following those references to other runs requires a separate trace.
 Time windows use the terminal **run completion** timestamp, including for
 artifacts and metrics. Durations accept minutes (`m`), hours (`h`), days
 (`d`), and weeks (`w`). For a paginated relative window, repeat the query
-with the absolute `--since` timestamp printed on the first page and its offset.
-For machine pagination use an absolute timestamp from the start.
+with the absolute `--since` and `--until` bounds printed on the first page,
+retaining the same other filters and offset. `--date today` selects a local
+calendar day; `--since yesterday` starts at the previous local midnight.
+For machine pagination use absolute timestamps from the start.
 Add `--details` for paths and hashes, or `--json` for the full typed API
 response. `--query` accepts all the existing advanced query fields.
 
-The same management operations are available under `viper catalog sync`,
-`catalog rebuild`, `catalog locate`, `catalog retention`, and `catalog restore`.
+`viper catalog results` lists verified runs with their output artifacts, latest
+measurements and benchmark evidence. It is a projection of the existing catalog;
+use `catalog measurements` for complete metric histories and `--json` for full references.
+
+The same management operations are available under `viper catalog pull`,
+`catalog scan`, `catalog rebuild`, `catalog locate`, `catalog retention`, and `catalog restore`.
 These are the catalog management commands. Run `viper help catalog` for the browser options.
 
 ## Build the local catalog
@@ -57,7 +64,7 @@ These are the catalog management commands. Run `viper help catalog` for the brow
 Successful execution also captures an experiment's `JOURNAL.md` by default.
 The [journal guide](journals.md) shows the structured fields, pinned learned
 encoder, opt-out, and explicit publication of historical or edited notes.
-`knowledge_refresh` preserves runs and reuse candidates; `catalog_refresh`
+`knowledge_refresh` preserves runs and reuse candidates; `catalog_rebuild`
 below deliberately rebuilds the complete index.
 
 Successful verified runs automatically enter their workspace's catalog after
@@ -75,7 +82,7 @@ for these runs. Verify and index the selected runs before querying them.
 from viper import api
 from viper.catalog import catalog
 
-refresh = api.catalog_refresh(
+refresh = api.catalog_rebuild(
     run_paths=tuple(result.path for result in runs),
     trusted_source_repositories=trusted,
 )
@@ -90,7 +97,16 @@ refresh wait up to five seconds for SQLite locks. Readers keep a consistent
 view; an update that exceeds the wait rolls back and can be retried. Full refresh
 recreates a corrupt database or unsupported catalog schema automatically.
 
-## Synchronize published results
+## Index existing local runs
+
+Run `viper catalog scan` (or `catalog().scan()`) to verify terminal references
+from closed local publication journals and add missing results to the catalog.
+Existing records remain. Verification may retrieve missing dependencies; scan
+does not publish results. The scan reports distinct journal references, existing
+indexed sources, local canonical terminal files, and files without matching
+registered inventories or journal references. Use `--details` to list paths.
+
+## Pull published results
 
 Configure the receiving workspace with the same cloud repository and destination
 as the producer. See the [cloud guide](cloud-storage.md#restore-on-another-machine).
@@ -101,9 +117,17 @@ from viper.catalog import catalog
 
 index = catalog()
 trusted = frozenset({input("Approved source repository URL: ").strip()})
-sync = index.sync(trusted_source_repositories=trusted)
+sync = index.pull(trusted_source_repositories=trusted)
 print(sync.accepted)
 ```
+
+If a workspace was moved after completing local-only workflows, `viper save`
+can read their closed publication receipts to publish the original terminal
+references. It preserves their original snapshot coordinates, checks backing
+evidence through the current registry, and never resumes or cleans up those
+foreign workflows. Relocated active or cloud-targeted journals require recovery
+from their original workspace. Git push alone does not populate the cloud path
+index.
 
 The sync verifies new run and benchmark results from the cloud path index.
 It retains existing catalog entries, including local runs and knowledge.
@@ -112,8 +136,8 @@ results published at any path. In a configuration-only workspace,
 pass `trusted_source_repositories` containing approved source URLs. Full verification
 requires access to the pinned Git commits for executable loaders.
 
-Use `viper catalog sync --trust <approved-source-url>` from the command line, or `catalog_sync` in MCP
-execute mode. Queries remain local. Use `catalog_refresh` when you want to
+Use `viper catalog pull --trust <approved-source-url>` from the command line, or `catalog_pull` in MCP
+execute mode. Queries remain local. Use `catalog_rebuild` when you want to
 replace the local catalog with an explicitly selected set of results.
 
 ## Search and paginate
@@ -320,3 +344,20 @@ MCP requests omit root fields because the server owns the workspace.
 Use [the agent interface reference](../reference/agents.md) to connect an MCP
 client, discover its tools, and select read or execute access. The server queries
 the catalog created above and exposes the same typed operations used by Python.
+
+## Check in an external execution
+
+An execution that did not emit a VIPER attempt receipt can still be retained
+and searched. Use `viper.runs.ExternalRun` to record its original identifier,
+available source and configuration, reported outcome, and the file identities
+that support the record. Missing metadata stays unknown. Reported metrics
+are not verified metric observations.
+
+Make the evidence a declared input of an ordinary build stage. Call
+`record.verify_files(context.input_dir("evidence"))` to check the exact
+members, or supply the members of a declared archive through the same
+`Readable` interface. Publish the checked record as an output. The stage
+goes through the existing execution, verification, publication and catalog
+path. It is a check-in of the historical execution, not a claim that VIPER
+executed the historical training. Recompute metrics from the retained inputs
+and predictions when a certified result is required.

@@ -86,7 +86,7 @@ def _integers(z: _Array) -> _Array:
 
 
 def _radix(op: str, raw: list[_Array], finish: _Round) -> _Plan | None:
-    width = int(raw[0].shape[1])
+    width = raw[0].shape[1]
     lg = width.bit_length()
     exponents = [np.frexp(x)[1] for x in raw]
     top = max(int(e.max()) for e in exponents)

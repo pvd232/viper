@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import sqlite3
-from collections.abc import Generator, Iterator, Sequence
+from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,25 +15,27 @@ from typing import Literal
 from pydantic import (
     AwareDatetime,
     BaseModel,
-    ConfigDict,
     Field,
     FiniteFloat,
     TypeAdapter,
 )
 
 from . import ontology as o
-from ._discovery import terminal_records
+from ._discovery import terminal_records, terminal_type
 from ._measurement import citations, display, observations
 from ._metric_call import Observation, PortableObservation, SpecificationObservation
+from ._offload import terminals
 from ._projections import CATALOG
 from ._schema import (
     SHA256,
     ArtifactName,
     BenchmarkId,
     GitCommit,
+    ProtocolModel,
     RelPath,
 )
 from ._source import RunFetcher
+from ._tags import Tag, matching_ids
 from ._verification.paths import run_root
 from ._verification.storage import RecordResolver, read_resolved_file
 from .artifact_values import artifact_members
@@ -82,7 +84,7 @@ from .roles import DataRole
 from .runs import RunAttempt
 from .serialization import document_digest, parse_yaml_bytes, serialize_document
 from .stages import ComputationApplication, DownloadApplication
-from .storage import ArtifactStore, local_artifact_store, storage_root
+from .storage import ArtifactStore, local_artifact_store, snapshot_file, storage_root
 from .verification import VerificationSession
 
 CatalogRunStatus = Literal["succeeded", "failed", "cancelled"]
@@ -92,10 +94,8 @@ CatalogBenchmarkStatus = Literal["verified", "passed", "failed"]
 MeasurementOrigin = Literal["executed", "reused"]
 
 
-class CatalogRun(BaseModel):
+class CatalogRun(ProtocolModel):
     """Return one verified run with its immutable terminal reference."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: RunFile
     run_id: RunId
@@ -111,19 +111,15 @@ class CatalogRun(BaseModel):
     completed_at: AwareDatetime
 
 
-class CatalogFile(BaseModel):
+class CatalogFile(ProtocolModel):
     """Identify one file inside a verified stage snapshot."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     snapshot: StageResultSnapshotRef
     file: SnapshotFileRef
 
 
-class CatalogArtifact(BaseModel):
+class CatalogArtifact(ProtocolModel):
     """Select one verified output with artifact(row) or inspect its recorded files."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: RunFile
     run_id: RunId
@@ -135,10 +131,8 @@ class CatalogArtifact(BaseModel):
     citation: o.ArtifactRef
 
 
-class CatalogMeasurement(BaseModel):
+class CatalogMeasurement(ProtocolModel):
     """Identify a scalar or named measurement by its citation and source file."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     run: RunFile
     measurement: ResolvedFileRef
@@ -169,10 +163,8 @@ class CatalogMeasurement(BaseModel):
                 self.observation.check_scalar(self.value)
 
 
-class CatalogBenchmark(BaseModel):
+class CatalogBenchmark(ProtocolModel):
     """Return one independently verified benchmark result."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     result: BenchmarkFile
     run: RunFile
@@ -181,14 +173,26 @@ class CatalogBenchmark(BaseModel):
     metrics: tuple[BenchmarkMetricResult, ...] = Field(min_length=1)
 
 
-class _RunQueryContext(BaseModel):
+class CatalogResult(ProtocolModel):
+    """Derived run summary joined from existing verified catalog rows."""
+
+    run: CatalogRun
+    outputs: tuple[CatalogArtifact, ...]
+    latest_measurements: tuple[CatalogMeasurement, ...]
+    measurement_count: int = Field(ge=0)
+    benchmarks: tuple[CatalogBenchmark, ...]
+
+
+class _RunQueryContext(ProtocolModel):
     """Shared workspace run selectors and pagination."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+    tags: tuple[Tag, ...] = Field(default=(), exclude_if=lambda value: not value)
     experiment_id: ExperimentId | None = None
     variant_ids: tuple[VariantId, ...] = ()
     run_ids: tuple[RunId, ...] = Field(default=(), exclude_if=lambda value: not value)
+    completed_before: AwareDatetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     completed_after: AwareDatetime | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -257,19 +261,15 @@ class BenchmarkQuery(_RunQueryContext):
     artifact_sha256: SHA256 | None = None
 
 
-class CatalogPage[ItemT: BaseModel](BaseModel):
+class CatalogPage[ItemT: BaseModel](ProtocolModel):
     """Return one deterministic page from an exact catalog query."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     items: tuple[ItemT, ...]
     next_cursor: str | None = None
 
 
-class CatalogRefreshResult(BaseModel):
+class CatalogRefreshResult(ProtocolModel):
     """Report the sources accepted or rejected by a catalog update."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     database: Path
     sha256: SHA256 = Field(
@@ -277,6 +277,16 @@ class CatalogRefreshResult(BaseModel):
     )
     accepted: int = Field(ge=0)
     rejected: int = Field(ge=0)
+
+
+class CatalogScanResult(CatalogRefreshResult):
+    """Expose local terminal coverage independently of indexing success."""
+
+    journal_references: int = Field(ge=0)
+    already_indexed: int = Field(ge=0)
+    terminal_files: int = Field(ge=0)
+    unregistered: tuple[RelPath, ...]
+    unjournaled: tuple[RelPath, ...]
 
 
 @dataclass(frozen=True)
@@ -531,14 +541,14 @@ def _check_catalog_files(path: Path) -> None:
 
 
 class _InvalidCatalog(sqlite3.DatabaseError):
-    """Identify a derived index that requires replacement during full refresh."""
+    """Identify a derived index that requires replacement during full rebuild."""
 
 
 def connect_catalog_reader(path: Path, *, recover: bool = False) -> sqlite3.Connection:
-    """Read a supported catalog, allowing SQLite recovery during explicit refresh."""
+    """Read a supported catalog, allowing SQLite recovery during explicit rebuild."""
     _check_catalog_files(path)
     if not path.is_file():
-        raise FileNotFoundError("catalog is missing; populate it with catalog_refresh")
+        raise FileNotFoundError("catalog is missing; populate it with catalog_rebuild")
     mode = "rw" if recover else "ro"
     connection = sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True)
     try:
@@ -581,7 +591,7 @@ def _record_source(
     *,
     incremental: bool,
 ) -> str | None:
-    """Record refresh rejection or replace an exact source within registration."""
+    """Record rebuild rejection or replace an exact source within registration."""
     key = document_digest(reference)
     if incremental:
         if error is not None:
@@ -695,7 +705,7 @@ def _knowledge_bytes(
 ) -> bytes:
     """Read exact knowledge bytes using the caller's scoped resolver when supplied."""
     if not is_local_file(reference.stored_at):
-        raise ValueError("catalog knowledge refresh currently requires local files")
+        raise ValueError("catalog knowledge rebuild currently requires local files")
     if fetcher is not None:
         return read_resolved_file(reference, fetcher=fetcher)
     return local_artifact_store(reference.stored_at).read(reference)
@@ -777,12 +787,21 @@ def _payloads[ItemT: BaseModel](
     connection: sqlite3.Connection,
     table: Literal["runs", "artifacts", "measurements", "benchmarks"],
     model: type[ItemT],
+    *,
+    source_keys: set[str] | None = None,
 ) -> tuple[ItemT, ...]:
-    """Decode a fixed table within the caller's read transaction."""
-    return tuple(
-        model.model_validate_json(row[0])
-        for row in connection.execute(f"SELECT payload_json FROM {table}")
-    )
+    """Decode a fixed table, optionally restricted to one page of run keys."""
+    if source_keys is not None:
+        if not source_keys:
+            return ()
+        placeholders = ",".join("?" for _ in source_keys)
+        rows = connection.execute(
+            f"SELECT payload_json FROM {table} WHERE source_key IN ({placeholders})",
+            tuple(sorted(source_keys)),
+        )
+    else:
+        rows = connection.execute(f"SELECT payload_json FROM {table}")
+    return tuple(model.model_validate_json(row[0]) for row in rows)
 
 
 def _run_digests(
@@ -800,6 +819,7 @@ def _run_digests(
 def _matching_runs(
     connection: sqlite3.Connection,
     query: RunQuery | ArtifactQuery | MeasurementQuery | BenchmarkQuery,
+    tagged_ids: set[RunId] | None,
 ) -> dict[str, CatalogRun]:
     """Apply shared exact run filters to one catalog snapshot."""
     source = None if isinstance(query, MeasurementQuery) else query.source_commit
@@ -822,9 +842,14 @@ def _matching_runs(
             (query.experiment_id is None or item.experiment_id == query.experiment_id)
             and (not query.variant_ids or item.variant_id in query.variant_ids)
             and (not query.run_ids or item.run_id in query.run_ids)
+            and (tagged_ids is None or item.run_id in tagged_ids)
             and (
                 query.completed_after is None
                 or item.completed_at >= query.completed_after
+            )
+            and (
+                query.completed_before is None
+                or item.completed_at < query.completed_before
             )
             and (query.run_path is None or item.run.stored_at.path == query.run_path)
             and (source is None or item.source_commit == source)
@@ -849,7 +874,7 @@ def _page[PageT: BaseModel](
 
 
 class Catalog:
-    """Refresh and query one derived SQLite catalog."""
+    """rebuild and query one derived SQLite catalog."""
 
     def __init__(self, root: Path | None = None):
         """Bind the catalog to one workspace root."""
@@ -861,7 +886,7 @@ class Catalog:
         with closing(connect_catalog_reader(self.path)) as connection:
             return o.Records(connection).resolve(citation)
 
-    def refresh(
+    def rebuild(
         self,
         *,
         runs: tuple[CatalogRunSource, ...] = (),
@@ -871,27 +896,31 @@ class Catalog:
     ) -> CatalogRefreshResult:
         """Rebuild the complete index, recreating a damaged or unsupported database."""
         if self.path.is_file():
-            try:
+            try:  # closing(...) guarantees the cnx is closed immediately afterward
                 with closing(connect_catalog_reader(self.path, recover=True)):
                     pass
             except sqlite3.DatabaseError as error:
                 if not isinstance(error, _InvalidCatalog) and (
-                    getattr(error, "sqlite_errorcode", 0) & 255
+                    error.sqlite_errorcode & 255
                 ) not in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}:
                     raise
                 self.path.with_suffix(".sqlite3-journal").unlink(missing_ok=True)
                 self.path.unlink()
-        return self._refresh(
+        return self._rebuild(
             runs=runs,
             benchmarks=benchmarks,
             knowledge=knowledge,
             knowledge_fetcher=knowledge_fetcher,
         )
 
-    def sync(
-        self, *, trusted_source_repositories: frozenset[str] = frozenset()
+    def _index(
+        self,
+        references: Iterable[RunFile | BenchmarkFile],
+        *,
+        store: ArtifactStore,
+        trusted_source_repositories: frozenset[str],
     ) -> CatalogRefreshResult:
-        """Verify new cloud results and add them to the local catalog."""
+        """Verify and index terminal references, retaining existing entries ."""
         try:
             repository = str(read_source(self.root).repository)
         except RootError:
@@ -899,10 +928,6 @@ class Catalog:
         trusted = trusted_source_repositories | (
             frozenset({repository}) if repository else frozenset()
         )
-        store = ArtifactStore(self.root)
-        clients = store.discovery_clients()
-        if not clients:
-            raise ValueError("catalog sync requires a cloud workspace")
         known: set[str] = set()
         if self.path.is_file():
             with closing(connect_catalog_reader(self.path)) as connection:
@@ -918,7 +943,7 @@ class Catalog:
             session = VerificationSession(
                 VerificationPolicy(trusted_source_repositories=trusted), records
             )
-            for reference in terminal_records(clients):
+            for reference in references:
                 key = document_digest(reference)
                 if key in known:
                     continue
@@ -929,9 +954,7 @@ class Catalog:
                         != f"{run_root(verified.plan.run)}/resolved.yaml"
                     ):
                         raise VerificationError("run result path differs from its plan")
-                    self.register_run(
-                        CatalogRunSource.from_verified(reference, verified)
-                    )
+                    self.index_run(CatalogRunSource.from_verified(reference, verified))
                 else:
                     result = records.resolve(
                         reference,
@@ -947,7 +970,7 @@ class Catalog:
                         raise VerificationError(
                             "benchmark result path differs from its plan"
                         )
-                    self.register_benchmark(reference, benchmark)
+                    self.index_benchmark(reference, benchmark)
                     candidate_key = document_digest(result.run)
                     if candidate_key not in known:
                         accepted += 1
@@ -966,7 +989,21 @@ class Catalog:
             rejected=0,
         )
 
-    def register_run(self, source: CatalogRunSource) -> None:
+    def pull(
+        self, *, trusted_source_repositories: frozenset[str] = frozenset()
+    ) -> CatalogRefreshResult:
+        """Verify new cloud results and add them to the local catalog ."""
+        store = ArtifactStore(self.root)
+        clients = store.discovery_clients()
+        if not clients:
+            raise ValueError("catalog pull requires a cloud workspace")
+        return self._index(
+            terminal_records(clients),
+            store=store,
+            trusted_source_repositories=trusted_source_repositories,
+        )
+
+    def index_run(self, source: CatalogRunSource) -> None:
         """Atomically index one verified run while retaining all other records.
 
         Registering the run again replaces only its own catalog entries.
@@ -978,7 +1015,7 @@ class Catalog:
                 connection, source, preserve_reuse_sources=True, root=self.root
             )
 
-    def register_benchmark(
+    def index_benchmark(
         self, reference: BenchmarkFile, verified: VerifiedBenchmarkResult
     ) -> None:
         """Index one verified benchmark while retaining the existing catalog."""
@@ -1000,7 +1037,7 @@ class Catalog:
         knowledge_fetcher: StorageFetcher | None = None,
     ) -> CatalogRefreshResult:
         """Replace knowledge rows while preserving execution and reuse indexes."""
-        return self._refresh(
+        return self._rebuild(
             runs=(),
             benchmarks=(),
             knowledge=heads,
@@ -1008,7 +1045,7 @@ class Catalog:
             knowledge_fetcher=knowledge_fetcher,
         )
 
-    def _refresh(
+    def _rebuild(
         self,
         *,
         runs: tuple[CatalogRunSource, ...],
@@ -1075,8 +1112,22 @@ class Catalog:
     def runs(self, query: RunQuery = RunQuery()) -> CatalogPage[CatalogRun]:
         """Return verified runs matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
-            runs = _matching_runs(connection, query)
-        values = sorted(
+            return self._runs(connection, query)
+
+    def _runs(
+        self, connection: sqlite3.Connection, query: RunQuery
+    ) -> CatalogPage[CatalogRun]:
+        """Select and page run identities in the caller's reader."""
+        return _page(
+            query, self._select_runs(connection, query), CatalogPage[CatalogRun]
+        )
+
+    def _select_runs(
+        self, connection: sqlite3.Connection, query: RunQuery
+    ) -> list[CatalogRun]:
+        """Select all matching runs once, using one catalog and tag snapshot."""
+        runs = _matching_runs(connection, query, matching_ids(self.root, query.tags))
+        return sorted(
             (
                 item
                 for item in runs.values()
@@ -1098,14 +1149,82 @@ class Catalog:
             ),
             reverse=query.newest_first,
         )
-        return _page(query, values, CatalogPage[CatalogRun])
+
+    def results(self, query: RunQuery = RunQuery()) -> CatalogPage[CatalogResult]:
+        """Project each run's outputs, latest metric observations, and benchmarks."""
+        with closing(connect_catalog_reader(self.path)) as connection:
+            page = self._runs(connection, query)
+            keys = {document_digest(run.run) for run in page.items}
+            outputs: dict[str, list[CatalogArtifact]] = {key: [] for key in keys}
+            latest: dict[str, dict[tuple[StageId, MetricId], CatalogMeasurement]] = {
+                key: {} for key in keys
+            }
+            counts = dict.fromkeys(keys, 0)
+            benchmarks: dict[str, list[CatalogBenchmark]] = {key: [] for key in keys}
+            if keys:
+                for row in _payloads(
+                    connection, "artifacts", CatalogArtifact, source_keys=keys
+                ):
+                    if (key := document_digest(row.run)) in keys:
+                        outputs[key].append(row)
+                for row in _payloads(
+                    connection, "measurements", CatalogMeasurement, source_keys=keys
+                ):
+                    if (key := document_digest(row.run)) not in keys:
+                        continue
+                    counts[key] += 1
+                    metric_key = (row.stage_id, row.metric_id)
+                    previous = latest[key].get(metric_key)
+                    if previous is None or (
+                        row.measured_at,
+                        row.attempt_id,
+                        row.position if row.position is not None else -1,
+                        document_digest(row.measurement),
+                    ) > (
+                        previous.measured_at,
+                        previous.attempt_id,
+                        previous.position if previous.position is not None else -1,
+                        document_digest(previous.measurement),
+                    ):
+                        latest[key][metric_key] = row
+                for row in _payloads(connection, "benchmarks", CatalogBenchmark):
+                    if (key := document_digest(row.run)) in keys:
+                        benchmarks[key].append(row)
+        items = []
+        for run in page.items:
+            key = document_digest(run.run)
+            items.append(
+                CatalogResult(
+                    run=run,
+                    outputs=tuple(
+                        sorted(
+                            outputs[key],
+                            key=lambda row: (row.stage_id, row.artifact_name),
+                        )
+                    ),
+                    latest_measurements=tuple(
+                        row for _, row in sorted(latest[key].items())
+                    ),
+                    measurement_count=counts[key],
+                    benchmarks=tuple(
+                        sorted(
+                            benchmarks[key], key=lambda row: document_digest(row.result)
+                        )
+                    ),
+                )
+            )
+        return CatalogPage[CatalogResult](
+            items=tuple(items), next_cursor=page.next_cursor
+        )
 
     def artifacts(
         self, query: ArtifactQuery = ArtifactQuery()
     ) -> CatalogPage[CatalogArtifact]:
         """Return verified artifacts matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
-            runs = _matching_runs(connection, query)
+            runs = _matching_runs(
+                connection, query, matching_ids(self.root, query.tags)
+            )
             rows = _payloads(connection, "artifacts", CatalogArtifact)
         values = sorted(
             (
@@ -1149,7 +1268,9 @@ class Catalog:
     ) -> CatalogPage[CatalogMeasurement]:
         """Return verified measurements matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
-            runs = _matching_runs(connection, query)
+            runs = _matching_runs(
+                connection, query, matching_ids(self.root, query.tags)
+            )
             rows = _payloads(connection, "measurements", CatalogMeasurement)
         values = sorted(
             (
@@ -1198,7 +1319,9 @@ class Catalog:
     ) -> CatalogPage[CatalogBenchmark]:
         """Return verified benchmark results matching every exact filter."""
         with closing(connect_catalog_reader(self.path)) as connection:
-            runs = _matching_runs(connection, query)
+            runs = _matching_runs(
+                connection, query, matching_ids(self.root, query.tags)
+            )
             rows = _payloads(connection, "benchmarks", CatalogBenchmark)
         values = sorted(
             (
@@ -1310,6 +1433,53 @@ class Catalog:
         )
         return _page(query, values, CatalogPage[CatalogKnowledgeRecord])
 
+    def scan(
+        self, *, trusted_source_repositories: frozenset[str] = frozenset()
+    ) -> CatalogScanResult:
+        """Index journal references and report local files lacking exact evidence."""
+        store = ArtifactStore(self.root)
+        references = {document_digest(ref): ref for ref in terminals(self.root)}
+        known: set[str] = set()
+        if self.path.is_file():
+            with closing(connect_catalog_reader(self.path)) as connection:
+                known = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT source_key FROM sources WHERE accepted = 1"
+                    )
+                }
+        indexed = self._index(
+            references.values(),
+            store=store,
+            trusted_source_repositories=trusted_source_repositories,
+        )
+        registered = {
+            inventory.source_files[0]
+            for inventory in store.registry.inventories()
+            if len(inventory.source_files) == 1
+        }
+        journaled = {ref.snapshot_member() for ref in references.values()}
+        local = set()
+        for pattern in ("resolved.yaml", "benchmark.result.yaml"):
+            for file in self.root.glob(f"experiments/*/runs/*/*/{pattern}"):
+                path = file.relative_to(self.root).as_posix()
+                if terminal_type(path) is None:
+                    continue
+                try:
+                    checked = resolve_path(self.root, path, operation="read")
+                    if checked.is_file():
+                        local.add(snapshot_file(path, checked.read_bytes()))
+                except (OSError, ValueError):
+                    continue
+        return CatalogScanResult(
+            **indexed.model_dump(),
+            journal_references=len(references),
+            already_indexed=len(known & references.keys()),
+            terminal_files=len(local),
+            unregistered=tuple(sorted(member.path for member in local - registered)),
+            unjournaled=tuple(sorted(member.path for member in local - journaled)),
+        )
+
     def similar(self, query: SimilarityQuery) -> CatalogPage[SimilarityMatch]:
         """Rank vectors by exact cosine distance inside one declared view."""
         index = {
@@ -1376,8 +1546,10 @@ __all__ = [
     "CatalogFile",
     "CatalogMeasurement",
     "CatalogRefreshResult",
+    "CatalogResult",
     "CatalogRun",
     "CatalogRunSource",
+    "CatalogScanResult",
     "MeasurementQuery",
     "RunQuery",
     "catalog",

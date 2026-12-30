@@ -49,7 +49,7 @@ from viper.storage import ArtifactStore
 def _settings(root: Path, offload: bool) -> None:
     """Select the current local workspace default without publication targets."""
     (root / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n[storage]\noffload = "
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\noffload = '
         + str(offload).lower()
         + "\n"
     )

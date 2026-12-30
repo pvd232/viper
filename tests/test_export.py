@@ -124,7 +124,13 @@ def test_bundle_loader_must_match_authoritative_git(
     path = "loader.py"
     original = b"def load(path): return path.read_bytes()\n"
     commit = _git_origin(
-        checkout, {path: original, "viper.toml": b"[workspace]\nschema_version = 2\n"}
+        checkout,
+        {
+            path: original,
+            "viper.toml": (
+                b'[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+            ),
+        },
     )
     run_git(checkout, "remote", "add", "origin", REPOSITORY)
     location = GitFileRef(repository=REPOSITORY, commit=commit, path=path)

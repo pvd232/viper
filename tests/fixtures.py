@@ -818,7 +818,9 @@ def catalog_artifact(
     root.mkdir(parents=True, exist_ok=True)
     configuration = root / "viper.toml"
     if not configuration.exists():
-        configuration.write_text("[workspace]\nschema_version = 2\n")
+        configuration.write_text(
+            '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+        )
     store = ArtifactStore(root)
     path = f"artifacts/{stage_id}/{artifact_name}.bin"
     source = store.snapshot({path: f"{stage_id}.{artifact_name}\n".encode()})
@@ -858,7 +860,7 @@ def catalog_artifact(
     )
     index = Catalog(root)
     if not index.path.exists():
-        index.refresh()
+        index.rebuild()
     key = document_digest(run)
     with sqlite3.connect(index.path) as connection:
         connection.execute(

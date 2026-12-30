@@ -57,7 +57,7 @@ def test_one_result_two_questions(
 ) -> None:
     """Resolve two field selections from one artifact with all arithmetic disabled."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "viper.toml").touch()
+    (tmp_path / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     path = tmp_path / "bank.npz"
     plan = _comparison(checker, path)
     result_id = plan.measure(artifact=path, checker=checker)

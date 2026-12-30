@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, cast, overload
 
 import numpy as np
+from numpy.__config__ import show as numpy_config
 from pydantic import Field, model_validator
 
 from . import _jax_runtime
@@ -1113,7 +1114,7 @@ def observe_process_startup(
 
 def _numpy_build_dependency(name: str) -> NativeLibraryContext:
     """Read one BLAS or LAPACK identity from NumPy's build configuration."""
-    configuration = np.show_config(mode="dicts")
+    configuration = numpy_config(mode="dicts")
     assert isinstance(configuration, Mapping)
     dependencies = configuration.get("Build Dependencies", {})
     dependency: Mapping[str, Any] = {}
@@ -1129,7 +1130,7 @@ def _numpy_build_dependency(name: str) -> NativeLibraryContext:
 
 def _instruction_features() -> tuple[str, ...]:
     """Read the enabled SIMD extensions reported by NumPy."""
-    configuration = np.show_config(mode="dicts")
+    configuration = numpy_config(mode="dicts")
     assert isinstance(configuration, Mapping)
     simd = configuration.get("SIMD Extensions", {})
     features: list[str] = []

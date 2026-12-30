@@ -154,7 +154,9 @@ def test_workflow_reuses_checked_payload_but_rehashes_changed_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reuse a live observation, never a persisted stat-only trust decision."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     store = ArtifactStore(tmp_path)
     reference = store.resolved_files({"atlas.bin": b"original"})[0]
     original_hash = hashlib.file_digest
@@ -204,7 +206,9 @@ def test_post_hash_mutation_never_becomes_verified(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An observation must come from the same stable descriptor that was hashed."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     path = tmp_path / "payload"
     path.write_bytes(b"original")
     identity = _FileIdentity(sha256=hashlib.sha256(b"original").hexdigest(), bytes=8)

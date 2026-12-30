@@ -415,7 +415,7 @@ reuse target to avoid growing chains of reused runs. A successful retry can also
 provide the first catalog candidate for a stage recovered from a failed attempt.
 Registration uses the verification already performed at run completion. An
 unavailable or busy catalog produces a warning and leaves the saved run
-successful; index that result later with `catalog_refresh`. Automatic registration
+successful; index that result later with `catalog_rebuild`. Automatic registration
 adds local indexing work. Its runtime cost and workload speedups remain
 dependent on the stage's computation and artifact sizes; reused runs still
 verify the source and restore its output files.

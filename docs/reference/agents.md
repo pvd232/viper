@@ -133,13 +133,14 @@ When its experiment contains `JOURNAL.md`, default-on capture also indexes the
 original prose and its pinned learned vectors. Use `publish_run_journal` in
 execute mode to capture later edits from the saved run; see
 [journal JSON requests and exact-source behavior](../how-to/journals.md).
-Search tools query the local index. In execute mode, call `catalog_sync`
+Search tools query the local index. In execute mode, call `catalog_pull`
 with the user's approved `trusted_source_repositories` to verify and index
 new results in the configured cloud workspace. Existing entries remain.
+Call `catalog_scan` to index missing verified results from local publication journals.
 To rebuild a deleted catalog from local paths, or recover from a registration
 warning, the user can follow the
 [inspection tutorial](../tutorials/inspect-results.md) or grant execute access
-for `catalog_refresh`. Refresh rebuilds the index from supplied run paths, optional benchmark paths,
+for `catalog_rebuild`. Refresh rebuilds the index from supplied run paths, optional benchmark paths,
 and published knowledge records. Include every run and benchmark that should
 remain searchable. Registration supplies candidates;
 [verified reuse](../how-to/stages.md#reuse-a-verified-stage-result) is the default

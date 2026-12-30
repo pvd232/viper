@@ -10,7 +10,7 @@ import runpy
 import sqlite3
 import warnings
 from collections.abc import Callable, Generator, Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from functools import wraps
 from inspect import Parameter, signature
 from pathlib import Path
@@ -48,6 +48,7 @@ from ._projections import WIRE_NAMES as _WIRE_NAMES
 from ._schema import ArtifactName
 from ._source import RunFetcher, run_git, run_source_policy
 from ._storage_registry import StorageRegistryError
+from ._tags import Tag, TagAction, Tags, edit_tags, read_tags
 from ._terminal import (
     read_local_benchmark_terminal,
     read_local_run_terminal,
@@ -71,11 +72,14 @@ from .catalog import (
     CatalogMeasurement,
     CatalogPage,
     CatalogRefreshResult,
+    CatalogResult,
     CatalogRun,
     CatalogRunSource,
+    CatalogScanResult,
     MeasurementQuery,
     RunQuery,
     catalog,
+    connect_catalog_reader,
 )
 from .cloud import PublicationTarget
 from .evidence import (
@@ -221,9 +225,13 @@ OperationName = Literal[
     "get_schema",
     "get_capabilities",
     "init_workspace",
-    "catalog_refresh",
-    "catalog_sync",
+    "catalog_rebuild",
+    "catalog_pull",
+    "catalog_scan",
+    "catalog_tags",
+    "catalog_tag",
     "search_runs",
+    "search_results",
     "search_artifacts",
     "search_measurements",
     "search_benchmarks",
@@ -523,8 +531,9 @@ ArtifactStatusSuccess = Response[
     Literal["artifact_status"],
     ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
 ]
-CatalogRefreshSuccess = Response[Literal["catalog_refresh"], CatalogRefreshResult]
-CatalogSyncSuccess = Response[Literal["catalog_sync"], CatalogRefreshResult]
+CatalogRebuildSuccess = Response[Literal["catalog_rebuild"], CatalogRefreshResult]
+CatalogPullSuccess = Response[Literal["catalog_pull"], CatalogRefreshResult]
+CatalogScanSuccess = Response[Literal["catalog_scan"], CatalogScanResult]
 CompareRunsSuccess = Response[Literal["compare_runs"], Comparison]
 EnvDoctorSuccess = Response[Literal["env_doctor"], PythonEnvironmentDiagnosis]
 ExecuteStageSuccess = RunCompletion[Literal["execute_stage"]]
@@ -561,7 +570,10 @@ SearchBenchmarksSuccess = Response[
 SearchMeasurementsSuccess = Response[
     Literal["search_measurements"], CatalogPage[CatalogMeasurement]
 ]
+CatalogTagsSuccess = Response[Literal["catalog_tags"], Tags]
+CatalogTagSuccess = Response[Literal["catalog_tag"], Tags]
 SearchRunsSuccess = Response[Literal["search_runs"], CatalogPage[CatalogRun]]
+SearchResultsSuccess = Response[Literal["search_results"], CatalogPage[CatalogResult]]
 ValidateResolvedStageSuccess = StageValidation[Literal["validate_resolved_stage"]]
 ValidateStageSuccess = StageValidation[Literal["validate_stage"]]
 
@@ -653,14 +665,17 @@ def _errors(operation: OperationName, **details: Any) -> Generator[None]:
 
 
 def requires_git_root(operation: OperationName) -> bool:
-    """Allow catalog queries and sync in configuration-only workspaces."""
+    """Allow catalog queries and pull in configuration-only workspaces."""
     return operation not in {
         "artifact_policy",
         "save",
         "workspace_status",
         "artifact_status",
         "export_pointer",
-        "catalog_sync",
+        "catalog_pull",
+        "catalog_scan",
+        "catalog_tags",
+        "catalog_tag",
         "get_schema",
         "get_capabilities",
     } and not (operation.startswith("search_"))
@@ -1989,8 +2004,8 @@ def _catalog_run_source(
     return CatalogRunSource.from_verified(reference, verified)
 
 
-@_operation("catalog_refresh", "execute")
-def catalog_refresh(
+@_operation("catalog_rebuild", "execute")
+def catalog_rebuild(
     *,
     root: Path | None = None,
     run_paths: tuple[Path, ...],
@@ -2000,15 +2015,15 @@ def catalog_refresh(
     ] = (),
     trusted_source_repositories: Annotated[frozenset[str], Field(min_length=1)],
     fetcher: StorageFetcher | None = None,
-) -> CatalogRefreshSuccess:
+) -> CatalogRebuildSuccess:
     """Verify selected terminal runs and atomically rebuild the local catalog."""
     paths = (*run_paths, *benchmark_paths)
     repository_root = _root(
-        root or (paths[0].absolute() if paths else None), "catalog_refresh"
+        root or (paths[0].absolute() if paths else None), "catalog_rebuild"
     )
     knowledge_fetcher = fetcher
     fetcher = _local_fetcher(repository_root, fetcher)
-    with _errors("catalog_refresh"):
+    with _errors("catalog_rebuild"):
         sources = tuple(
             _catalog_run_source(
                 repository_root,
@@ -2031,27 +2046,88 @@ def catalog_refresh(
                 fetcher=fetcher,
             )
             benchmarks.append((reference, verified))
-        result = catalog(root=repository_root).refresh(
+        result = catalog(root=repository_root).rebuild(
             runs=sources,
             benchmarks=tuple(benchmarks),
             knowledge_fetcher=knowledge_fetcher,
         )
-    return CatalogRefreshSuccess(operation="catalog_refresh", result=result)
+    return CatalogRebuildSuccess(operation="catalog_rebuild", result=result)
 
 
-@_operation("catalog_sync", "execute")
-def catalog_sync(
+@_operation("catalog_scan", "execute")
+def catalog_scan(
     *,
     root: Path | None = None,
     trusted_source_repositories: frozenset[str] = frozenset(),
-) -> CatalogSyncSuccess:
-    """Verify new cloud results and add them to the local catalog."""
-    with _errors("catalog_sync"):
-        root = _root(root, "catalog_sync")
-        result = catalog(root=root).sync(
+) -> CatalogScanSuccess:
+    """Verify and index local publication records."""
+    with _errors("catalog_scan"):
+        root = _root(root, "catalog_scan")
+        result = catalog(root=root).scan(
             trusted_source_repositories=trusted_source_repositories
         )
-    return CatalogSyncSuccess(operation="catalog_sync", result=result)
+    return CatalogScanSuccess(operation="catalog_scan", result=result)
+
+
+@_operation("catalog_pull", "execute")
+def catalog_pull(
+    *,
+    root: Path | None = None,
+    trusted_source_repositories: frozenset[str] = frozenset(),
+) -> CatalogPullSuccess:
+    """Verify new cloud results and add them to the local catalog."""
+    with _errors("catalog_pull"):
+        root = _root(root, "catalog_pull")
+        result = catalog(root=root).pull(
+            trusted_source_repositories=trusted_source_repositories
+        )
+    return CatalogPullSuccess(operation="catalog_pull", result=result)
+
+
+@_operation("catalog_tags", "observe")
+def catalog_tags(*, root: Path | None = None) -> CatalogTagsSuccess:
+    """List editable labels and their run IDs, including pending runs."""
+    with _errors("catalog_tags"):
+        root = _root(root, "catalog_tags")
+        return CatalogTagsSuccess(operation="catalog_tags", result=read_tags(root))
+
+
+@_operation("catalog_tag", "execute")
+def catalog_tag(
+    *,
+    root: Path | None = None,
+    action: TagAction,
+    name: Tag,
+    run_ids: tuple[RunId, ...] = (),
+    new_name: Tag | None = None,
+    query: RunQuery | None = None,
+) -> CatalogTagSuccess:
+    """Create, rename or delete a label, or change its run membership."""
+    with _errors("catalog_tag"):
+        root = _root(root, "catalog_tag")
+        if query is not None:
+            if action not in {"create", "add", "remove"} or run_ids:
+                raise ValueError(
+                    "a tag query selects members instead of explicit run IDs"
+                )
+            if query.cursor is not None or not query.model_dump(
+                exclude_defaults=True, exclude={"limit", "cursor", "newest_first"}
+            ):
+                raise ValueError(
+                    "a tag query requires an explicit filter, without a cursor"
+                )
+            selection = catalog(root=root)
+            with closing(connect_catalog_reader(selection.path)) as connection:
+                ids = {
+                    item.run_id for item in selection._select_runs(connection, query)
+                }
+            if not ids:
+                raise ValueError("no matching runs for tag query")
+            run_ids = tuple(sorted(ids))
+        return CatalogTagSuccess(
+            operation="catalog_tag",
+            result=edit_tags(root, action, name, run_ids=run_ids, new_name=new_name),
+        )
 
 
 @_operation("search_runs", "observe")
@@ -2067,6 +2143,18 @@ def search_runs(
     return SearchRunsSuccess(
         operation="search_runs",
         result=catalog(root=repository_root).runs(query or RunQuery()),
+    )
+
+
+@_operation("search_results", "observe")
+def search_results(
+    *, root: Path | None = None, query: RunQuery | None = None
+) -> SearchResultsSuccess:
+    """List run-level verified outputs, latest measurements, and benchmarks."""
+    repository_root = _root(root, "search_results")
+    return SearchResultsSuccess(
+        operation="search_results",
+        result=catalog(root=repository_root).results(query or RunQuery()),
     )
 
 
@@ -2120,7 +2208,7 @@ def search_benchmarks(
 def knowledge_refresh(
     *, root: Path | None = None, heads: tuple[ResolvedFileRef, ...] = ()
 ) -> KnowledgeRefreshSuccess:
-    """Refresh knowledge from manifest heads while retaining execution indexes."""
+    """Rebuild knowledge from manifest heads while retaining execution indexes ."""
     repository_root = _root(root, "knowledge_refresh")
     result = catalog(root=repository_root).refresh_knowledge(heads)
     return KnowledgeRefreshSuccess(operation="knowledge_refresh", result=result)
@@ -2286,7 +2374,7 @@ def dispatch(
             if isinstance(exc, FileNotFoundError):
                 code, message = (
                     "not_found",
-                    "catalog is missing; populate it with catalog_refresh",
+                    "catalog is missing; populate it with catalog_rebuild",
                 )
             elif isinstance(exc, PathError):
                 code, message = (
@@ -2299,7 +2387,7 @@ def dispatch(
                 code, message = (
                     "invalid_document",
                     "catalog is unreadable or invalid; remove the derived index "
-                    "and rebuild it with catalog_refresh",
+                    "and rebuild it with catalog_rebuild",
                 )
             elif isinstance(exc, ValueError) and str(exc) in {
                 "catalog cursor offset is invalid",
@@ -2328,8 +2416,11 @@ __all__ = [
     "ArtifactStatusSuccess",
     "BuildPaperSuccess",
     "CapabilitiesSuccess",
-    "CatalogRefreshSuccess",
-    "CatalogSyncSuccess",
+    "CatalogPullSuccess",
+    "CatalogRebuildSuccess",
+    "CatalogScanSuccess",
+    "CatalogTagSuccess",
+    "CatalogTagsSuccess",
     "CompareRunsSuccess",
     "EnvDoctorSuccess",
     "ErrorCode",
@@ -2363,6 +2454,7 @@ __all__ = [
     "SearchArtifactsSuccess",
     "SearchBenchmarksSuccess",
     "SearchMeasurementsSuccess",
+    "SearchResultsSuccess",
     "SearchRunsSuccess",
     "StageInputSelection",
     "StatusSuccess",
@@ -2381,8 +2473,11 @@ __all__ = [
     "artifact_policy",
     "artifact_status",
     "build_paper",
-    "catalog_refresh",
-    "catalog_sync",
+    "catalog_pull",
+    "catalog_rebuild",
+    "catalog_scan",
+    "catalog_tag",
+    "catalog_tags",
     "compare_runs",
     "dispatch",
     "env_doctor",
@@ -2410,6 +2505,7 @@ __all__ = [
     "search_benchmarks",
     "search_knowledge",
     "search_measurements",
+    "search_results",
     "search_runs",
     "status",
     "validate_resolved_stage",

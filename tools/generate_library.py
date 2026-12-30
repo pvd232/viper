@@ -928,6 +928,17 @@ def review(
     previous = behavior[: -len(specification_keys)]
     if {(p, n) for p, n, *_ in behavior[len(previous) :]} != specification_keys:
         raise ValueError("changed specification decision coverage")
+    publication_keys = {
+        ("_cli_render.py", "CliFormatter"),
+        ("publication.py", "MetricCitation"),
+        ("publication.py", "ResultCitation"),
+        ("runs.py", "ExternalRun"),
+        ("catalog.py", "CatalogScanResult"),
+        ("catalog.py", "CatalogResult"),
+    }
+    publication = previous[:-56][-len(publication_keys) :]
+    if {(p, n) for p, n, *_ in publication} != publication_keys:
+        raise ValueError("changed catalog and publication decision coverage")
     compiler = {(p, n) for p, n, *_ in previous[-56:]}
     additions = "\n".join(f"{p}:{n}" for p, n in sorted(compiler))
     if hashlib.sha256(additions.encode()).hexdigest() != (
@@ -945,7 +956,12 @@ def review(
     if not artifact_keys <= extra or historical in extra:
         raise ValueError("changed saved output decision coverage")
     original = (
-        extra - compiler - specification_keys - artifact_keys - storage_keys
+        extra
+        - compiler
+        - specification_keys
+        - artifact_keys
+        - storage_keys
+        - publication_keys
     ) | {historical}
     reviewed = "\n".join(f"{p}:{n}" for p, n in sorted(original))
     expected = "6cc327c4a8ba915a57c28848a55dcfa299e0d1ef88d500226b634a91bf78eb64"

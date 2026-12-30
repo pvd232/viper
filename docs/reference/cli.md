@@ -5,7 +5,64 @@ The installed `viper` command maps each subcommand to one typed operation.
 ## Output mode
 
 Run `viper` or `viper help` for grouped commands and examples. Use
-`viper help COMMAND` for options, including nested commands.
+`viper help COMMAND` for options, including nested commands. `viper catalog`
+and `viper catalog help` show the catalog command guide; use `viper catalog artifacts`
+to browse artifacts. Run `viper --version`
+to print the installed package version.
+Human-readable receipts group related counters under headings, one field per
+line; list commands retain their tabular layout. JSON output is unchanged.
+
+`viper catalog results` groups a verified run's output artifacts, latest recorded
+metric per stage and metric ID, and benchmark evidence. Use `catalog measurements`
+for the full measurement history. An output file with scores is an artifact, not
+a native metric observation.
+The normal results table displays numeric fields from small, locally available,
+checksum-verified JSON artifacts under ARTIFACT VALUES. METRICS shows the last
+recorded native value per stage and metric; the measurements collection shows
+the full history. Empty evidence columns and JSON receipt fields already represented by an exact
+matching named metric are omitted. Use `--details` for the
+original JSON. These values are not converted into native measurements, and the
+preview never downloads remote payloads.
+
+To cite results for a paper, export the selected cohort with
+`viper catalog results --since 24h --output paper/evidence`.
+
+This writes `paper/evidence/results.json` with every matching indexed run,
+its native metric observations and benchmark references, and an `ArtifactPointer`
+for each output. `evidence.bib` is derived from the immutable metric references
+in this ledger; no separate citation ledger is required. A result citation must select
+one finite numerical observation field, exactly matching the authenticated
+record; metric-definition citations identify the producing definition without
+a value. `viper.publication.ResultCitation` and `MetricCitation` are frozen
+schema views of `ArtifactRef`, `Result` and `Definition`, with `model_dump_json`,
+`bibtex()` and registry verification. Native recorded values are not promoted to
+certified computations. Raw artifact values and run metadata alone are not
+result citations. Use the generated key in `\cite{KEY}`. Small (up to 8 KiB) checksum-verified local JSON
+members are included verbatim; unavailable or oversized members are explicitly labeled.
+No payload is downloaded, no retention policy changes, and different existing
+ledger bytes are never overwritten. Citations identify evidence; named benchmark
+selections additionally retain the history of selection decisions.
+
+Date bounds refer to **run completion**. `--date today` or `--date 2026-12-23`
+selects a local calendar day; `--since yesterday` starts at the previous local
+midnight; `--until` excludes its cutoff. Multiple date and tag filters intersect.
+
+```bash
+viper catalog results --date yesterday --tag paper-prep
+viper catalog results --since 24h --tag paper-prep --tag hopfield
+viper catalog tags
+viper catalog tag create paper-prep --since 2026-12-22T17:00:00-05:00
+viper catalog tag add paper-prep RUN_ID
+viper catalog tag remove paper-prep RUN_ID
+viper catalog tag rename paper-prep paper-v1
+viper catalog tag delete paper-v1
+```
+
+Tags are mutable workspace metadata in `.viper/tags.json`, not verified run
+facts. They survive rebuilding or deleting the catalog index. Explicit run IDs
+can label pending runs before completion. Tag mutations never delete runs or
+artifacts. Tags are workspace-local, not automatically published or merged
+across machines.
 
 The catalog searches and `catalog locate` print compact tables. Add `--paths`
 to `catalog locate` for labeled local and recorded cloud locations. `save`,
@@ -23,7 +80,7 @@ viper --json verify run path/to/resolved.yaml \
 
 ```bash
 viper workspace summary
-viper save --dry-run
+viper save --plan
 viper save
 viper save --timeout 600
 ```
@@ -43,7 +100,7 @@ Once the operation completes, the usual publication worker has verified the
 new copies and indexed their discovery metadata. Existing retention settings
 continue to apply; save does not change them.
 
-`--dry-run` previews the work without uploading. The optional timeout bounds the
+`--plan` previews the work without uploading. The optional timeout bounds the
 foreground wait; pending work remains recoverable. An active workflow or a
 failed or timed-out publication causes an incomplete result and nonzero exit
 status. Run save again after fixing the failure or closing the workflow.
@@ -98,7 +155,7 @@ the journal, so a quiet stage can continue to run after the last event.
 | Verify evidence | `verify run`, `verify benchmark`, `verify pointer`, `benchmark execute` |
 | [Select a verified result](../how-to/benchmark-selections.md) | `benchmarks publish`, `benchmarks pin`, `benchmarks current`, `benchmarks history`, `benchmarks verify` |
 | Inspect and recover runs | `run progress RUN_ID`, `run finalize`, `save`, `plan diff`, `run compare`, `run trace`, `catalog restore`, `catalog retention`, `catalog locate`, `export pointer`, `run export`, `publication progress`, `publication retry` |
-| Build and query the catalog | `catalog sync`, `catalog rebuild`, `catalog runs`, `catalog artifacts`, `catalog measurements`, `catalog benchmarks` |
+| Build and query the catalog | `catalog pull`, `catalog scan`, `catalog rebuild`, `catalog runs`, `catalog results`, `catalog artifacts`, `catalog measurements`, `catalog benchmarks` |
 | Publish and query knowledge | `knowledge rebuild`, `knowledge journal`, `knowledge publish`, `knowledge search` |
 | Serve agent clients | `mcp` |
 
@@ -131,9 +188,20 @@ viper catalog runs --experiment experiment_id --status succeeded
 viper catalog measurements loss --run RUN_ID
 ```
 
-Use `catalog` alone for recent artifacts, or supply the collection as a positional word.
-Catalog searches accept `--run` (except catalog runs, which takes run IDs positionally), `--experiment`, `--variant`,
-`--limit` and `--offset`; other flags depend on the selected evidence type.
+**Catalog naming rule:** a collection command lists that resource; its positional
+operands identify the resource itself. Omit them to list all matching records.
+Do not introduce a separate list verb or a redundant identifier flag.
+
+- `viper catalog runs RUN_ID` and `viper catalog results RUN_ID` select runs by ID.
+- `viper catalog artifacts MODEL_NAME` selects artifacts by name.
+- `viper catalog measurements METRIC_NAME` selects measurements by metric ID.
+- `viper catalog benchmarks BENCHMARK_ID` selects benchmark records.
+
+Use `--run ID` only to restrict artifacts, measurements, or benchmarks to a
+producer run. Other selectors are named filters: experiment, variant, status,
+tag, date, and collection-specific attributes. Multiple positional identities
+are alternatives; different filters intersect. Separate tag filters also
+intersect. Bare `viper catalog` shows the command guide.
 The parser in [`viper.cli`](../../src/viper/cli.py) defines the arguments and defaults.
 
 ## Source trust
@@ -190,7 +258,7 @@ filters intersect. The catalog preserves every matching run and earlier version.
 | `--run ID` | All runs. Each value must be a full run ID; repeat to query several runs. |
 | `--role ROLE` | All roles. Choose `train`, `tune`, `test`, or `benchmark`; repeat as needed. |
 | `--limit N` | `20` per page; accepts `1` through `500`. |
-| `--offset N` | Zero by default; skip N matching results with the same filters. JSON retains the query-bound cursor. |
+| `--offset N` | Zero by default; skip N matching results with the same filters. The next-page command preserves filters and freezes relative date cutoffs. JSON retains the query-bound cursor. |
 | `--query JSON` | `{}`. Supply the typed query fields as one JSON object. Assign each field through JSON or its flag, once; overlap is an error. |
 | `catalog locate --paths` | Off. Expand each member's local states, absolute local paths, and full recorded remote addresses. `--json` continues to return the typed JSON document. |
 

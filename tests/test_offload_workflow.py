@@ -124,7 +124,9 @@ _GCS_TARGET = PublicationTarget(
 
 def _workspace(root: Path) -> None:
     """Create the local settings needed by a workflow."""
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
 
 
 def test_native_freeze_admits_plan_without_constructing_cloud_client(
@@ -525,7 +527,7 @@ def test_cloud_checkpoint_inference_manages_local_lifetime(
 ) -> None:
     """Load a PyTorch checkpoint through managed cloud restoration."""
     (tmp_path / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n[storage]\noffload = "
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\noffload = '
         + str(offload).lower()
         + "\n"
     )

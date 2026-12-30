@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes as ct
 import hashlib
 import math
+import operator
 import platform
 import sys
 from collections.abc import Callable, Iterator, Sequence
@@ -236,7 +237,7 @@ def _layouts(
     residual = ((1 << 58) - 1 + (peak >> 58)) ** 2
 
     def bulk(shift: int) -> int:
-        return width if not shift else int(np.count_nonzero(orders >= shift))
+        return width if not shift else operator.index(np.count_nonzero(orders >= shift))
 
     # Prefer one product. If the envelope is too large, restrict this route
     # to columns in which all sources really are divisible by the same power.

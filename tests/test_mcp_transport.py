@@ -56,9 +56,11 @@ def test_documented_mcp_client_uses_the_live_stdio_server(
     program = python_blocks((source_root / "docs/reference/agents.md").read_text())[0]
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
-    catalog(root=root).refresh()
+    catalog(root=root).rebuild()
     monkeypatch.chdir(root)
     exec(compile(program, "documented_mcp_client", "exec"), {"__name__": "__main__"})
     output = capsys.readouterr().out
@@ -76,9 +78,11 @@ def test_stdio_discovery_and_calls_use_the_server_workspace(
     """Exercise explicit roots and roots inferred from a nested working directory."""
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
-    catalog(root=root).refresh()
+    catalog(root=root).rebuild()
     DurableJournal(root / "attempt.jsonl").append(
         "allocated", "attempt allocated", recorded_at=datetime(2026, 1, 1, tzinfo=UTC)
     )
@@ -150,7 +154,9 @@ def test_mcp_rejects_symlink_escape_and_disallowed_tools(tmp_path: Path) -> None
 
 def test_mcp_rejects_nested_startup_root(tmp_path: Path) -> None:
     """Require the startup path to be the workspace Git root."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     nested = tmp_path / "nested"
     nested.mkdir()
@@ -170,14 +176,16 @@ def test_mcp_missing_catalog_search_preserves_filesystem(
     directory: bool,
 ) -> None:
     """Report an absent catalog and leave the database uncreated."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     if directory:
         (tmp_path / ".viper").mkdir()
     result = call_tool(tmp_path, "read", "search_runs", {})
     assert result.is_error
     assert result.structured_content["code"] == "not_found"
-    assert "catalog_refresh" in result.structured_content["message"]
+    assert "catalog_rebuild" in result.structured_content["message"]
     assert not (tmp_path / ".viper/catalog.sqlite3").exists()
 
 
@@ -185,11 +193,13 @@ def test_mcp_catalog_symlink_escape(tmp_path: Path) -> None:
     """Reject a catalog symlink before serving its source rows."""
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
     outside = tmp_path / "outside"
     outside.mkdir()
-    catalog(root=outside).refresh()
+    catalog(root=outside).rebuild()
     (root / ".viper").symlink_to(outside / ".viper", target_is_directory=True)
     result = call_tool(root, "read", "search_runs", {})
     assert result.is_error
@@ -216,7 +226,9 @@ def test_mcp_latest_attempt_and_publication_recovery(
 ) -> None:
     """Observe existing attempts and recover publication using their durable paths."""
     root = tmp_path
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
     run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
     for attempt_id in (9, 10):
@@ -311,7 +323,9 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
     """Retrieve three intended passages through MCP using real learned embeddings."""
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
     raw = (
         b"## Interpretation and decision\r\n"
@@ -341,7 +355,7 @@ def test_stdio_semantic_search_ranks_paraphrases_from_pinned_journal_vectors(
     document = ArtifactStore(root).write(
         {"knowledge/semantic-fixture.md": raw}, destination="local"
     )["knowledge/semantic-fixture.md"]
-    catalog(root=root).refresh()
+    catalog(root=root).rebuild()
     created_at = datetime(2026, 1, 1, tzinfo=UTC)
 
     async def exercise() -> None:
@@ -472,7 +486,9 @@ def test_stdio_executes_a_saved_training_plan(
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     shutil.copy(source_root / "pyproject.toml", root / "pyproject.toml")
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     journal_raw = (
         "## Inputs and provenance\r\n"
         "Run ID: <producing run ID from resolved.yaml>\r\n\r\n"
@@ -701,7 +717,9 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 )
                 journal_path.write_bytes(edited_raw)
                 (root / "viper.toml").write_text(
-                    "[workspace]\nschema_version = 2\n[journals]\nenabled = false\n"
+                    "[workspace]\nschema_version = 2\n"
+                    '[storage]\ndestination = "local"\n'
+                    "[journals]\nenabled = false\n"
                 )
                 disabled = await client.call_tool(
                     "publish_run_journal", publication_arguments
@@ -711,7 +729,10 @@ print(json.dumps({"path": frozen.reference.stored_at.path, "run_id": draft.run_i
                 assert disabled.structured_content["result"]["skipped"]
                 assert disabled.structured_content["result"]["vectors"] == []
 
-                (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+                (root / "viper.toml").write_text(
+                    "[workspace]\nschema_version = 2\n"
+                    '[storage]\ndestination = "local"\n'
+                )
                 revised = await client.call_tool(
                     "publish_run_journal", publication_arguments
                 )

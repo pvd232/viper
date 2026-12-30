@@ -396,6 +396,7 @@ def test_energy_dispatch(monkeypatch):
     a <<= rng.integers(0, 16, size=a.shape, dtype=np.int64)
     rows = tuple(map(tuple, a.tolist()))
     full = tuple((j, i) for i in range(11) for j in range(i + 1, 11))
+    zero_prices = gram.Prices(0, 0, 0, 0, 0, 0)
     for pairs in (full, full[:-1] + (full[0],), full[:-1] + ((2, 2),), full[:2]):
         _, _, run = gram._compile(rows, pairs)
         exact = tuple(
@@ -408,16 +409,20 @@ def test_energy_dispatch(monkeypatch):
             assert (
                 run.reduction_costs and run.reduction_costs[1] < run.reduction_costs[0]
             )
+            # A zero-price tie retains the original reduction.
+            _, _, tied = gram._compile(rows, pairs, zero_prices)
+            assert tied.reduction_costs == (0, 0) and tied.energies is None
+            assert tied.total() == sum(exact)
         else:
             assert run.energies is None
         with monkeypatch.context() as m:
             m.setattr(energy, "_LIB", None)
-            _, _, reference = gram._compile(rows, pairs)
-            assert reference.energies is None
-            assert reference.total() == sum(exact)
-    # A zero-price tie retains the original reduction.
-    _, _, tied = gram._compile(rows, full, gram.Prices(0, 0, 0, 0, 0, 0))
-    assert tied.reduction_costs == (0, 0) and tied.energies is None
+            # Without the kernel there is no second implementation to price.
+            for prices in (gram.Prices(), zero_prices):
+                _, _, reference = gram._compile(rows, pairs, prices)
+                assert reference.reduction_costs is None
+                assert reference.energies is None
+                assert reference.total() == sum(exact)
 
 
 def test_energy_difference():

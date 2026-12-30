@@ -18,6 +18,10 @@ Use an existing cloud bucket or repository and authenticate before training.
 
 ## Choose a repository and destination
 
+Every workspace must declare a destination. If an existing `viper.toml` omits
+it, add `destination = "local"` under `[storage]` to keep results on disk, or
+configure a cloud destination as shown below.
+
 Install the selected cloud integration in your activated environment
 (`viper-provenance[torch,gcs]` or `viper-provenance[torch,hf]`).
 For GCS, authenticate:
@@ -160,7 +164,7 @@ the worker's verification, retention, and reader checks pass.
 
 The catalog is a local index. Use it when the run path is unknown.
 In a different workspace, synchronize published results first with
-`catalog().sync()`. This complete alternative program searches for models
+`catalog().pull()`. This complete alternative program searches for models
 from the quickstart's declared experiment and output name, prints their run
 IDs, stage IDs, and artifact names, and lets the user choose one.
 
@@ -172,7 +176,7 @@ from viper.catalog import ArtifactQuery, catalog
 from viper.roles import DataRole
 
 index = catalog()
-index.sync()
+index.pull()
 query = ArtifactQuery(
     experiment_id="cpu_quickstart",
     artifact_names=("model",),
@@ -374,8 +378,8 @@ Artifact retrieval and local catalog queries require no checkout. Full verificat
 that executes loaders requires Git access to their pinned commit.
 
 To verify and index published runs, call
-`catalog().sync(trusted_source_repositories=trusted)` or
-`viper catalog sync --trust <approved-source-url>`. Existing catalog queries
+`catalog().pull(trusted_source_repositories=trusted)` or
+`viper catalog pull --trust <approved-source-url>`. Existing catalog queries
 use the local index.
 
 The resolver checks an original inventory before accessing an individual

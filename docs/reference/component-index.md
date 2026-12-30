@@ -221,6 +221,7 @@ Package paths are relative to [src/viper](../../src/viper/). Names starting with
 | [_storage_locks.py](../../src/viper/_storage_locks.py) | Prevent Viper from deleting files while workflows still need them. |
 | [_workspace_save.py](../../src/viper/_workspace_save.py) | Inspect registered workspace snapshots and ontology records; resume or enroll missing cloud publications. |
 | [_storage_registry.py](../../src/viper/_storage_registry.py) | Save snapshot file lists and track their known local copies. |
+| [_tags.py](../../src/viper/_tags.py) | Store and edit workspace-local run tags and resolve matching run IDs. |
 | [_verified_cache.py](../../src/viper/_verified_cache.py) | Check file bytes and save checked files in the local cache. |
 | [retention.py](../../src/viper/retention.py) | Keep artifact preferences and remove eligible managed local copies. |
 | [restoration.py](../../src/viper/restoration.py) | Select and report files restored from a verified run. |
@@ -370,6 +371,7 @@ The examples run separately from the library. Their paths are relative to the [e
 | --- | --- |
 | [benchmark_field_provenance.py](../../tools/benchmark_field_provenance.py) | Measure the overhead of tracing result fields. |
 | [verify_field_provenance.py](../../tools/verify_field_provenance.py) | Check field dependencies against the declared provenance. |
+| [repair_catalog.py](../../tools/repair_catalog.py) | Reconcile local terminal evidence with the catalog and record repair coverage. |
 | [setup.py](../../setup.py) | Prepare versioned package-description links and installation instructions for distribution. |
 | [tools/generate_lean_models.py](../../tools/generate_lean_models.py) | Turn the Lean description into Python classes and a list of operations. Compare them with existing files unless the user requests a rewrite. |
 | [tools/verify_lean.py](../../tools/verify_lean.py) | Build Lean, replay proofs, check the axioms used by the listed theorems and compare the generated files. |
@@ -410,6 +412,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | File | Responsibility |
 | --- | --- |
 | [__init__.py](../../tests/__init__.py) | Mark the test package so fixtures and helpers can be imported consistently. |
+| [__main__.py](../../tests/__main__.py) | Run a pytest selection on local workers and verify exact coverage. |
 | [conftest.py](../../tests/conftest.py) | Classify every test module by validation cost and owned domain. |
 | [fixtures.py](../../tests/fixtures.py) | Shared protocol objects used by independent test modules. |
 | [git_repository.py](../../tests/git_repository.py) | Provide Git repository operations shared by execution acceptance tests. |
@@ -490,6 +493,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_cloud_discovery.py](../../tests/test_cloud_discovery.py) | Observe discovery using independent stores and a shared cloud provider. |
 | [test_cloud_service.py](../../tests/test_cloud_service.py) | Acceptance tests for provider-neutral ViperCloud dispatch. |
 | [test_export.py](../../tests/test_export.py) | Test exporting completed runs and verifying their files offline. |
+| [test_external_run.py](../../tests/test_external_run.py) | Check external execution records and their evidence. |
 | [test_gcs_storage.py](../../tests/test_gcs_storage.py) | Test the Google Cloud Storage adapter against a local substitute for the service. |
 | [test_http_retrieval.py](../../tests/test_http_retrieval.py) | Test saved HTTP requests, download implementations, and download records. |
 | [test_managed_file_access.py](../../tests/test_managed_file_access.py) | Check managed paths, child reader protection and durable control-file writes. |

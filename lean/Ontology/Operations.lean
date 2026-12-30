@@ -131,16 +131,25 @@ private def init_workspaceInputs : List Operand := [
   ⟨"package", "Annotated[str | None, Field(pattern='^[a-z][a-z0-9_]*$', description='Import package; defaults to the normalized directory name.')]", (some "None")⟩
 ]
 
-private def catalog_refreshInputs : List Operand := [
+private def catalog_rebuildInputs : List Operand := [
   ⟨"root", "Path | None", (some "None")⟩,
   ⟨"run_paths", "tuple[Path, ...]", none⟩,
   ⟨"benchmark_paths", "Annotated[tuple[Path, ...], Field(description='Benchmark result files to index with their candidate runs.')]", (some "()")⟩,
   ⟨"trusted_source_repositories", "Annotated[frozenset[str], Field(min_length=1)]", none⟩
 ]
 
-private def catalog_syncInputs : List Operand := [
+private def catalog_pullInputs : List Operand := [
   ⟨"root", "Path | None", (some "None")⟩,
   ⟨"trusted_source_repositories", "frozenset[str]", (some "frozenset()")⟩
+]
+
+private def catalog_tagInputs : List Operand := [
+  ⟨"root", "Path | None", (some "None")⟩,
+  ⟨"action", "TagAction", none⟩,
+  ⟨"name", "Tag", none⟩,
+  ⟨"run_ids", "tuple[RunId, ...]", (some "()")⟩,
+  ⟨"new_name", "Tag | None", (some "None")⟩,
+  ⟨"query", "RunQuery | None", (some "None")⟩
 ]
 
 private def search_runsInputs : List Operand := [
@@ -249,9 +258,13 @@ def endpoints : List Endpoint := [
   ⟨"get_schema", "get_schema", "observe", get_schemaInputs, "SchemaSuccess"⟩,
   ⟨"get_capabilities", "get_capabilities", "observe", [], "CapabilitiesSuccess"⟩,
   ⟨"init_workspace", "init_workspace", "excluded", init_workspaceInputs, "InitWorkspaceSuccess"⟩,
-  ⟨"catalog_refresh", "catalog_refresh", "execute", catalog_refreshInputs, "CatalogRefreshSuccess"⟩,
-  ⟨"catalog_sync", "catalog_sync", "execute", catalog_syncInputs, "CatalogSyncSuccess"⟩,
+  ⟨"catalog_rebuild", "catalog_rebuild", "execute", catalog_rebuildInputs, "CatalogRebuildSuccess"⟩,
+  ⟨"catalog_pull", "catalog_pull", "execute", catalog_pullInputs, "CatalogPullSuccess"⟩,
+  ⟨"catalog_scan", "catalog_scan", "execute", catalog_pullInputs, "CatalogScanSuccess"⟩,
+  ⟨"catalog_tags", "catalog_tags", "observe", [⟨"root", "Path | None", (some "None")⟩], "CatalogTagsSuccess"⟩,
+  ⟨"catalog_tag", "catalog_tag", "execute", catalog_tagInputs, "CatalogTagSuccess"⟩,
   ⟨"search_runs", "search_runs", "observe", search_runsInputs, "SearchRunsSuccess"⟩,
+  ⟨"search_results", "search_results", "observe", search_runsInputs, "SearchResultsSuccess"⟩,
   ⟨"search_artifacts", "search_artifacts", "observe", search_artifactsInputs, "SearchArtifactsSuccess"⟩,
   ⟨"search_measurements", "search_measurements", "observe", search_measurementsInputs, "SearchMeasurementsSuccess"⟩,
   ⟨"search_benchmarks", "search_benchmarks", "observe", search_benchmarksInputs, "SearchBenchmarksSuccess"⟩,

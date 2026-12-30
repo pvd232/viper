@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import csv
 import hashlib
 import importlib.util
 import inspect
@@ -51,6 +52,7 @@ from tests.fixtures import (
 )
 from tests.git_repository import REPOSITORY, run_git
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
+from tools.repair_catalog import repair
 from viper import Artifact, artifact, config, keys, runs
 from viper import _subprocess as subprocess
 from viper import cloud as cloud_api
@@ -201,6 +203,7 @@ from viper.runtime import (
 from viper.runtime import GCEEnvSpec as GCEEnvironmentSpec
 from viper.runtime import LocalEnvSpec as LocalEnvironmentSpec
 from viper.serialization import (
+    document_digest,
     load_stage_document,
     parse_yaml_bytes,
     serialize_document,
@@ -774,7 +777,9 @@ def test_train_stage_captures_local_external_input(
         config_digests={"train": stage_config_sha256("train", train_config)},
     )
     source_files = {
-        "viper.toml": b"[workspace]\nschema_version = 2\n",
+        "viper.toml": (
+            b'[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+        ),
         "environment.yml": b"name: viper-test\n",
         "project/loaders/bytes_file.py": (
             b"def load(path):\n    return path.read_bytes()\n"
@@ -1324,7 +1329,9 @@ def test_run_many_retains_one_result_per_plan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Bound active runs and preserve success, failure, and skip positions."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     trusted = frozenset({"https://example.com/approved"})
 
     def admit(root, spec, *, stages, trusted_source_repositories):
@@ -1514,7 +1521,7 @@ def _freeze_retry_plan(
         '[storage]\ndestination = "viper://machina/models"\n'
         '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
         if cloud_native
-        else ""
+        else '[storage]\ndestination = "local"\n'
     )
     (root / "viper.toml").write_text(
         f"[workspace]\nschema_version = 2\n{storage}",
@@ -2101,8 +2108,11 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
         (root / "embed_calls.txt").read_text(encoding="utf-8"),
     )
     (root / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n"
-        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n',
+        (
+            "[workspace]\nschema_version = 2\n"
+            '[storage]\ndestination = "local"\n'
+            '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+        ),
         encoding="utf-8",
     )
     settings = load_storage_settings(root)
@@ -2147,7 +2157,9 @@ def test_explicit_cloud_promotion_preserves_local_run_mode(
     fresh.mkdir()
     root.rename(offline)
     shutil.copytree(offline / ".git", fresh / ".git")
-    (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (fresh / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     try:
         import_publication_copies(copies, root=fresh)
         with RunFetcher(fresh, ArtifactStore(fresh), REPOSITORY) as fetcher:
@@ -2197,6 +2209,7 @@ def test_cloud_promotion_rebinds_reuse_key_for_stored_pointer(
     assert "prepare" in local.reuse
     (root / "viper.toml").write_text(
         "[workspace]\nschema_version = 2\n"
+        '[storage]\ndestination = "local"\n'
         '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
     )
     provider = InMemoryViperCloudProvider(root)
@@ -2240,8 +2253,11 @@ def test_explicit_cloud_promotion_rejects_missing_source_bytes(
     assert is_local_file(result.reference.stored_at)
     ArtifactStore(root).resolve(result.reference.stored_at).unlink()
     (root / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n"
-        '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n',
+        (
+            "[workspace]\nschema_version = 2\n"
+            '[storage]\ndestination = "local"\n'
+            '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
+        ),
         encoding="utf-8",
     )
     provider = InMemoryViperCloudProvider(root)
@@ -2429,7 +2445,9 @@ def test_transitive_source_admission_precedes_payload_access(
     run_git(root, "config", "user.email", "viper@example.com")
     run_git(root, "config", "user.name", "VIPER Test")
     run_git(root, "remote", "add", "origin", REPOSITORY)
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     (root / "environment.yml").write_text("name: test\n")
     (root / "producer.py").write_text(
         "from viper.config import BuildConfig\n"
@@ -3270,7 +3288,9 @@ def test_workspace_config_helper_change_invalidates_reuse(
         "    target.write_bytes(str(context.config.value()).encode())\n"
     )
     (root / "environment.yml").write_text("name: viper-test\n")
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     monkeypatch.syspath_prepend(str(root))
     policy = VerificationPolicy(trusted_source_repositories=frozenset({REPOSITORY}))
     fetcher = RunFetcher(root, ArtifactStore(root), REPOSITORY)
@@ -3425,7 +3445,9 @@ def test_verified_reuse_skips_stage_process(
     dataset.parent.mkdir(parents=True)
     dataset.write_bytes(b"dataset")
     (root / "environment.yml").write_text("name: viper-test\n", encoding="utf-8")
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     run_git(root, "add", ".")
     run_git(root, "commit", "--quiet", "-m", "source")
     source_commit = run_git(root, "rev-parse", "HEAD")
@@ -3507,7 +3529,7 @@ def test_verified_reuse_skips_stage_process(
                 raise KeyboardInterrupt("indexing interrupted")
             raise sqlite3.OperationalError("catalog unavailable")
 
-        monkeypatch.setattr(Catalog, "register_run", fail_registration)
+        monkeypatch.setattr(Catalog, "index_run", fail_registration)
     verifier_calls: list[RunResult] = []
     original_verifier = _attempt.verify_run_result
 
@@ -3538,7 +3560,7 @@ def test_verified_reuse_skips_stage_process(
         for candidate in catalog_reuse_candidates(first.reference, first_verified)
     )
     if scenario == "manual":
-        Catalog(root).refresh(
+        Catalog(root).rebuild(
             runs=(
                 CatalogRunSource(
                     reference=first.reference,
@@ -3620,7 +3642,7 @@ def test_verified_reuse_skips_stage_process(
             else "catalog unavailable"
         )
         assert message in caplog.text
-        assert "catalog_refresh" in caplog.text
+        assert "catalog_rebuild" in caplog.text
         assert not Catalog(root).path.exists()
     else:
         assert {item.run.sha256: item.run for item in Catalog(root).runs().items} == {
@@ -3649,6 +3671,45 @@ def test_verified_reuse_skips_stage_process(
         assert (root / "worker_calls.txt").read_text(encoding="utf-8") == "1\n"
         assert len(Catalog(root).runs().items) == 3
         assert len(verifier_calls) == 3
+
+        index = Catalog(root)
+        index.path.unlink()
+        assert index.scan().accepted == 3
+        assert len(index.runs().items) == 3
+        again = index.scan()
+        assert again.accepted == 0
+        assert again.journal_references == again.already_indexed == 3
+        assert again.terminal_files == 3
+        assert again.unregistered == again.unjournaled == ()
+
+        receiving = tmp_path / "receiving"
+        run_git(root, "worktree", "add", "--detach", str(receiving), source_commit)
+        ledger = tmp_path / "ledger.csv"
+        with ledger.open("w", newline="") as stream:
+            fields = ("workspace", "source_key", "run_id", "terminal_path")
+            writer = csv.DictWriter(stream, fieldnames=fields)
+            writer.writeheader()
+            for item in index.runs().items:
+                writer.writerow(
+                    {
+                        "workspace": str(root),
+                        "source_key": document_digest(item.run),
+                        "run_id": item.run_id,
+                        "terminal_path": item.run.stored_at.path,
+                    }
+                )
+        report = tmp_path / "repair.json"
+        assert repair(receiving, ledger, report)["counts"] == {"indexed": 3}
+        assert {item.run for item in Catalog(receiving).runs().items} == {
+            first.reference,
+            second.reference,
+            third.reference,
+        }
+        assert repair(receiving, ledger, report)["counts"] == {"already_indexed": 3}
+        receiving_index = Catalog(receiving)
+        receiving_index.path.unlink()
+        assert receiving_index.scan().accepted == 3
+        assert len(receiving_index.runs().items) == 3
 
 
 def _promotion_graph(root: Path, *, numeric_model: bool = False) -> SimpleNamespace:
@@ -3907,7 +3968,9 @@ def test_republication_preserves_files_and_follows_new_references(
         offline = case.root.with_name(case.root.name + "-offline")
         case.root.rename(offline)
         shutil.copytree(offline / ".git", fresh / ".git")
-        (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+        (fresh / "viper.toml").write_text(
+            '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+        )
         try:
             import_publication_copies(copies, root=fresh)
             with RunFetcher(fresh, ArtifactStore(fresh), REPOSITORY) as fetcher:
@@ -4306,7 +4369,9 @@ def test_copy_worker_resumes_and_restores_a_model(
         for failure in ("none", "source", "prediction"):
             recovery = tmp_path / failure
             recovery.mkdir()
-            (recovery / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+            (recovery / "viper.toml").write_text(
+                '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+            )
             settings = {
                 "run": valid_root.model_dump(mode="json"),
                 "copies": [
@@ -4422,7 +4487,9 @@ def test_fresh_workspace_verifies_producer_without_original_git(
     history = tmp_path / "source-history"
     shutil.copytree(original / ".git", history)
     shutil.rmtree(original)
-    (fresh / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (fresh / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     run_git(fresh, "init", "--quiet")
     run_git(fresh, "remote", "add", "origin", REPOSITORY)
     run_git(fresh, "add", "viper.toml")
@@ -4488,14 +4555,14 @@ def test_fresh_workspace_verifies_producer_without_original_git(
         unavailable = Mock(side_effect=VerificationError("repository unavailable"))
         context.setattr("viper._source.fetch_git_file_bytes", unavailable)
         with pytest.raises(VerificationError, match="pinned commit in Git"):
-            Catalog(fresh).sync(trusted_source_repositories=frozenset({REPOSITORY}))
+            Catalog(fresh).pull(trusted_source_repositories=frozenset({REPOSITORY}))
         unavailable.assert_called()
     shutil.rmtree(fresh / ".git")
     shutil.copytree(history, fresh / ".git")
-    synced = Catalog(fresh).sync(trusted_source_repositories=frozenset({REPOSITORY}))
+    synced = Catalog(fresh).pull(trusted_source_repositories=frozenset({REPOSITORY}))
     assert synced.accepted == 1
     assert Catalog(fresh).runs().items[0].run == produced.reference
-    observed = call_tool(fresh, "execute", "catalog_sync", {})
+    observed = call_tool(fresh, "execute", "catalog_pull", {})
     assert not observed.is_error, observed.structured_content
     assert observed.structured_content["result"]["accepted"] == 0
     assert not (fresh / relative).exists()

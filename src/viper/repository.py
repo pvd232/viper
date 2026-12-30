@@ -31,7 +31,7 @@ from .references import (
 
 PACKAGE_PATTERN = re.compile(r"[a-z][a-z0-9_]*\Z")
 ROOT_FILES: dict[str, str] = {
-    "viper.toml": "[workspace]\nschema_version = 2\n",
+    "viper.toml": '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n',
     "inputs/.gitkeep": "",
 }
 

@@ -578,7 +578,9 @@ def _compiled_plan(
     file_access: StageFileAccessMode = "unrestricted",
 ) -> tuple[tuple[RunPlan, dict[str, bytes]], RunPlanDraft]:
     """Compile one plan whose callables live inside a temporary project."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     _git(tmp_path, "init", "--quiet")
     _git(tmp_path, "config", "user.email", "viper@example.com")
     _git(tmp_path, "config", "user.name", "VIPER Test")

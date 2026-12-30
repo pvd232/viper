@@ -109,7 +109,6 @@ class StorageSettings(ProtocolModel):
     """Choose where to publish files and whether to keep local copies."""
 
     destination: StorageDestination = Field(
-        default="local",
         description="Destination used for every immutable publication in one run.",
     )
     repository: ViperCloudRepository | None = Field(
@@ -859,6 +858,29 @@ class ArtifactStore:
         """Read the selected file and verify its byte count and SHA-256."""
         return self.read_resolved(reference, cloud=cloud)[0]
 
+    def read_local(self, reference: ResolvedFileRef) -> tuple[bytes, Path]:
+        """Read verified bytes and their path without fetching remote payloads."""
+        try:
+            resolved = self._resolve(
+                reference, as_bytes=True, cloud=None, local_only=True
+            )
+        except LocalStoreError:
+            source = snapshot_for(reference.stored_at)
+            if (
+                not self.allow_foreign_local
+                or not isinstance(source, LocalStageResultSnapshotRef)
+                or (
+                    source.workspace == self.repository_root
+                    and source.store == self.store
+                )
+            ):
+                raise
+            return local_artifact_store(source, targets=self.targets).read_local(
+                reference
+            )
+        assert isinstance(resolved, tuple)
+        return resolved
+
     def read_resolved(
         self,
         reference: ResolvedFileRef | StorageRef | str | Path,
@@ -1169,13 +1191,15 @@ def load_storage_settings(root: Path | None = None) -> StorageSettings:
     try:
         marker = resolve_path(root, "viper.toml", operation="read")
         document = tomllib.loads(marker.read_text(encoding="utf-8"))
-        storage = document.get("storage", {})
+        storage = document.get("storage")
+        if storage is None:
+            raise StorageConfigurationError("declare storage.destination in viper.toml")
         if not isinstance(storage, dict):
             raise StorageConfigurationError("storage table is invalid")
+        if "destination" not in storage:
+            raise StorageConfigurationError("declare storage.destination in viper.toml")
         payload = dict(storage)
-        payload["destination"] = _parse_storage_destination(
-            payload.get("destination", "local")
-        )
+        payload["destination"] = _parse_storage_destination(payload["destination"])
         repository = document.get("viper_cloud")
         if repository is not None and not isinstance(repository, dict):
             raise StorageConfigurationError("viper_cloud table is invalid")

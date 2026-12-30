@@ -102,7 +102,9 @@ def test_read_exact_publication_key_and_saved_reference(tmp_path, monkeypatch):
     root, provider, target, copy = _published(tmp_path, monkeypatch)
     assert isinstance(copy.source, LocalStageResultSnapshotRef)
     shutil.rmtree(copy.source.workspace)
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     monkeypatch.setattr("viper._offload.start_publication_worker", lambda *args: None)
     with scoped_local_resolution(root):
         store = ArtifactStore(root, targets=(target,))
@@ -272,7 +274,9 @@ def test_git_discovery_recovers_payload_when_proof_survives(tmp_path, monkeypatc
         assert fetcher.read(reference) == raw
         with pytest.raises(VerificationError, match="pinned commit in Git"):
             fetcher.read_executable_source(location, policy)
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     shutil.copytree(origin / ".git", root / ".git")
     run_git(root, "remote", "add", "origin", repository)
     run_git(

@@ -29,6 +29,7 @@ from viper._cloud import (
     canonical_json_bytes,
 )
 from viper._source import RunFetcher
+from viper._tags import edit_tags
 from viper._verification.metrics import benchmark_metric_results, benchmark_status
 from viper._verification.plan import (
     _verify_benchmark_numerics,
@@ -37,7 +38,7 @@ from viper._verification.plan import (
 from viper._verification.storage import verify_resolved_file_bytes
 from viper.api import (
     ViperError,
-    catalog_refresh,
+    catalog_rebuild,
 )
 from viper.api import execute_benchmark as execute_benchmark_application
 from viper.artifact_values import StageArtifactRef
@@ -48,6 +49,7 @@ from viper.benchmark import (
 )
 from viper.catalog import (
     ArtifactQuery,
+    BenchmarkQuery,
     Catalog,
     CatalogRunSource,
 )
@@ -229,7 +231,7 @@ def test_api_returns_the_verified_benchmark_result(
 ) -> None:
     """Return the result and canonical path produced by the benchmark executor."""
     (tmp_path / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n",
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n',
         encoding="utf-8",
     )
     run_git(tmp_path, "init")
@@ -265,7 +267,9 @@ def test_benchmark_alias_reaches_document_validation(tmp_path: Path) -> None:
     """Resolve a workspace ancestor alias before parsing the candidate."""
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     run_git(root, "init")
     (root / "resolved.yaml").write_text("{}")
     alias = tmp_path / "alias"
@@ -287,7 +291,9 @@ def test_benchmark_reuses_verified_execution(
     benchmark_path = tmp_path / fixture.benchmark.stored_at.path
     benchmark_path.parent.mkdir(parents=True)
     benchmark_path.write_bytes(store.fetch(fixture.benchmark.stored_at))
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
 
     run_git(tmp_path, "init", "--quiet")
     run_git(tmp_path, "remote", "add", "origin", str(SOURCE_REPOSITORY))
@@ -682,7 +688,9 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
 ) -> None:
     """Index the original run and its canonical benchmark result."""
     root = tmp_path.resolve()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     run_git(root, "init")
     fixture, candidate, store = build_benchmark_fixture()
     raw = serialize_document(candidate)
@@ -760,7 +768,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     )
     monkeypatch.setattr(reader, "path", materialize)
     monkeypatch.setattr(reader, "list_snapshot_files", store.list_snapshot_files)
-    refresh = catalog_refresh(**request, fetcher=reader)
+    refresh = catalog_rebuild(**request, fetcher=reader)
     assert (refresh.accepted, refresh.rejected) == (2, 0)
     index = Catalog(root)
     assert index.runs().items[0].run == original
@@ -768,6 +776,13 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
     assert result.run == original and result.result == reference
     expected = index.artifacts(ArtifactQuery())
     assert expected.items
+    (summary,) = index.results().items
+    assert summary.run.run == original
+    assert summary.outputs == expected.items
+    assert summary.benchmarks == (result,)
+    edit_tags(root, "create", "sweep", run_ids=(summary.run.run_id,))
+    assert index.benchmarks(BenchmarkQuery(tags=("sweep",))).items == (result,)
+    assert not index.benchmarks(BenchmarkQuery(tags=("missing",))).items
 
     # Rejected candidate rows may be replaced only as part of a committed write.
     verified = verification.verify_benchmark_result(
@@ -785,20 +800,20 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
             ),
         ),
     )
-    assert index.refresh(runs=(rejected,)).rejected == 1
+    assert index.rebuild(runs=(rejected,)).rejected == 1
     before = index.path.read_bytes()
     with pytest.raises(ValueError, match="benchmark"):
-        index.register_benchmark(
+        index.index_benchmark(
             reference.model_copy(update={"sha256": "f" * 64}),
             verified,
         )
     assert index.path.read_bytes() == before
-    index.register_benchmark(reference, verified)
+    index.index_benchmark(reference, verified)
     assert index.runs().items[0].run == original
     assert index.benchmarks().items[0].result == reference
 
     # Exercise the same verified graph through the append-only discovery index.
-    index.refresh()
+    index.rebuild()
     provider = InMemoryViperCloudProvider(root)
     target = PublicationTarget(
         repository=GcsRepository(bucket=provider.bucket),
@@ -826,7 +841,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
 
         patch.setattr("viper.catalog.RunFetcher", fresh_reader)
         publish_terminal(reference)
-        synced = index.sync(
+        synced = index.pull(
             trusted_source_repositories=POLICY.trusted_source_repositories
         )
         assert synced.accepted == 2
@@ -834,7 +849,7 @@ def test_catalog_refresh_preserves_benchmark_and_run_occurrences(
         assert index.runs().items[0].run == original
         publish_terminal(original)
         assert (
-            index.sync(
+            index.pull(
                 trusted_source_repositories=POLICY.trusted_source_repositories
             ).accepted
             == 0
@@ -847,7 +862,9 @@ def test_catalog_refresh_requires_registered_terminal_original(
 ) -> None:
     """Reject an unregistered terminal file without publishing an occurrence."""
     root = tmp_path.resolve()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     run_git(root, "init")
     fixture, candidate, store = build_benchmark_fixture()
     terminal = root / fixture.run.stored_at.path
@@ -858,7 +875,7 @@ def test_catalog_refresh_requires_registered_terminal_original(
     )
     monkeypatch.setattr(ArtifactStore, "resolved_files", publish)
     with pytest.raises(ViperError):
-        catalog_refresh(
+        catalog_rebuild(
             root=root,
             run_paths=(terminal,),
             trusted_source_repositories=POLICY.trusted_source_repositories,

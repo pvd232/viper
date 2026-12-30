@@ -24,6 +24,7 @@ from .catalog import (
     CatalogBenchmark,
     CatalogMeasurement,
     CatalogPage,
+    CatalogResult,
     CatalogRun,
 )
 from .references import (
@@ -43,15 +44,109 @@ def _text(value: str) -> str:
     return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in value)
 
 
-def _page(output: str, cursor: str | None) -> str:
-    """Append the shared continuation instruction to a human-readable page."""
-    if cursor is not None:
-        offset = cursor.rpartition(":")[2]
-        if offset.isascii() and offset.isdecimal():
-            output += f"\n\nNext page: --offset {offset}"
-        else:
-            output += "\n\nMore results available; see JSON for the continuation."
-    return output
+class CliFormatter:
+    """Compose human CLI sections with consistent whitespace and alignment."""
+
+    @staticmethod
+    def blocks(*sections: str, padded: bool = True) -> str:
+        """Separate nonempty blocks and pad structured output at both edges."""
+        content = "\n\n".join(
+            section.strip("\n") for section in sections if section.strip("\n")
+        )
+        return f"\n{content}\n" if padded and content else content
+
+    @staticmethod
+    def fields(title: str, *fields: tuple[str, object]) -> str:
+        """Display a receipt section with one aligned field per line."""
+        width = max(len(label) for label, _ in fields)
+        return "\n".join(
+            [
+                title,
+                *(
+                    f"  {label:<{width}}  {_text(str(value))}"
+                    for label, value in fields
+                ),
+            ]
+        )
+
+    @staticmethod
+    def table(
+        headers: tuple[str, ...], rows: Sequence[tuple[str | tuple[str, ...], ...]]
+    ) -> str:
+        """Align cells and preserve deliberately multiline result values."""
+        cells = [
+            tuple(
+                tuple(
+                    _text(line)
+                    for line in (value if isinstance(value, tuple) else (value,))
+                )
+                for value in row
+            )
+            for row in (headers, *rows)
+        ]
+        widths = [
+            max(len(line) for cell in column for line in cell)
+            for column in zip(*cells, strict=True)
+        ]
+
+        def lines_for(row: tuple[tuple[str, ...], ...]) -> list[str]:
+            return [
+                "  ".join(
+                    (cell[index] if index < len(cell) else "").ljust(width)
+                    for cell, width in zip(row, widths, strict=True)
+                ).rstrip()
+                for index in range(max(map(len, row)))
+            ]
+
+        lines = lines_for(cells[0])
+        if sys.stdout.isatty():
+            available = shutil.get_terminal_size().columns
+            if sum(widths) + 2 * (len(widths) - 1) > available and rows:
+                label_width = max(map(len, headers))
+                return "\n\n".join(
+                    "\n".join(
+                        (
+                            label + "\n" + "\n".join(f"  {line}" for line in cell)
+                            if max(map(len, cell)) > available - label_width - 2
+                            else f"{label:<{label_width}}  {cell[0]}"
+                            + "".join(
+                                f"\n{' ' * (label_width + 2)}{line}"
+                                for line in cell[1:]
+                            )
+                        )
+                        for label, cell in zip(headers, row, strict=True)
+                    )
+                    for row in cells[1:]
+                )
+            lines.append("  ".join("─" * width for width in widths))
+        for index, row in enumerate(cells[1:]):
+            if index and (max(map(len, row)) > 1 or max(map(len, cells[index])) > 1):
+                lines.append("")
+            lines.extend(lines_for(row))
+        return "\n".join(lines)
+
+    @classmethod
+    def page(
+        cls,
+        body: str,
+        cursor: str | None,
+        command: str | None = None,
+        *,
+        sections: tuple[str, ...] = (),
+        padded: bool = True,
+    ) -> str:
+        """Keep the continuation after all content and apply page spacing."""
+        footer = ""
+        if command is not None:
+            footer = f"Next page: {command}"
+        elif cursor is not None:
+            offset = cursor.rpartition(":")[2]
+            footer = (
+                f"Next page: --offset {offset}"
+                if offset.isascii() and offset.isdecimal()
+                else "More results available; see JSON for the continuation."
+            )
+        return cls.blocks(body, *sections, footer, padded=padded)
 
 
 def _experiment_path(run: RunFile) -> str:
@@ -91,35 +186,11 @@ def _remote_location(reference: ResolvedFileRef) -> str:
     )
 
 
-def _table(headers: tuple[str, ...], rows: Sequence[tuple[str, ...]]) -> str:
-    """Align complete values while keeping control characters inside their cells."""
-    cells = [tuple(_text(value) for value in row) for row in (headers, *rows)]
-    widths = [max(map(len, column)) for column in zip(*cells, strict=True)]
-    lines = [
-        "  ".join(
-            value.ljust(width) for value, width in zip(row, widths, strict=True)
-        ).rstrip()
-        for row in cells
-    ]
-    if sys.stdout.isatty():
-        available = shutil.get_terminal_size().columns
-        if len(lines[0]) > available and rows:
-            # Keep every identity copyable; narrow terminals use labeled rows
-            # rather than clipping identifiers or wrapping table columns.
-            label_width = max(map(len, headers))
-            return "\n\n".join(
-                "\n".join(
-                    f"{label:<{label_width}}  {value}"
-                    for label, value in zip(cells[0], row, strict=True)
-                )
-                for row in cells[1:]
-            )
-        lines.insert(1, "  ".join("─" * width for width in widths))
-    return "\n".join(lines)
-
-
 def render_artifacts(
-    page: CatalogPage[CatalogArtifact], completed_at: Mapping[str, datetime]
+    page: CatalogPage[CatalogArtifact],
+    completed_at: Mapping[str, datetime],
+    *,
+    next_page: str | None = None,
 ) -> str:
     """Render one artifact page while preserving full run identifiers and cursor."""
     rows = []
@@ -140,14 +211,14 @@ def render_artifacts(
             )
         )
     output = (
-        _table(
+        CliFormatter.table(
             ("ARTIFACT", "STAGE", "RUN", "EXPERIMENT PATH", "SIZE", "COMPLETED (UTC)"),
             rows,
         )
         if rows
         else "No matching artifacts."
     )
-    return _page(output, page.next_cursor)
+    return CliFormatter.page(output, page.next_cursor, next_page, padded=bool(rows))
 
 
 def _remote_summary(status: ArtifactStorageStatus) -> str:
@@ -236,12 +307,15 @@ def render_artifact_status(
     status: ArtifactStorageStatus | CatalogPage[ArtifactStorageStatus],
     *,
     show_paths: bool = False,
+    next_page: str | None = None,
 ) -> str:
     """Render compact storage coverage or literal recorded locations."""
     statuses = status.items if isinstance(status, CatalogPage) else (status,)
     cursor = status.next_cursor if isinstance(status, CatalogPage) else None
     if not statuses:
-        return _page("No matching artifacts.", cursor)
+        return CliFormatter.page(
+            "No matching artifacts.", cursor, next_page, padded=False
+        )
     workspace = statuses[0].workspace
     default = "offload" if statuses[0].default_offload else "keep"
     lines = [
@@ -268,7 +342,7 @@ def render_artifact_status(
         ]
         lines.extend(
             (
-                _table(
+                CliFormatter.table(
                     (
                         "ARTIFACT",
                         "STAGE",
@@ -285,7 +359,7 @@ def render_artifact_status(
                 "",
             )
         )
-    return _page("\n".join(lines).rstrip(), cursor)
+    return CliFormatter.page("\n".join(lines).rstrip(), cursor, next_page)
 
 
 ExecutionReceipt = (
@@ -324,13 +398,15 @@ def render_execution(result: ExecutionReceipt) -> str:
             rows.append(("Error", status.error))
     else:
         rows = [
-            ("Run", f"{result.run_id}  ·  verified  ·  attempt {result.attempt_id}"),
+            ("Run", result.run_id),
+            ("Status", "verified"),
+            ("Attempt", str(result.attempt_id)),
             ("Result", str(result.resolved_run)),
             ("Journal", str(result.journal)),
         ]
         if result.publication_path:
             rows.append(("Publication", str(result.publication_path)))
-    return _table(("VIPER", "STATUS"), rows)
+    return CliFormatter.blocks(CliFormatter.table(("VIPER", "STATUS"), rows))
 
 
 def render_environment(diagnosis: PythonEnvironmentDiagnosis) -> str:
@@ -349,14 +425,36 @@ def render_environment(diagnosis: PythonEnvironmentDiagnosis) -> str:
     return "\n".join(lines)
 
 
+def metric_lines(metric: CatalogMeasurement) -> tuple[str, ...]:
+    """Keep named measurements readable without discarding their field identities."""
+    name = f"{metric.stage_id}.{metric.metric_id}"
+    if isinstance(metric.value, dict):
+        width = max(map(len, metric.value), default=0)
+        return (
+            name,
+            *(
+                f"  {field:<{width}}  {value:.7g}"
+                for field, value in metric.value.items()
+            ),
+        )
+    return (f"{name}={metric.value}",)
+
+
 def render_catalog_page(
     page: CatalogPage[CatalogRun]
+    | CatalogPage[CatalogResult]
     | CatalogPage[CatalogMeasurement]
     | CatalogPage[CatalogBenchmark],
+    *,
+    next_page: str | None = None,
+    sections: tuple[str, ...] = (),
+    artifact_values: Mapping[str, tuple[str, ...]] | None = None,
 ) -> str:
     """Give each scientific catalog a compact table with full immutable identifiers."""
     if not page.items:
-        return _page("No matching results.", page.next_cursor)
+        return CliFormatter.page(
+            "No matching results.", page.next_cursor, next_page, padded=False
+        )
     first = page.items[0]
     if isinstance(first, CatalogRun):
         headers = (
@@ -380,6 +478,65 @@ def render_catalog_page(
             )
             for item in page.items
             if isinstance(item, CatalogRun)
+        ]
+    elif isinstance(first, CatalogResult):
+        results = tuple(item for item in page.items if isinstance(item, CatalogResult))
+        values = artifact_values or {}
+        counts = any(item.measurement_count for item in results)
+        metrics = any(item.latest_measurements for item in results)
+        artifacts = any(values.get(document_digest(item.run.run)) for item in results)
+        benchmarks = any(item.benchmarks for item in results)
+        headers = (
+            "RUN ID",
+            "EXPERIMENT",
+            "STATUS",
+            "OUTPUTS",
+            *(("MEASUREMENTS",) if counts else ()),
+            *(("METRICS",) if metrics else ()),
+            *(("ARTIFACT VALUES",) if artifacts else ()),
+            *(("BENCHMARK",) if benchmarks else ()),
+        )
+        rows = [
+            (
+                item.run.run_id,
+                item.run.experiment_id,
+                item.run.status,
+                tuple(
+                    f"{artifact.stage_id}.{artifact.artifact_name}"
+                    for artifact in item.outputs
+                )
+                or "-",
+                *((str(item.measurement_count),) if counts else ()),
+                *(
+                    (
+                        tuple(
+                            line
+                            for metric in item.latest_measurements
+                            for line in metric_lines(metric)
+                        )
+                        or "-",
+                    )
+                    if metrics
+                    else ()
+                ),
+                *(
+                    (values.get(document_digest(item.run.run)) or "-",)
+                    if artifacts
+                    else ()
+                ),
+                *(
+                    (
+                        tuple(
+                            f"{benchmark.benchmark_id}: {benchmark.status}"
+                            for benchmark in item.benchmarks
+                        )
+                        or "-",
+                    )
+                    if benchmarks
+                    else ()
+                ),
+            )
+            for item in results
         ]
     elif isinstance(first, CatalogMeasurement):
         headers = (
@@ -428,4 +585,9 @@ def render_catalog_page(
             if isinstance(item, CatalogBenchmark)
             for metric in item.metrics
         ]
-    return _page(_table(headers, rows), page.next_cursor)
+    return CliFormatter.page(
+        CliFormatter.table(headers, rows),
+        page.next_cursor,
+        next_page,
+        sections=sections,
+    )

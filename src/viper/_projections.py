@@ -21,6 +21,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._benchmark_store.PromotionDurabilityError': ('failure', ()),  # noqa: E501
     'viper._benchmark_store.Settings': ('policy', (('storage', 'directory'), ('storage', 'results'), ('storage', 'current'), ('selector', 'name'))),  # noqa: E501
     'viper._benchmark_store.Store': ('implementation', ()),  # noqa: E501
+    'viper._cli_render.CliFormatter': ('implementation', ()),  # noqa: E501
     'viper._cloud.ViperCloudError': ('failure', ()),  # noqa: E501
     'viper._cloud.MissingGcsPayload': ('failure', ()),  # noqa: E501
     'viper._cloud.CloudRateLimitError': ('failure', ()),  # noqa: E501
@@ -304,13 +305,15 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.catalog.CatalogArtifact': ('view', (('producer', 'run'), ('producer', 'run_id'), ('producer', 'stage_id'), ('selector', 'artifact_name'), ('context', 'kind'), ('fields', 'data_role'), ('storage', 'files'), ('source', 'citation'))),  # noqa: E501
     'viper.catalog.CatalogMeasurement': ('observation', (('producer', 'run'), ('evidence', 'measurement'), ('source', 'citation'), ('producer', 'run_id'), ('producer', 'attempt_id'), ('producer', 'stage_id'), ('definition', 'metric_id'), ('fields', 'value'), ('selector', 'position'), ('producer', 'epoch'), ('producer', 'step'), ('producer', 'origin'), ('producer', 'measured_at'), ('evidence', 'observation'))),  # noqa: E501
     'viper.catalog.CatalogBenchmark': ('view', (('fields', 'result'), ('producer', 'run'), ('fields', 'benchmark_id'), ('fields', 'status'), ('fields', 'metrics'))),  # noqa: E501
-    'viper.catalog._RunQueryContext': ('execution', (('context', 'experiment_id'), ('context', 'variant_ids'), ('context', 'run_ids'), ('constraints', 'completed_after'), ('selector', 'newest_first'), ('fields', 'run_path'), ('context', 'limit'), ('context', 'cursor'))),  # noqa: E501
+    'viper.catalog.CatalogResult': ('view', (('source', 'run'), ('fields', 'outputs'), ('fields', 'latest_measurements'), ('fields', 'measurement_count'), ('fields', 'benchmarks'))),  # noqa: E501
+    'viper.catalog._RunQueryContext': ('execution', (('selector', 'tags'), ('context', 'experiment_id'), ('context', 'variant_ids'), ('context', 'run_ids'), ('constraints', 'completed_before'), ('constraints', 'completed_after'), ('selector', 'newest_first'), ('fields', 'run_path'), ('context', 'limit'), ('context', 'cursor'))),  # noqa: E501
     'viper.catalog.RunQuery': ('application', (('arguments', 'replicate_ids'), ('arguments', 'statuses'), ('arguments', 'source_commit'), ('arguments', 'env_sha256'), ('arguments', 'reproducibility_sha256'), ('arguments', 'benchmark_id'), ('arguments', 'input_sha256'), ('arguments', 'artifact_sha256'))),  # noqa: E501
     'viper.catalog.ArtifactQuery': ('application', (('arguments', 'stage_ids'), ('arguments', 'artifact_names'), ('arguments', 'data_roles'), ('source', 'sha256'), ('fields', 'path'), ('selector', 'kind'), ('arguments', 'source_commit'))),  # noqa: E501
     'viper.catalog.MeasurementQuery': ('application', (('arguments', 'run_ids'), ('arguments', 'stage_ids'), ('arguments', 'metric_ids'), ('arguments', 'input_sha256'), ('arguments', 'env_sha256'), ('arguments', 'minimum'), ('arguments', 'maximum'), ('arguments', 'origins'))),  # noqa: E501
     'viper.catalog.BenchmarkQuery': ('application', (('arguments', 'benchmark_ids'), ('arguments', 'statuses'), ('arguments', 'metric_ids'), ('arguments', 'source_commit'), ('arguments', 'env_sha256'), ('arguments', 'input_sha256'), ('arguments', 'artifact_sha256'))),  # noqa: E501
     'viper.catalog.CatalogPage': ('view', (('fields', 'items'), ('fields', 'next_cursor'))),  # noqa: E501
     'viper.catalog.CatalogRefreshResult': ('result', (('fields', 'database'), ('source', 'sha256'), ('fields', 'accepted'), ('fields', 'rejected'))),  # noqa: E501
+    'viper.catalog.CatalogScanResult': ('result', (('fields', 'journal_references'), ('fields', 'already_indexed'), ('fields', 'terminal_files'), ('fields', 'unregistered'), ('fields', 'unjournaled'))),  # noqa: E501
     'viper.catalog.CatalogRunSource': ('view', (('fields', 'reference'), ('fields', 'verified'), ('fields', 'reuse_candidates'))),  # noqa: E501
     'viper.catalog._InvalidCatalog': ('failure', ()),  # noqa: E501
     'viper.catalog.Catalog': ('implementation', ()),  # noqa: E501
@@ -456,6 +459,8 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.outputs.OutputSpec': ('signature', (('context', 'kind'), ('storage', 'path'), ('constraints', 'relative_path'), ('constraints', 'loader'), ('constraints', 'data_role'), ('constraints', 'entity'))),  # noqa: E501
     'viper.preflight.PreflightCheck': ('verification', (('evidence', 'code'), ('evidence', 'status'), ('evidence', 'target'), ('evidence', 'message'))),  # noqa: E501
     'viper.preflight.PreflightReport': ('view', (('producer', 'run_id'), ('fields', 'checks'))),  # noqa: E501
+    'viper.publication.MetricCitation': ('reference', (('context', 'kind'), ('selector', 'metric_id'), ('evidence', 'reference'), ('definition', 'definition'), ('context', 'year'))),  # noqa: E501
+    'viper.publication.ResultCitation': ('reference', (('context', 'kind'), ('selector', 'metric_id'), ('selector', 'field'), ('evidence', 'reference'), ('value', 'value'), ('definition', 'definition'), ('producer', 'run_id'), ('source', 'source_commit'), ('context', 'year'), ('evidence', 'evidence_status'))),  # noqa: E501
     'viper.publication._Claim': ('view', (('definition', 'plan'), ('evidence', 'scope'), ('source', 'result'), ('evidence', 'verification'), ('evidence', 'origin_checker'), ('fields', 'rows'))),  # noqa: E501
     'viper.publication.Paper': ('implementation', ()),  # noqa: E501
     'viper.randomness.PythonRNGState': ('value', (('context', 'version'), ('value', 'internal_state'), ('value', 'gaussian_cache'))),  # noqa: E501
@@ -502,6 +507,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.runs.RunStageRef': ('reference', (('producer', 'stage_id'), ('definition', 'spec'), ('source', 'sha256'), ('source', 'bytes'))),  # noqa: E501
     'viper.runs.RunPlan': ('definition', (('context', 'schema_version'), ('producer', 'run_id'), ('definition', 'experiment_id'), ('definition', 'variant_id'), ('definition', 'replicate_id'), ('definition', 'benchmark_id'), ('definition', 'seed'), ('source', 'source'), ('definition', 'env'), ('definition', 'reproducibility'), ('definition', 'execution_policy'), ('definition', 'stages'), ('definition', 'estimator'))),  # noqa: E501
     'viper.runs.RunResult': ('result', (('context', 'schema_version'), ('definition', 'spec'), ('fields', 'status'), ('evidence', 'attempts'), ('fields', 'successful_attempt_id'), ('producer', 'completed_at'))),  # noqa: E501
+    'viper.runs.ExternalRun': ('provenance', (('context', 'schema_version'), ('producer', 'original_id'), ('source', 'source'), ('arguments', 'seed'), ('arguments', 'config'), ('context', 'status'), ('context', 'completed_at'), ('value', 'reported_metrics'), ('evidence', 'evidence'))),  # noqa: E501
     'viper.runtime.GCEProvisioningRef': ('reference', (('context', 'kind'), ('source', 'project'), ('selector', 'name'), ('source', 'id'))),  # noqa: E501
     'viper.runtime.PythonDistributionObservation': ('observation', (('selector', 'name'), ('context', 'version'), ('storage', 'root'))),  # noqa: E501
     'viper.runtime.PythonEnvironmentDiagnosis': ('policy', (('constraints', 'interpreter'), ('constraints', 'python_version'), ('constraints', 'search_paths'), ('constraints', 'distributions'))),  # noqa: E501

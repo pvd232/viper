@@ -36,6 +36,7 @@ from viper.cli import (
     _CATALOG_COLLECTIONS,
     _COMMAND_PATHS,
     CLI_OPERATION_REGISTRY,
+    CliParseError,
     build_parser,
     main,
 )
@@ -111,39 +112,77 @@ def test_invocation_checker_rejects_stale_or_incomplete_examples(program: str) -
     assert invocation_errors(program)
 
 
+def _documented_cli_commands(markdown: str) -> tuple[str, ...]:
+    """Collect shell-block and inline VIPER invocations from current Markdown."""
+    commands = []
+    for language in ("bash", "sh", "shell", "zsh"):
+        for block in code_blocks(markdown, language):
+            for line in block.replace("\\\n", " ").splitlines():
+                command = line.strip().removeprefix("$ ").removeprefix("uv run ")
+                if command.startswith("viper "):
+                    commands.append(command)
+    prose = re.sub(r"^```[^\n]*\n.*?^```[ \t]*$", "", markdown, flags=re.M | re.S)
+    commands.extend(re.findall(r"(?<!`)`(viper [^`\n]+)`(?!`)", prose))
+    return tuple(commands)
+
+
+def _check_documented_cli(command: str) -> None:
+    """Validate syntax without executing a workspace operation."""
+    arguments = shlex.split(command.partition(" > ")[0], comments=True)[1:]
+    arguments = ["{}" if arg == "$(cat attempt-1.json)" else arg for arg in arguments]
+    # These prose references name command groups rather than complete invocations.
+    if arguments in (["catalog", "retention"], ["run", "finalize"]):
+        arguments = ["help", *arguments]
+    if arguments == ["help", "COMMAND"]:
+        arguments = ["help", "catalog"]
+    if arguments[:1] == ["help"] or arguments == ["catalog", "help"]:
+        assert main(arguments) == 0, command
+    elif "--help" in arguments or "--version" in arguments:
+        with pytest.raises(SystemExit) as exited:
+            build_parser().parse_args(arguments)
+        assert exited.value.code == 0, command
+    else:
+        build_parser().parse_args(arguments)
+
+
 @pytest.mark.documentation(
     ("docs/how-to/catalog-knowledge-mcp.md", "bash", (1,)),
-    ("docs/reference/cli.md", "bash", (2,)),
+    ("docs/reference/cli.md", "bash", (0, 2, 3)),
 )
 def test_current_documented_cli_invocations_match_the_parser() -> None:
     """Parse displayed commands without executing workspace mutations."""
     documents = (
         ROOT / "README.md",
+        ROOT / "docs/README.md",
         *sorted((ROOT / "docs/tutorials").glob("*.md")),
         *sorted((ROOT / "docs/how-to").glob("*.md")),
         *sorted((ROOT / "docs/reference").glob("*.md")),
+        *sorted((ROOT / "docs/explanation").glob("*.md")),
     )
-    parser = build_parser()
+    failures = []
     for document in documents:
-        blocks = re.findall(r"```bash\n(.*?)\n```", document.read_text(), re.DOTALL)
-        for block in blocks:
-            for line in block.replace("\\\n", " ").splitlines():
-                if not line.startswith("viper "):
-                    continue
-                # Shell substitution and redirection are exercised with real
-                # files in the command tests. Parse the CLI arguments here.
-                arguments = shlex.split(line.partition(" > ")[0])[1:]
-                arguments = [
-                    "{}" if arg == "$(cat attempt-1.json)" else arg for arg in arguments
-                ]
-                if arguments[:1] == ["help"]:
-                    assert main(arguments) == 0, (document, line)
-                elif "--help" in arguments:
-                    with pytest.raises(SystemExit) as exited:
-                        parser.parse_args(arguments)
-                    assert exited.value.code == 0, (document, line)
-                else:
-                    parser.parse_args(arguments)
+        for command in _documented_cli_commands(document.read_text()):
+            try:
+                _check_documented_cli(command)
+            except (CliParseError, AssertionError) as error:
+                failures.append(f"{document.relative_to(ROOT)}: {command}: {error}")
+    assert not failures, "\n".join(failures)
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    (
+        "Use `viper save --dry-run`.",
+        "```bash\nviper save --dry-run\n```",
+        "``` sh\n  $ uv run viper save --dry-run\n```",
+    ),
+)
+def test_documented_cli_checker_rejects_retired_flags(markdown: str) -> None:
+    """Catch the same stale command in prose, Bash, and prompt-style shell blocks."""
+    commands = _documented_cli_commands(markdown)
+    assert commands == ("viper save --dry-run",)
+    with pytest.raises(CliParseError):
+        _check_documented_cli(commands[0])
 
 
 @pytest.mark.parametrize(
@@ -315,7 +354,7 @@ def test_documented_test_selection_executes() -> None:
 @pytest.mark.documentation(
     ("docs/how-to/catalog-knowledge-mcp.md", "bash", (2,)),
     ("docs/how-to/catalog-knowledge-mcp.md", "python", (3,)),
-    ("docs/reference/cli.md", "bash", (3,)),
+    ("docs/reference/cli.md", "bash", (4,)),
 )
 @pytest.mark.parametrize(
     "document_path,heading",
@@ -442,8 +481,27 @@ def test_portable_build_examples() -> None:
     packed = (ROOT / "docs/engineering/packed-diagnostics.md").read_text()
     radix = (ROOT / "docs/engineering/radix.md").read_text()
     build, checks = code_blocks(packed, "sh")
+    # Check the printed pytest invocations without rerunning these suites inside
+    # a contract test. The integration gate owns execution of each collected ID.
+    targets: set[str] = set()
     for script in (build, *code_blocks(radix, "bash"), checks):
-        subprocess.run(["bash", "-ec", script], cwd=ROOT, check=True)
+        commands = []
+        for line in script.splitlines():
+            if line.startswith("python -m pytest "):
+                assert line.startswith("python -m pytest -q tests/")
+                targets.update(shlex.split(line)[4:])
+            else:
+                commands.append(line)
+        subprocess.run(["bash", "-ec", "\n".join(commands)], cwd=ROOT, check=True)
+    assert targets == {
+        "tests/test_packed_diagnostics.py",
+        "tests/test_portable_radix.py",
+    }
+    subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--collect-only", *sorted(targets)],
+        cwd=ROOT,
+        check=True,
+    )
     examples = python_blocks(radix)
     # Prepare a real authorized call and two opposite signed projections in a
     # fresh interpreter so the newly built native library is visible.

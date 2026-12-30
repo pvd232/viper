@@ -2,11 +2,14 @@
 
 import argparse
 import json
+import shlex
+import struct
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from importlib.metadata import version
 from io import StringIO
 from pathlib import Path
 from typing import Literal
@@ -17,16 +20,29 @@ import viper.cli as cli
 import viper.runtime as runtime
 from tests.fixtures import catalog_artifact
 from viper import _subprocess as subprocess
+from viper import ontology as o
+from viper import publication
 from viper.api import (
     REQUEST_REGISTRY,
     ArtifactQuery,
+    CatalogScanSuccess,
     LineageSuccess,
     Response,
     ViperFailure,
     dispatch,
     result_json_bytes,
 )
-from viper.catalog import Catalog, CatalogArtifact, CatalogPage, CatalogRun
+from viper.artifact_values import ArtifactPointer
+from viper.catalog import (
+    Catalog,
+    CatalogArtifact,
+    CatalogFile,
+    CatalogMeasurement,
+    CatalogPage,
+    CatalogResult,
+    CatalogRun,
+    CatalogScanResult,
+)
 from viper.cli import (
     CLI_OPERATION_REGISTRY,
     CliParseError,
@@ -34,12 +50,14 @@ from viper.cli import (
     build_parser,
     main,
 )
+from viper.evidence import VerificationError
 from viper.inspection import LineageEdge, LineageNode, RunLineage
 from viper.journal import DurableJournal
 from viper.mcp import tool_registry
-from viper.publication import Paper
+from viper.publication import MetricCitation, Paper, ResultCitation
 from viper.references import CallableRef
 from viper.serialization import document_digest
+from viper.storage import ArtifactStore
 
 
 class _Distribution:
@@ -554,8 +572,9 @@ def test_catalog_browser_recent_exact_and_paginated(tmp_path, capsys) -> None:
     assert main([*command, "--limit", "1"]) == 0
     output = capsys.readouterr().out
     assert new.run_id in output and old.run_id not in output
-    cursor = output.split("--offset ")[1].strip()
-    assert main([*command, "--limit", "1", "--offset", cursor]) == 0
+    continuation = shlex.split(output.split("Next page: ", 1)[1].strip())
+    assert continuation[0] == "viper" and continuation[-2:] == ["--offset", "1"]
+    assert main(continuation[1:]) == 0
     assert old.run_id in capsys.readouterr().out
     assert main([*command, "--since", "2026-01-02T00:00:00Z"]) == 0
     output = capsys.readouterr().out
@@ -571,8 +590,132 @@ def test_catalog_browser_recent_exact_and_paginated(tmp_path, capsys) -> None:
         assert member.sha256 in output and old.run_id not in output
     assert main([*command, "--kind", "bundle"]) == 0
     assert "No matching artifacts" in capsys.readouterr().out
-    assert main([*command, "--since", "yesterday"]) == 1
+    assert main([*command, "--since", "banana"]) == 1
     assert "--since requires" in capsys.readouterr().err
+
+
+def test_catalog_dates_and_tag_crud(tmp_path, capsys) -> None:
+    """Calendar bounds and tag intersections share the verified run selection."""
+    today = cli._catalog_day("today")
+    start = cli._midnight(today)
+    end = cli._midnight(today + timedelta(days=1))
+    older = catalog_artifact(
+        tmp_path,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        artifact_name="old",
+        completed_at=start - timedelta(seconds=1),
+    )
+    first = catalog_artifact(tmp_path, artifact_name="first", completed_at=start)
+    later = catalog_artifact(
+        tmp_path,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAX",
+        artifact_name="later",
+        completed_at=end,
+    )
+    command = ["catalog"]
+    root = ["--root", str(tmp_path)]
+
+    def invoke(*args: str) -> str:
+        assert main([*command, *args, *root]) == 0
+        return capsys.readouterr().out
+
+    def run_ids(*args: str) -> set[str]:
+        result = invoke("runs", *args, "--json")
+        return {row["run_id"] for row in json.loads(result)["result"]["items"]}
+
+    assert run_ids("--date", "today") == {first.run_id}
+    assert run_ids("--since", "yesterday", "--until", "today") == {older.run_id}
+    assert (
+        run_ids(
+            "--date",
+            today.isoformat(),
+            "--since",
+            (start + timedelta(seconds=1)).isoformat(),
+        )
+        == set()
+    )
+    assert "No tags" in invoke("tags")
+    assert "paper-prep  1 run" in invoke(
+        "tag", "create", "paper-prep", "--date", "today"
+    )
+    invoke("tag", "add", "paper-prep", later.run_id)
+    invoke("tag", "create", "mil", first.run_id)
+    assert run_ids("--tag", "paper-prep") == {first.run_id, later.run_id}
+    paged = invoke(
+        "runs",
+        "--tag",
+        "paper-prep",
+        "--since",
+        "today",
+        "--until",
+        end.isoformat(),
+        "--limit",
+        "1",
+    )
+    # The upper bound excludes later and therefore there is no second page.
+    assert "Next page" not in paged
+    paged = invoke(
+        "runs",
+        "--tag",
+        "paper-prep",
+        "--since",
+        "today",
+        "--until",
+        (end + timedelta(days=1)).isoformat(),
+        "--limit",
+        "1",
+    )
+    assert (
+        f"--since {start.isoformat()} --until {(end + timedelta(days=1)).isoformat()}"
+        in paged
+    )
+    assert paged.startswith("\n")
+    assert paged.count("Next page: ") == 1 and "Continue using" not in paged
+    continuation = shlex.split(paged.split("Next page: ", 1)[1].strip())
+    assert continuation[0] == "viper"
+    assert main(continuation[1:]) == 0
+    next_output = capsys.readouterr().out
+    assert "Next page" not in next_output
+    assert first.run_id in next_output
+    assert run_ids("--tag", "paper-prep", "--tag", "mil") == {first.run_id}
+    assert run_ids("--tag", "paper-prep", "--date", "today") == {first.run_id}
+    assert run_ids("--tag", "unknown") == set()
+    result = invoke("results", "--tag", "paper-prep", "--date", "today", "--json")
+    assert [row["run"]["run_id"] for row in json.loads(result)["result"]["items"]] == [
+        first.run_id
+    ]
+    invoke("tag", "rename", "paper-prep", "paper")
+    assert run_ids("--tag", "paper-prep") == set()
+    invoke("tag", "remove", "paper", "--date", "today")
+    assert run_ids("--tag", "paper") == {later.run_id}
+    invoke("tag", "delete", "paper")
+    assert run_ids("--tag", "paper") == set()
+    assert run_ids() == {older.run_id, first.run_id, later.run_id}
+    # The catalog is derived; deleting/recreating it cannot erase editable tags.
+    Catalog(tmp_path).path.unlink()
+    assert first.run_id in invoke("tags", "--json")
+    assert "mil" in invoke("tags")
+
+
+def test_catalog_tag_rejects_invalid_mutations(tmp_path, capsys) -> None:
+    """A failed tag mutation preserves the prior labels and never edits runs."""
+    artifact = catalog_artifact(tmp_path)
+    command = ["catalog", "tag", "--root", str(tmp_path)]
+    assert main([*command, "create", "one", artifact.run_id]) == 0
+    assert main([*command, "create", "two"]) == 0
+    capsys.readouterr()
+    path = tmp_path / ".viper/tags.json"
+    original = path.read_bytes()
+    for args in (
+        ("rename", "one", "two"),
+        ("add", "one", "invalid-id"),
+        ("create", "../invalid"),
+        ("delete", "two", artifact.run_id),
+        ("remove", "one"),
+    ):
+        assert main([*command, *args]) == 1
+        assert path.read_bytes() == original
+    assert Catalog(tmp_path).runs().items[0].run_id == artifact.run_id
 
 
 def test_catalog_trace_member_resolves_immutable_reference(
@@ -659,6 +802,8 @@ def test_catalog_canonical_grammar_rejects_retired_spellings(capsys):
         ["env", "doctor"],
         ["runs"],
         ["catalog-sync"],
+        ["catalog-pull"],
+        ["catalog", "sync"],
         ["verify", "input", "pointer.yaml"],
         ["export-pointer", "run.yaml"],
         ["artifact-policy"],
@@ -688,9 +833,10 @@ def test_artifact_listing_handles_empty_pages_and_pagination(tmp_path, capsys) -
     arguments = ["catalog", "artifacts", "--root", str(tmp_path), "--limit", "1"]
     assert main(arguments) == 0
     first = capsys.readouterr().out
-    cursor = first.split("--offset ")[1].strip()
+    continuation = shlex.split(first.split("Next page: ", 1)[1].strip())
+    assert first.startswith("\n")
     assert "cell_qc" in first and "atlas" not in first
-    assert main([*arguments, "--offset", cursor]) == 0
+    assert main(continuation[1:]) == 0
     second = capsys.readouterr().out
     assert "atlas" in second and "--offset" not in second
     assert (
@@ -852,9 +998,9 @@ def test_artifact_status_filters_show_all_matching_runs_and_cursor(
     assert "cell_qc" not in output
     assert main([*arguments, "--limit", "1"]) == 0
     output = capsys.readouterr().out
-    cursor = output.split("--offset ")[1].strip()
+    continuation = shlex.split(output.split("Next page: ", 1)[1].strip())
     first_name = "slim_atlas" if "slim_atlas" in output else "atlas"
-    assert main([*arguments, "--limit", "1", "--offset", cursor]) == 0
+    assert main(continuation[1:]) == 0
     second_page = capsys.readouterr().out
     assert ("atlas" if first_name == "slim_atlas" else "slim_atlas") in second_page
     assert (
@@ -916,7 +1062,9 @@ def test_local_paper_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Run trusted workspace bindings and keep their diagnostics out of JSON."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     folder = tmp_path / "paper"
     folder.mkdir()
     bindings = folder / "bindings.py"
@@ -951,7 +1099,9 @@ def test_paper_bindings_reject_nonlocal_or_invalid_files(tmp_path: Path) -> None
     """Refuse escaped scripts, symlinks, remote URIs and missing Paper instances."""
     root = tmp_path / "project"
     root.mkdir()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     outside = tmp_path / "outside.py"
     marker = tmp_path / "executed"
     outside.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
@@ -982,6 +1132,38 @@ def test_no_arguments_and_help_show_grouped_commands(arguments, capsys) -> None:
     assert "{validate-stage," not in captured.out
 
 
+def test_version_flag(capsys) -> None:
+    """Report the installed version without a workspace command."""
+    with pytest.raises(SystemExit) as exited:
+        main(["--version"])
+    assert exited.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"viper {version('viper-provenance')}\n"
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["catalog"],
+        ["catalog", "help"],
+        ["catalog", "results", "help"],
+        ["help", "catalog"],
+    ],
+)
+def test_catalog_help_without_workspace(
+    arguments, capsys, monkeypatch, tmp_path
+) -> None:
+    """Bare catalog and explicit help expose genuine commands without querying."""
+    monkeypatch.chdir(tmp_path)
+    assert main(arguments) == 0
+    out = capsys.readouterr()
+    assert "Collections: artifacts, runs, results, measurements, benchmarks" in out.out
+    assert "catalog tags" in out.out
+    assert "--date" in out.out
+    assert out.err == ""
+
+
 def test_contextual_help_and_human_errors(capsys) -> None:
     """Navigate nested help and give concise syntax errors and useful suggestions."""
     assert main(["help", "paper", "verify"]) == 0
@@ -1010,9 +1192,9 @@ def test_save_preview_cli_renders_human_and_machine_output(tmp_path, capsys) -> 
         '[storage]\ndestination = "viper://owner/models"\n'
         '[viper_cloud]\nprovider = "gcs"\nbucket = "test-bucket"\n'
     )
-    assert main(["save", "--dry-run", "--root", str(tmp_path)]) == 0
+    assert main(["save", "--plan", "--root", str(tmp_path)]) == 0
     assert "Preview only" in capsys.readouterr().out
-    assert main(["save", "--dry-run", "--root", str(tmp_path), "--json"]) == 0
+    assert main(["save", "--plan", "--root", str(tmp_path), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["operation"] == "save"
     assert data["result"]["status"] == "plan"
@@ -1021,9 +1203,13 @@ def test_save_preview_cli_renders_human_and_machine_output(tmp_path, capsys) -> 
 
 def test_status_defaults_to_workspace_summary(tmp_path, capsys) -> None:
     """Inspect a workspace without supplying a run or using cloud credentials."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     assert main(["workspace", "summary", "--root", str(tmp_path)]) == 0
-    assert "0 tracked" in capsys.readouterr().out
+    assert ["Tracked", "0"] in [
+        line.split() for line in capsys.readouterr().out.splitlines()
+    ]
     assert main(["workspace", "summary", "--root", str(tmp_path), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["operation"] == "workspace_status"
@@ -1121,3 +1307,273 @@ def test_catalog_positional_selectors_and_experiment_path(tmp_path, capsys) -> N
         == 1
     )
     assert "nonnegative" in capsys.readouterr().err
+
+
+def test_catalog_scan_renders_multiline_receipt(capsys, tmp_path) -> None:
+    """Separate every scan counter while preserving machine output."""
+    receipt = CatalogScanSuccess(
+        operation="catalog_scan",
+        result=CatalogScanResult(
+            database=tmp_path / "catalog.sqlite3",
+            sha256="a" * 64,
+            accepted=0,
+            rejected=0,
+            journal_references=151,
+            already_indexed=151,
+            terminal_files=170,
+            unregistered=("candidate/resolved.yaml",),
+            unjournaled=("candidate/resolved.yaml",),
+        ),
+    )
+    assert cli._render(receipt, json_output=False, show_paths=True) == 0
+    output = capsys.readouterr().out
+    assert "·" not in output
+    rows = [line.split() for line in output.splitlines()]
+    assert ["Already", "indexed", "151"] in rows
+    assert ["Total", "170"] in rows
+    assert ["Without", "inventory", "1"] in rows
+    assert ["Without", "journal", "reference", "1"] in rows
+    assert "candidate/resolved.yaml" in output
+    assert cli._render(receipt, json_output=True) == 0
+    assert capsys.readouterr().out.encode() == result_json_bytes(receipt)
+
+
+def test_catalog_continuation_preserves_advanced_filters_and_replaces_cursor(
+    tmp_path: Path,
+) -> None:
+    """A copied command retains its root, filters, and exact date intersection."""
+    root = tmp_path / "a workspace"
+    args = [
+        "catalog",
+        "runs",
+        "--root",
+        str(root),
+        "--tag",
+        "paper-prep",
+        "--query",
+        json.dumps(
+            {
+                "cursor": "old:1",
+                "source_commit": "a" * 40,
+                "completed_after": "2026-12-22T00:00:00Z",
+            }
+        ),
+        "--since=2026-12-23T00:00:00Z",
+        "--limit=2",
+    ]
+    operation, payload = _operation_and_payload(build_parser().parse_args(args))
+    command = cli._next_catalog_page(args, payload["query"], "page:3")
+    assert command is not None
+    next_operation, next_payload = _operation_and_payload(
+        build_parser().parse_args(shlex.split(command)[1:])
+    )
+    assert operation == next_operation
+    assert next_payload["root"] == root
+    assert next_payload["query"].pop("cursor").endswith(":3")
+    payload["query"].pop("cursor")
+    assert payload["query"] == next_payload["query"]
+    repeated = cli._next_catalog_page(
+        shlex.split(command)[1:], next_payload["query"], "page:5"
+    )
+    assert repeated is not None
+    assert repeated.count("--offset") == 1
+    assert repeated.endswith("--offset 5")
+
+
+def test_selected_results_preview_verified_local_json(tmp_path, capsys, monkeypatch):
+    """Inspect small JSON outputs without turning their values into measurements."""
+    artifact = catalog_artifact(tmp_path)
+    store = ArtifactStore(tmp_path)
+    snapshot = store.snapshot({"artifacts/scores.json": b'{"hold":0.632,"tune":0.669}'})
+    (member,) = store.snapshot_files(snapshot)
+    artifact = artifact.model_copy(
+        update={"files": (CatalogFile(snapshot=snapshot, file=member),)}
+    )
+    run = Catalog(tmp_path).runs().items[0]
+    result = CatalogResult(
+        run=run,
+        outputs=(artifact,),
+        latest_measurements=(),
+        measurement_count=0,
+        benchmarks=(),
+    )
+    response = cli.SearchResultsSuccess(
+        operation="search_results", result=CatalogPage[CatalogResult](items=(result,))
+    )
+    monkeypatch.setattr(cli, "dispatch", lambda operation, payload: response)
+    command = ["catalog", "results", "--root", str(tmp_path)]
+    assert main([*command, "--details"]) == 0
+    output = capsys.readouterr().out
+    assert "JSON artifact:" in output and '"hold": 0.632' in output
+    assert output.endswith("\n\n")
+    assert main([*command, "--json"]) == 0
+    assert capsys.readouterr().out.encode() == result_json_bytes(response)
+    assert main(command) == 0
+    default = capsys.readouterr().out
+    assert "JSON artifact:" not in default
+    assert "ARTIFACT VALUES" in default and "atlas.hold=0.632" in default
+    assert "MEASUREMENTS" not in default and "LATEST METRICS" not in default
+    assert "BENCHMARK" not in default
+    assert main(["catalog", "results", run.run_id, "--root", str(tmp_path)]) == 0
+    assert "atlas.hold=0.632" in capsys.readouterr().out
+    other = tmp_path / "indexed"
+    other.mkdir()
+    assert main(["catalog", "results", run.run_id, "--root", str(other)]) == 0
+    assert "atlas.hold=0.632" in capsys.readouterr().out
+    destination = tmp_path / "evidence"
+    assert main([*command, "--output", str(destination)]) == 0
+    ledger = json.loads((destination / "results.json").read_text())
+    receipt = ledger["results"][0]["citations"][0]["json_members"][0]
+    assert receipt["status"] == "verified_local"
+    assert receipt["content"] == '{"hold":0.632,"tune":0.669}'
+    capsys.readouterr()
+    for location in store.registry.locations(member):
+        (tmp_path / location.path).unlink(missing_ok=True)
+    assert main([*command, "--details"]) == 0
+    assert "Verified local JSON unavailable." in capsys.readouterr().out
+
+
+def test_results_export_cites_every_page_without_overwriting(tmp_path, capsys):
+    """Export all indexed runs even with a single-row query page."""
+    first = catalog_artifact(
+        tmp_path, completed_at=datetime.now(UTC) - timedelta(hours=1)
+    )
+    second = catalog_artifact(
+        tmp_path,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAW",
+        completed_at=datetime.now(UTC) - timedelta(hours=2),
+    )
+    output = tmp_path / "paper" / "evidence"
+    command = [
+        "catalog",
+        "results",
+        "--since",
+        "24h",
+        "--limit",
+        "1",
+        "--root",
+        str(tmp_path),
+        "--output",
+        str(output),
+    ]
+    assert main(command) == 0
+    assert "Exported 2 runs" in capsys.readouterr().out
+    data = (output / "results.json").read_bytes()
+    bibliography = (output / "evidence.bib").read_bytes()
+    assert bibliography == b""
+    assert not (output / "citations.json").exists()
+    results = json.loads(data)["results"]
+    assert {row["run"]["run_id"] for row in results} == {first.run_id, second.run_id}
+    for row in results:
+        citation = ArtifactPointer.model_validate(row["citations"][0]["pointer"])
+        assert citation.run.sha256 == row["run"]["run"]["sha256"]
+        assert citation.artifact.artifact_name == row["outputs"][0]["artifact_name"]
+    assert main(command) == 1
+    assert "refusing to replace" in capsys.readouterr().err
+    assert (output / "results.json").read_bytes() == data
+    assert (output / "evidence.bib").read_bytes() == bibliography
+    assert main(["catalog", "runs", "--output", str(output)]) == 1
+    assert "--output requires catalog results" in capsys.readouterr().err
+
+
+def _measured_result(tmp_path: Path, expected: dict[str, float]) -> CatalogResult:
+    """Record a named metric and expose the same fields through its catalog row."""
+    item = catalog_artifact(tmp_path)
+    run = Catalog(tmp_path).runs().items[0]
+    store = ArtifactStore(tmp_path)
+    with store.transaction(write=True) as records:
+        data = records.publish(o.Data(format="text", content=b"input"))
+        producer = records.begin_call(
+            "metric", "a" * 64, (("x", data),), tuple(expected)
+        )
+        result = o.Result(
+            producer=producer,
+            fields=tuple(
+                (name, int.from_bytes(struct.pack(">d", value), "big"))
+                for name, value in expected.items()
+            ),
+        )
+        reference = records.complete(result)
+    (measurement,) = store.resolved_files({"measurement.jsonl": b"fixture\n"})
+    row = CatalogMeasurement(
+        run=run.run,
+        run_id=run.run_id,
+        measurement=measurement,
+        citation=reference,
+        attempt_id=1,
+        stage_id="prepare",
+        metric_id="pearson_delta",
+        value=expected,
+        position=0,
+        origin="executed",
+        measured_at=run.completed_at,
+    )
+    return CatalogResult(
+        run=run,
+        outputs=(item,),
+        latest_measurements=(row,),
+        measurement_count=1,
+        benchmarks=(),
+    )
+
+
+def test_citations_bind_exact_numeric_fields_and_definition(tmp_path, monkeypatch):
+    """Each citation selects an original numeric word, never a run or guessed value."""
+    expected = {"tune": 0.67, "hold": -0.0}
+    view = _measured_result(tmp_path, expected)
+    reference = view.latest_measurements[0].citation
+    store = ArtifactStore(tmp_path)
+    entries = publication.citations((view,), root=tmp_path)
+    assert len(entries) == 3
+    methods = {key: v for key, v in entries.items() if isinstance(v, MetricCitation)}
+    values = [v for v in entries.values() if isinstance(v, ResultCitation)]
+    assert (
+        len(methods) == 1 and "value" not in next(iter(methods.values())).model_dump()
+    )
+    assert {v.field: v.value.hex() for v in values} == {
+        k: v.hex() for k, v in expected.items()
+    }
+    with store.transaction() as records:
+        for v in values:
+            v.verify(records)
+            assert records.resolve(v.reference) == int.from_bytes(
+                struct.pack(">d", expected[v.field]), "big"
+            )
+            assert v.definition_key in methods
+            assert ResultCitation.model_validate_json(v.model_dump_json()) == v
+        for method in methods.values():
+            method.verify(records)
+            assert (
+                MetricCitation.model_validate_json(method.model_dump_json()) == method
+            )
+        for invalid in (
+            0.67,
+            {"tune": 0.67},
+            {"tune": True, "hold": -0.0},
+            {"tune": float("nan"), "hold": -0.0},
+            {"tune": 0.67, "hold": 0.0},
+        ):
+            with pytest.raises(ValueError):
+                publication._citation_fields(records, reference, invalid)
+    bib = "\n".join(v.bibtex() for v in entries.values()).encode()
+    assert bib.count(b"@misc{") == 3
+    assert b"Value 0.67" in bib and b"Value -0.0" in bib
+    assert b"metric definition" in bib
+    assert all(len(key) == 11 and key.startswith("vp:") for key in entries)
+    monkeypatch.setattr(publication, "_citation_key", lambda ref: "vp:00000000")
+    with pytest.raises(VerificationError, match="citation key collision"):
+        publication.citations((view,), root=tmp_path)
+
+
+def test_metric_receipt_only_suppresses_exact_native_duplicate(tmp_path: Path):
+    """The same named values are displayed once; unmatched receipts remain visible."""
+    row = {
+        "metric_id": "pearson_delta",
+        "seed": 1,
+        "results": {"hold": {"model": 0.63}},
+    }
+    item = _measured_result(tmp_path, {"seed_1_hold_model": 0.63})
+    assert cli._covered_metric_receipt([row], item, "prepare")
+    assert not cli._covered_metric_receipt([row], item, "other")
+    row["results"]["hold"]["model"] = 0.64
+    assert not cli._covered_metric_receipt([row], item, "prepare")

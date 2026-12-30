@@ -4,6 +4,7 @@ _batch_publication.py,Publication,execution,,independent observation,Bind a summ
 _benchmark_store.py,PromotionDurabilityError,failure,,independent observation,Reconcile a visible selection before retrying a failed sync via @exception
 _benchmark_store.py,Settings,policy,,independent observation,Resolve the configured filename for the default selection via current
 _benchmark_store.py,Store,implementation,,independent observation,Keep the default head separate from named selections via head
+_cli_render.py,CliFormatter,implementation,,independent observation,Offer a continuation only when another page is available via page
 _cloud.py,ViperCloudError,failure,,independent observation,Handle a provider failure separately from invalid local input via @exception
 _cloud.py,MissingGcsPayload,failure,,independent observation,Restage missing payloads only on a recoverable miss via @exception
 _cloud.py,CloudRateLimitError,failure,,independent observation,Permit the first retry at five seconds when the provider delay has elapsed via __init__
@@ -287,6 +288,7 @@ catalog.py,CatalogFile,selector,,independent observation,Resolve an identically 
 catalog.py,CatalogArtifact,view,,independent observation,Return the requested stage output via artifact_name
 catalog.py,CatalogMeasurement,observation,,independent observation,Keep equal metric values at distinct history positions via citation
 catalog.py,CatalogBenchmark,view,CatalogBenchmarkSource,independent observation,Reject the wrong terminal pin for the same verified benchmark via result
+catalog.py,CatalogResult,view,,independent observation,Distinguish a run with a recorded output from one without an output via outputs
 catalog.py,_RunQueryContext,execution,,independent observation,Admit the twentieth returned row at an inclusive page limit via limit
 catalog.py,RunQuery,application,RunQuery,independent observation,Select replicate r1 from the accepted run catalog via replicate_ids
 catalog.py,ArtifactQuery,application,ArtifactQuery,independent observation,Select the model alongside a resume checkpoint from the same stage via artifact_names
@@ -294,6 +296,7 @@ catalog.py,MeasurementQuery,application,MeasurementQuery,independent observation
 catalog.py,BenchmarkQuery,application,BenchmarkQuery,independent observation,Match a benchmark recording only loss via metric_ids
 catalog.py,CatalogPage,view,,independent observation,Determine whether a page has a successor via next_cursor
 catalog.py,CatalogRefreshResult,result,,independent observation,Expose a rejected catalog import even with the same accepted count via rejected
+catalog.py,CatalogScanResult,result,,independent observation,Identify a local terminal missing matching snapshot inventory even when no new sources were indexed via unregistered
 catalog.py,CatalogRunSource,view,,independent observation,Register the terminal reference belonging to the verified run via from_verified
 catalog.py,_InvalidCatalog,failure,,independent observation,Rebuild an invalid catalog separately from a transient database error via @exception
 catalog.py,Catalog,implementation,,independent observation,Keep the requested assertion status in the knowledge page via assertions
@@ -439,6 +442,8 @@ outputs.py,OutputDraft,signature,,independent observation,Require a loader for a
 outputs.py,OutputSpec,signature,,independent observation,Pin the output to its declared storage member via path
 preflight.py,PreflightCheck,verification,,independent observation,Classify a blocking preflight failure via status
 preflight.py,PreflightReport,view,,independent observation,Admit the plan only when every blocking check passed via ready
+publication.py,MetricCitation,reference,,independent observation,Require a metric definition rather than an unrelated producer via definition
+publication.py,ResultCitation,reference,,independent observation,Select the cited field of a result with multiple measurements via field
 publication.py,_Claim,view,,independent observation,Reject a different result reference with identical displayed numbers via result
 publication.py,Paper,implementation,,independent observation,Keep a macro bound to its chosen field even when two fields display the same value via bind
 randomness.py,PythonRNGState,value,,independent observation,Return a cached Python Gaussian without advancing the stream via gaussian_cache
@@ -485,6 +490,7 @@ runs.py,RunAttempt,execution,,independent observation,Associate an invocation wi
 runs.py,RunStageRef,reference,,independent observation,Resolve a stage under its frozen spec path via resolve
 runs.py,RunPlan,definition,,independent observation,Keep the declared order of stage invocations via stages
 runs.py,RunResult,result,,independent observation,Require a selected terminal attempt after success via successful_attempt_id
+runs.py,ExternalRun,provenance,,independent observation,Reject duplicate paths in the retained evidence via evidence
 runtime.py,GCEProvisioningRef,reference,GCEProvisioningRef,independent observation,Resolve an image name in the boot image namespace via kind
 runtime.py,PythonDistributionObservation,observation,PythonDistributionObservation,independent observation,Locate the installed distribution at the interpreter root via root
 runtime.py,PythonEnvironmentDiagnosis,policy,PythonDistributionConflict,independent observation,Detect conflicting versions of one normalized package via distributions

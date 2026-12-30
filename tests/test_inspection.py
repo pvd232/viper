@@ -15,6 +15,7 @@ import pytest
 from tests.fixtures import python_environment, reproducibility
 from viper import ontology as o
 from viper._storage_locks import file_lock
+from viper._tags import edit_tags
 from viper.catalog import (
     ArtifactQuery,
     BenchmarkQuery,
@@ -400,7 +401,7 @@ def test_catalog_refresh_is_atomic_and_rebuildable(
     source = _catalog_source(_verified_result(root, run_path))
     index = Catalog(root)
 
-    first = index.refresh(runs=(source,))
+    first = index.rebuild(runs=(source,))
     page = index.runs()
     assert first.accepted == 1
     assert first.rejected == 0
@@ -411,18 +412,18 @@ def test_catalog_refresh_is_atomic_and_rebuildable(
         reader.execute("BEGIN")
         assert reader.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)
         with pytest.raises(sqlite3.OperationalError, match="locked"):
-            index.refresh()
+            index.rebuild()
         assert reader.execute("SELECT COUNT(*) FROM runs").fetchone() == (1,)
     finally:
         reader.close()
     assert index.runs() == page
-    second = index.refresh(runs=(source,))
+    second = index.rebuild(runs=(source,))
     assert second.sha256 == hashlib.sha256(index.path.read_bytes()).hexdigest()
 
     first.database.write_bytes(b"damaged derived index")
     journal = first.database.with_suffix(".sqlite3-journal")
     journal.write_bytes(b"stale rollback journal")
-    rebuilt = index.refresh(runs=(source,))
+    rebuilt = index.rebuild(runs=(source,))
     assert not journal.exists()
     assert rebuilt.accepted == first.accepted
     assert index.runs() == page
@@ -435,14 +436,14 @@ def test_catalog_refresh_is_atomic_and_rebuildable(
     with index.path.open("r+b") as stream:
         stream.seek((root_page - 1) * page_size)
         stream.write(bytes(1))
-    index.refresh(runs=(source,))
+    index.rebuild(runs=(source,))
     assert index.runs() == page
 
     invalid = CatalogRunSource(
         reference=source.reference.model_copy(update={"sha256": "c" * 64}),
         verified=source.verified,
     )
-    rejected = index.refresh(runs=(invalid,))
+    rejected = index.rebuild(runs=(invalid,))
     assert rejected.accepted == 0
     assert rejected.rejected == 1
     assert index.runs().items == ()
@@ -474,7 +475,7 @@ def test_catalog_results_retain_immutable_sources(tmp_path: Path) -> None:
     )
     second = _catalog_source(second_verified)
     index = Catalog(root)
-    index.refresh(runs=(second, first))
+    index.rebuild(runs=(second, first))
 
     page = index.runs(RunQuery(limit=1))
     assert tuple(item.run_id for item in page.items) == (RUN_ID,)
@@ -539,7 +540,7 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
         )
     )
     index = Catalog(tmp_path)
-    index.refresh(runs=(source,))
+    index.rebuild(runs=(source,))
     page = index.measurements(MeasurementQuery(minimum=2.0, maximum=2.0, limit=1))
     assert page.next_cursor
     next_page = index.measurements(
@@ -548,6 +549,20 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
     (item,) = index.measurements(MeasurementQuery(minimum=3.0)).items
     assert item.citation.selector == (0,)
     assert item.measurement == second
+    (result,) = index.results().items
+    assert result.run.run == source.reference
+    assert result.outputs == index.artifacts().items
+    assert result.measurement_count == 4
+    assert result.latest_measurements == (item,)
+    assert result.benchmarks == ()
+    edit_tags(tmp_path, "create", "sweep", run_ids=(RUN_ID,))
+    assert (
+        index.measurements(MeasurementQuery(tags=("sweep",))).items
+        == index.measurements().items
+    )
+    assert not index.measurements(MeasurementQuery(tags=("missing",))).items
+    assert index.artifacts(ArtifactQuery(tags=("sweep",))).items == result.outputs
+    assert not index.artifacts(ArtifactQuery(tags=("missing",))).items
     left, right = (r.citation for r in page.items + next_page.items)
     assert left and right and item.citation
     assert left.digest == right.digest != item.citation.digest
@@ -574,7 +589,7 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
     assert original.producer != repeated.producer
     assert index.resolve(right.select("loss")) == 0x4000000000000000
     repacked = first.model_copy(update={"bytes": 77, "sha256": "c" * 64})
-    index.refresh(
+    index.rebuild(
         runs=(
             _catalog_source(
                 replace(
@@ -586,12 +601,16 @@ def test_catalog_keeps_source_ordinals_through_paging(tmp_path: Path) -> None:
     )
     assert index.resolve(left) == original
     assert index.resolve(right) == repeated
+    assert (
+        index.measurements(MeasurementQuery(tags=("sweep",))).items
+        == index.measurements().items
+    )
 
 
 def test_catalog_accepts_existing_unfiltered_cursors(tmp_path: Path) -> None:
     """Preserve 0.7.2 cursors when the new exact run filter is unused."""
     index = Catalog(tmp_path)
-    index.refresh()
+    index.rebuild()
     assert (
         index.runs(
             RunQuery(
@@ -642,7 +661,7 @@ def test_catalog_register_run_preserves_existing_records(tmp_path: Path) -> None
         )
     )
     index = Catalog(root)
-    index.register_run(first)
+    index.index_run(first)
     assert index.runs().items[0].run == first.reference
     with closing(sqlite3.connect(index.path)) as connection:
         with connection:
@@ -650,12 +669,21 @@ def test_catalog_register_run_preserves_existing_records(tmp_path: Path) -> None
                 "INSERT INTO knowledge_records VALUES (?, ?, ?, ?)",
                 ("retained", "reference", "assignment", "record"),
             )
-    index.register_run(second)
-    index.register_run(first)
+    index.index_run(second)
+    index.index_run(first)
     assert {item.run.sha256 for item in index.runs().items} == {
         first.reference.sha256,
         second.reference.sha256,
     }
+    page = index.results(RunQuery(limit=1))
+    assert len(page.items) == 1 and page.next_cursor
+    next_page = index.results(RunQuery(limit=1, cursor=page.next_cursor))
+    assert len(next_page.items) == 1 and next_page.next_cursor is None
+    assert {row.run.run for row in page.items + next_page.items} == {
+        first.reference,
+        second.reference,
+    }
+
     with closing(sqlite3.connect(index.path)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM runs").fetchone() == (2,)
         assert connection.execute("SELECT * FROM knowledge_records").fetchall() == [
@@ -667,13 +695,13 @@ def test_catalog_register_run_rolls_back_invalid_source(tmp_path: Path) -> None:
     """Retain the prior projection when references or candidates fail validation."""
     source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
     index = Catalog(tmp_path)
-    index.refresh(runs=(source,))
+    index.rebuild(runs=(source,))
     before = index.path.read_bytes()
     invalid = replace(
         source, reference=source.reference.model_copy(update={"sha256": "c" * 64})
     )
     with pytest.raises(ValueError, match="terminal run digest differs"):
-        index.register_run(invalid)
+        index.index_run(invalid)
     assert index.path.read_bytes() == before
     receipt = _reuse_receipt()
     candidate = StageReuseCandidate(
@@ -685,10 +713,10 @@ def test_catalog_register_run_rolls_back_invalid_source(tmp_path: Path) -> None:
         completed_at=receipt.completed_at,
     )
     with pytest.raises(ValueError, match="attempt is absent"):
-        index.register_run(replace(source, reuse_candidates=(candidate,)))
+        index.index_run(replace(source, reuse_candidates=(candidate,)))
     assert index.path.read_bytes() == before
     with pytest.raises(ValueError, match="attempt is absent"):
-        index.refresh(runs=(replace(source, reuse_candidates=(candidate,)),))
+        index.rebuild(runs=(replace(source, reuse_candidates=(candidate,)),))
     assert index.path.read_bytes() == before
     assert index.runs().items[0].run == source.reference
 
@@ -697,14 +725,14 @@ def test_catalog_writers_reject_a_conflicting_refresh(tmp_path: Path) -> None:
     """Keep registration and replacement from writing the same catalog concurrently."""
     source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
     index = Catalog(tmp_path)
-    index.refresh(runs=(source,))
+    index.rebuild(runs=(source,))
     before = index.path.read_bytes()
     with closing(sqlite3.connect(index.path)) as writer:
         writer.execute("BEGIN EXCLUSIVE")
         with pytest.raises(sqlite3.OperationalError, match="locked"):
-            index.register_run(source)
+            index.index_run(source)
         with pytest.raises(sqlite3.OperationalError, match="locked"):
-            index.refresh()
+            index.rebuild()
     assert index.path.read_bytes() == before
 
 
@@ -715,13 +743,13 @@ def test_catalog_register_run_rejects_unknown_schema(
     """Preserve an unsupported catalog's version and bytes."""
     source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
     index = Catalog(tmp_path)
-    index.refresh(runs=(source,))
+    index.rebuild(runs=(source,))
     with closing(sqlite3.connect(index.path)) as connection:
         with connection:
             connection.execute(f"PRAGMA user_version = {version}")
     before = index.path.read_bytes()
     with pytest.raises(ValueError, match="schema version is unsupported"):
-        index.register_run(source)
+        index.index_run(source)
     assert index.path.read_bytes() == before
 
 
@@ -742,7 +770,7 @@ def test_catalog_rejects_unrelated_schema_and_read_creation(tmp_path: Path) -> N
     with pytest.raises(sqlite3.DatabaseError, match="schema version is unsupported"):
         index.runs()
     with pytest.raises(ValueError, match="schema version is unsupported"):
-        index.register_run(source)
+        index.index_run(source)
     assert index.path.read_bytes() == before
 
     with closing(sqlite3.connect(index.path)) as connection, connection:
@@ -753,14 +781,14 @@ def test_catalog_rejects_unrelated_schema_and_read_creation(tmp_path: Path) -> N
     with pytest.raises(ValueError, match="schema version is unsupported"):
         index.refresh_knowledge()
     assert index.path.read_bytes() == before
-    index.refresh(runs=(source,))
+    index.rebuild(runs=(source,))
     assert index.runs().items[0].run == source.reference
 
 
 def test_catalog_rejects_wal_without_creating_sidecars(tmp_path: Path) -> None:
     """Refuse a WAL catalog before a read can create shared-memory files."""
     index = Catalog(tmp_path)
-    index.refresh()
+    index.rebuild()
     with closing(sqlite3.connect(index.path)) as connection:
         assert connection.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
     before = tuple(sorted(index.path.parent.iterdir()))
@@ -773,7 +801,7 @@ def test_catalog_rejects_wal_without_creating_sidecars(tmp_path: Path) -> None:
 def test_catalog_cursor_rejects_invalid_offsets(tmp_path: Path, cursor: str) -> None:
     """Reject cursors that fail to identify a nonnegative integer offset."""
     index = Catalog(tmp_path)
-    index.refresh()
+    index.rebuild()
     with pytest.raises(ValueError, match="offset is invalid"):
         index.runs(RunQuery(cursor=cursor))
 
@@ -944,7 +972,7 @@ def test_catalog_returns_an_exact_stage_reuse_candidate(tmp_path: Path) -> None:
     )
     catalog = Catalog(root)
 
-    catalog.refresh(runs=(source,))
+    catalog.rebuild(runs=(source,))
     with closing(sqlite3.connect(catalog.path)) as connection:
         with connection:
             connection.execute(
@@ -991,7 +1019,9 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Filter exact records before ranking vectors inside one declared view."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     store = knowledge(root=tmp_path)
     created = datetime(2026, 1, 1, tzinfo=UTC)
     run = RunFile.at(
@@ -1077,7 +1107,7 @@ def test_knowledge_retrieval_keeps_exact_indexes_authoritative(
     )
     catalog = Catalog(tmp_path)
     scoped_fetch = Mock(wraps=ArtifactStore(tmp_path).read)
-    catalog.refresh(knowledge_fetcher=scoped_fetch)
+    catalog.rebuild(knowledge_fetcher=scoped_fetch)
     assert scoped_fetch.call_count > 2
     before = catalog.path.read_bytes()
     scoped_fetch.side_effect = VerificationError("reference outside approved scope")

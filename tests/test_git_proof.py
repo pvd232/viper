@@ -117,7 +117,9 @@ def test_explicit_owner_close_admits_sources_and_restores_current_workflow(
 ) -> None:
     """Closing a borrowed owner later still queues sources under that owner."""
     proof, raw = git_file_proof
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     store = ArtifactStore(tmp_path)
     store.registry.register_git_file(proof, raw)
     store.cache_verified_bytes(proof.reference, raw)

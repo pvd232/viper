@@ -104,9 +104,9 @@ class ResumeTests(unittest.TestCase):
                 save_resume_state(path, saved)
                 loaded = load_resume_state(path)
                 assert loaded.dataloader is not None
-                np.testing.assert_array_equal(
-                    loaded.dataloader.state_dict["pool_seen"], counters
-                )
+                restored = loaded.dataloader.state_dict["pool_seen"]
+                assert isinstance(restored, np.ndarray)
+                np.testing.assert_array_equal(restored, counters)
                 self.assertEqual(loaded.optimizer_state["scalar"], counters[0])
                 self.assertCountEqual(
                     torch.serialization.get_safe_globals(), globals_before

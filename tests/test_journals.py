@@ -156,7 +156,9 @@ def test_optout_does_not_read_journal_or_invoke_encoder(tmp_path: Path) -> None:
 
 def test_absent_journal_does_not_invoke_encoder(tmp_path: Path) -> None:
     """Avoid model downloads and knowledge state for experiments without notes."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     verified = cast(
         VerifiedRunResult,
         SimpleNamespace(
@@ -291,7 +293,9 @@ def test_invalid_journal_rejected_before_publication(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, error: str
 ) -> None:
     """Reject invalid input before recording any journal evidence."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     path = tmp_path / "experiments/demo/JOURNAL.md"
     path.parent.mkdir(parents=True)
     path.write_text(text)

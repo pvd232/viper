@@ -445,7 +445,14 @@ def test_clone_requires_committed_matching_versions(
 ) -> None:
     """Require committed matching versions and verify bytes on later reads."""
     producer = tmp_path / "producer"
-    _git_origin(producer, {"viper.toml": b"[workspace]\nschema_version = 2\n"})
+    _git_origin(
+        producer,
+        {
+            "viper.toml": (
+                b'[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+            )
+        },
+    )
     provider, fake = _client(producer)
     target = PublicationTarget(
         repository=GcsRepository(bucket="mantra-fixture"),

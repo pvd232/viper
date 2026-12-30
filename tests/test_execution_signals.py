@@ -155,7 +155,9 @@ def _write_source_files(root: Path, *, blocking: bool = True) -> None:
         )
     )
     source_files = {
-        "viper.toml": b"[workspace]\nschema_version = 2\n",
+        "viper.toml": (
+            b'[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+        ),
         "environment.yml": b"name: viper-signal-test\n",
         "jobs/train.py": (
             b"import os\n"

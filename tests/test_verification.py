@@ -2115,7 +2115,7 @@ def test_stage_receipts_require_the_original_occurrences(
     """Recover distinct equal readings only from the ordered, sealed evidence."""
     workspace = tmp_path / "producing"
     workspace.mkdir()
-    (workspace / "viper.toml").touch()
+    (workspace / "viper.toml").write_text('[storage]\ndestination = "local"\n')
     path = workspace / "observations.jsonl"
     sink = metrics.MeasurementSink(
         path, run_id=RUN_ID, attempt_id=1, stage_id="train", metric_id="loss"
@@ -2280,7 +2280,9 @@ def test_workspace_source_gate_shares_authenticated_history(
     run_git(tmp_path, "config", "user.email", "viper@example.com")
     run_git(tmp_path, "config", "user.name", "VIPER Test")
     run_git(tmp_path, "remote", "add", "origin", str(REPOSITORY))
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     metrics = tuple(metric_spec(f"source_{index}", "training") for index in range(3))
     for metric in metrics:
         path = tmp_path / metric.implementation.path

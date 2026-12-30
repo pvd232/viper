@@ -427,6 +427,38 @@ VIPER replays the cited computations, creates the macros and checks that TeX
 read the generated file. A successful build publishes `metrics.tex`,
 `main.pdf` and `main.viper.json` beside the source. Reserve these paths for VIPER.
 
+For a bibliography entry, use `\viperitem{KEY}` inside `thebibliography`
+and `\cite{KEY}` in the text. Prefer a paper-specific semantic key. Bind
+one exported numerical result by its exact run, metric and field:
+
+```python
+paper.cite(
+    "p7.hold.pearson_delta",
+    run_id=run_id,
+    metric_id="pearson_delta",
+    field="mean_hold",
+)
+```
+
+This writes `citations.toml` beside the results ledger; it contains only
+the authored key, full immutable digest and selector. Use `field=None`
+to bind the method definition instead. Repeat the identical binding safely;
+a conflicting name or ambiguous match is rejected. A paper author must
+explicitly edit a binding to select different evidence. Generated hash keys
+remain available for unlabelled results. Include `\input{citations.tex}` in the
+preamble. The compiler derives citations from the results ledger at
+`paper/evidence/results.json` (or `Paper(source, results=path)`), verifies
+each requested reference, and renders compact `\bibitem` entries. `Paper.build()`
+and `Paper.verify()` cover the generated file and selected citation records in
+the PDF receipt. `Paper.compile_citations()` can regenerate `citations.tex`
+independently when editing a manuscript; it does not publish a verified PDF.
+In the text, `\vpcite{KEY}{.4f}` renders the authenticated numerical value
+rounded to four decimal places and its ordinary citation. Use `exact` for
+the round-trip recorded value or `.2p` for a percentage. The format and
+rendered value are bound to the receipt; a method citation or missing
+`\viperitem` is rejected. The citation check authenticates the recorded
+value and producer, not a new numerical replay.
+
 New builds require Poppler's `pdfinfo` and embed the VIPER version and a
 SHA-256 digest of the ordered result bindings in the PDF information dictionary.
 Use `paper.build(logo=True)` or `viper paper build --logo` to add a 16 mm high
@@ -828,8 +860,9 @@ See [Load local and HTTP inputs](../how-to/inputs.md).
 `viper.catalog.catalog()` opens the derived local catalog. Its `runs()`, `artifacts()`,
 `measurements()`, and `benchmarks()` methods accept typed query models.
 Successful execution automatically registers its verified result with
-`Catalog.register_run(CatalogRunSource(...))`, preserving other indexed records.
-`Catalog.refresh()` rebuilds the index from the explicitly supplied sources.
+`Catalog.index_run(CatalogRunSource(...))`, preserving other indexed records.
+`Catalog.rebuild()` rebuilds the index from the explicitly supplied sources.
+`Catalog.scan()` verifies and indexes terminal references from local publication journals.
 See [automatic registration and refresh](../how-to/catalog-knowledge-mcp.md#build-the-local-catalog).
 Resolve the required citation of every output or measurement with
 `catalog().resolve(row.citation)`. The selector preserves the position
@@ -906,8 +939,7 @@ knowledge records. Journal parsing and encoding belong to publication.
 
 Select the repository once in `viper.toml`. VIPER constructs `ViperCloud` internally
 and keeps provider construction out of run, retry, restore, benchmark, export,
-authoring, preflight, and retention calls. Repository configuration leaves publication
-local. Setting `[storage].destination` to a `viper://` workspace selects cloud
+authoring, preflight, and retention calls. Repository configuration requires an explicit storage destination. Setting `[storage].destination` to a `viper://` workspace selects cloud
 publication.
 
 ```toml
@@ -968,9 +1000,9 @@ proofs. Publication independently verifies the graph in a temporary workspace;
 it preserves the source workspace and retention settings. To verify and import
 complete copies explicitly, use `storage.import_publication_copies()`.
 
-`artifact()` accepts the same [run keys](#reopen-a-run-or-select-a-saved-output) for cloud-backed runs. `catalog().sync()` verifies and indexes newly discovered runs
+`artifact()` accepts the same [run keys](#reopen-a-run-or-select-a-saved-output) for cloud-backed runs. `catalog().pull()` verifies and indexes newly discovered runs
 and benchmarks, preserving existing entries. The CLI equivalent is
-`catalog sync`; MCP exposes `catalog_sync` in execute mode.
+`catalog pull`; MCP exposes `catalog_pull` in execute mode.
 New native cloud-managed runs use direct queued publication.
 
 For extensions that work with ontology records, `store = ArtifactStore()`
@@ -1087,9 +1119,13 @@ which Python computes on access.
 | `get_schema` | `get_schema.request` | `SchemaSuccess` | `schema` |
 | `get_capabilities` | `get_capabilities.request` | `CapabilitiesSuccess` | `capabilities` |
 | `init_workspace` | `init_workspace.request` | `InitWorkspaceSuccess` | `init` |
-| `catalog_refresh` | `catalog_refresh.request` | `CatalogRefreshSuccess` | `catalog rebuild` |
-| `catalog_sync` | `catalog_sync.request` | `CatalogSyncSuccess` | `catalog sync` |
+| `catalog_rebuild` | `catalog_rebuild.request` | `CatalogRebuildSuccess` | `catalog rebuild` |
+| `catalog_pull` | `catalog_pull.request` | `CatalogPullSuccess` | `catalog pull` |
+| `catalog_scan` | `catalog_scan.request` | `CatalogScanSuccess` | `catalog scan` |
+| `catalog_tags` | `catalog_tags.request` | `CatalogTagsSuccess` | `catalog tags` |
+| `catalog_tag` | `catalog_tag.request` | `CatalogTagSuccess` | `catalog tag` |
 | `search_runs` | `search_runs.request` | `SearchRunsSuccess` | `catalog runs` |
+| `search_results` | `search_results.request` | `SearchResultsSuccess` | `catalog results` |
 | `search_artifacts` | `search_artifacts.request` | `SearchArtifactsSuccess` | `catalog artifacts` |
 | `search_measurements` | `search_measurements.request` | `SearchMeasurementsSuccess` | `catalog measurements` |
 | `search_benchmarks` | `search_benchmarks.request` | `SearchBenchmarksSuccess` | `catalog benchmarks` |

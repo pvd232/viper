@@ -55,7 +55,7 @@ from viper.api import (
     SuccessModel,
     ViperError,
     ViperFailure,
-    catalog_refresh,
+    catalog_rebuild,
     dispatch,
     get_capabilities,
     get_schema,
@@ -126,7 +126,9 @@ def test_compare_runs_resolves_each_workspace_once(
     roots = (tmp_path / "left", tmp_path / "right")
     for root in roots:
         (root / "saved").mkdir(parents=True)
-        (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+        (root / "viper.toml").write_text(
+            '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+        )
         subprocess.run(("git", "init", "--quiet", str(root)), check=True)
         (root / "saved/resolved.yaml").write_bytes(serialize_document(resolved))
     monkeypatch.chdir(tmp_path)
@@ -363,7 +365,7 @@ def test_compare_runs_summary_filters_noise_and_preserves_artifact_changes() -> 
 
 def test_mcp_request_stays_inside_startup_root(tmp_path: Path) -> None:
     """Keep typed tools confined to the startup workspace."""
-    Catalog(tmp_path).refresh()
+    Catalog(tmp_path).rebuild()
     rejected = call_tool(tmp_path, "read", "status", {"path": "../outside"})
     assert rejected.is_error
     assert rejected.structured_content["code"] == "invalid_request"
@@ -398,7 +400,9 @@ def test_knowledge_operations_match_python_cli_and_mcp(
 ) -> None:
     """Publish through the CLI, refresh, and query every public surface."""
     monkeypatch.setattr("viper.api.resolve_root", lambda root, **kwargs: root.resolve())
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     assertion = JournalAssertion.model_validate(
         {
@@ -598,7 +602,7 @@ def test_restore_result_matches_python_api_and_cli(
 ) -> None:
     """Route typed and command restore requests through one execution result."""
     (tmp_path / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n",
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n',
         encoding="utf-8",
     )
     selector = StageArtifactRef(stage_id="train", artifact_name="model")
@@ -720,7 +724,9 @@ def test_restore_result_matches_python_api_and_cli(
     assert foreign.structured_content["origin"] == "request"
     assert len(calls) == previous
 
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     nested = tmp_path / "nested"
     nested.mkdir()
     monkeypatch.chdir(nested)
@@ -744,7 +750,7 @@ def test_run_many_result_matches_python_api_and_cli(
 ) -> None:
     """Route typed and command batch requests through one execution result."""
     (tmp_path / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n",
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n',
         encoding="utf-8",
     )
     run_spec = Path("experiments/example/runs/baseline/run/spec.yaml")
@@ -830,7 +836,7 @@ def test_catalog_result_matches_python_api_and_cli(
 ) -> None:
     """Route catalog refresh and search through the same typed operations."""
     (tmp_path / "viper.toml").write_text(
-        "[workspace]\nschema_version = 2\n",
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n',
         encoding="utf-8",
     )
     run_path = Path("runs/example/resolved.yaml")
@@ -845,7 +851,7 @@ def test_catalog_result_matches_python_api_and_cli(
     class FakeCatalog:
         """Record refresh inputs and return the fixed catalog result."""
 
-        def refresh(
+        def rebuild(
             self,
             *,
             runs: tuple[object, ...],
@@ -871,7 +877,7 @@ def test_catalog_result_matches_python_api_and_cli(
         trusted_source_repositories=frozenset({"https://example.test/source"}),
     )
 
-    direct = catalog_refresh(**request)
+    direct = catalog_rebuild(**request)
     status_code = main(
         [
             "--json",
@@ -888,14 +894,32 @@ def test_catalog_result_matches_python_api_and_cli(
 
     assert status_code == 0
     assert direct == expected
-    assert json.loads(output) == api.CatalogRefreshSuccess(
-        operation="catalog_refresh", result=direct
+    assert json.loads(output) == api.CatalogRebuildSuccess(
+        operation="catalog_rebuild", result=direct
     ).model_dump(mode="json")
     assert calls == [(run_path,), (run_path,)]
 
     monkeypatch.setattr("viper.api.catalog", lambda root: Catalog(root))
     actual_catalog = Catalog(tmp_path)
-    actual_catalog.refresh()
+    actual_catalog.rebuild()
+    orphan = "experiments/orphan/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
+    (tmp_path / orphan).parent.mkdir(parents=True)
+    (tmp_path / orphan).write_text("unregistered terminal bytes")
+    scan = api.catalog_scan(root=tmp_path)
+    assert scan.accepted == 0
+    assert scan.terminal_files == 1
+    assert scan.journal_references == scan.already_indexed == 0
+    assert scan.unregistered == scan.unjournaled == (orphan,)
+    assert main(["--json", "catalog", "scan", "--root", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == api.CatalogScanSuccess(
+        operation="catalog_scan", result=scan
+    ).model_dump(mode="json")
+    result_view = api.search_results(root=tmp_path, query=api.RunQuery())
+    assert result_view.items == ()
+    assert main(["--json", "catalog", "results", "--root", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == api.SearchResultsSuccess(
+        operation="search_results", result=result_view
+    ).model_dump(mode="json")
     search = search_runs(root=tmp_path)
     status_code = main(
         ["--json", "catalog", "runs", "--root", str(tmp_path), "--query", "{}"]
@@ -915,8 +939,10 @@ def test_configuration_only_workspace_queries_match_all_surfaces(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], operation: OperationName
 ) -> None:
     """Query the local catalog without a checkout or any cloud request."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
-    Catalog(tmp_path).refresh()
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
+    Catalog(tmp_path).rebuild()
     request = REQUEST_REGISTRY[operation].validate_python({"root": tmp_path})
     response = HANDLER_REGISTRY[operation](**request)
     assert isinstance(response, api.Response)
@@ -949,7 +975,9 @@ def test_mcp_advertises_installed_distribution_version(
     tmp_path: Path, access: str
 ) -> None:
     """Advertise the installed package version in either startup mode."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(tmp_path)), check=True)
     server = build_server(tmp_path, cast(Any, access))
     assert server.version == version("viper-provenance")
@@ -963,7 +991,9 @@ def test_stage_api_matches_cli_and_mcp(
     """Route a stage path through one typed complete-run execution owner."""
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
     stage = root / "stage.yaml"
     stage.write_text("frozen stage")
@@ -1017,7 +1047,9 @@ def test_stage_authoring_mcp_rejects_invalid_input_selections(tmp_path: Path) ->
     """Confine nested producer paths and reject ambiguous named selections."""
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     subprocess.run(("git", "init", "--quiet", str(root)), check=True)
     for name in ("stage.yaml", "resolved.yaml"):
         (root / name).write_text("fixture")
@@ -1384,14 +1416,14 @@ def test_knowledge_query_routes_to_the_selected_catalog_method(
             {"path": "."},
         ),
         (
-            "catalog_refresh",
+            "catalog_rebuild",
             "_catalog_run_source",
             sqlite3.Error("private"),
             "invalid_document",
             {},
         ),
         (
-            "catalog_sync",
+            "catalog_pull",
             "catalog",
             StorageConfigurationError("private"),
             "invalid_document",
@@ -1734,7 +1766,9 @@ def test_artifact_status_catalog_failures_are_classified(
     tmp_path, invalid, operation
 ) -> None:
     """Keep an absent derived catalog distinct from a corrupt catalog."""
-    (tmp_path / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (tmp_path / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     if invalid:
         (tmp_path / ".viper").mkdir()
         (tmp_path / ".viper/catalog.sqlite3").write_bytes(b"invalid catalog")

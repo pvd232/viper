@@ -30,7 +30,9 @@ from viper.evidence import VerificationPolicy
 def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Supply distinct decoded verifier outcomes without a GPU or a training job."""
     root = tmp_path
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     monkeypatch.setattr(api, "resolve_root", lambda *_: root)
     monkeypatch.setattr(
         api, "read_source", lambda _: SimpleNamespace(repository=REPOSITORY)
@@ -413,7 +415,9 @@ def test_trust_boundary(
 ) -> None:
     """Restrict local reads and require approval before using another root."""
     workspace = root = tmp_path
-    (root / "viper.toml").write_text("[workspace]\nschema_version = 2\n")
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version = 2\n[storage]\ndestination = "local"\n'
+    )
     run_git(root, "init", "--quiet")
     run_git(root, "remote", "add", "origin", REPOSITORY)
     run_git(
