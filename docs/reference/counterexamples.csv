@@ -485,6 +485,7 @@ behavior,verification._ProofWalk,walk,Reject reentry on an active owner even wit
 behavior,verification.VerificationSession,verify_producer,Keep structural producer proofs separate from execution results,"""structural proof"" / ""execution proof""",True,False
 behavior,workspace.RunWorkspaceLock,acquire,Prevent simultaneous run ownership across different attempts,false / true,True,False
 behavior,workspace.AttemptWorkspace,resolve,Reject a resolved path outside this attempt even if its name matches,"[""attempt-1"",""logs""] / [""attempt-2"",""logs""]",True,False
+behavior,_verification.metrics._BenchmarkMeasurement,passed,Reject a failed recomputation even when the benchmark values match,true / false,True,False
 behavior,_verification.attempt._StageSnapshot,stage_id,Reject a captured input from a different stage in the same snapshot,"""train"" / ""other""",True,False
 behavior,authoring._Resolved,@base,Require concrete values in the default configuration phase,"""resolved"" / ""draft""",True,False
 behavior,authoring.Draft,@marker,Permit a factor binding only in a draft configuration,"""draft"" / ""resolved""",True,False

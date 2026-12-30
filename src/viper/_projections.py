@@ -230,6 +230,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._terminal.RestoreError': ('failure', ()),  # noqa: E501
     'viper._torch_runtime.TorchRuntime': ('implementation', ()),  # noqa: E501
     'viper._verification.attempt._StageSnapshot': ('implementation', ()),  # noqa: E501
+    'viper._verification.metrics._BenchmarkMeasurement': ('view', (('evidence', 'verification'), ('source', 'citation'), ('evidence', 'value'), ('constraints', 'comparator'), ('evidence', 'passed'))),  # noqa: E501
     'viper._verification.storage.RecordResolver': ('implementation', ()),  # noqa: E501
     'viper._verification.storage._FileReader': ('implementation', ()),  # noqa: E501
     'viper._verification.storage._ExecutableSourceReader': ('implementation', ()),  # noqa: E501

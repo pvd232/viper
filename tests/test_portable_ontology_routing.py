@@ -441,6 +441,7 @@ def test_complete_library_has_consumer_evidence() -> None:
     existing = 242 + 56 + 2 + 10 + 8 + 7
     selections = {
         "_verification.attempt._StageSnapshot",
+        "_verification.metrics._BenchmarkMeasurement",
         "authoring._Resolved",
         "authoring.Draft",
         "authoring.Factor",

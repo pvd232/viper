@@ -206,6 +206,7 @@ def changes : List Reduction := [
 /-- Independently enumerate compiler and API additions since the baseline. The original 624
 declarations and their mandatory reductions remain fixed. -/
 def compiler : List Qualified := [
+  ("_verification/metrics.py", "_BenchmarkMeasurement"),
   ("_verification/attempt.py", "_StageSnapshot"),
   ("authoring.py", "_Resolved"),
   ("authoring.py", "Draft"),

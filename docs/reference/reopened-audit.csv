@@ -213,6 +213,7 @@ _subprocess.py,Popen,implementation,,independent observation,Reject shell execut
 _terminal.py,RestoreError,failure,,independent observation,Map restoration verification failure before reporting success via @exception
 _torch_runtime.py,TorchRuntime,implementation,,independent observation,Choose ordinal zero only when its model matches the request via select_cuda_device
 _verification/attempt.py,_StageSnapshot,implementation,,independent observation,Reject a captured input from a different stage in the same snapshot via stage_id
+_verification/metrics.py,_BenchmarkMeasurement,view,,independent observation,Reject a failed recomputation even when the benchmark values match via passed
 _verification/storage.py,RecordResolver,implementation,,independent observation,Memoize decoding under the reference and decoder together via resolve
 _verification/storage.py,_FileReader,implementation,,independent observation,Choose a verified byte read for a caller which consumes bytes via read
 _verification/storage.py,_ExecutableSourceReader,implementation,,independent observation,Reject code from an unapproved repository even with matching file bytes via read_executable_source

@@ -881,6 +881,8 @@ def group4 : List Boundary := [
 /-- Compiler and API additions retain a separate, ordered inventory. The original
 four cohorts keep their own decision coverage and their original digest. -/
 def compiler : List Boundary := [
+  ⟨"_verification/metrics.py", "_BenchmarkMeasurement", "passed", "Reject a failed recomputation even when the benchmark values match",
+    test true false id⟩,
   ⟨"_verification/attempt.py", "_StageSnapshot", "stage_id", "Reject a captured input from a different stage in the same snapshot",
     test "train" "other" (fun stage => "inputs/" ++ stage ++ "/dataset.bin" == "inputs/train/dataset.bin")⟩,
   ⟨"authoring.py", "_Resolved", "@base", "Require concrete values in the default configuration phase",

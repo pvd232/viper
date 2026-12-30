@@ -1539,7 +1539,13 @@ private def m__verification__diagnostic : Module :=
 
 private def m__verification__metrics : Module :=
   ⟨"_verification/metrics.py", [
-
+    ⟨"_BenchmarkMeasurement", .view, [], [
+      ⟨"verification", .evidence, (.name "ResolvedFileRef"), none⟩,
+      ⟨"citation", .source, (.name "ArtifactRef"), none⟩,
+      ⟨"value", .evidence, (.name "float"), none⟩,
+      ⟨"comparator", .constraints, (.name "FloatComparator"), none⟩,
+      ⟨"passed", .evidence, (.name "bool"), none⟩
+    ], []⟩
   ], ["resolve_metric_dependencies", "_portable_evidence", "eval_metric_receipts", "_verify_metric_worker_runtime", "verify_recomputed_metrics", "benchmark_metric_results", "benchmark_status"]⟩
 
 private def m__verification__paths : Module :=
