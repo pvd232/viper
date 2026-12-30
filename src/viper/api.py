@@ -2484,7 +2484,6 @@ __all__ = [
     "execute_benchmark",
     "execute_stage",
     "export_pointer",
-    "export_run",
     "finalize_run",
     "freeze_stage_plan",
     "get_capabilities",
