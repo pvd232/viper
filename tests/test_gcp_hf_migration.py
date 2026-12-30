@@ -1,0 +1,352 @@
+"""Exercise generation selection, bounded exact copies and cutover without cloud I/O."""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import Mock
+
+import pytest
+from huggingface_hub.utils import httpx
+
+from tests.fixtures import MemoryHub
+from viper import _gcp_hf_migration as migration
+from viper import _graph, _offload, huggingface
+from viper._cloud import (
+    HuggingFaceRepository,
+    RevisionManifest,
+    SnapshotCopy,
+    ViperCloudDestination,
+    ViperCloudError,
+    gcs_file_key,
+    manifest_revision,
+)
+from viper._storage_registry import StorageRegistry
+from viper.cloud import ViperCloud
+from viper.execution._promotion import VerificationSession
+from viper.execution._promotion_worker import publication_id
+from viper.references import (
+    GcsStageResultSnapshotRef,
+    HuggingFaceStageResultSnapshotRef,
+    RunFile,
+    snapshot_for,
+)
+from viper.serialization import document_digest
+from viper.storage import ArtifactStore, TransferLimits, workflow
+
+
+class _Bucket:
+    name = "source"
+    location = "ASIA-EAST1"
+    soft_delete_policy = SimpleNamespace(retention_duration_seconds=3600)
+
+    def __init__(self):
+        self.live = {"vp/recovery/key": 8, "unknown": 1}
+
+    def list_blobs(self, *, versions=False, soft_deleted=False):
+        if soft_deleted:
+            return [SimpleNamespace(name="deleted", generation=3, size=1)]
+        result = [
+            SimpleNamespace(name=name, generation=2, size=size)
+            for name, size in self.live.items()
+        ]
+        if versions:
+            result.append(SimpleNamespace(name="unknown", generation=1, size=9))
+        return result
+
+
+class _Hub(MemoryHub):
+    private = False
+
+    def repo_info(self, *args, **kwargs):
+        """Supply the managed provider's independent public visibility checks."""
+        return SimpleNamespace(
+            id="owner/public",
+            author="owner",
+            private=self.private,
+            sha=self.head,
+            siblings=[SimpleNamespace(rfilename=p) for p in self.commits[self.head]],
+        )
+
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    """Exercise the graph walker with a minimal terminal schema."""
+    root = tmp_path / "authority"
+    root.mkdir()
+    (root / "viper.toml").write_text(
+        '[workspace]\nschema_version=2\n[storage]\ndestination="local"\n'
+    )
+    monkeypatch.setenv("VIPER_HF_REPOSITORY", "owner/public")
+    monkeypatch.setattr(_offload, "start_publication_worker", lambda root: None)
+    monkeypatch.setattr(
+        _graph, "RunResult", SimpleNamespace(model_validate=lambda value: value)
+    )
+    monkeypatch.setattr(VerificationSession, "verify_run_reference", lambda *args: None)
+    bucket = _Bucket()
+    store = ArtifactStore(root)
+    runs = []
+    for index in (1, 2):
+        with workflow(root, targets=()) as session:
+            path = f"experiments/demo/runs/train/{index:026}/resolved.yaml"
+            refs = store.resolved_files(
+                {path: f'{{"index":{index}}}'.encode(), "payload": b"shared"}
+            )
+            run = RunFile.from_file(next(r for r in refs if r.stored_at.path == path))
+            session.record_terminal(run)
+            runs.append(run)
+    for item in store.registry.inventories():
+        files = item.source_files
+        revision = manifest_revision(files)
+        snapshot = GcsStageResultSnapshotRef(
+            bucket=bucket.name,
+            prefix="p",
+            owner="owner",
+            workspace="models",
+            revision=revision,
+        )
+        copy = SnapshotCopy(
+            source=item.source,
+            source_files=files,
+            expected=RevisionManifest(
+                owner="owner", workspace="models", revision=revision, files=files
+            ),
+            previous_head=None,
+            published=snapshot,
+            dependencies_sha256="0" * 64,
+        )
+        store.registry.persist_backing(copy, f".viper/proofs/{revision}.json")
+        for file in files:
+            bucket.live[gcs_file_key("p", "owner", "models", file.sha256)] = file.bytes
+        bucket.live[f"p/owner/models/{revision}/manifest.json"] = 100
+    rate = migration.Rate(
+        as_of=datetime.now(UTC),
+        citation="https://cloud.google.com/storage/pricing",
+        sku="synthetic transfer SKU",
+        assumptions="fixture rates only, single transfer",
+        low_per_gib=Decimal("0.1"),
+        high_per_gib=Decimal("0.2"),
+        high_per_object=Decimal("0.01"),
+    )
+    scope = migration.Scope(
+        projects={"project": ("source",)},
+        workspaces=(root, root),
+        public_runs=(*runs, runs[0]),
+        exclusions={"gs://source/unknown#2": "outside the public graph"},
+        repository=HuggingFaceRepository(
+            repository="owner/public", repo_type="dataset"
+        ),
+        destination=ViperCloudDestination(owner="owner", workspace="models"),
+        rates={bucket.location: rate},
+        parity_runs=2,
+        limits=TransferLimits(
+            staging_bytes=2_000_000, cache_bytes=1_000_000, connections=1
+        ),
+    )
+    client = Mock()
+    client.list_buckets.return_value = [bucket]
+    hub = _Hub(tmp_path / "hub")
+
+    def provider(self, repository):
+        assert repository == scope.repository, "GCS access forbidden"
+        return huggingface.HuggingFaceProvider(
+            self.root,
+            "owner/public",
+            "dataset",
+            api=cast(Any, hub),
+            token="fake",
+            approved_repository="owner/public",
+        )
+
+    monkeypatch.setattr(ViperCloud, "_create_provider", provider)
+    monkeypatch.setattr(
+        huggingface.HuggingFaceProvider,
+        "_download",
+        lambda self, loc: hub.download(loc),
+    )
+    monkeypatch.setattr(
+        huggingface, "_configure_transfer_network", lambda connections: None
+    )
+    with httpx.Client(transport=httpx.MockTransport(hub.response)) as http:
+        monkeypatch.setattr(huggingface, "get_session", lambda: http)
+        yield SimpleNamespace(
+            client=client, scope=scope, hub=hub, bucket=bucket, root=root
+        )
+
+
+def test_plan(case, tmp_path: Path):
+    """Deduplicate graph roots and physical generations independently of budgets."""
+    plan = migration.plan(case.client, case.scope)
+    assert len(plan.graphs) == 2 and plan.objects == 5
+    assert plan.bytes == sum(case.bucket.live.values()) - 9
+    assert len(plan.generations) == 9 and len(plan.excluded) == 4
+    assert plan.created.tzinfo and 0 < plan.usd_low < plan.usd_high
+    assert plan.excluded["gs://source/unknown#1"] == "noncurrent"
+    assert plan.excluded["gs://source/deleted#3"] == "soft-deleted"
+    assert plan.excluded["gs://source/vp/recovery/key#2"] == "private"
+    assert migration.Plan.model_validate_json(plan.model_dump_json()) == plan
+    request = plan.graphs[0].request
+    trusted = request.model_copy(
+        update={"trusted_source_repositories": frozenset(["a", "b"])}
+    )
+    moved = trusted.model_copy(
+        update={
+            "repository_root": tmp_path,
+            "limits": TransferLimits(staging_bytes=10, cache_bytes=8, connections=3),
+            "trusted_source_repositories": frozenset(["b", "a"]),
+        }
+    )
+    assert publication_id(moved) == publication_id(trusted)
+    assert publication_id(moved) != publication_id(request)
+    assert publication_id(request) != publication_id(plan.graphs[1].request)
+    assert case.hub.head == "0" * 40
+
+
+@pytest.mark.parametrize(
+    "fault", ["model", "owner", "unknown", "missing", "root", "rates", "workspace"]
+)
+def test_plan_rejects(case, fault):
+    """Fail before touching any publication provider or unregistered sibling."""
+    scope = case.scope
+    if fault in ("model", "owner"):
+        host = HuggingFaceRepository(
+            repository="other/data" if fault == "owner" else "owner/public",
+            repo_type="model" if fault == "model" else "dataset",
+        )
+        scope = scope.model_copy(update={"repository": host})
+    elif fault == "unknown":
+        scope = scope.model_copy(update={"exclusions": {}})
+    elif fault == "missing":
+        case.bucket.live.pop(
+            next(name for name in case.bucket.live if "/blobs/" in name)
+        )
+    elif fault == "root":
+        bad = scope.public_runs[0].model_copy(update={"sha256": "0" * 64})
+        scope = scope.model_copy(update={"public_runs": (*scope.public_runs, bad)})
+    elif fault == "rates":
+        scope = scope.model_copy(update={"rates": {}})
+    else:
+        scope = scope.model_copy(update={"workspaces": (case.root.parent,)})
+    with pytest.raises((ValueError, ViperCloudError)):
+        migration.plan(case.client, scope)
+    assert case.hub.head == "0" * 40
+
+
+def _migrate(case, plan, root):
+    return migration.migrate(
+        case.client,
+        plan,
+        approved_digest=document_digest(plan),
+        restore_root=root,
+        region="asia-east1",
+    )
+
+
+def _observations(rollout):
+    return tuple(
+        migration.ParityRun(
+            run_id=str(i),
+            rollout=document_digest(rollout),
+            observed=datetime.now(UTC),
+            complete=True,
+            mismatches=0,
+            gcs_reads=0,
+        )
+        for i in range(2)
+    )
+
+
+def test_restore(case, tmp_path):
+    """Use real copy journals and HF verification with in-memory Hub responses."""
+    frozen = migration.plan(case.client, case.scope)
+    cold = tmp_path / "asia"
+    rollout = _migrate(case, frozen, cold)
+    assert len(rollout.mappings) == 2
+    for graph in frozen.graphs:
+        root = cold / publication_id(graph.request)
+        store = ArtifactStore(root, allow_foreign_local=False)
+        (run,) = graph.request.inventory.roots
+        assert store.read_local(run)[0] == ArtifactStore(case.root).read_local(run)[0]
+        for item in graph.snapshots:
+            (copy,) = StorageRegistry(root).backings(item.source)
+            assert isinstance(copy.published, HuggingFaceStageResultSnapshotRef)
+            assert copy.published.commit in case.hub.commits
+            assert copy in StorageRegistry(case.root).backings(item.source)
+    head = case.hub.head
+    migration.check_cutover(case.client, frozen, rollout, _observations(rollout))
+    assert case.hub.head == head and case.bucket.live["unknown"] == 1
+
+
+@pytest.mark.parametrize(
+    "fault", ["short", "duplicate", "mismatches", "gcs_reads", "complete", "rollout"]
+)
+def test_cutover_rejects(case, fault):
+    """One failed, missing or replayed observation invalidates the whole window."""
+    plan = migration.plan(case.client, case.scope)
+    rollout = migration.Rollout(
+        plan_digest=document_digest(plan),
+        completed=datetime.now(UTC),
+        mappings=("0" * 64, "1" * 64),
+    )
+    a, b = _observations(rollout)
+    if fault == "short":
+        rows = (a,)
+    elif fault == "duplicate":
+        rows = (a, a)
+    else:
+        value = {"complete": False, "rollout": "a" * 64}.get(fault, 1)
+        rows = (a, b.model_copy(update={fault: value}))
+    with pytest.raises(ValueError, match="parity"):
+        migration.check_cutover(case.client, plan, rollout, rows)
+
+
+@pytest.mark.parametrize("fault", ["private", "replacement", "unapproved", "region"])
+def test_migration_rejects_before_publication(case, tmp_path, fault, monkeypatch):
+    """A changed generation, approval, visibility or placement stops the canary."""
+    frozen = migration.plan(case.client, case.scope)
+    if fault == "private":
+        case.hub.private = True
+    elif fault == "replacement":
+        original = case.bucket.list_blobs
+
+        def replace(**flags):
+            rows = original(**flags)
+            for row in rows:
+                if "/blobs/" in row.name:
+                    row.generation = 7
+            return rows
+
+        monkeypatch.setattr(case.bucket, "list_blobs", replace)
+    elif fault == "unapproved":
+        monkeypatch.delenv("VIPER_HF_REPOSITORY")
+    with pytest.raises((ValueError, ViperCloudError)):
+        migration.migrate(
+            case.client,
+            frozen,
+            approved_digest=document_digest(frozen),
+            restore_root=tmp_path / "clean",
+            region="us-central1" if fault == "region" else "asia-east1",
+        )
+    assert case.hub.head == "0" * 40
+
+
+def test_failed_canary_stops_batch(case, tmp_path, monkeypatch):
+    """A corrupt cold download prevents a second graph from being submitted."""
+    frozen = migration.plan(case.client, case.scope)
+    original = migration.copy_graphs
+    submitted = []
+
+    def corrupt(request):
+        submitted.append(publication_id(request))
+        report = original(request)
+        destination = report["publications"][0]["destination_roots"][0]
+        pin = snapshot_for(RunFile.model_validate(destination).stored_at)
+        assert isinstance(pin, HuggingFaceStageResultSnapshotRef)
+        case.hub.commits[pin.commit]["files/payload"] = b"broken"
+        return report
+
+    monkeypatch.setattr(migration, "copy_graphs", corrupt)
+    with pytest.raises(ViperCloudError):
+        _migrate(case, frozen, tmp_path / "clean")
+    assert submitted == [publication_id(frozen.graphs[0].request)]
