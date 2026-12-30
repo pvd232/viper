@@ -402,6 +402,7 @@ The examples run separately from the library. Their paths are relative to the [e
 | [recovery.py](../../examples/recovery.py) | Retry a controlled failure, then reuse its verified training result. |
 | [reuse.py](../../examples/reuse.py) | Compare default verified reuse with forced computation using real training. |
 | [stages.py](../../examples/stages.py) | Prepare data, compute features, train a model, and write a diagnostic report. |
+| [typed_factors.py](../../examples/typed_factors.py) | Compile four experiment variants from two factors in a nested configuration. |
 | [variants.py](../../examples/variants.py) | Compare training on two or three rows across two replicate seeds. |
 | [workflow_functions.py](../../examples/workflow_functions.py) | CSV preparation and evaluation functions used by the extended examples. |
 
@@ -496,6 +497,7 @@ Paths here are relative to the [tests directory](../../tests/). The source inven
 | [test_cloud_service.py](../../tests/test_cloud_service.py) | Acceptance tests for provider-neutral ViperCloud dispatch. |
 | [test_export.py](../../tests/test_export.py) | Test exporting completed runs and verifying their files offline. |
 | [test_external_run.py](../../tests/test_external_run.py) | Check external execution records and their evidence. |
+| [test_factor_configs.py](../../tests/test_factor_configs.py) | Verify typed factor validation and execution of the resulting variants. |
 | [test_regional_handoff.py](../../tests/test_regional_handoff.py) | Test registration closure, staging proof, throttling and retention. |
 | [test_gcp_hf_migration.py](../../tests/test_gcp_hf_migration.py) | Test bounded graph migration and cutover checks. |
 | [test_gcs_storage.py](../../tests/test_gcs_storage.py) | Test the Google Cloud Storage adapter against a local substitute for the service. |
