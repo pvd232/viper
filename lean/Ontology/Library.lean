@@ -58,7 +58,7 @@ private def m__benchmark_store : Module :=
 private def m__binaries : Module :=
   ⟨"_binaries.py", [
 
-  ], ["packaged", "checker", "proof_modules"]⟩
+  ], ["packaged", "checker", "proof_modules", "_stage_library", "required_stages"]⟩
 
 private def m__cli_render : Module :=
   ⟨"_cli_render.py", [
@@ -1567,7 +1567,7 @@ private def m__verified_cache : Module :=
     ⟨"VerifiedObjectCache", .implementation, [], [
       ⟨"root", .storage, (.name "Path"), none⟩
     ], ["read_path", "observe_path", "verify_path", "read", "lookup", "adopt_verified_path", "temporary_path", "path", "write", "_path"]⟩
-  ], ["verify_resolved_file_bytes"]⟩
+  ], ["verify_resolved_file_bytes", "install_readonly", "protect_cached_file"]⟩
 
 private def m__workers____init__ : Module :=
   ⟨"_workers/__init__.py", [
@@ -2221,9 +2221,8 @@ private def m_evidence : Module :=
     ], ["validate_execution_ownership"]⟩,
     ⟨"VerifiedSnapshotFile", .evidence, [], [
       ⟨"reference", .evidence, (.name "SnapshotFileRef"), none⟩,
-      ⟨"content", .evidence, (.either (.name "bytes") (.name "None")), (some "None")⟩,
-      ⟨"local_path", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩
-    ], ["__post_init__"]⟩,
+      ⟨"local_path", .storage, (.name "Path"), none⟩
+    ], []⟩,
     ⟨"VerifiedArtifact", .evidence, [], [
       ⟨"artifact", .source, (.name "ResolvedArtifact"), none⟩,
       ⟨"files", .storage, (.specialize "tuple" [(.name "VerifiedSnapshotFile"), (.name "...")]), none⟩,
@@ -2260,7 +2259,7 @@ private def m_evidence : Module :=
       ⟨"confirmation_stages", .evidence, (.specialize "dict" [(.name "StageId"), (.name "StageResult")]), none⟩,
       ⟨"confirmation_measurements", .evidence, (.specialize "tuple" [(.name "RecordedMetric"), (.name "...")]), none⟩
     ], []⟩
-  ], ["_normalized_stage", "_normalized_environment", "verified_input_identity", "build_stage_reuse_key", "interrupted_recomputed_stage", "attempt_reuse_candidates", "catalog_reuse_candidates"]⟩
+  ], ["_normalized_stage", "exposes_results", "result_edges", "attempt_local_stages", "_normalized_environment", "verified_input_identity", "build_stage_reuse_key", "interrupted_recomputed_stage", "attempt_reuse_candidates", "catalog_reuse_candidates"]⟩
 
 private def m_execution____init__ : Module :=
   ⟨"execution/__init__.py", [
@@ -2294,8 +2293,8 @@ private def m_execution___benchmark : Module :=
 
 private def m_execution___export : Module :=
   ⟨"execution/_export.py", [
-    ⟨"_RecordingFetcher", .implementation, [], [], ["__init__", "__call__", "read_executable_source", "read", "_retain_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩,
-    ⟨"_BundleFetcher", .implementation, [], [], ["__init__", "__call__", "read", "read_executable_source", "_read_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩
+    ⟨"_RecordingFetcher", .implementation, [], [], ["__init__", "__call__", "read_executable_source", "read", "path", "_retain_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩,
+    ⟨"_BundleFetcher", .implementation, [], [], ["__init__", "__call__", "read", "path", "read_executable_source", "_local_path", "_read_local", "read_viper_source", "read_plan_source", "read_external_executable", "read_external_executable_spec", "list_snapshot_files", "observe_snapshot", "metric_records"]⟩
   ], ["_canonical_json", "_source_key", "_host_source", "_entry", "_manifest_bytes", "_source_repository", "export", "_load_manifest", "verify", "verify_bundle"]⟩
 
 private def m_execution___materialization : Module :=

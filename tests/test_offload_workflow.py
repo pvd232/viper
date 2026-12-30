@@ -20,6 +20,7 @@ import viper.execution as execution
 import viper.execution._batch as batch
 import viper.execution._materialization as materialization
 import viper.execution._metric as metric_execution
+from tests.fixtures import corrupt_cached_file
 from tests.test_authoring import _compiled_plan
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from tests.test_verification_acceptance import build_complete_fixture, fetch_attempt
@@ -611,7 +612,7 @@ def test_object_open_rejects_corrupt_payload(tmp_path: Path) -> None:
     _workspace(tmp_path)
     store = ArtifactStore(tmp_path)
     reference = store.resolved_files({"weights.bin": b"weights"})[0]
-    store.resolve(reference).write_bytes(b"corrupt")
+    corrupt_cached_file(store.resolve(reference), b"corrupt")
     with RunFetcher(tmp_path, store, "local") as fetcher:
         value = _FileObject(
             _FileIdentity(sha256=reference.sha256, bytes=reference.bytes),

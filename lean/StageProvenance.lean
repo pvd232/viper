@@ -109,4 +109,63 @@ example : invocations [none, some "fit", some "eval"] [.download, .reused] ["eva
   by decide
 example : invocations [none, some "fit"] [.download, .reused] ["fit"] = false := by decide
 
+/-- Nonempty result streams carry the identity of their original attempt. -/
+theorem different_attempt_results {Ref Scope : Type}
+    (owner : Ref → Scope)
+    {a b : Scope} {xs ys : List Ref}
+    (ha : ∀ r ∈ xs, owner r = a)
+    (hb : ∀ r ∈ ys, owner r = b)
+    (different : a ≠ b)
+    (present : xs ≠ []) :
+    xs ≠ ys := by
+  rintro rfl
+  cases xs with
+  | nil => exact present rfl
+  | cons r _ =>
+    exact different (
+      (ha r (by simp)).symm.trans (hb r (by simp))
+    )
+
+/-- Each pair is a direct producer and consumer of attempt-local results. -/
+def requiresExecution
+    (edges : List (String × String))
+    (stage : String) : Bool :=
+  edges.any fun (p, c) => p == stage || c == stage
+
+theorem requiresExecution_iff
+    (edges : List (String × String))
+    (stage : String) :
+    requiresExecution edges stage = true ↔
+      ∃ p c, (p, c) ∈ edges ∧
+        (p = stage ∨ c = stage) := by
+  simp [requiresExecution, List.any_eq_true, Prod.exists]
+
+/-- Python numbers stages locally in blocks of 64. In each block bit i
+    represents the same stage in both endpoint sets. Combining them selects
+    both ends of every result dependency, including edges across blocks. -/
+@[export viper_required_mask_v1]
+def requiredMask (producers consumers : UInt64) : UInt64 :=
+  producers ||| consumers
+
+/-- If bit i records this stage's two roles, the native result
+    agrees with the graph specification for that stage. -/
+theorem requiredMask_correct
+    (edges : List (String × String)) (stage : String)
+    (producers consumers : UInt64) (i : Nat)
+    (hp : producers.toNat.testBit i = true ↔ ∃ c, (stage, c) ∈ edges)
+    (hc : consumers.toNat.testBit i = true ↔ ∃ p, (p, stage) ∈ edges) :
+    (requiredMask producers consumers).toNat.testBit i =
+      requiresExecution edges stage := by
+  -- Expand one output bit into its producer and consumer predicates.
+  rw [Bool.eq_iff_iff, requiredMask, UInt64.toNat_or, Nat.testBit_or,
+      Bool.or_eq_true, hp, hc, requiresExecution_iff]
+  -- Convert between endpoint membership and a witness edge in either direction.
+  constructor
+  · rintro (⟨c, h⟩ | ⟨p, h⟩)
+    · exact ⟨stage, c, h, Or.inl rfl⟩
+    · exact ⟨p, stage, h, Or.inr rfl⟩
+  · rintro ⟨p, c, h, rfl | rfl⟩
+    · exact Or.inl ⟨c, h⟩
+    · exact Or.inr ⟨p, h⟩
+
 end StageProvenance

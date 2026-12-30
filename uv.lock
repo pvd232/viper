@@ -3010,6 +3010,15 @@ wheels = [
 ]
 
 [[package]]
+name = "types-setuptools"
+version = "84.2.0.20261229"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/c3/336938917d3cabeaf5dbd84296e41a0738701138f2290b83943c7b4c6b1d/types_setuptools-84.2.0.20261229.tar.gz", hash = "sha256:c9845a6596eeb64b18e87e5c5d6dd18c3c826fa93784ed39f34822a8956d0356", size = 46733, upload-time = "2026-12-29T08:54:22.626Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/11/72/e4917448bea01ff88f8519b6d26aa18a89fde995c97f7728549aabadf75e/types_setuptools-84.2.0.20261229-py3-none-any.whl", hash = "sha256:a663f85e4cd986a4f2c084f5dbfdd023ce7f8d0fc878e92a1ed32c118eca8c18", size = 70384, upload-time = "2026-12-29T08:54:21.672Z" },
+]
+
+[[package]]
 name = "typing-extensions"
 version = "4.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3113,6 +3122,7 @@ test = [
     { name = "torchdata" },
     { name = "transformers" },
     { name = "types-pyyaml" },
+    { name = "types-setuptools" },
 ]
 torch = [
     { name = "torch" },
@@ -3142,6 +3152,7 @@ requires-dist = [
     { name = "transformers", marker = "extra == 'journal'", specifier = ">=5.18,<6" },
     { name = "twine", marker = "extra == 'release'", specifier = ">=6,<7" },
     { name = "types-pyyaml", marker = "extra == 'test'", specifier = ">=6.0.12.20261122" },
+    { name = "types-setuptools", marker = "extra == 'test'", specifier = ">=84.2.0.20261229" },
     { name = "typing-extensions", specifier = ">=4.12,<5" },
     { name = "viper-provenance", extras = ["gcs", "hf", "journal", "resume", "jax"], marker = "extra == 'test'" },
     { name = "viper-provenance", extras = ["hf", "torch"], marker = "extra == 'journal'" },

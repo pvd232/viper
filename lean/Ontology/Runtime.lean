@@ -108,6 +108,17 @@ theorem reuse_reference {Value Bytes Snapshot Ref : Type} (serialize : Value →
      (cite (capture bytes) bytes, value)) =
     (cite (capture (serialize value)) (serialize value), value) := rfl
 
+/-- With the other bundle members in place, can this member
+    be reused directly?
+
+    Absolute paths are represented by normalized components.
+    The declared member path is relative to the bundle root. -/
+private def canReuseMember
+    (root candidate relative localPath : List String) : Bool :=
+  root.isPrefixOf candidate &&
+    localPath == candidate ++ relative
+
+
 structure Boundary where
   path : String
   record : String
@@ -196,8 +207,12 @@ def boundaries : List Boundary := [
     test "measurement" "verification" (· == "measurement")⟩,
   ⟨"evidence.py", "MetricVerificationReceipt", "recomputation", "Compare an independent result to zero under exact equality",
     test 0 1 (· == 0)⟩,
-  ⟨"evidence.py", "VerifiedSnapshotFile", "content", "Use memory or read the verified local file",
-    test (some "payload") none Option.isSome⟩,
+  ⟨"evidence.py", "VerifiedSnapshotFile", "local_path",
+  "Reuse a bundle only when its last member is in place under the workspace root",
+  test
+    ["project", "model", "weights.bin"]
+    ["project", "cache", "weights.bin"]
+    (canReuseMember ["project"] ["project", "model"] ["weights.bin"])⟩,
   ⟨"evidence.py", "VerifiedArtifact", "data_role", "Match a training dependency on identical bytes",
     test "train" "test" (· == "train")⟩,
   ⟨"evidence.py", "VerifiedRunPlan", "stages", "Resolve a planned stage before any attempt",

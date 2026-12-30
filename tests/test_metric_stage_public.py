@@ -11,6 +11,7 @@ import pytest
 from tests.test_documentation_workflows import run_documented_script
 from viper import _metric_numpy, _metric_records, bundles, metrics
 from viper import _portable_rational_graph as graph
+from viper._binaries import required_stages
 from viper._metric_call import _Preview
 from viper.config import MetricConfig
 from viper.evidence import VerificationError
@@ -215,6 +216,80 @@ selected = stage(
     computations=(methods.kmeans, metrics.silhouette_score),
 )
 """
+
+
+def test_result_dependencies_cross_native_word_boundaries() -> None:
+    """IDs 63 and 64 occupy adjacent words. A stage can have both roles."""
+    names = tuple(f"stage_{i}" for i in range(130))
+    edges = ((names[0], names[63]), (names[63], names[64]), (names[64], names[129]))
+    expected = {names[0], names[63], names[64], names[129]}
+    assert required_stages(names, edges) == expected
+    # Renumbering a frozen graph cannot change the decision for a given name.
+    assert required_stages(names[::-1], edges) == expected
+    assert required_stages(names, ()) == frozenset()
+
+
+def test_attempt_local_results_require_fresh_stages(tmp_path: Path) -> None:
+    """Equal files can expose different results, even when both runs verify."""
+    run_documented_script(
+        tmp_path,
+        "result_reuse",
+        """
+import json
+
+from viper import execution, methods
+from viper.authoring import experiment, input, plan, replicate, stage, variant
+from viper.config import BuildConfig
+from viper.outputs import output
+from viper.roles import DataRole
+from viper.stages import StageContext, build
+
+@build(config=BuildConfig)
+def cluster(ctx: StageContext[BuildConfig]) -> None:
+    centers = json.loads(ctx.input_file("centers").read_bytes())
+    ctx.evaluate(methods.kmeans, [[0], [1], [4], [5]], centers, max_iterations=3)
+    # Keep the file identical while the certified assignments change.
+    ctx.outputs["marker"].write_text("ready")
+
+@build(config=BuildConfig)
+def consume(ctx: StageContext[BuildConfig]) -> None:
+    assert ctx.input_file("marker").read_bytes() == b"ready"
+    fit = ctx.result("marker", methods.kmeans)
+    ctx.outputs["labels"].write_text(json.dumps(list(fit.assignments)))
+
+def labels(path, reuse="verified"):
+    producer = stage(
+        cluster, file_access="declared", stage_id="cluster",
+        inputs=(input("centers", path=path, data_role=DataRole.TRAIN),),
+        outputs={"marker": output(relative_path="ready.txt", data_role=DataRole.TRAIN)},
+        computations=(methods.kmeans,),
+    )
+    consumer = stage(
+        consume, file_access="declared", stage_id="consume", reuse=reuse,
+        inputs=(producer.outputs["marker"],),
+        outputs={
+            "labels": output(relative_path="labels.json", data_role=DataRole.TRAIN)
+        },
+    )
+    study = experiment(
+        experiment_id="upstream",
+        variants=(variant("baseline", stages=(producer, consumer),
+                          estimator=consumer.outputs["labels"]),),
+        replicates=(replicate(seed=7),),
+    )
+    result = execution.run(plan(experiment=study, framework="numpy"))
+    assert result.status == "succeeded"
+    return json.loads(result.output.read_text())
+""",
+        """
+assert labels("a.json") == [0, 0, 1, 1]
+# Reversing the centers must invalidate the consumer despite the equal marker.
+assert labels("b.json") == [1, 1, 0, 0]
+# A fresh consumer still needs a result issued by this attempt's producer.
+assert labels("b.json", reuse="never") == [1, 1, 0, 0]
+""",
+        files={"a.json": "[[0],[5]]", "b.json": "[[5],[0]]"},
+    )
 
 
 def test_cross_stage_result_bundle(tmp_path: Path) -> None:

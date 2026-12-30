@@ -18,7 +18,7 @@ from huggingface_hub.errors import HfHubHTTPError
 from huggingface_hub.utils import httpx as hub_http
 
 import viper._subprocess as subprocess
-from tests.fixtures import MemoryHub, hub_http_error
+from tests.fixtures import MemoryHub, corrupt_cached_file, hub_http_error
 from tests.test_storage import InMemoryViperCloudProvider
 from viper import cloud as cloud_api
 from viper._cloud import (
@@ -1029,7 +1029,7 @@ def test_republication_retains_bounded_destination_cache(
         assert sum(path.endswith(".bin") for path in calls) == downloads
         assert space.peak_cache_bytes <= budget
         cached = reader.path(refs[0])
-        cached.write_bytes(b"changed")
+        corrupt_cached_file(cached, b"changed")
         fresh = RunFetcher(
             tmp_path, destination_store, "", cache_root=reader.cache_root
         )

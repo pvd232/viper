@@ -127,6 +127,14 @@ class _BuildPackage(build_py):
             )
         checkers = ("verifyPortableOutput", "verifyScreen")
         subprocess.run(["lake", "build", *checkers], cwd=lean, env=env, check=True)
+        subprocess.run(
+            [sys.executable, _ROOT / "tools/verify_lean.py", "--build-stage-reuse"],
+            env=env,
+            check=True,
+        )
+        shutil.copyfile(
+            lean / ".lake/build/bin/stage_reuse.so", target / "stage_reuse.so"
+        )
         _install_proof_modules(lean, target / "lean")
         (target / "Methods").mkdir(exist_ok=True)
         for filename in ("Methods/KMeans.lean", "Methods/Metrics.lean"):

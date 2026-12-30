@@ -310,7 +310,9 @@ def _from_pointer(pointer: ArtifactPointer) -> ResolvedFileRef:
             )
             if output.kind != "file":
                 raise VerificationError("metric result must be one artifact file")
-            selected = _materialization._bound_members(stage, output, fetcher)[None]
+            selected = _materialization._bound_members(stage.snapshot, output, fetcher)[
+                None
+            ]
             return _match_output(producer.plan.run, attempt, stage.stage_id, selected)
 
 

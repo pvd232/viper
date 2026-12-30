@@ -175,6 +175,25 @@ computations in order and may include the next computation in progress.
 and references to earlier runs. [Tests](../../tests/test_stage_provenance.py)
 compare Python and Lean on concrete histories.
 
+### Which stages must run again?
+
+Suppose the plan lists `prepare`, `cluster`, `score` and `report` in that order.
+Only `score` receives a direct input exposing certified results from `cluster`.
+The [runner](../../src/viper/execution/_attempt.py) must run both of those
+stages again because a result reference belongs to its original attempt.
+
+The [Python binding](../../src/viper/_binaries.py) numbers stages from zero
+within each block of 64. The rightmost bit represents position zero.
+In this example the producer occupies bit 1 (`0010`) and the consumer
+occupies bit 2 (`0100`). The compiled Lean function `requiredMask` returns
+`0110`. The two outer stages remain eligible for ordinary file reuse.
+
+`requiredMask_correct` proves agreement with the named graph for each
+correctly encoded bit. Python still identifies the edges from the frozen
+plan and maps names to bits. [Tests](../../tests/test_metric_stage_public.py)
+cover changes to assignments behind identical files and edges crossing
+block boundaries. Saved plans and receipts keep their original stage names.
+
 The [Python and Lean mapping](../reference/lean-python.md) shows how
 VIPER generates observation fields. Future work includes generating the
 records that assign execution IDs, checking references across runs in Lean

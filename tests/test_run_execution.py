@@ -35,6 +35,7 @@ from tests._documentation import ROOT, code_blocks
 from tests.fixtures import (
     RECOVERY_PROGRAM,
     MemoryHub,
+    corrupt_cached_file,
     discovered_copies,
     http_policy,
     http_request,
@@ -302,9 +303,8 @@ def test_trusted_source_repositories_reach_run_execution(
     trusted = frozenset({"https://example.com/prior.git"})
     observed: dict[str, object] = {}
 
-    def execute(root: Path, path: Path, **kwargs) -> RunExecutionResult:
+    def execute(root: Path, path: Path, **kwargs) -> None:
         observed.update(root=root, path=path, **kwargs)
-        return RunExecutionResult.model_construct()
 
     monkeypatch.setattr(execution_module, "_run", execute)
     repository_root = Path(__file__).parents[1]
@@ -325,9 +325,8 @@ def test_trusted_source_repositories_reach_retry_execution(
     trusted = frozenset({"https://example.com/prior.git"})
     observed: dict[str, object] = {}
 
-    def retry(root: Path, path: Path, **kwargs) -> RunExecutionResult:
+    def retry(root: Path, path: Path, **kwargs) -> None:
         observed.update(root=root, path=path, **kwargs)
-        return RunExecutionResult.model_construct()
 
     monkeypatch.setattr(execution_module, "_run", retry)
     repository_root = Path(__file__).parents[1]
@@ -2204,7 +2203,7 @@ def test_graph_companion_requires_membership_and_checked_bytes(
         else:
             member = store.snapshot_files(snapshot)[0]
             path = store.resolve(resolve_snapshot_file_ref(snapshot, member).stored_at)
-            path.write_bytes(b"CORRUPT!")
+            corrupt_cached_file(path, b"CORRUPT!")
             with pytest.raises(
                 RunPromotionError, match="source run graph is unavailable"
             ):

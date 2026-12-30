@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import shutil
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +34,47 @@ def verify_resolved_file_bytes(
         )
 
     return raw
+
+
+def install_readonly(
+    reference: _FileIdentity,
+    source: Path,
+    target: Path,
+) -> None:
+    """Share read-only files or install an independent verified copy."""
+    if not source.stat().st_mode & 0o222:
+        try:
+            os.link(source, target)
+            return
+        except OSError as exc:
+            if exc.errno not in (
+                errno.EXDEV,
+                errno.EMLINK,
+                errno.EPERM,
+                errno.EACCES,
+            ):
+                raise
+
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        copy = Path(directory) / "payload"
+        shutil.copyfile(source, copy)
+        VerifiedObjectCache.observe_path(reference, copy)
+        copy.chmod(0o400)
+        os.link(copy, target)
+
+
+def protect_cached_file(reference: _FileIdentity, path: Path) -> bool:
+    """Replace a writable cache entry without changing permissions on its aliases."""
+    if not path.lstat().st_mode & 0o222:
+        return False
+
+    # Older caches could share an inode with a writable output. Publish only
+    # after verifying the private copy, so a failed repair leaves the old file.
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        replacement = Path(directory) / "replacement"
+        install_readonly(reference, path, replacement)
+        replacement.replace(path)
+    return True
 
 
 @dataclass(frozen=True)
@@ -62,24 +106,40 @@ class VerifiedObjectCache:
     def read(self, reference: ResolvedFileRef) -> bytes | None:
         """Return cached bytes if their byte count and SHA-256 match the reference."""
         try:
-            return self.read_path(reference, self._path(reference.sha256))
+            path = self._path(reference.sha256)
+            raw = self.read_path(reference, path)
+            protect_cached_file(reference, path)
+            return raw
         except (FileNotFoundError, VerificationError):
             return None
 
     def lookup(self, reference: ResolvedFileRef) -> Path | None:
         """Return the cached path if its file matches the reference."""
         try:
-            return self.verify_path(reference, self._path(reference.sha256))
+            path = self.verify_path(reference, self._path(reference.sha256))
+            protect_cached_file(reference, path)
+            return path
         except (OSError, VerificationError):
             return None
 
     def adopt_verified_path(self, reference: ResolvedFileRef, source: Path) -> Path:
         """Reuse a valid shared file or install checked bytes."""
-        if source.stat().st_size != reference.bytes:
+        status = source.lstat()
+        if status.st_size != reference.bytes:
             raise VerificationError(
                 "retrieved file size differs from its resolved reference"
             )
+
         path = self._path(reference.sha256)
+
+        if not stat.S_ISREG(status.st_mode):
+            raise VerificationError("cache source must be a regular file")
+
+        if status.st_mode & 0o222:
+            if status.st_nlink != 1 or source.parent != path.parent:
+                raise VerificationError("expected a private cache temporary file")
+            source.chmod(0o400)
+
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             os.link(source, path)

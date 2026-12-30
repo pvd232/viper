@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import shutil
 from collections.abc import Generator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -16,6 +14,7 @@ from typing import BinaryIO
 
 import httpx
 
+from viper._verified_cache import install_readonly
 from viper.references import StageResultSnapshotRef
 
 from .._artifact_selection import artifact_producer
@@ -115,12 +114,7 @@ def _write_materialized_file(
         return
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    source = verified_file.local_path
-
-    try:
-        os.link(source, target)
-    except OSError:
-        shutil.copyfile(source, target)
+    install_readonly(verified_file.reference, verified_file.local_path, target)
 
 
 def materialize_verified_artifact(
@@ -156,10 +150,6 @@ def materialize_verified_artifact(
         ):
             direct = candidate
     if direct is not None and direct.is_relative_to(root):
-        if session is not None:
-            for file, reference in zip(files, references, strict=True):
-                session.hold(reference, store=store.store)
-                session.record_path(reference, file.local_path, store=store.store)
         return direct
 
     if artifact.kind == "file":
@@ -175,13 +165,9 @@ def materialize_verified_artifact(
         for path, reference in zip(paths, references, strict=True):
             if isinstance(reference.stored_at, GitFileRef):
                 raise VerificationError("artifact does not have a stage snapshot")
-            store.registry.record_materialization(
-                reference,
-                path,
-                custody="cache",
-            )
-            session.hold(reference, store=store.store)
-            session.record_path(reference, path, store=store.store)
+            store.registry.record_materialization(reference, path, custody="cache")
+            store.record_path(reference, path)
+
     return root / target_path
 
 

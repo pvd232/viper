@@ -1,4 +1,5 @@
 """Shared protocol objects used by independent test modules."""
+
 from __future__ import annotations
 
 import random
@@ -85,6 +86,14 @@ from viper.stages import StageImplementationRef
 from viper.storage import ArtifactStore
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
+
+
+def corrupt_cached_file(path: Path, raw: bytes) -> None:
+    """Check cache protection before deliberately overwriting the same inode."""
+    assert not path.stat().st_mode & 0o222
+    path.chmod(0o600)
+    path.write_bytes(raw)
+
 
 class DocumentStore:
     """Store immutable test documents by their complete storage identity."""

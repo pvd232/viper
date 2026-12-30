@@ -38,7 +38,7 @@ evidence.py,VerificationError,args,raise,Route invalid evidence separately from 
 evidence.py,VerificationPolicy,trusted_source_repositories,trusted_source_repositories,Permit execution for the canonical source repository,"[""example/model""]",[]
 evidence.py,MetricExecutionReceipt,schema_version run_id attempt_id metric_id stage_id purpose implementation config_type config dependencies startup execution_context python_env value started_at completed_at outcome,purpose,Admit only a production worker in the measurement position,"""measurement""","""verification"""
 evidence.py,MetricVerificationReceipt,schema_version citation production recomputation comparator passed completed_at,recomputation,Compare an independent result to zero under exact equality,0,1
-evidence.py,VerifiedSnapshotFile,reference content local_path,content,Use memory or read the verified local file,"""payload""",null
+evidence.py,VerifiedSnapshotFile,reference local_path,local_path,Reuse a bundle only when its last member is in place under the workspace root,"[""project"",""model"",""weights.bin""]","[""project"",""cache"",""weights.bin""]"
 evidence.py,VerifiedArtifact,artifact files data_role references,data_role,Match a training dependency on identical bytes,"""train""","""test"""
 evidence.py,VerifiedRunPlan,run reference experiment variant benchmark stages,stages,Resolve a planned stage before any attempt,"[""train""]","[""evaluate""]"
 evidence.py,VerifiedProducerRun,result plan attempts resolved_stages,resolved_stages,Resolve a completed producer in a run with two planned stages,"[""train"",""evaluate""]","[""evaluate""]"

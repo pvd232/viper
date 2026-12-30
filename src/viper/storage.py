@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import tomllib
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -66,7 +65,7 @@ from ._offload import (
 from ._schema import ProtocolModel, RelPath, validate_repo_rel_path
 from ._storage_locks import PayloadLocks, WorkflowReaders, file_lock
 from ._storage_registry import StorageRegistry
-from ._verified_cache import VerifiedObjectCache
+from ._verified_cache import VerifiedObjectCache, install_readonly, protect_cached_file
 from .artifact_values import ResolvedSingleFileArtifact
 from .cloud import PublicationTarget, ViperCloud
 from .evidence import VerificationError
@@ -648,21 +647,20 @@ class ArtifactStore:
         VerifiedObjectCache.verify_path(reference, original_path)
         if original_path.is_relative_to(self.repository_root):
             relative = original_path.relative_to(self.repository_root).as_posix()
-            if any(
-                alias.path == relative and not alias.retired
-                for alias in record.locations.get(member.path, ())
-            ):
+            for alias in record.locations.get(member.path, ()):
+                if alias.path != relative or alias.retired:
+                    continue
+                if alias.custody == "cache" and protect_cached_file(
+                    reference, original_path
+                ):
+                    self.registry.record_materialization(member, original_path)
                 self.record_path(reference, original_path)
                 return original_path
         installed = self._objects.lookup(reference)
         if installed is None:
             temporary = self._objects.temporary_path(reference)
             try:
-                try:
-                    os.link(original_path, temporary)
-                except OSError:
-                    shutil.copyfile(original_path, temporary)
-                    VerifiedObjectCache.verify_path(reference, temporary)
+                install_readonly(reference, original_path, temporary)
                 installed = self._objects.adopt_verified_path(reference, temporary)
             finally:
                 temporary.unlink(missing_ok=True)
@@ -974,7 +972,10 @@ class ArtifactStore:
                     if as_bytes
                     else VerifiedObjectCache.verify_path(reference, path)
                 )
-                if observed != alias.observed_stat and record is not None:
+                replaced = alias.custody == "cache" and protect_cached_file(
+                    reference, path
+                )
+                if replaced or (observed != alias.observed_stat and record is not None):
                     self.registry.record_materialization(
                         member, path, custody=alias.custody
                     )

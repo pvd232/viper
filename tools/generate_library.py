@@ -319,6 +319,10 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
                     "derived",
                     "Inline inherited plan fields",
                 ),
+                ("evidence.py", "VerifiedSnapshotFile"): (
+                    "derived",
+                    "Read the verified snapshot bytes from the required local path",
+                ),
                 ("evidence.py", "MetricVerificationReceipt"): (
                     "receipt_projection",
                     "Read the cited row and compare its producer and bits",
@@ -1121,6 +1125,7 @@ def build(wheel: Path, generated: dict[str, str], *, sdist: bool = False) -> Non
             for name in (
                 "energy.so",
                 "radix.so",
+                "stage_reuse.so",
                 "verifyPortableOutput",
                 "verifyScreen",
                 "LICENSE",

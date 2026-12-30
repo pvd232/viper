@@ -9,9 +9,11 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from ._binaries import required_stages
+from ._metric_signature import ArraySignature
 from ._ontology import ArtifactRef
 from ._schema import ProtocolModel, RNGSeed
-from .artifact_values import ResolvedArtifact
+from .artifact_values import ResolvedArtifact, StageArtifactRef
 from .benchmark import BenchmarkResult, BenchmarkSpec
 from .config import ConfigTypeRef, MetricConfig
 from .experiments import ExperimentSpec, VariantSpec
@@ -238,6 +240,46 @@ def _normalized_stage(stage: ComputationApplication) -> dict[str, object]:
     return payload
 
 
+def exposes_results(metric: MetricSpec) -> bool:
+    """Determine whether a worker exposes certified result occurrences."""
+    return (
+        not is_recomputed_metric(metric)
+        and isinstance(metric.signature, ArraySignature)
+        and metric.signature.specification is not None
+    )
+
+
+def result_edges(
+    stages: Mapping[StageId, StageApplication],
+    metrics: Mapping[MetricId, MetricSpec],
+) -> tuple[tuple[StageId, StageId], ...]:
+    """Identify direct dependencies on attempt-local computation results."""
+    # First, identify all stages capable of producing certified result streams.
+    producers = {
+        name
+        for name, stage in stages.items()
+        if isinstance(stage, ComputationApplication)
+        and any(exposes_results(metrics[mid]) for mid in stage.metric_ids)
+    }
+
+    # Second, identify their direct consumers through StageArtifactRef.
+    edges = {
+        (ref.stage_id, name)
+        for name, stage in stages.items()
+        if isinstance(stage, ComputationApplication)
+        for ref in stage.inputs.values()
+        if isinstance(ref, StageArtifactRef) and ref.stage_id in producers
+    }
+
+    return tuple(sorted(edges))
+
+
+def attempt_local_stages(plan: VerifiedRunPlan) -> frozenset[str]:
+    """Reconstruct result dependencies from the complete plan, even for retries."""
+    metrics = {spec.metric_id: spec for spec in plan.experiment.metrics}
+    return required_stages(tuple(plan.stages), result_edges(plan.stages, metrics))
+
+
 def _normalized_environment(
     env: EnvSpec,
     lockfile: _FileIdentity | None,
@@ -325,8 +367,13 @@ def attempt_reuse_candidates(
     resolved_stages = verified.attempt_stages.get(attempt_id, {})
     attempt_inputs = verified.attempt_inputs.get(attempt_id, {})
     metrics = {item.metric_id: item for item in verified.plan.experiment.metrics}
+    # A failed attempt may end before a planned consumer has run.
+    # Derive eligibility from the frozen graph, never from that partial history.
+    required = attempt_local_stages(verified.plan)
     candidates = []
     for stage_id, resolved in resolved_stages.items():
+        if stage_id in required:
+            continue
         if not isinstance(resolved, ComputationResult):
             continue
         completion = resolved.completion

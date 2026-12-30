@@ -59,6 +59,7 @@ from .evidence import (
     VerifiedProducerRun,
     VerifiedRunPlan,
     VerifiedRunResult,
+    attempt_local_stages,
     build_stage_reuse_key,
     interrupted_recomputed_stage,
     verified_input_identity,
@@ -709,6 +710,13 @@ def verify_stage_reuse(
     """Verify one reuse receipt across its source, key, files, and metrics."""
     if receipt.key.stage_id != target_stage.stage_id:
         raise VerificationError("reuse receipt and target stage IDs differ")
+    # Source and target can have different result bindings for identical files.
+    # Check both frozen plans, including receipts created by older runners.
+    if any(
+        receipt.key.stage_id in attempt_local_stages(plan)
+        for plan in (source.plan, target_plan)
+    ):
+        raise VerificationError("attempt-local results require execution")
     if receipt.source_run != source_reference:
         raise VerificationError("reuse receipt selects a different source run")
     expected_source_path = f"{run_root(source.plan.run)}/resolved.yaml"

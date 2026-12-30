@@ -10,9 +10,9 @@ from pathlib import Path
 from threading import current_thread, main_thread
 from typing import Literal, overload
 
+from .._binaries import required_stages
 from .._graph import enroll_plan_inputs, register_stage_artifacts
 from .._measurement import citations
-from .._metric_signature import ArraySignature
 from .._offload import PublicationSession
 from .._progress import reporting
 from .._source import RunFetcher, resolve_git_file
@@ -27,6 +27,8 @@ from ..evidence import (
     VerifiedRunResult,
     attempt_reuse_candidates,
     build_stage_reuse_key,
+    exposes_results,
+    result_edges,
 )
 from ..experiments import ExperimentSpec
 from ..http import HttpRetrievalError
@@ -595,15 +597,13 @@ def execute_attempt(
                 storage_file(plan_location, experiment_spec_path(run.experiment_id))
             )
             experiment = ExperimentSpec.model_validate(parse_yaml_bytes(experiment_raw))
-            producers = {
-                source.stage_id
-                for consumer in allocation.stages.values()
-                if isinstance(consumer, ComputationApplication)
-                for source in consumer.inputs.values()
-                if isinstance(source, StageArtifactRef)
-            }
-            result_streams: dict[str, dict[str, tuple[str, ...]]] = {}
             metric_specs = {metric.metric_id: metric for metric in experiment.metrics}
+            # A reused producer cannot issue this attempt's result occurrences.
+            # A reused consumer could silently read the wrong occurrence.
+            edges = result_edges(allocation.stages, metric_specs)
+            required = required_stages(tuple(allocation.stages), edges)
+            producers = {source for source, _ in edges}
+            result_streams: dict[str, dict[str, tuple[str, ...]]] = {}
             plan_identity = _FileIdentity(sha256=plan.sha256, bytes=plan.bytes)
             experiment_identity = _FileIdentity._from_bytes(experiment_raw)
             if (
@@ -722,9 +722,13 @@ def execute_attempt(
                             policy=policy,
                             fetcher=fetcher,
                         )
-                    if purpose == "run" and (
-                        stage.reuse == "verified"
-                        or stage_reference.stage_id in retry_candidates
+                    if (
+                        purpose == "run"
+                        and active_stage_id not in required
+                        and (
+                            stage.reuse == "verified"
+                            or active_stage_id in retry_candidates
+                        )
                     ):
                         resolved_lockfile = resolve_git_file(
                             fetcher,
@@ -873,11 +877,7 @@ def execute_attempt(
                             # Capture identities immediately after a successful worker.
                             # A later worker cannot redirect them by editing a file.
                             spec = metric_specs[metric_id]
-                            if (
-                                active_stage_id in producers
-                                and isinstance(spec.signature, ArraySignature)
-                                and spec.signature.specification is not None
-                            ):
+                            if active_stage_id in producers and exposes_results(spec):
                                 with measurement_path.open("rb") as lines:
                                     stream = tuple(
                                         RecordedMetric.model_validate_json(line)
