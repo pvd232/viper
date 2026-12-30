@@ -593,6 +593,3 @@ behavior,benchmarks.Member,run_id,Reject a duplicate run even when distinct rece
 behavior,benchmarks.Result,members,Retain distinct contributing runs even when their means agree,"[""run1"",""run2""] / [""run1"",""run3""]",True,False
 behavior,benchmarks.Promotion,previous,Recover the preceding selection after a repeated pin,"""event1"" / ""event2""",True,False
 behavior,benchmarks._Audit,published,Reject a specification that differs from the verified receipt,"""expected"" / ""changed""",True,False
-behavior,authoring._Resolved,@phase,Default a configuration to the executable phase,"""_Resolved"" / ""Draft""",True,False
-behavior,authoring.Draft,@phase,Distinguish symbolic factors from resolved values,"""Draft"" / ""_Resolved""",True,False
-behavior,authoring.Factor,values,Bind each level to its corresponding typed value,"[1,2] / [2,1]",True,False

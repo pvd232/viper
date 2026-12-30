@@ -922,14 +922,6 @@ def review(
         ("_metric_numpy.py", "_RegisteredReply"),
         ("_registered.py", "RegisteredPlan"),
     }
-    authoring_keys = {
-        ("authoring.py", "_Resolved"),
-        ("authoring.py", "Draft"),
-        ("authoring.py", "Factor"),
-    }
-    if {(p, n) for p, n, *_ in behavior[-len(authoring_keys) :]} != authoring_keys:
-        raise ValueError("changed authoring decision coverage")
-    behavior = behavior[: -len(authoring_keys)]
     storage_keys = {
         ("_gcp_hf_migration.py", "Rate"),
         ("_gcp_hf_migration.py", "Generation"),
@@ -1004,7 +996,6 @@ def review(
         - specification_keys
         - artifact_keys
         - storage_keys
-        - authoring_keys
         - publication_keys
         - factor_keys
     ) | {historical}
