@@ -10,6 +10,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import TypeAdapter
 from yaml import YAMLError
@@ -25,6 +26,7 @@ from ._cloud import (
 from ._git_proof import GitFileProof, verify_git_file_proof
 from ._projections import PUBLICATION, RETENTION, STORAGE
 from ._schema import SHA256, RelPath
+from ._storage_locks import file_lock
 from .artifact_values import (
     FileObservation,
     ResolvedArtifact,
@@ -168,6 +170,12 @@ class StorageRegistry:
             if write:
                 for stmt in (*RETENTION, *PUBLICATION):
                     cnx.execute(stmt)
+                cnx.execute(
+                    "CREATE TABLE IF NOT EXISTS save_epoch ("
+                    "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), "
+                    "operation TEXT NOT NULL, targets TEXT NOT NULL, "
+                    "inventory TEXT NOT NULL)"
+                )
             yield cnx
             cnx.commit()
         except VerificationError:
@@ -178,6 +186,45 @@ class StorageRegistry:
         finally:
             if cnx is not None:
                 cnx.close()
+
+    @staticmethod
+    def _require_open(cnx: sqlite3.Connection) -> None:
+        if cnx.execute("SELECT 1 FROM save_epoch").fetchone():
+            raise StorageRegistryError("artifact registration epoch is closed")
+
+    def close_save_epoch(self, targets: SHA256) -> str:
+        """Fence new registrations and reserve one restartable operation ID."""
+        with self._transaction(write=True) as cnx:
+            digest = hashlib.sha256()
+            for row in cnx.execute("SELECT key, inventory FROM snapshots ORDER BY key"):
+                digest.update(row["key"].encode())
+                digest.update(hashlib.sha256(row["inventory"]).digest())
+            for row in cnx.execute("SELECT key FROM artifact_versions ORDER BY key"):
+                digest.update(row["key"].encode())
+            inventory = digest.hexdigest()
+            row = cnx.execute("SELECT * FROM save_epoch").fetchone()
+            if row is not None:
+                if row["targets"] != targets or row["inventory"] != inventory:
+                    raise StorageRegistryError("closed inventory or target changed")
+                return row["operation"]
+            operation = uuid4().hex
+            cnx.execute(
+                "INSERT INTO save_epoch VALUES (1, ?, ?, ?)",
+                (operation, targets, inventory),
+            )
+            return operation
+
+    def open_save_epoch(self) -> None:
+        """Explicitly resume registration for a new workload after a handoff."""
+        lock = resolve_path(
+            self.repository_root, ".viper/publications/save.lock", operation="write"
+        )
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with file_lock(lock, blocking=False) as acquired:
+            if not acquired:
+                raise StorageRegistryError("cannot reopen registration during save")
+            with self._transaction(write=True) as cnx:
+                cnx.execute("DELETE FROM save_epoch")
 
     @staticmethod
     def _location(row: sqlite3.Row) -> LocalSource:
@@ -333,6 +380,8 @@ class StorageRegistry:
             ).fetchone()
             if existing is not None and existing["snapshot_key"] != key:
                 raise StorageRegistryError("frozen plan identity changed")
+            if existing is None:
+                self._require_open(cnx)
             cnx.execute(
                 "INSERT OR IGNORE INTO frozen_plans VALUES (?, ?)",
                 (location.path, key),
@@ -479,6 +528,10 @@ class StorageRegistry:
             if previous is not None and previous != record.inventory:
                 raise StorageRegistryError("original snapshot inventory changed")
 
+            # Backing verification reasserts an existing immutable inventory
+            # without enrolling any new snapshot or local source.
+            if previous is None or prepared:
+                self._require_open(cnx)
             if previous is None:
                 cnx.execute(
                     "INSERT INTO snapshots VALUES (?, ?)",
@@ -553,6 +606,7 @@ class StorageRegistry:
         snapshot_key = document_digest(source)
 
         with self._transaction(write=True) as cnx:
+            self._require_open(cnx)
             inventory = self._inventory(cnx, source)
             if inventory is None:
                 raise StorageRegistryError("artifact snapshot is not registered")

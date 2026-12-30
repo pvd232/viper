@@ -1426,6 +1426,10 @@ def save(
     *,
     root: Path | None = None,
     plan: Annotated[bool, Field(description="Preview without uploading.")] = False,
+    handoff: Annotated[
+        bool,
+        Field(description="Close registration and queue verified GCS data for HF."),
+    ] = False,
     timeout_seconds: Annotated[
         float | None, Field(gt=0, description="Maximum publication wait in seconds.")
     ] = None,
@@ -1434,7 +1438,12 @@ def save(
         Field(description="Require the configured save target to match this target."),
     ] = None,
 ) -> SaveSuccess:
-    """Publish unsaved workspace snapshots and finish unfinished cloud operations."""
+    """Publish workspace snapshots and finish pending work for this target.
+
+    With handoff, quiesce writers first and set VIPER_HF_REPOSITORY to the
+    approved public dataset. A complete save returns its queued HF operation
+    path without waiting for HF publication. Registration remains closed.
+    """
     workspace = _root(root, "save")
     try:
         with _errors("save", root=workspace):
@@ -1443,6 +1452,7 @@ def save(
                 result=save_workspace(
                     workspace,
                     plan=plan,
+                    handoff=handoff,
                     timeout_seconds=timeout_seconds,
                     expected_target=expected_target,
                 ),

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
+import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,10 +14,18 @@ from typing import Literal
 from viper._offload import operations
 
 from . import _offload, _ontology_cloud
-from ._cloud import SnapshotInventory, ViperCloudDestination
+from ._cloud import (
+    GcsRepository,
+    HuggingFaceRepository,
+    SnapshotInventory,
+    ViperCloudDestination,
+    ViperCloudError,
+    copy_version_digest,
+)
 from ._offload import (
     Operation,
     PublicationError,
+    PublicationJob,
     PublicationRetryError,
     copy_matches_target,
     load_operation,
@@ -26,10 +37,17 @@ from ._progress import reporting
 from ._schema import ProtocolModel
 from ._storage_locks import file_lock
 from ._storage_registry import StorageRegistry, StorageRegistryError
-from .cloud import PublicationTarget
-from .references import CloudStageResultSnapshotRef
+from .cloud import PublicationTarget, ViperCloud
+from .execution._promotion_journal import PublicationJournal
+from .execution.errors import RunPromotionError
+from .references import (
+    CloudStageResultSnapshotRef,
+    GcsStageResultSnapshotRef,
+    ResolvedFileRef,
+    TerminalFile,
+)
 from .repository import resolve_path
-from .serialization import document_digest
+from .serialization import document_digest, mapping_digest
 from .storage import ArtifactStore, load_storage_settings, workflow
 
 
@@ -42,6 +60,7 @@ class SaveResult(ProtocolModel):
     queued: int
     pending_operations: int
     incomplete_operations: tuple[Path, ...]
+    handoff_operation: Path | None = None
     ontology_records: int = 0
     ontology_bindings: int = 0
 
@@ -127,18 +146,19 @@ def _plan(root: Path, target: PublicationTarget) -> _SavePlan:
     journals = operations(root)
     pending = []
     enrolled = set()
-    completed: dict[str, list[PublicationTarget]] = {}
+    completed = set()
     terminals = set()
     for path, operation in journals.items():
         if not operation.targets:
             if operation.status == "running":
                 pending.append(path)
             continue
+        if target not in operation.targets:
+            continue
         enrolled.update(operation.jobs)
         terminals.update(operation.terminals.values())
         if operation.published:
-            for key in operation.jobs:
-                completed.setdefault(key, []).extend(operation.targets)
+            completed.update(operation.jobs)
         else:
             pending.append(path)
     local_terminals = tuple(
@@ -153,9 +173,13 @@ def _plan(root: Path, target: PublicationTarget) -> _SavePlan:
     snapshots = []
     for inventory in inventories:
         key = document_digest(inventory.source)
-        # A cloud reference is already resident. Existing workflows own their
-        # original destinations; do not upload their bytes to a second target.
-        if isinstance(inventory.source, CloudStageResultSnapshotRef):
+        source = inventory.source
+        if (
+            isinstance(source, GcsStageResultSnapshotRef)
+            and ViperCloud._repository_for(source) == target.repository
+            and source.owner == target.destination.owner
+            and source.workspace == target.destination.workspace
+        ):
             resident += 1
             continue
         copies = tuple(
@@ -164,10 +188,7 @@ def _plan(root: Path, target: PublicationTarget) -> _SavePlan:
             if copy.source_files == inventory.source_files
         )
         if key in completed:
-            if not all(
-                any(copy_matches_target(copy, destination) for copy in copies)
-                for destination in completed[key]
-            ):
+            if not any(copy_matches_target(copy, target) for copy in copies):
                 raise StorageRegistryError("completed save is missing a verified copy")
             resident += 1
         elif any(copy_matches_target(copy, target) for copy in copies):
@@ -217,10 +238,127 @@ def _wait(path: Path, deadline: float | None) -> bool:
                 return False
 
 
+def _hf_target(target: PublicationTarget) -> PublicationTarget:
+    """Take the approved dataset from the launcher, never from run artifacts."""
+    repository = os.environ.get("VIPER_HF_REPOSITORY", "")
+    if (
+        not isinstance(target.repository, GcsRepository)
+        or not re.fullmatch(
+            r"[a-zA-Z0-9_][a-zA-Z0-9_-]*/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,95}",
+            repository,
+        )
+        or repository.endswith((".", "-", ".git"))
+        or any(part in repository for part in ("..", "--", "-/"))
+    ):
+        raise PublicationError(
+            "handoff requires GCS and VIPER_HF_REPOSITORY=owner/dataset"
+        )
+    return PublicationTarget(
+        repository=HuggingFaceRepository(repository=repository, repo_type="dataset"),
+        destination=target.destination,
+    )
+
+
+def _handoff(
+    root: Path,
+    target: PublicationTarget,
+    hf: PublicationTarget,
+    epoch: str,
+    inventories: tuple[SnapshotInventory, ...],
+) -> Path:
+    """Require published, registered GCS proof and the journal's exact generations."""
+    expected = {document_digest(item.source): item for item in inventories}
+    if not expected:
+        raise PublicationError("handoff requires a registered inventory")
+    cloud = ViperCloud.for_target(root, target)
+    jobs: dict[str, PublicationJob] = {}
+    refs: dict[str, ResolvedFileRef] = {}
+    terminals: dict[str, TerminalFile] = {}
+    target_key = document_digest(target)
+    for path, operation in operations(root).items():
+        if target not in operation.targets:
+            continue
+        if not operation.published or operation.status != "succeeded":
+            raise PublicationError("incomplete GCS operation")
+        refs.update((document_digest(ref), ref) for ref in operation.refs)
+        for name, terminal in operation.terminals.items():
+            if terminals.setdefault(name, terminal) != terminal:
+                raise PublicationError("conflicting handoff terminal versions")
+        copies = _offload.completed_copies(path, operation)
+        if not copies:
+            continue
+        journal_path = _offload.publication_member_path(
+            path, f"journals/{target_key}.json", write=True
+        )
+        if not journal_path.exists():
+            continue
+        request = hashlib.sha256(f"{operation.id}/{target_key}".encode()).hexdigest()
+        with PublicationJournal(
+            journal_path, request, cloud, target.destination
+        ) as journal:
+            for copy in copies:
+                if not copy_matches_target(copy, target):
+                    continue
+                key = document_digest(copy.source)
+                if journal.progress.copies.get(key) != copy:
+                    continue
+                digest = document_digest(copy)
+                versions = journal.progress.versions.get(digest)
+                if (
+                    not versions
+                    or any(
+                        not re.fullmatch("[1-9][0-9]*", version)
+                        for version in versions.values()
+                    )
+                    or not cloud.matches_copy_version(
+                        copy, copy_version_digest(copy, versions)
+                    )
+                ):
+                    raise PublicationError("GCS generation proof is missing or changed")
+                if (
+                    key not in expected
+                    or expected[key].source_files != copy.source_files
+                ):
+                    raise PublicationError("GCS inventory changed")
+                job = PublicationJob(inventory=expected[key], source_copy_digest=digest)
+                if jobs.setdefault(key, job) != job:
+                    raise PublicationError("ambiguous supplying GCS copy")
+    if jobs.keys() != expected.keys():
+        raise PublicationError("handoff requires complete GCS proof for every snapshot")
+    covered = {
+        (file.sha256, file.bytes) for item in inventories for file in item.source_files
+    }
+    if any(
+        (ref.sha256, ref.bytes) not in covered
+        for ref in (*refs.values(), *terminals.values())
+    ):
+        raise PublicationError("handoff contains local-only files")
+    settings = load_storage_settings(root)
+    if (
+        settings.repository != target.repository
+        or settings.destination != target.destination
+        or _hf_target(target) != hf
+        or StorageRegistry(root).inventories() != inventories
+    ):
+        raise PublicationError("handoff inventory or target changed")
+    operation = Operation(
+        id=epoch,
+        root=root,
+        store=".viper/store",
+        targets=(hf,),
+        status="succeeded",
+        jobs=tuple(sorted(jobs)),
+        refs=tuple(refs[key] for key in sorted(refs)),
+        terminals=terminals,
+    )
+    return _offload.admit_handoff(operation, jobs)
+
+
 def save_workspace(
     root: Path,
     *,
     plan: bool = False,
+    handoff: bool = False,
     timeout_seconds: float | None = None,
     expected_target: PublicationTarget | None = None,
 ) -> SaveResult:
@@ -242,6 +380,7 @@ def save_workspace(
         raise PublicationError(
             "VIPER destination differs from the expected save target"
         )
+    hf = _hf_target(target) if handoff else None
     store = ArtifactStore(root, targets=(target,))
 
     if plan:
@@ -267,13 +406,26 @@ def save_workspace(
         if not locked:
             raise PublicationError("Another viper save is already running.")
         records, bindings = _ontology_cloud.prepare(store)
+        epoch = None
+        inventories: tuple[SnapshotInventory, ...] = ()
+        if hf is not None:
+            # Freeze derived packs locally before fencing new registration.
+            if records or bindings:
+                with workflow(root, targets=()):
+                    _ontology_cloud.capture(store, records, bindings)
+            targets = mapping_digest(
+                {"gcs": document_digest(target), "hf": document_digest(hf)}
+            )
+            epoch = store.registry.close_save_epoch(targets)
+            inventories = store.registry.inventories()
         selected = _plan(root, target)
         paths = list(selected.pending)
-        if selected.snapshots or records or bindings:
+        if selected.snapshots or (hf is None and (records or bindings)):
             with workflow(root, targets=(target,)) as session:
                 for inventory in selected.snapshots:
                     session.admit(inventory)
-                _ontology_cloud.capture(store, records, bindings)
+                if hf is None:
+                    _ontology_cloud.capture(store, records, bindings)
             paths.append(session.operation_path)
         # Retain discovery for already-completed local-only runs, including
         # their Git membership proofs. Each original operation has its own
@@ -288,7 +440,14 @@ def save_workspace(
         if paths:
             start_publication_worker(root)
         incomplete = tuple(path for path in paths if not _wait(path, deadline))
+        admitted = None
+        if hf is not None and epoch is not None and not incomplete:
+            try:
+                admitted = _handoff(root, target, hf, epoch, inventories)
+            except (RunPromotionError, ViperCloudError) as error:
+                raise PublicationError("could not verify the GCS handoff") from error
         return SaveResult(
+            handoff_operation=admitted,
             status="incomplete" if incomplete else "complete",
             resident=selected.resident,
             unsaved=selected.unsaved + bool(records or bindings),
