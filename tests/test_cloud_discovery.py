@@ -3,18 +3,21 @@
 import hashlib
 import shutil
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
+from tests.test_cloud_service import _managed_hub, _PublicDataset
 from tests.test_storage import InMemoryViperCloudProvider, _git_origin
 from viper._cloud import (
     GcsRepository,
+    HuggingFaceRepository,
     RevisionManifest,
     SnapshotCopy,
     ViperCloudError,
     canonical_json_bytes,
 )
-from viper._discovery import register_copy, register_discovery
+from viper._discovery import file_records, register_copy, register_discovery
 from viper._git_proof import capture_git_file_proof, proof_member_path
 from viper._local_scope import scoped_local_resolution
 from viper._source import RunFetcher, run_git
@@ -22,6 +25,7 @@ from viper._terminal import RestoreError, _terminal_reference
 from viper.cloud import PublicationTarget, ViperCloud
 from viper.evidence import VerificationError, VerificationPolicy
 from viper.execution._offload_worker import drain_once
+from viper.huggingface import HuggingFaceProvider
 from viper.references import (
     BenchmarkFile,
     GcsStageResultSnapshotRef,
@@ -563,3 +567,108 @@ def test_discovery_rejects_changed_record_and_ambiguous_path(tmp_path, monkeypat
     ] = canonical_json_bytes(ref)
     with pytest.raises(ViperCloudError, match="address"):
         store.discover_terminal(relative, RunFile)
+
+
+@pytest.mark.parametrize("managed", [True, False])
+def test_hub_discovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, managed: bool
+) -> None:
+    """Keep local recovery evidence intact and project only managed Hub records."""
+    root = tmp_path / "private-producer"
+    root.mkdir()
+    remote = _PublicDataset(tmp_path / "cache")
+    provider = (
+        _managed_hub(root, remote)
+        if managed
+        else HuggingFaceProvider(root, "owner/data", "dataset", api=cast(Any, remote))
+    )
+    monkeypatch.setattr(provider, "_download", remote.download)
+    target = PublicationTarget(
+        repository=HuggingFaceRepository(repository="owner/data", repo_type="dataset"),
+        destination=ViperCloudDestination(owner="owner", workspace="models"),
+    )
+    cloud = ViperCloud(root, target.repository, provider=provider)
+    store = ArtifactStore(root)
+    path = "experiments/probe/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolved.yaml"
+    payload = {path: b"synthetic"}
+    source = store.snapshot(payload)
+    files = store.snapshot_files(source)
+    original = RunFile.from_file(resolve_snapshot_file_ref(source, files[0]))
+    parent = provider.publication_head()
+    published = provider.publish_revision(
+        destination=target.destination,
+        revision=source.commit,
+        sources=payload,
+        files=files,
+        parent_commit=parent,
+    )
+    copy = SnapshotCopy(
+        source=source,
+        source_files=files,
+        expected=RevisionManifest(
+            owner="owner",
+            workspace="models",
+            revision=source.commit,
+            files=files,
+        ),
+        dependencies_sha256="0" * 64,
+        previous_head=parent,
+        published=published,
+    )
+    store.registry.persist_backing(copy, ".viper/store/proofs/test.json")
+    args = (
+        cloud,
+        target.destination,
+        store.registry,
+        (original,),
+        (copy,),
+        (original,),
+    )
+    register_discovery(*args)
+    head = remote.head
+    register_discovery(*args, verify_only=True)
+    register_discovery(*args)
+    assert remote.head == head
+    assert copy.source == source and store.registry.backings(source) == (copy,)
+    records = [
+        raw
+        for commit in remote.commits.values()
+        for key, raw in commit.items()
+        if "/discovery/" in key
+    ]
+    assert records
+    assert any(str(root).encode() in raw for raw in records) is not managed
+    expected = resolve_snapshot_file_ref(published if managed else source, files[0])
+    assert list(file_records(((target, cloud),), path)) == [expected]
+    reader = tmp_path / "reader"
+    reader.mkdir()
+    client = HuggingFaceProvider(reader, "owner/data", "dataset", api=cast(Any, remote))
+    monkeypatch.setattr(client, "_download", remote.download)
+    monkeypatch.setattr(client, "configure_fetch", lambda **kwargs: None)
+    reading = ViperCloud(reader, target.repository, provider=client)
+    monkeypatch.setattr(
+        ViperCloud, "for_target", classmethod(lambda cls, root, target: reading)
+    )
+    monkeypatch.setattr(
+        ViperCloud, "for_reference", classmethod(lambda cls, root, reference: reading)
+    )
+    consumer = ArtifactStore(reader, targets=(target,), allow_foreign_local=False)
+    assert consumer.discover_terminal(path, RunFile) == RunFile.from_file(expected)
+    assert consumer.snapshot_files(source) == files
+    assert consumer.read(original) == b"synthetic"
+    if managed:
+        assert consumer.snapshot_files(published) == files
+        assert consumer.read(expected) == b"synthetic"
+        other = store.snapshot({"private": b"unpublished"})
+        ref = resolve_snapshot_file_ref(other, store.snapshot_files(other)[0])
+        with pytest.raises(ViperCloudError, match="complete snapshot copy"):
+            register_discovery(
+                cloud, target.destination, store.registry, (ref,), (), ()
+            )
+        assert remote.head == head
+        # A valid descriptor under another content key cannot authorize recovery.
+        tree = remote.commits[head]
+        alias = next(key for key in tree if "/portable/" in key)
+        tree[alias.replace(source.commit, other.commit)] = tree[alias]
+        with pytest.raises(ValueError, match="does not match its revision"):
+            consumer.discover_snapshot(other)

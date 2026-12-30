@@ -195,6 +195,7 @@ class HuggingFaceProvider(ViperCloudProvider):
         self.repository = repository
         self.repo_type: Literal["model", "dataset", "space"] = repo_type
         self._approved = approved_repository
+        self.portable_discovery = approved_repository is not None
         if approved_repository is not None or token is not None:
             check_target(repository, repo_type, approved_repository)
             if (

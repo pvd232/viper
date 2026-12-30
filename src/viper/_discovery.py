@@ -25,6 +25,7 @@ from .references import (
     BenchmarkFile,
     GitFileRef,
     GitSource,
+    HuggingFaceStageResultSnapshotRef,
     LocalStageResultSnapshotRef,
     ResolvedFileRef,
     RunFile,
@@ -101,8 +102,30 @@ def register_copy(
 ) -> None:
     """Index a completed snapshot copy and its Git proofs."""
     validate_snapshot_copy(copy)
-    if copy.published is None:
+    published = copy.published
+    if published is None:
         raise ViperCloudError("discovery requires a verified cloud copy")
+    if cloud.provider.portable_discovery and isinstance(
+        copy.source, LocalStageResultSnapshotRef
+    ):
+        # Index the sealed address, never the producer's filesystem. A caller
+        # holding an original reference can also look up its content ID.
+        if (
+            not isinstance(published, HuggingFaceStageResultSnapshotRef)
+            or ViperCloud._repository_for(published) != cloud.repository
+        ):
+            raise ViperCloudError(
+                "public discovery requires a copy in the approved dataset"
+            )
+        commit = copy.source.commit
+        copy = copy.model_copy(update={"source": published})
+        _write(
+            cloud,
+            destination,
+            f"snapshots/{commit}/portable",
+            copy,
+            verify_only=verify_only,
+        )
     ontology_pack = pack_members(copy.source_files)
     _write(
         cloud,
@@ -121,7 +144,7 @@ def register_copy(
                     cloud,
                     destination,
                     f"git/{key}",
-                    resolve_snapshot_file_ref(copy.published, member),
+                    resolve_snapshot_file_ref(published, member),
                     verify_only=verify_only,
                 )
 
@@ -177,7 +200,7 @@ def register_discovery(
     copies_registered: bool = False,
 ) -> None:
     """Index dependencies before publishing result paths."""
-    registered: set[SnapshotCopy] = set()
+    registered: dict[SnapshotCopy, None] = {}
     inventories: set[SnapshotInventory] = set()
     covered: dict[tuple[str, int], ResolvedFileRef] = {}
     exact: dict[StageResultSnapshotRef | GitSource, set[SnapshotFileRef]] = {}
@@ -194,7 +217,7 @@ def register_discovery(
             return
         if not already_registered:
             register_copy(cloud, destination, copy, verify_only=verify_only)
-        registered.add(copy)
+        registered[copy] = None
         members = set(copy.source_files)
         if exact.setdefault(copy.source, members) != members:
             raise ViperCloudError("copy inventory differs from its original")
@@ -254,6 +277,12 @@ def register_discovery(
                 raise ViperCloudError("reference differs from original inventory")
             continue
         if inventory is not None and inventory not in inventories:
+            if cloud.provider.portable_discovery and isinstance(
+                source, LocalStageResultSnapshotRef
+            ):
+                raise MissingDiscoveryBacking(
+                    reference, "public discovery requires a complete snapshot copy"
+                )
             _write(
                 cloud,
                 destination,
@@ -293,6 +322,24 @@ def register_discovery(
     for reference in terminal_refs:
         path = reference.stored_at.path
         if terminal_type(path) is type(reference):
+            if cloud.provider.portable_discovery and is_local_file(reference.stored_at):
+                source = snapshot_for(reference.stored_at)
+                member = reference.snapshot_member()
+                published = next(
+                    (
+                        copy.published
+                        for copy in registered
+                        if copy.source == source and member in copy.source_files
+                    ),
+                    None,
+                )
+                if published is None:
+                    raise MissingDiscoveryBacking(
+                        reference, "public terminal requires a verified copy"
+                    )
+                reference = type(reference).from_file(
+                    resolve_snapshot_file_ref(published, member)
+                )
             _write(
                 cloud,
                 destination,
