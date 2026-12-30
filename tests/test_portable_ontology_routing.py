@@ -441,6 +441,7 @@ def test_complete_library_has_consumer_evidence() -> None:
     existing = 242 + 56 + 2 + 10 + 8 + 7
     selections = {
         "_verification.attempt._StageSnapshot",
+        "_verification.metrics._BenchmarkMeasurement",
         "authoring._Resolved",
         "authoring.Draft",
         "authoring.Factor",
@@ -454,6 +455,7 @@ def test_complete_library_has_consumer_evidence() -> None:
         "_gcp_hf_migration.ParityRun",
         "_gcp_hf_migration.Rollout",
         "_gcp_hf_migration._LocalReader",
+        "authoring.FactorConfig",
         "_benchmark_store.PromotionDurabilityError",
         "_benchmark_store.Settings",
         "_benchmark_store.Store",

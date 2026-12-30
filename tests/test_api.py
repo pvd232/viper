@@ -22,7 +22,7 @@ import pytest
 from mcp import types
 from pydantic import TypeAdapter
 
-from tests.fixtures import catalog_artifact
+from tests.fixtures import catalog_artifact, freeze_build_plan
 from tests.test_verification_acceptance import POLICY, build_complete_fixture
 from viper import _subprocess as subprocess
 from viper import (
@@ -105,7 +105,7 @@ from viper.mcp import (
     call_tool,
     tool_registry,
 )
-from viper.references import LocalStageResultSnapshotRef, PlanFile, RunFile, StoredFile
+from viper.references import LocalStageResultSnapshotRef, RunFile, StoredFile
 from viper.repository import InitConflict, RootError
 from viper.restoration import (
     RestoredArtifact,
@@ -1218,14 +1218,19 @@ def test_api_failed_run_retains_durable_recovery_handles(
     attempt_status: Literal["failed", "cancelled", "preempted"],
 ) -> None:
     """Expose the failed attempt's actual paths and reference through dispatch."""
-    journal = tmp_path / "journal.jsonl"
+    frozen, _ = freeze_build_plan(tmp_path, "01ARZ3NDEKTSV4RRFFQ69G5FAV", "r1")
+    plan_path = frozen.files[-1]
+    run_root = plan_path.parent
     started = datetime.now(UTC)
-    DurableJournal(journal).append("allocated", "allocated", recorded_at=started)
     store = ArtifactStore(tmp_path)
     # Persist two attempts so the public failure must report the latest one.
     attempts: list[AttemptFile] = []
     for attempt_id in (1, 2):
-        prefix = f"attempts/{attempt_id}"
+        directory = run_root / "attempts" / str(attempt_id)
+        directory.mkdir(parents=True)
+        prefix = directory.relative_to(tmp_path).as_posix()
+        journal = directory / "journal.jsonl"
+        DurableJournal(journal).append("allocated", "allocated", recorded_at=started)
         (saved_journal,) = store.resolved_files(
             {f"{prefix}/journal.jsonl": journal.read_bytes()}
         )
@@ -1240,16 +1245,12 @@ def test_api_failed_run_retains_durable_recovery_handles(
             invocations=(),
             measurement_files=(),
             log_files=(),
-            journal=JournalFile.at(
-                sha256=saved_journal.sha256,
-                bytes=saved_journal.bytes,
-                stored_at=saved_journal.stored_at,
-            ),
+            journal=JournalFile.from_file(saved_journal),
             failure=AttemptFailure(
                 code="execution_failed"
                 if attempt_status == "failed"
                 else attempt_status,
-                stage_id="train",
+                stage_id=frozen.run.stages[0].stage_id,
                 message="execution interrupted",
                 occurred_at=completed,
             ),
@@ -1257,39 +1258,28 @@ def test_api_failed_run_retains_durable_recovery_handles(
         (saved,) = store.resolved_files(
             {f"{prefix}/resolved.yaml": serialize_document(attempt)}
         )
-        attempts.append(
-            AttemptFile.at(
-                sha256=saved.sha256, bytes=saved.bytes, stored_at=saved.stored_at
-            )
-        )
+        attempts.append(AttemptFile.from_file(saved))
         started = completed
-    plan = PlanFile.at(
-        sha256="a" * 64,
-        bytes=1,
-        stored_at=StoredFile(
-            snapshot=LocalStageResultSnapshotRef(workspace=tmp_path, commit="b" * 64),
-            path="spec.yaml",
-        ),
-    )
     record = terminal_record(
-        plan=plan,
+        plan=frozen.reference,
         previous_attempts=tuple(attempts[:-1]),
         attempt=attempt,
         reference=attempts[-1],
         completed_at=attempt.completed_at,
     )
-    (terminal,) = store.resolved_files({"resolved.yaml": serialize_document(record)})
-    reference = RunFile.at(
-        sha256=terminal.sha256, bytes=terminal.bytes, stored_at=terminal.stored_at
-    )
+    path = run_root / "resolved.yaml"
+    raw = serialize_document(record)
+    path.write_bytes(raw)
+    (terminal,) = store.resolved_files({path.relative_to(tmp_path).as_posix(): raw})
+    reference = RunFile.from_file(terminal)
     result = RunExecutionResult(
         record=record,
         latest_attempt=attempt,
-        path=tmp_path / "resolved.yaml",
+        path=path,
         journal_path=journal,
         reference=reference,
     )
-    result._run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    result._run_id = frozen.run.run_id
 
     def fail(*args: Any, **kwargs: Any) -> Any:
         """Retain the failed run emitted by the executor."""
@@ -1298,24 +1288,18 @@ def test_api_failed_run_retains_durable_recovery_handles(
     monkeypatch.setattr(api, "resolve_root", lambda root, **kwargs: root.resolve())
     monkeypatch.setattr(api, "execute_run", fail)
     monkeypatch.setattr(api, "execute_benchmark_run", fail)
-    payload = (
-        {
-            "path": tmp_path / "resolved.yaml",
-        }
-        if operation == "execute_benchmark"
-        else {"path": tmp_path / "spec.yaml"}
-    )
-    failed = dispatch(operation, {"root": tmp_path, **payload})
+    request_path = path if operation == "execute_benchmark" else plan_path
+    failed = dispatch(operation, {"root": tmp_path, "path": request_path})
     assert isinstance(failed, ViperFailure)
     assert failed.details["journal"] == str(journal)
     assert failed.details["attempt_id"] == 2
-    assert failed.details["run_id"] == result.run_id
+    assert failed.details["run_id"] == frozen.run.run_id
     assert failed.details["attempt_status"] == attempt_status
     assert failed.code == (
         "cancelled" if attempt_status == "cancelled" else "execution_failed"
     )
     assert failed.details["reference"] == reference.model_dump(mode="json")
-    assert failed.details["stage_id"] == "train"
+    assert failed.details["stage_id"] == "build"
     observed = dispatch("status", {"path": failed.details["journal"]})
     assert isinstance(observed, api.StatusSuccess)
     assert observed.result.state == "allocated"

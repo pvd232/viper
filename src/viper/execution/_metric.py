@@ -15,14 +15,14 @@ from pydantic import BaseModel, ConfigDict, Field
 import viper._subprocess as subprocess
 
 from .._measurement import citations
-from .._schema import RelPath
+from .._schema import ArtifactName, RelPath
 from .._verification.metrics import resolve_metric_dependencies
-from ..artifact_values import artifact_members
+from ..artifact_values import ResolvedArtifact, artifact_members
 from ..cloud import PublicationTarget
 from ..evidence import MetricExecutionReceipt, MetricVerificationReceipt
 from ..experiments import ExperimentSpec
 from ..ids import InputName, StageId
-from ..inputs import ResolvedExternalInputRef
+from ..inputs import ResolvedExternalInputRef, ResolvedInputRef
 from ..metrics import (
     FloatComparator,
     MeasurementSink,
@@ -34,7 +34,7 @@ from ..metrics import (
 )
 from ..references import (
     ResolvedFileRef,
-    StageResultRef,
+    StageResultSnapshotRef,
     resolve_snapshot_file_ref,
 )
 from ..reuse import ReuseInputIdentity
@@ -145,9 +145,11 @@ def execute_metric_process(
 
 
 def _resolve_metric_dependencies(
-    resolved_stage: ComputationResult,
-    current_stage: StageResultRef,
-    metric: MetricSpec,
+    dependencies: tuple[MetricDependency, ...],
+    *,
+    snapshot: StageResultSnapshotRef,
+    artifacts: Mapping[ArtifactName, ResolvedArtifact],
+    inputs: Mapping[InputName, ResolvedInputRef],
     producer_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
 ) -> tuple[ResolvedMetricDependency, ...]:
     """Reuse the immutable snapshot references selected by each dependency."""
@@ -156,17 +158,15 @@ def _resolve_metric_dependencies(
         """Select the exact reference recorded by execution."""
         if dependency.source == "artifact":
             return tuple(
-                resolve_snapshot_file_ref(current_stage.snapshot, file)
-                for file in artifact_members(
-                    resolved_stage.artifacts[dependency.name]
-                ).values()
+                resolve_snapshot_file_ref(snapshot, file)
+                for file in artifact_members(artifacts[dependency.name]).values()
             )
-        realized = resolved_stage.inputs[dependency.name]
+        realized = inputs[dependency.name]
         if isinstance(realized, ResolvedExternalInputRef):
-            return (resolve_snapshot_file_ref(current_stage.snapshot, realized.file),)
+            return (resolve_snapshot_file_ref(snapshot, realized.file),)
         return producer_inputs[dependency.name]
 
-    return resolve_metric_dependencies(metric, select)
+    return resolve_metric_dependencies(dependencies, select)
 
 
 def run_after_stage_metrics(
@@ -175,7 +175,7 @@ def run_after_stage_metrics(
     stage_id: StageId,
     stage: ComputationApplication,
     resolved_stage: ComputationResult,
-    current_stage: StageResultRef,
+    snapshot: StageResultSnapshotRef,
     producer_inputs: Mapping[InputName, tuple[ResolvedFileRef, ...]],
     experiment: ExperimentSpec,
     input_identities: tuple[ReuseInputIdentity, ...],
@@ -195,10 +195,11 @@ def run_after_stage_metrics(
         if not is_recomputed_metric(metric):
             continue
         dependencies = _resolve_metric_dependencies(
-            resolved_stage,
-            current_stage,
-            metric,
-            producer_inputs,
+            metric.dependencies,
+            snapshot=snapshot,
+            artifacts=resolved_stage.artifacts,
+            inputs=resolved_stage.inputs,
+            producer_inputs=producer_inputs,
         )
         member_names = tuple(
             tuple(file.relative_path for file in inputs[dependency.name])

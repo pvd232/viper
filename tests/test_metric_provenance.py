@@ -13,7 +13,6 @@ from pydantic import Field
 import viper.artifact_values as artifacts
 import viper.execution._metric as metric_execution
 import viper.references as references
-from tests.fixtures import metric_spec
 from tests.test_offload_recovery import _copy, _services
 from tests.test_verification_acceptance import (
     POLICY,
@@ -22,14 +21,17 @@ from tests.test_verification_acceptance import (
     fetch_attempt,
     replace_run_attempts,
     sha256,
+    snapshot,
     yaml_bytes,
 )
 from viper import config
 from viper._measurement import citations
 from viper.evidence import MetricVerificationReceipt, VerificationError
+from viper.inputs import ResolvedExternalInputRef
 from viper.journal import JournalEntry
 from viper.metrics import (
     MeasurementSink,
+    MetricDependency,
     MetricHandle,
     _MetricInputs,
     invoke_metric,
@@ -41,8 +43,7 @@ from viper.references import (
 from viper.reuse import input_identity
 from viper.roles import DataRole
 from viper.runs import AttemptFailure
-from viper.stages import ComputationResult
-from viper.storage import ArtifactStore, import_publication_copies
+from viper.storage import ArtifactStore, import_publication_copies, snapshot_file
 from viper.verification import executed_reuse_metric_evidence, verify_run_result
 
 
@@ -305,28 +306,40 @@ def test_metric_config_reaches_live_and_recomputed_execution(tmp_path: Path) -> 
 
 
 def test_metric_dependencies_reuse_snapshot_references() -> None:
-    """Derive a metric artifact reference from its enclosing stage snapshot."""
-    record, store, _ = build_complete_fixture()
-    verified = verify_run_result(record, policy=POLICY, fetcher=store.fetch)
-    stage_ref = next(
-        stage
-        for stage in verified.attempts[0].resolved_stages
-        if stage.stage_id == "evaluate"
+    """Bind captured inputs and artifacts to the same snapshot in declared order."""
+    stage_snapshot = snapshot("7" * 40)
+    labels = snapshot_file("inputs/labels.bin", b"labels")
+    predictions = snapshot_file("artifacts/predictions/predictions.bin", b"predictions")
+    dependencies = (
+        MetricDependency(source="input", name="labels", data_role=DataRole.TEST),
+        MetricDependency(
+            source="artifact", name="predictions", data_role=DataRole.TEST
+        ),
     )
-    stage = verified.resolved_stages["evaluate"]
-    assert isinstance(stage, ComputationResult)
-    predictions = stage.artifacts["predictions"]
-    assert isinstance(predictions, artifacts.ResolvedSingleFileArtifact)
+    resolved = metric_execution._resolve_metric_dependencies(
+        dependencies,
+        snapshot=stage_snapshot,
+        artifacts={
+            "predictions": artifacts.ResolvedSingleFileArtifact(
+                relative_path="predictions.bin", file=predictions
+            )
+        },
+        inputs={
+            "labels": ResolvedExternalInputRef(
+                source="labels.bin", file=labels, data_role=DataRole.TEST
+            )
+        },
+        producer_inputs={},
+    )
 
-    (dependency,) = metric_execution._resolve_metric_dependencies(
-        stage, stage_ref, metric_spec("score", "evaluation"), {}
-    )
-    (reference,) = dependency.files
-    assert reference.stored_at == StoredFile(
-        snapshot=stage_ref.snapshot, path=predictions.file.path
-    )
-    assert reference.sha256 == predictions.file.sha256
-    assert reference.bytes == predictions.file.bytes
+    assert tuple(item.dependency for item in resolved) == dependencies
+    for item, member in zip(resolved, (labels, predictions), strict=True):
+        (reference,) = item.files
+        assert reference.stored_at == StoredFile(
+            snapshot=stage_snapshot, path=member.path
+        )
+        assert reference.sha256 == member.sha256
+        assert reference.bytes == member.bytes
 
 
 def test_metric_dependency_hashing_streams_files(

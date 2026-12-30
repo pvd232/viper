@@ -969,6 +969,7 @@ def review(
         ("authoring.py", "Factor"),
         ("authoring.py", "_ParamSchema"),
         ("authoring.py", "Param"),
+        ("authoring.py", "FactorConfig"),
     }
     before_publication = previous[:-56][: -len(publication_keys)]
     if {(p, n) for p, n, *_ in before_publication[-len(factor_keys) :]} != factor_keys:
@@ -979,6 +980,9 @@ def review(
         "fd0d422b839b68cbb8729e6b34b8347593de255a6e3a0d8236a73f5eb4d28631"
     ):
         raise ValueError("changed compiler decision coverage")
+    benchmark_view = ("_verification/metrics.py", "_BenchmarkMeasurement")
+    if benchmark_view not in extra:
+        raise ValueError("missing benchmark measurement decision")
     # Keep the original saved input in place. Its read view, completed-run
     # output lookup and captured input snapshot each have separate witnesses.
     artifact_keys = {
@@ -995,6 +999,7 @@ def review(
         - compiler
         - specification_keys
         - artifact_keys
+        - {benchmark_view}
         - storage_keys
         - publication_keys
         - factor_keys

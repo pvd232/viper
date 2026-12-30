@@ -1609,7 +1609,13 @@ private def m__verification__diagnostic : Module :=
 
 private def m__verification__metrics : Module :=
   ⟨"_verification/metrics.py", [
-
+    ⟨"_BenchmarkMeasurement", .view, [], [
+      ⟨"verification", .evidence, (.name "ResolvedFileRef"), none⟩,
+      ⟨"citation", .source, (.name "ArtifactRef"), none⟩,
+      ⟨"value", .evidence, (.name "float"), none⟩,
+      ⟨"comparator", .constraints, (.name "FloatComparator"), none⟩,
+      ⟨"passed", .evidence, (.name "bool"), none⟩
+    ], []⟩
   ], ["resolve_metric_dependencies", "_portable_evidence", "eval_metric_receipts", "_verify_metric_worker_runtime", "verify_recomputed_metrics", "benchmark_metric_results", "benchmark_status"]⟩
 
 private def m__verification__paths : Module :=
@@ -1979,14 +1985,16 @@ private def m_authoring : Module :=
       ⟨"reproducibility", .definition, (.name "RuntimeSpec"), none⟩,
       ⟨"execution_policy", .definition, (.name "ExecutionMode"), (some "Field(description='Policy selected during authoring')")⟩
     ], []⟩,
-    ⟨"_Resolved", .value, [], [], []⟩,
     ⟨"Draft", .value, [], [], []⟩,
+    ⟨"_Resolved", .value, ["Draft"], [], []⟩,
     ⟨"Factor", .definition, ["BaseModel", "Draft", "Generic[_Value]"], [
       ⟨"factor_id", .definition, (.name "FactorId"), none⟩,
       ⟨"levels", .definition, (.specialize "Annotated" [(.specialize "Mapping" [(.name "LevelId"), (.name "_Value")]), (.name "Field(min_length=2)"), (.name "AfterValidator(MappingProxyType)"), (.name "PlainSerializer(lambda levels: dict(levels))")]), none⟩
     ], ["declaration", "select", "__bool__"]⟩,
     ⟨"_ParamSchema", .implementation, [], [], ["__get_pydantic_core_schema__"]⟩,
     ⟨"Param", .definition, [], [], ["__class_getitem__"]⟩,
+    ⟨"FactorConfig", .definition, ["BaseModel", "Generic[Phase]"], [],
+      ["__new__", "is_symbolic", "_bindings", "factors", "_selected", "resolve"]⟩,
     ⟨"FrozenPlanFiles", .value, ["BaseModel"], [
       ⟨"run", .producer, (.name "RunPlan"), (some "Field(description='Compiled run specification saved by freezing.')")⟩,
       ⟨"reference", .value, (.name "PlanFile"), (some "Field(description='Immutable reference to the saved run specification.')")⟩,

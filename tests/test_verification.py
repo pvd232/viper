@@ -63,6 +63,7 @@ from viper._ontology import Recording
 from viper._schema import NonEmptyStr
 from viper._source import RunFetcher
 from viper._verification.attempt import (
+    _stage_links,
     _verify_measurement_stream,
     _verify_stage_dependencies,
     require_stage_measurements,
@@ -95,7 +96,6 @@ from viper.evidence import (
     VerificationError,
     VerificationPolicy,
     VerifiedArtifact,
-    VerifiedProducerRun,
     VerifiedSnapshotFile,
 )
 from viper.experiments import (
@@ -124,11 +124,12 @@ from viper.references import (
     RunFile,
     SnapshotFileRef,
     StageResultRef,
+    StorageRef,
     StoredFile,
     is_huggingface_file,
 )
 from viper.repository import RootError, read_local_git_source, read_source
-from viper.reuse import ExecutedStageCompletion, ReusedStageCompletion, ReuseFile
+from viper.reuse import ExecutedStageCompletion
 from viper.roles import DataRole
 from viper.runs import (
     AttemptFailure,
@@ -170,7 +171,6 @@ from viper.verification import (
     _verify_producer_inputs,
     verify_pointer_producer,
     verify_producer_artifact,
-    verify_run_result,
     verify_stored_input_selections,
 )
 from viper.workspace import stored_input_path
@@ -1442,9 +1442,25 @@ class RunAndStageVerificationTests(unittest.TestCase):
         )
         changed_documents[changed_attempt_ref.stored_at.path] = changed_attempt_raw
 
+    def test_reused_producer_cannot_supply_fresh_metric_dependencies(self) -> None:
+        """Only a producer executed in this attempt can supply a fresh row."""
+        stages = ("train", "evaluate")
+        specs = {"train": train_spec(), "evaluate": evaluation_spec(("loss",))}
+        completed = set(stages)
+        self.assertEqual(
+            _stage_links(stages, completed, specs, completed, reused_stage_ids=set()),
+            {("train", "evaluate")},
+        )
+        self.assertEqual(
+            _stage_links(
+                stages, completed, specs, completed, reused_stage_ids={"train"}
+            ),
+            frozenset(),
+        )
+
     def test_attempt_measurements_and_logs_are_verified(self) -> None:
         """Verify exact measurement and log bytes across independent snapshots."""
-        spec = train_spec().model_copy(update={"metric_ids": ("training_loss",)})
+        spec = train_spec()
         run, _ = run_spec([("train", spec)])
         measured_at = datetime(2026, 8, 21, 12, 30, tzinfo=UTC)
         measurement_raw = (
@@ -1514,7 +1530,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             run,
             {"train": spec},
             metric_specs=(metric_spec("training_loss", "evaluation"),),
-            resolved_stages={},
+            reused_stage_ids=set(),
             fetcher=lambda location: documents[location.path],
         )
 
@@ -1531,39 +1547,16 @@ class RunAndStageVerificationTests(unittest.TestCase):
                     run,
                     {"train": spec},
                     metric_specs=(direct,),
-                    resolved_stages={},
+                    reused_stage_ids=set(),
                     fetcher=lambda location: documents[location.path],
                 )
-        reused = ComputationResult(
-            kind="train",
-            application=run.stages[0].resolve(git_file(f"{RUN_ROOT}/spec.yaml")),
-            completion=ReusedStageCompletion(
-                receipt=ReuseFile.at(
-                    sha256="a" * 64,
-                    bytes=1,
-                    stored_at=StoredFile(
-                        snapshot=stage.snapshot, path="stages/train/reuse.yaml"
-                    ),
-                ),
-                lockfile=resolved_git(b"lock", "uv.lock"),
-            ),
-            inputs={},
-            artifacts={
-                name: ResolvedSingleFileArtifact(
-                    relative_path=output.relative_path,
-                    file=snapshot_file(output.path, b"weights"),
-                )
-                for name, output in spec.outputs.items()
-            },
-            completed_at=measured_at,
-        )
         self.assertEqual(
             verify_attempt_files(
                 missing,
                 run,
                 {"train": spec},
                 metric_specs=(direct,),
-                resolved_stages={"train": reused},
+                reused_stage_ids={"train"},
                 fetcher=lambda location: documents[location.path],
             ),
             (),
@@ -1574,7 +1567,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 run,
                 {"train": spec},
                 metric_specs=(direct,),
-                resolved_stages={"train": reused},
+                reused_stage_ids={"train"},
                 fetcher=lambda location: documents[location.path],
             )
         with self.assertRaisesRegex(VerificationError, "missing stage metric receipt"):
@@ -1583,7 +1576,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 run,
                 {"train": spec},
                 metric_specs=(metric_spec("training_loss", "training"),),
-                resolved_stages={},
+                reused_stage_ids=set(),
                 fetcher=lambda location: documents[location.path],
             )
 
@@ -1613,26 +1606,31 @@ class RunAndStageVerificationTests(unittest.TestCase):
                 run,
                 {"train": spec},
                 metric_specs=(metric_spec("training_loss", "evaluation"),),
-                resolved_stages={},
+                reused_stage_ids=set(),
                 fetcher=lambda location: documents[location.path],
             ),
             measurements,
         )
 
-    def test_direct_eval_measurements_are_singular(self) -> None:
-        """Check each declaration independently at stage exit and attempt replay."""
-        stage = evaluation_spec(("loss", "score"))
+    def test_stage_measurement_counts(self) -> None:
+        """Evaluation requires exactly one row per metric, training at least one."""
         for count in (0, 2):
             with self.assertRaisesRegex(VerificationError, "exactly one.*score"):
                 require_stage_measurements(
-                    "evaluate", stage, {"loss": 1, "score": count}
+                    "evaluate", {"loss": 1, "score": count}, is_evaluation=True
                 )
-        require_stage_measurements("evaluate", stage, {"loss": 1, "score": 1})
-        require_stage_measurements("train", train_spec(), {"training_loss": 2})
+        require_stage_measurements(
+            "evaluate", {"loss": 1, "score": 1}, is_evaluation=True
+        )
+        with self.assertRaisesRegex(VerificationError, "at least one.*training_loss"):
+            require_stage_measurements(
+                "train", {"training_loss": 0}, is_evaluation=False
+            )
+        require_stage_measurements("train", {"training_loss": 2}, is_evaluation=False)
 
     def test_failed_attempt_may_retain_log_for_interrupted_stage(self) -> None:
         """Verify that failed attempt may retain log for interrupted stage."""
-        spec = train_spec().model_copy(update={"metric_ids": ("training_loss",)})
+        spec = train_spec()
         run, _ = run_spec([("train", spec)])
         log_raw = b"training failed\n"
         attempt = RunAttempt(
@@ -1672,7 +1670,7 @@ class RunAndStageVerificationTests(unittest.TestCase):
             run,
             {"train": spec},
             metric_specs=(),
-            resolved_stages={},
+            reused_stage_ids=set(),
             fetcher=lambda _: log_raw,
         )
 
@@ -3218,120 +3216,69 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_pointer_producer_reuses_structural_proof_without_payloads(
+def test_pointer_producer_reuses_structural_proof_with_same_policy(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Do not recursively reverify one immutable producer in the same execution."""
-    store = DocumentStore()
-    reference, records = publish_producer_run(store)
-    pointer = ArtifactPointer(
-        run=reference,
-        artifact=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
-    )
-    template = verify_run_result(
-        records["run"], policy=PRODUCER_POLICY, fetcher=store.fetch
-    )
-    calls = 0
+    with RunFetcher(tmp_path, ArtifactStore(tmp_path), str(REPOSITORY)) as cache:
 
-    def verify_once(*args: object, **kwargs: object) -> VerifiedProducerRun:
-        """Return one expensive producer proof and count its executions."""
-        nonlocal calls
-        del args, kwargs
-        calls += 1
-        return VerifiedProducerRun(
-            result=template.result,
-            plan=template.plan,
-            attempts=(),
-            resolved_stages={},
+        class CachedDocuments(DocumentStore):
+            """Read the published records with the execution cache under test."""
+
+            read_verified_producer = cache.read_verified_producer
+            remember_verified_producer = cache.remember_verified_producer
+
+        store = CachedDocuments()
+        reference, records = publish_producer_run(store)
+        pointer = ArtifactPointer(
+            run=reference,
+            artifact=StageArtifactRef(stage_id="train", artifact_name=keys.MODEL),
         )
+        with unittest.mock.patch(
+            "viper.verification._verify_pointer_producer_structure",
+            wraps=_verify_pointer_producer_structure,
+        ) as prove:
+            first = verify_pointer_producer(
+                pointer, policy=PRODUCER_POLICY, fetcher=store
+            )
+            second = verify_pointer_producer(
+                pointer, policy=PRODUCER_POLICY, fetcher=store
+            )
+            prove.assert_called_once()
+            restrictive = verify_pointer_producer(
+                pointer,
+                policy=VerificationPolicy(trusted_source_repositories=frozenset()),
+                fetcher=store,
+            )
 
-    monkeypatch.setattr(
-        "viper.verification._verify_pointer_producer_structure",
-        verify_once,
-    )
-    fetcher = RunFetcher(
-        tmp_path,
-        ArtifactStore(tmp_path),
-        str(REPOSITORY),
-    )
-
-    first = verify_pointer_producer(pointer, policy=POLICY, fetcher=fetcher)
-    second = verify_pointer_producer(pointer, policy=POLICY, fetcher=fetcher)
-    restrictive = verify_pointer_producer(
-        pointer,
-        policy=VerificationPolicy(trusted_source_repositories=frozenset()),
-        fetcher=fetcher,
-    )
-
-    assert first is second
-    assert restrictive is not first
-    assert calls == 2
-    assert first.result is template.result
-    assert first.resolved_stages == {}
-    assert not hasattr(first, "inputs")
+        assert first is second
+        assert restrictive is not first
+        assert prove.call_count == 2
+        assert first.result == records["run"]
+        assert set(first.resolved_stages) == {"download", "train"}
+        assert not hasattr(first, "inputs")
 
 
-def test_pointer_producer_structure_skips_unselected_payloads(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_pointer_producer_structure_skips_unselected_payloads() -> None:
     """Verify producer structure while leaving artifact bytes to the selector."""
-    resolved_raw = b"resolved run"
-    reference = RunFile.at(
-        sha256=hashlib.sha256(resolved_raw).hexdigest(),
-        bytes=len(resolved_raw),
-        stored_at=git_file(f"{RUN_ROOT}/resolved.yaml"),
-    )
-    resolved_run = SimpleNamespace(
-        spec=object(),
-        status="succeeded",
-        successful_attempt_id=1,
-    )
-    stage_reference = SimpleNamespace(stage_id="build")
-    run = SimpleNamespace(
-        estimator=SimpleNamespace(stage_id="build", artifact_name="dataset"),
-        stages=(stage_reference,),
-    )
-    plan = SimpleNamespace(run=run, reference=object(), stages={"build": object()})
-    attempt = SimpleNamespace(
-        attempt_id=1, status="succeeded", resolved_stages=(stage_reference,)
-    )
-    stage = SimpleNamespace(artifacts={"dataset": object()})
-    received_payload_modes: list[bool] = []
 
-    monkeypatch.setattr(
-        "viper.verification.RunResult.model_validate",
-        lambda raw: resolved_run,
-    )
-    monkeypatch.setattr(
-        "viper.verification.verify_run_plan",
-        lambda *args, **kwargs: plan,
-    )
-    monkeypatch.setattr(
-        "viper.verification.verify_run_attempt_references",
-        lambda *args, **kwargs: (attempt,),
-    )
-    monkeypatch.setattr(
-        "viper.verification.verify_attempt_journal",
-        lambda *args, **kwargs: None,
-    )
+    class MetadataOnlyStore(DocumentStore):
+        """Fail on any attempt to read artifact bytes during structural verification."""
 
-    def verify_stages(*args: object, **kwargs: object) -> dict[str, object]:
-        del args
-        received_payload_modes.append(bool(kwargs["verify_payloads"]))
-        return {"build": stage}
+        def __call__(self, location: StorageRef) -> bytes:
+            assert "/artifacts/" not in location.path
+            return super().__call__(location)
 
-    monkeypatch.setattr("viper.verification.verify_attempt_stages", verify_stages)
-
+    store = MetadataOnlyStore()
+    reference, records = publish_producer_run(store)
     producer = _verify_pointer_producer_structure(
         reference,
-        session=VerificationSession(
-            POLICY, RecordResolver(lambda location: resolved_raw)
-        ),
+        session=VerificationSession(PRODUCER_POLICY, RecordResolver(store.fetch)),
     )
 
-    assert producer.resolved_stages == {"build": stage}
-    assert received_payload_modes == [False]
+    assert producer.result == records["run"]
+    assert set(producer.resolved_stages) == {"download", "train"}
+    assert keys.MODEL in producer.resolved_stages["train"].artifacts
 
 
 def test_selected_download_retrieval_rejects_unaccepted_status(
@@ -3339,13 +3286,13 @@ def test_selected_download_retrieval_rejects_unaccepted_status(
 ) -> None:
     """Reject invalid HTTP policy before requesting selected artifact bytes."""
     store = DocumentStore()
-    reference, records = publish_producer_run(store)
-    producer = verify_run_result(
-        records["run"], policy=PRODUCER_POLICY, fetcher=store.fetch
-    )
+    reference, _ = publish_producer_run(store)
     pointer = ArtifactPointer(
         run=reference,
         artifact=StageArtifactRef(stage_id="download", artifact_name="dataset"),
+    )
+    producer = verify_pointer_producer(
+        pointer, policy=PRODUCER_POLICY, fetcher=store.fetch
     )
     resolved = producer.resolved_stages["download"]
     assert isinstance(resolved, DownloadResult)

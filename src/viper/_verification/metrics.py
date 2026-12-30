@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Literal, cast
 
 from .._measurement import citations
+from .._ontology import ArtifactRef
 from .._portable_run import decode_result, result_path
 from ..benchmark import (
     ArtifactComparisonReceipt,
@@ -25,7 +27,6 @@ from ..ids import InputName, StageId
 from ..metrics import (
     FloatComparator,
     MetricDependency,
-    MetricSpec,
     RecordedMetric,
     ResolvedMetricDependency,
     compare_metric_values,
@@ -44,13 +45,13 @@ from .runtime import verify_process_startup
 
 
 def resolve_metric_dependencies(
-    metric: MetricSpec,
+    dependencies: tuple[MetricDependency, ...],
     select: Callable[[MetricDependency], tuple[ResolvedFileRef, ...]],
 ) -> tuple[ResolvedMetricDependency, ...]:
     """Bind the declared dependencies in order to caller-selected exact files."""
     return tuple(
         ResolvedMetricDependency(dependency=dependency, files=select(dependency))
-        for dependency in metric.dependencies
+        for dependency in dependencies
     )
 
 
@@ -85,6 +86,17 @@ def _portable_evidence(
     return True
 
 
+@dataclass(frozen=True)
+class _BenchmarkMeasurement:
+    """The evidence needed to compare one independently recomputed value."""
+
+    verification: ResolvedFileRef
+    citation: ArtifactRef
+    value: float
+    comparator: FloatComparator
+    passed: bool
+
+
 def eval_metric_receipts(
     attempt: RunAttempt,
     stage_id: str,
@@ -92,7 +104,7 @@ def eval_metric_receipts(
     reused: StageReuseReceipt | None,
     fetcher: StorageFetcher | None,
     records: storage.RecordResolver | None = None,
-) -> dict[str, tuple[ResolvedFileRef, MetricVerificationReceipt]]:
+) -> dict[str, _BenchmarkMeasurement]:
     """Read evaluation receipts from this attempt or its verified reuse source."""
     records = records or storage.RecordResolver(fetcher)
     references = list(attempt.metric_verification_files)
@@ -101,7 +113,7 @@ def eval_metric_receipts(
             if evidence.verification is None:
                 raise VerificationError("reused evaluation metric lacks verification")
             references.append(evidence.verification)
-    receipts: dict[str, tuple[ResolvedFileRef, MetricVerificationReceipt]] = {}
+    receipts: dict[str, _BenchmarkMeasurement] = {}
     for reference in references:
         if reference in attempt.metric_verification_files and _portable_evidence(
             reference, attempt, records
@@ -117,7 +129,13 @@ def eval_metric_receipts(
             continue
         if receipt.production.metric_id in receipts:
             raise VerificationError("benchmark.metrics: duplicate evaluation receipt")
-        receipts[receipt.production.metric_id] = (reference, receipt)
+        receipts[receipt.production.metric_id] = _BenchmarkMeasurement(
+            verification=reference,
+            citation=receipt.citation,
+            value=receipt.recomputation.value,
+            comparator=receipt.comparator,
+            passed=receipt.passed,
+        )
     return receipts
 
 
@@ -302,7 +320,9 @@ def verify_recomputed_metrics(
                     )
                 return selected.references
 
-            expected_dependencies = resolve_metric_dependencies(metric, select)
+            expected_dependencies = resolve_metric_dependencies(
+                metric.dependencies, select
+            )
             if receipt.production.dependencies != expected_dependencies:
                 raise VerificationError(
                     f"metric {metric_id!r} dependency references differ"
@@ -340,41 +360,41 @@ def verify_recomputed_metrics(
 
 def benchmark_metric_results(
     benchmark: BenchmarkSpec,
-    candidate: dict[str, tuple[ResolvedFileRef, MetricVerificationReceipt]],
-    confirmation: dict[str, tuple[ResolvedFileRef, MetricVerificationReceipt]],
+    candidate: Mapping[str, _BenchmarkMeasurement],
+    confirmation: Mapping[str, _BenchmarkMeasurement],
 ) -> tuple[BenchmarkMetricResult, ...]:
     """Record every selected metric, then apply any matching criterion."""
     criteria = {criterion.metric_id: criterion for criterion in benchmark.criteria}
     results: list[BenchmarkMetricResult] = []
     for metric_id in benchmark.metric_ids:
         try:
-            candidate_ref, candidate_receipt = candidate[metric_id]
-            confirmation_ref, confirmation_receipt = confirmation[metric_id]
+            candidate_measurement = candidate[metric_id]
+            confirmation_measurement = confirmation[metric_id]
         except KeyError as error:
             raise VerificationError(
                 f"benchmark.metrics: metric {metric_id!r} lacks verification evidence"
             ) from error
-        if candidate_receipt.comparator != confirmation_receipt.comparator:
+        if candidate_measurement.comparator != confirmation_measurement.comparator:
             raise VerificationError(
                 "benchmark.metrics: candidate and confirmation comparators differ"
             )
-        if not candidate_receipt.passed or not confirmation_receipt.passed:
+        if not candidate_measurement.passed or not confirmation_measurement.passed:
             raise VerificationError("benchmark.metrics: metric result differs")
-        candidate_value = candidate_receipt.recomputation.value
-        confirmation_value = confirmation_receipt.recomputation.value
+        candidate_value = candidate_measurement.value
+        confirmation_value = confirmation_measurement.value
         matched = compare_metric_values(
             candidate_value,
             confirmation_value,
-            candidate_receipt.comparator,
+            candidate_measurement.comparator,
         )
         criterion = criteria.get(metric_id)
         results.append(
             BenchmarkMetricResult(
                 metric_id=metric_id,
-                candidate_citation=candidate_receipt.citation,
-                confirmation_citation=confirmation_receipt.citation,
-                candidate_verification=candidate_ref,
-                confirmation_verification=confirmation_ref,
+                candidate_citation=candidate_measurement.citation,
+                confirmation_citation=confirmation_measurement.citation,
+                candidate_verification=candidate_measurement.verification,
+                confirmation_verification=confirmation_measurement.verification,
                 candidate_value=candidate_value,
                 confirmation_value=confirmation_value,
                 matched=matched,

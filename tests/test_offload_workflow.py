@@ -31,7 +31,6 @@ from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_clo
 from tests.test_verification_acceptance import (
     POLICY,
     build_complete_fixture,
-    fetch_attempt,
     publish_producer_run,
 )
 from viper import Artifact, artifact, metrics, ontology
@@ -73,14 +72,12 @@ from viper.evidence import (
 from viper.execution._offload_worker import drain_once
 from viper.execution.errors import RunError
 from viper.execution.results import RunExecutionResult
-from viper.experiments import ExperimentSpec
 from viper.outputs import OutputSpec
 from viper.references import (
     GitFileRef,
     LocalStageResultSnapshotRef,
     PlanFile,
     ResolvedFileRef,
-    RunFile,
     SnapshotFileRef,
     StageResultRef,
     StoredFile,
@@ -89,7 +86,6 @@ from viper.references import (
     is_local_file,
     resolve_snapshot_file_ref,
     snapshot_location,
-    storage_file,
 )
 from viper.roles import DataRole
 from viper.runs import RunPlan
@@ -105,7 +101,7 @@ from viper.storage import (
     snapshot_file,
     workflow,
 )
-from viper.verification import verify_run_result
+from viper.verification import verify_pointer_producer, verify_run_result
 
 
 @pytest.fixture(autouse=True)
@@ -181,20 +177,16 @@ def test_failed_batch_does_not_authorize_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Record returned batch failures even though the batch itself returns normally."""
-    _workspace(tmp_path)
-    path, terminal = batch_entry(tmp_path, "01ARZ3NDEKTSV4RRFFQ69G5FAV", "r1")
-    monkeypatch.setattr(
-        batch, "_check_batch_plan", lambda *_: (terminal.record.spec, {})
-    )
-    monkeypatch.setattr(batch, "enroll_plan_inputs", lambda *args, **kwargs: None)
-
-    def fail(*args: Any, **kwargs: Any) -> RunExecutionResult:
-        raise RunError("scientific run failed")
-
-    monkeypatch.setattr(batch, "execute_run", fail)
+    _, draft = _compiled_plan(tmp_path)
+    execute = Mock(side_effect=RunError("scientific run failed"))
+    monkeypatch.setattr(batch, "execute_run", execute)
     with workflow(tmp_path) as owner:
-        result = batch.run_many(tmp_path, (path,), _session=owner)
-        assert result.runs[0].status == "failed"
+        result = batch.run_many(tmp_path, (draft,), _session=owner)
+        execute.assert_called_once()
+        (failed,) = result.runs
+        assert failed.status == "failed"
+        assert failed.failure is not None
+        assert failed.failure.code == "execution_failed"
         assert result.publication_path == owner.operation_path
         assert load_operation(owner.operation_path).status == "running"
     assert load_operation(owner.operation_path).status == "failed"
@@ -265,30 +257,12 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
 ) -> None:
     """Use the exact saved artifact members in both independent metric invocations."""
     record, documents, _ = build_complete_fixture()
-    attempt = fetch_attempt(documents, record.attempts[0])
+    verified = verify_run_result(record, policy=POLICY, fetcher=documents.fetch)
+    attempt = verified.attempts[0]
     template = MetricVerificationReceipt.model_validate(
         parse_yaml_bytes(
             documents.fetch(attempt.metric_verification_files[0].stored_at)
         )
-    )
-    run = RunPlan.model_validate(
-        parse_yaml_bytes(documents.fetch(record.spec.stored_at))
-    )
-    experiment = ExperimentSpec.model_validate(
-        parse_yaml_bytes(
-            documents.fetch(
-                storage_file(
-                    record.spec.stored_at, f"experiments/{run.experiment_id}/spec.yaml"
-                )
-            )
-        )
-    )
-    verified = verify_run_result(
-        record,
-        policy=VerificationPolicy(
-            trusted_source_repositories=frozenset({str(run.source.repository)})
-        ),
-        fetcher=documents.fetch,
     )
     stage = verified.plan.stages[template.production.stage_id]
     resolved = verified.resolved_stages[template.production.stage_id]
@@ -320,13 +294,13 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
     verification_paths = []
     metric_execution.run_after_stage_metrics(
         tmp_path,
-        run,
+        verified.plan.run,
         template.production.stage_id,
         stage,
         resolved,
-        current_stage,
+        current_stage.snapshot,
         {name: value.references for name, value in inputs.items()},
-        experiment,
+        verified.plan.experiment,
         tuple(verified_input_identity(name, value) for name, value in inputs.items()),
         measurement_paths,
         verification_paths,
@@ -367,16 +341,12 @@ def _reference_selection(
     # Verify a complete producer in a separate store so the selected bytes
     # remain absent from the workspace under test.
     documents = DocumentStore()
-    _, records = publish_producer_run(documents)
-    template = verify_run_result(records["run"], policy=POLICY, fetcher=documents.fetch)
-    run = template.plan.run.model_copy(
-        update={
-            "experiment_id": "example",
-            "run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
-            "benchmark_id": "holdout" if benchmarked else None,
-            "estimator": selected,
-        }
-    )
+    reference, _ = publish_producer_run(documents)
+    pointer = ArtifactPointer(run=reference, artifact=selected)
+    template = verify_pointer_producer(pointer, policy=POLICY, fetcher=documents.fetch)
+    run = template.plan.run
+    if benchmarked:
+        run = run.model_copy(update={"benchmark_id": "holdout"})
     relative = "model" if bundle else "weights.bin"
     output = OutputSpec(
         kind="bundle" if bundle else "file",
@@ -404,21 +374,12 @@ def _reference_selection(
     result = template.resolved_stages["train"].model_copy(
         update={"artifacts": {"model": artifact}}
     )
-    producer = VerifiedProducerRun(
-        result=template.result,
+    producer = replace(
+        template,
         plan=replace(template.plan, run=run, stages={"train": spec}),
         attempts=(attempt,),
         resolved_stages={"train": result},
     )
-    run_reference = RunFile.at(
-        sha256="c" * 64,
-        bytes=20,
-        stored_at=StoredFile(
-            snapshot=LocalStageResultSnapshotRef(workspace=root, commit="d" * 64),
-            path=f"experiments/example/runs/baseline/{run.run_id}/resolved.yaml",
-        ),
-    )
-    pointer = ArtifactPointer(run=run_reference, artifact=selected)
     return (
         RunFetcher(root, store, "https://example.com/project.git"),
         pointer,
@@ -629,9 +590,10 @@ def test_reference_selection_keeps_the_benchmark_estimator_guard(
 def test_artifact_path_requires_a_tracked_workflow(tmp_path: Path) -> None:
     """Prevent an owning helper from evicting a path before its caller uses it."""
     _workspace(tmp_path)
-    _, pointer, _, _ = _reference_selection(tmp_path)
+    reference, _ = publish_producer_run(DocumentStore())
+    selected = StageArtifactRef(stage_id="train", artifact_name="model")
     with pytest.raises(ValueError, match="active storage.workflow"):
-        artifact_access.artifact_path(pointer.run, pointer.artifact, root=tmp_path)
+        artifact_access.artifact_path(reference, selected, root=tmp_path)
 
 
 def test_native_reuse_keeps_the_existing_original_without_another_payload(

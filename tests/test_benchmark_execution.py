@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from typing import Literal
 from unittest.mock import Mock
 
 import pytest
@@ -18,8 +19,11 @@ from tests.test_verification_acceptance import (
     POLICY,
     SOURCE_REPOSITORY,
     build_benchmark_fixture,
+    build_complete_fixture,
     fetch_attempt,
     loader_ref,
+    sha256,
+    yaml_bytes,
 )
 from viper import benchmarks as selections
 from viper._cloud import (
@@ -28,9 +32,15 @@ from viper._cloud import (
     SnapshotSources,
     canonical_json_bytes,
 )
+from viper._ontology import ArtifactRef
 from viper._source import RunFetcher
 from viper._tags import edit_tags
-from viper._verification.metrics import benchmark_metric_results, benchmark_status
+from viper._verification.metrics import (
+    _BenchmarkMeasurement,
+    benchmark_metric_results,
+    benchmark_status,
+    eval_metric_receipts,
+)
 from viper._verification.plan import (
     _verify_benchmark_numerics,
     verify_run_plan_relationships,
@@ -43,7 +53,7 @@ from viper.api import (
 from viper.api import execute_benchmark as execute_benchmark_application
 from viper.artifact_values import StageArtifactRef
 from viper.benchmark import (
-    ArtifactComparisonReceipt,
+    BenchmarkMetricResult,
     BenchmarkSpec,
     MetricCriterion,
 )
@@ -112,40 +122,55 @@ def _pointer(path: str) -> PointerFile:
     )
 
 
-def _metric(
-    template: MetricVerificationReceipt, value: float
-) -> MetricVerificationReceipt:
-    """Keep both executions in agreement when varying a benchmark value."""
-    return MetricVerificationReceipt(
-        citation=template.citation,
-        production=template.production.model_copy(update={"value": value}),
-        recomputation=template.recomputation.model_copy(update={"value": value}),
-        comparator=template.comparator,
+def _measurement(path: str, value: float) -> _BenchmarkMeasurement:
+    """Keep the two benchmark sources distinguishable even when values agree."""
+    return _BenchmarkMeasurement(
+        verification=_file(path),
+        citation=ArtifactRef(digest=hashlib.sha256(path.encode()).hexdigest()),
+        value=value,
+        comparator=FloatComparator(),
         passed=True,
-        completed_at=template.completed_at,
     )
 
 
-@pytest.fixture
-def benchmark_evidence() -> tuple[
-    MetricVerificationReceipt, tuple[ArtifactComparisonReceipt, ...]
-]:
-    """Read the actual receipt and comparisons from the same candidate run."""
-    benchmark, _, store = build_benchmark_fixture(threshold=None)
-    reference = benchmark.metrics[0].candidate_verification
+def test_benchmark_uses_the_independent_value_within_tolerance() -> None:
+    """Keep the recomputed score when the workers agree within tolerance."""
+    run, store, _ = build_complete_fixture()
+    attempt = fetch_attempt(store, run.attempts[0])
+    (reference,) = attempt.metric_verification_files
     receipt = MetricVerificationReceipt.model_validate(
         parse_yaml_bytes(store.fetch(reference.stored_at))
     )
-    return receipt, benchmark.artifacts
+    comparator = FloatComparator(mode="absolute", tolerance=0.01)
+    value = receipt.production.value + 0.005
+    updated = receipt.model_copy(
+        update={
+            "comparator": comparator,
+            "recomputation": receipt.recomputation.model_copy(update={"value": value}),
+        }
+    )
+    raw = yaml_bytes(updated)
+    store.put(reference.stored_at, raw)
+    verification = reference.model_copy(
+        update={"sha256": sha256(raw), "bytes": len(raw)}
+    )
+    attempt = attempt.model_copy(update={"metric_verification_files": (verification,)})
+
+    measurements = eval_metric_receipts(
+        attempt, receipt.production.stage_id, reused=None, fetcher=store.fetch
+    )
+
+    assert measurements[receipt.production.metric_id] == _BenchmarkMeasurement(
+        verification=verification,
+        citation=receipt.citation,
+        value=value,
+        comparator=comparator,
+        passed=True,
+    )
 
 
-def test_benchmark_records_metrics_before_criteria(
-    benchmark_evidence: tuple[
-        MetricVerificationReceipt, tuple[ArtifactComparisonReceipt, ...]
-    ],
-) -> None:
+def test_benchmark_records_metrics_before_criteria() -> None:
     """Record every metric while attaching a criterion only where declared."""
-    template, artifacts = benchmark_evidence
     benchmark = BenchmarkSpec(
         benchmark_id="holdout",
         eval_id="eval",
@@ -157,12 +182,12 @@ def test_benchmark_records_metrics_before_criteria(
         ),
     )
     candidate = {
-        "loss": (_file("candidate-loss.yaml"), _metric(template, 0.2)),
-        "accuracy": (_file("candidate-accuracy.yaml"), _metric(template, 0.95)),
+        "loss": _measurement("candidate-loss.yaml", 0.2),
+        "accuracy": _measurement("candidate-accuracy.yaml", 0.95),
     }
     confirmation = {
-        "loss": (_file("confirmation-loss.yaml"), _metric(template, 0.2)),
-        "accuracy": (_file("confirmation-accuracy.yaml"), _metric(template, 0.95)),
+        "loss": _measurement("confirmation-loss.yaml", 0.2),
+        "accuracy": _measurement("confirmation-accuracy.yaml", 0.95),
     }
 
     metrics = benchmark_metric_results(benchmark, candidate, confirmation)
@@ -171,23 +196,16 @@ def test_benchmark_records_metrics_before_criteria(
     assert metrics[0].criterion is None
     assert metrics[1].criterion is not None
     assert metrics[1].meets_criterion
-    assert (
-        benchmark_status(
-            benchmark,
-            artifacts,
-            metrics,
-        )
-        == "passed"
-    )
+    for row in metrics:
+        assert row.candidate_citation == candidate[row.metric_id].citation
+        assert row.confirmation_citation == confirmation[row.metric_id].citation
+        assert row.candidate_verification == candidate[row.metric_id].verification
+        assert row.confirmation_verification == confirmation[row.metric_id].verification
+    assert benchmark_status(benchmark, (), metrics) == "passed"
 
 
-def test_benchmark_status_covers_verified_and_failed_results(
-    benchmark_evidence: tuple[
-        MetricVerificationReceipt, tuple[ArtifactComparisonReceipt, ...]
-    ],
-) -> None:
+def test_benchmark_status_covers_verified_and_failed_results() -> None:
     """Separate criterion-free verification from threshold or parity failure."""
-    template, artifacts = benchmark_evidence
     test = _pointer("inputs/datasets/holdout/test.pointer.yaml")
     splits = {"split": _pointer("inputs/benchmarks/holdout/split.pointer.yaml")}
     verified = BenchmarkSpec(
@@ -198,10 +216,10 @@ def test_benchmark_status_covers_verified_and_failed_results(
         metric_ids=("accuracy",),
     )
     files = {
-        "accuracy": (_file("accuracy.yaml"), _metric(template, 0.95)),
+        "accuracy": _measurement("accuracy.yaml", 0.95),
     }
     metrics = benchmark_metric_results(verified, files, files)
-    assert benchmark_status(verified, artifacts, metrics) == "verified"
+    assert benchmark_status(verified, (), metrics) == "verified"
 
     threshold = verified.model_copy(
         update={
@@ -215,14 +233,15 @@ def test_benchmark_status_covers_verified_and_failed_results(
         }
     )
     failed_threshold = benchmark_metric_results(threshold, files, files)
-    assert benchmark_status(threshold, artifacts, failed_threshold) == "failed"
+    assert benchmark_status(threshold, (), failed_threshold) == "failed"
 
     mismatch = benchmark_metric_results(
         verified,
         files,
-        {"accuracy": (_file("confirmation.yaml"), _metric(template, 0.94))},
+        {"accuracy": _measurement("confirmation.yaml", 0.94)},
     )
-    assert benchmark_status(verified, artifacts, mismatch) == "failed"
+    assert (mismatch[0].candidate_value, mismatch[0].confirmation_value) == (0.95, 0.94)
+    assert benchmark_status(verified, (), mismatch) == "failed"
 
 
 def test_api_returns_the_verified_benchmark_result(
@@ -488,15 +507,13 @@ def test_benchmark_rejects_changed_confirmation_after_stage_verification() -> No
         )
 
 
+@pytest.mark.parametrize("side", ("candidate", "confirmation"))
 @pytest.mark.parametrize("change", ("failed", "comparator", "missing"))
 def test_benchmark_metric_results_require_consistent_evidence(
     change: str,
-    benchmark_evidence: tuple[
-        MetricVerificationReceipt, tuple[ArtifactComparisonReceipt, ...]
-    ],
+    side: str,
 ) -> None:
-    """Reject failed, incompatible, or missing metric verification evidence."""
-    template, _ = benchmark_evidence
+    """Reject failed, incompatible, or missing evidence on either side."""
     spec = BenchmarkSpec(
         benchmark_id="holdout",
         eval_id="eval",
@@ -504,17 +521,18 @@ def test_benchmark_metric_results_require_consistent_evidence(
         splits={"split": _pointer("inputs/benchmarks/holdout/split.pointer.yaml")},
         metric_ids=("loss",),
     )
-    candidate = {"loss": (_file("candidate.yaml"), _metric(template, 0.2))}
-    receipt = _metric(template, 0.2)
+    candidate = {"loss": _measurement("candidate.yaml", 0.2)}
+    confirmation = {"loss": _measurement("confirmation.yaml", 0.2)}
+    changed = candidate if side == "candidate" else confirmation
     if change == "failed":
-        receipt = receipt.model_copy(update={"passed": False})
+        changed["loss"] = replace(changed["loss"], passed=False)
     elif change == "comparator":
-        receipt = receipt.model_copy(
-            update={"comparator": FloatComparator(mode="absolute", tolerance=0.1)}
+        changed["loss"] = replace(
+            changed["loss"], comparator=FloatComparator(mode="absolute", tolerance=0.1)
         )
-    confirmation = (
-        {} if change == "missing" else {"loss": (_file("confirmation.yaml"), receipt)}
-    )
+    else:
+        del changed["loss"]
+
     with pytest.raises(VerificationError, match="benchmark.metrics"):
         benchmark_metric_results(spec, candidate, confirmation)
 
@@ -889,33 +907,40 @@ def test_catalog_refresh_requires_registered_terminal_original(
     "comparison,candidate,confirmation,expected",
     [
         ("ge", 3.0, 3.0, True),
+        ("ge", 4.0, 3.0, True),
         ("ge", 4.0, 2.0, False),
         ("ge", 2.0, 4.0, False),
         ("le", 3.0, 3.0, True),
+        ("le", 2.0, 3.0, True),
         ("le", 2.0, 4.0, False),
         ("le", 4.0, 2.0, False),
     ],
 )
 def test_threshold_uses_both_runs(
-    comparison: str,
+    comparison: Literal["ge", "le"],
     candidate: float,
     confirmation: float,
     expected: bool,
 ) -> None:
     """Exercise both inclusive bounds while separating parity and threshold checks."""
-    result, _, _ = build_benchmark_fixture()
-    row = result.metrics[0]
-    payload = row.model_dump()
-    payload.update(
-        candidate_value=candidate,
-        confirmation_value=confirmation,
-        criterion={
-            "metric_id": row.metric_id,
-            "comparison": comparison,
-            "threshold": 3.0,
-        },
-    )
-    assert type(row).model_validate(payload).meets_criterion == expected
-    payload["criterion"]["metric_id"] = "other"
+    first = _measurement("candidate.yaml", candidate)
+    second = _measurement("confirmation.yaml", confirmation)
+
+    def result(criterion_metric: str) -> BenchmarkMetricResult:
+        return BenchmarkMetricResult(
+            metric_id="score",
+            candidate_citation=first.citation,
+            confirmation_citation=second.citation,
+            candidate_verification=first.verification,
+            confirmation_verification=second.verification,
+            candidate_value=candidate,
+            confirmation_value=confirmation,
+            matched=candidate == confirmation,
+            criterion=MetricCriterion(
+                metric_id=criterion_metric, comparison=comparison, threshold=3.0
+            ),
+        )
+
+    assert result("score").meets_criterion == expected
     with pytest.raises(ValidationError, match="different metric"):
-        type(row).model_validate(payload)
+        result("other")

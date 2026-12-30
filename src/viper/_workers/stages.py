@@ -55,6 +55,7 @@ from ..serialization import (
 from ..stages import (
     ComputationApplication,
     ComputationApplicationUnion,
+    EvalApplication,
     StageContext,
     StageContextBinding,
     StageInvocationReceipt,
@@ -501,11 +502,11 @@ def main(argv: list[str] | None = None) -> int:
                             function(context)
                     require_stage_measurements(
                         binding.stage_id,
-                        stage,
                         {
                             name: sink._position if sink.path.is_file() else 0
                             for name, sink in sinks.items()
                         },
+                        is_evaluation=isinstance(stage, EvalApplication),
                     )
             finally:
                 if observer is not None:
