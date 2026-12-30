@@ -31,7 +31,6 @@ from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_clo
 from tests.test_verification_acceptance import (
     POLICY,
     build_complete_fixture,
-    fetch_attempt,
     publish_producer_run,
 )
 from viper import Artifact, artifact, metrics, ontology
@@ -73,7 +72,6 @@ from viper.evidence import (
 from viper.execution._offload_worker import drain_once
 from viper.execution.errors import RunError
 from viper.execution.results import RunExecutionResult
-from viper.experiments import ExperimentSpec
 from viper.outputs import OutputSpec
 from viper.references import (
     GitFileRef,
@@ -88,7 +86,6 @@ from viper.references import (
     is_local_file,
     resolve_snapshot_file_ref,
     snapshot_location,
-    storage_file,
 )
 from viper.roles import DataRole
 from viper.runs import RunPlan
@@ -260,30 +257,12 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
 ) -> None:
     """Use the exact saved artifact members in both independent metric invocations."""
     record, documents, _ = build_complete_fixture()
-    attempt = fetch_attempt(documents, record.attempts[0])
+    verified = verify_run_result(record, policy=POLICY, fetcher=documents.fetch)
+    attempt = verified.attempts[0]
     template = MetricVerificationReceipt.model_validate(
         parse_yaml_bytes(
             documents.fetch(attempt.metric_verification_files[0].stored_at)
         )
-    )
-    run = RunPlan.model_validate(
-        parse_yaml_bytes(documents.fetch(record.spec.stored_at))
-    )
-    experiment = ExperimentSpec.model_validate(
-        parse_yaml_bytes(
-            documents.fetch(
-                storage_file(
-                    record.spec.stored_at, f"experiments/{run.experiment_id}/spec.yaml"
-                )
-            )
-        )
-    )
-    verified = verify_run_result(
-        record,
-        policy=VerificationPolicy(
-            trusted_source_repositories=frozenset({str(run.source.repository)})
-        ),
-        fetcher=documents.fetch,
     )
     stage = verified.plan.stages[template.production.stage_id]
     resolved = verified.resolved_stages[template.production.stage_id]
@@ -315,13 +294,13 @@ def test_post_stage_metrics_receive_exact_immutable_dependencies(
     verification_paths = []
     metric_execution.run_after_stage_metrics(
         tmp_path,
-        run,
+        verified.plan.run,
         template.production.stage_id,
         stage,
         resolved,
-        current_stage,
+        current_stage.snapshot,
         {name: value.references for name, value in inputs.items()},
-        experiment,
+        verified.plan.experiment,
         tuple(verified_input_identity(name, value) for name, value in inputs.items()),
         measurement_paths,
         verification_paths,

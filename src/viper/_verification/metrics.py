@@ -25,7 +25,6 @@ from ..ids import InputName, StageId
 from ..metrics import (
     FloatComparator,
     MetricDependency,
-    MetricSpec,
     RecordedMetric,
     ResolvedMetricDependency,
     compare_metric_values,
@@ -44,13 +43,13 @@ from .runtime import verify_process_startup
 
 
 def resolve_metric_dependencies(
-    metric: MetricSpec,
+    dependencies: tuple[MetricDependency, ...],
     select: Callable[[MetricDependency], tuple[ResolvedFileRef, ...]],
 ) -> tuple[ResolvedMetricDependency, ...]:
     """Bind the declared dependencies in order to caller-selected exact files."""
     return tuple(
         ResolvedMetricDependency(dependency=dependency, files=select(dependency))
-        for dependency in metric.dependencies
+        for dependency in dependencies
     )
 
 
@@ -302,7 +301,9 @@ def verify_recomputed_metrics(
                     )
                 return selected.references
 
-            expected_dependencies = resolve_metric_dependencies(metric, select)
+            expected_dependencies = resolve_metric_dependencies(
+                metric.dependencies, select
+            )
             if receipt.production.dependencies != expected_dependencies:
                 raise VerificationError(
                     f"metric {metric_id!r} dependency references differ"

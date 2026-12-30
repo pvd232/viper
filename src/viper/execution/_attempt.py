@@ -913,7 +913,7 @@ def execute_attempt(
                         stage_reference.stage_id,
                         stage,
                         resolved,
-                        resolved_stage_ref,
+                        resolved_stage_ref.snapshot,
                         producer_input_references,
                         experiment,
                         reuse_input_identities,
