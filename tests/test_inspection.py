@@ -124,7 +124,7 @@ def _run(stage_raw: bytes, *, seed: int) -> RunPlan:
             ],
             "estimator": {
                 "stage_id": "download",
-                "artifact_name": "model",
+                "artifact_name": "dataset",
             },
         }
     )
@@ -145,8 +145,16 @@ def _write_plan(root: Path, *, seed: int) -> Path:
 
 def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
     """Build the connected verified value used by inspection unit tests."""
-    run = RunPlan.model_validate(parse_yaml_bytes(run_path.read_bytes()))
-    stage = load_stage_spec(root / RUN_ROOT / "stages/download/spec.yaml")
+    raw = run_path.read_bytes()
+    run = RunPlan.model_validate(parse_yaml_bytes(raw))
+    (stage_ref,) = run.stages
+    stage_path = root / stage_ref.spec
+    plan_path = run_path.relative_to(root).as_posix()
+    files = ArtifactStore(root).resolved_files(
+        {plan_path: raw, stage_ref.spec: stage_path.read_bytes()}
+    )
+    saved_plan = next(file for file in files if file.stored_at.path == plan_path)
+    stage = load_stage_spec(stage_path)
     # Both sides of a seed comparison share the same immutable attempt.
     completed = datetime(2026, 8, 22, tzinfo=UTC)
     snapshot = HuggingFaceStageResultSnapshotRef(
@@ -181,17 +189,7 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
     )
     attempt_raw = serialize_document(attempt)
     resolved_run = RunResult(
-        spec=PlanFile.at(
-            sha256="b" * 64,
-            bytes=1,
-            stored_at=GitFileRef.model_validate(
-                {
-                    "repository": "https://github.com/example/project",
-                    "commit": COMMIT,
-                    "path": f"{RUN_ROOT}/spec.yaml",
-                }
-            ),
-        ),
+        spec=PlanFile.from_file(saved_plan),
         status="succeeded",
         attempts=(
             AttemptFile.at(
@@ -226,7 +224,7 @@ def _verified_result(root: Path, run_path: Path) -> VerifiedRunResult:
                 config_digests={},
             ),
             benchmark=None,
-            stages={run.stages[0].stage_id: stage},
+            stages={stage_ref.stage_id: stage},
         ),
         attempts=(attempt,),
         resolved_stages={},
@@ -362,16 +360,39 @@ def test_compare_runs_reports_verified_evidence_changes(tmp_path: Path) -> None:
     """Return the exact connected-evidence change between two verified runs."""
     left_root = tmp_path / "left"
     right_root = tmp_path / "right"
-    left = _verified_result(left_root, _write_plan(left_root, seed=42))
-    right = _verified_result(right_root, _write_plan(right_root, seed=43))
+    left_path = _write_plan(left_root, seed=42)
+    right_path = _write_plan(right_root, seed=43)
+    left = _verified_result(left_root, left_path)
+    right = _verified_result(right_root, right_path)
 
     result = compare_runs(left, right)
 
     assert result.identical is False
-    # The experiment declares the seed that the run records.
+    # The new seed changes both the run document and its containing snapshot.
+    left_file = left.result.spec.stored_at
+    right_file = right.result.spec.stored_at
+    assert isinstance(left_file, StoredFile) and isinstance(right_file, StoredFile)
+    assert isinstance(left_file.snapshot, LocalStageResultSnapshotRef)
+    assert isinstance(right_file.snapshot, LocalStageResultSnapshotRef)
+    assert left_file.snapshot.commit != right_file.snapshot.commit
     assert [(change.path, change.left, change.right) for change in result.changes] == [
         ("experiment_spec.replicates[0][1]", 42, 43),
         ("run_spec.seed", 42, 43),
+        (
+            "terminal_run.spec.sha256",
+            hashlib.sha256(left_path.read_bytes()).hexdigest(),
+            hashlib.sha256(right_path.read_bytes()).hexdigest(),
+        ),
+        (
+            "terminal_run.spec.stored_at.snapshot.commit",
+            left_file.snapshot.commit,
+            right_file.snapshot.commit,
+        ),
+        (
+            "terminal_run.spec.stored_at.snapshot.workspace",
+            str(left_root),
+            str(right_root),
+        ),
     ]
 
 
@@ -755,7 +776,6 @@ def test_catalog_register_run_rejects_unknown_schema(
 
 def test_catalog_rejects_unrelated_schema_and_read_creation(tmp_path: Path) -> None:
     """Keep absent and unsupported databases untouched by catalog queries."""
-    source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
     index = Catalog(tmp_path)
     for read in (index.runs, index.benchmarks):
         with pytest.raises(FileNotFoundError):
@@ -763,6 +783,7 @@ def test_catalog_rejects_unrelated_schema_and_read_creation(tmp_path: Path) -> N
     assert not index.path.parent.exists()
 
     index.path.parent.mkdir()
+    source = _catalog_source(_verified_result(tmp_path, _write_plan(tmp_path, seed=42)))
     with closing(sqlite3.connect(index.path)) as connection, connection:
         connection.execute("CREATE TABLE unrelated (value TEXT)")
         connection.execute("INSERT INTO unrelated VALUES ('preserve')")
