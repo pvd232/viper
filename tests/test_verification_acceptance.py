@@ -170,7 +170,6 @@ from viper.serialization import (
     serialize_document,
 )
 from viper.stages import (
-    ComputationApplication,
     ComputationApplicationUnion,
     ComputationResult,
     DownloadApplication,
@@ -201,6 +200,7 @@ ARTIFACT_REPOSITORY = "example/viper-runs"
 PRODUCER_SOURCE_COMMIT = "1" * 40
 PRODUCER_PLAN_COMMIT = "2" * 40
 PRODUCER_RESULT_COMMIT = "3" * 40
+CONSUMER_RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAF"
 MAIN_SOURCE_COMMIT = "4" * 40
 MAIN_PLAN_COMMIT = "5" * 40
 MAIN_FILES_COMMIT = "6" * 40
@@ -2111,11 +2111,13 @@ def test_download_source_closure_follows_future_input_to_download_receipt() -> N
     train = verified.resolved_stages["train"]
     assert isinstance(train, ComputationResult)
     assert train.kind == "train"
+    train_spec = verified.plan.stages["train"]
+    assert isinstance(train_spec, TrainApplication)
     receipt = verification.verify_download_source_closure(
         "train",
-        cast(TrainApplication, verified.plan.stages["train"]),
-        run=verified.plan.run,
+        run_id=verified.plan.run.run_id,
         attempt_id=attempt.attempt_id,
+        declared_inputs=train_spec.inputs,
         resolved_inputs=train.inputs,
         stage_specs=verified.plan.stages,
         completed_stages={stage.stage_id: stage for stage in attempt.resolved_stages},
@@ -2126,6 +2128,7 @@ def test_download_source_closure_follows_future_input_to_download_receipt() -> N
 
     assert tuple(receipt.roots) == ("training_dataset",)
     root = receipt.roots["training_dataset"][0]
+    assert root.run_id == verified.plan.run.run_id
     assert root.stage_id == "download"
     assert root.input_name == "dataset"
     assert root.body.sha256 == sha256(records["dataset"])
@@ -2217,42 +2220,24 @@ def test_download_roots_keep_distinct_stage_receipts_with_shared_ids() -> None:
     assert len(receipt.roots["dataset"]) == 2
 
 
-def _consumer_run(stage_id: str, stage: ComputationApplication) -> RunPlan:
-    """Freeze the consumer declaration independently of its upstream run."""
-    return make_run(
-        experiment_id="example",
-        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAF",
-        source_commit=MAIN_SOURCE_COMMIT,
-        plan_commit=MAIN_PLAN_COMMIT,
-        stage_specs=[(stage_id, stage)],
-        estimator_stage_id=stage_id,
-    )
-
-
 def test_download_source_closure_rejects_external_input() -> None:
     """Reject a local input even when its bytes were captured immutably."""
-    stage = build_application(
-        "train",
-        outputs=(keys.MODEL,),
-        inputs={
-            "training_dataset": ExternalInputRef(
-                source="inputs/raw/dataset.bin",
-                data_role=DataRole.TRAIN,
-            )
-        },
+    declared = ExternalInputRef(
+        source="inputs/raw/dataset.bin",
+        data_role=DataRole.TRAIN,
     )
     resolved = ResolvedExternalInputRef(
-        source="inputs/raw/dataset.bin",
-        file=SnapshotFileRef(path="inputs/raw/dataset.bin", sha256="a" * 64, bytes=1),
-        data_role=DataRole.TRAIN,
+        source=declared.source,
+        file=SnapshotFileRef(path=declared.source, sha256="a" * 64, bytes=1),
+        data_role=declared.data_role,
     )
 
     with pytest.raises(VerificationError, match="external local file"):
         verification.verify_download_source_closure(
             "train",
-            stage,
-            run=_consumer_run("train", stage),
+            run_id=CONSUMER_RUN_ID,
             attempt_id=1,
+            declared_inputs={"training_dataset": declared},
             resolved_inputs={"training_dataset": resolved},
             stage_specs={},
             completed_stages={},
@@ -2297,16 +2282,10 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
         (f".viper/pointers/{producer_run.sha256}/train/{keys.MODEL}.pointer.yaml"),
         pointer,
     )
-    stage = build_application(
-        "consumer",
-        outputs=(keys.MODEL,),
-        inputs={
-            "prior": StoredInputRef(
-                pointer=resolved,
-                path="inputs/prior.bin",
-                data_role=DataRole.TRAIN,
-            )
-        },
+    declared = StoredInputRef(
+        pointer=resolved,
+        path="inputs/prior.bin",
+        data_role=DataRole.TRAIN,
     )
     fetched_paths: list[str] = []
 
@@ -2318,9 +2297,9 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
 
     receipt = verification.verify_download_source_closure(
         "consumer",
-        stage,
-        run=_consumer_run("consumer", stage),
+        run_id=CONSUMER_RUN_ID,
         attempt_id=1,
+        declared_inputs={"prior": declared},
         resolved_inputs={
             "prior": ResolvedProducerInputRef(
                 producer=fetch_attempt(
@@ -2337,7 +2316,14 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
         fetcher=observe_fetch,
     )
 
+    assert any(
+        edge.relation == "stored"
+        and edge.source
+        == f"run:{CONSUMER_RUN_ID}/attempt:1/stage:consumer/receipt:current/input:prior"
+        for edge in receipt.edges
+    )
     root = receipt.roots["prior"][0]
+    assert root.stage_receipt == records["dataset_ref"]
     assert root.stage_id == "download"
     assert root.input_name == "dataset"
     assert fetched_paths
@@ -2441,9 +2427,6 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         bytes=len(reuse_raw),
         stored_at=reuse_location,
     )
-    current_run = verified_source.plan.run.model_copy(
-        update={"run_id": "01ARZ3NDEKTSV4RRFFQ69G5FAC"}
-    )
     producer_spec = build_application("train", outputs=(keys.MODEL,))
     assert isinstance(source_train, ComputationResult)
     assert isinstance(source_train.completion, ExecutedStageCompletion)
@@ -2462,20 +2445,13 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         snapshot=source_stage.snapshot,
         resolved_spec=source_stage.resolved_spec,
     )
-    consumer_spec = build_application(
-        "consumer",
-        inputs={
-            "model": StageArtifactRef(
-                stage_id="train",
-                artifact_name=keys.MODEL,
-            )
-        },
-    )
     receipt = verification.verify_download_source_closure(
         "consumer",
-        consumer_spec,
-        run=current_run,
+        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAC",
         attempt_id=1,
+        declared_inputs={
+            "model": StageArtifactRef(stage_id="train", artifact_name=keys.MODEL)
+        },
         resolved_inputs={
             "model": ResolvedProducerInputRef(
                 producer=producer_reference, name=keys.MODEL
@@ -2501,7 +2477,6 @@ def test_download_source_closure_rejects_future_cycle() -> None:
         policy=POLICY,
         fetcher=store.fetch,
     )
-    template_run = verified.plan.run
     template_attempt = verified.attempts[0]
     template_stage_ref = next(
         stage for stage in template_attempt.resolved_stages if stage.stage_id == "train"
@@ -2548,22 +2523,15 @@ def test_download_source_closure_rejects_future_cycle() -> None:
         inputs={"source": ResolvedProducerInputRef(producer=stage_a_ref, name="out")},
         artifacts={"out": template_artifact},
     )
-    consumer = build_application(
-        "consumer",
-        inputs={
-            "source": StageArtifactRef(
-                stage_id="stage_a",
-                artifact_name="out",
-            )
-        },
-    )
 
     with pytest.raises(VerificationError, match="contains a cycle"):
         verification.verify_download_source_closure(
             "consumer",
-            consumer,
-            run=template_run,
+            run_id=verified.plan.run.run_id,
             attempt_id=1,
+            declared_inputs={
+                "source": StageArtifactRef(stage_id="stage_a", artifact_name="out")
+            },
             resolved_inputs={
                 "source": ResolvedProducerInputRef(producer=stage_a_ref, name="out")
             },
@@ -2623,10 +2591,6 @@ def test_download_source_closure_visits_shared_ancestry_once(
             result,
         )
         previous, output_name = stage_id, "out"
-    consumer = build_application(
-        "consumer",
-        inputs={"source": StageArtifactRef(stage_id=previous, artifact_name="out")},
-    )
     visited = 0
     node_type = verification.DownloadSourceNode
 
@@ -2640,9 +2604,11 @@ def test_download_source_closure_visits_shared_ancestry_once(
     monkeypatch.setattr(verification, "DownloadSourceNode", bounded_node)
     receipt = verification.verify_download_source_closure(
         "consumer",
-        consumer,
-        run=verified.plan.run,
+        run_id=verified.plan.run.run_id,
         attempt_id=1,
+        declared_inputs={
+            "source": StageArtifactRef(stage_id=previous, artifact_name=output_name)
+        },
         resolved_inputs={
             "source": ResolvedProducerInputRef(
                 producer=references[previous], name=output_name
@@ -4157,12 +4123,11 @@ def test_download_source_closure_shares_two_producer_branches() -> None:
             name=artifact_name,
             pointer=pointer,
         )
-    stage = build_application("consumer", inputs=inputs, outputs=(keys.MODEL,))
     receipt = verification.verify_download_source_closure(
         "consumer",
-        stage,
-        run=_consumer_run("consumer", stage),
+        run_id=CONSUMER_RUN_ID,
         attempt_id=1,
+        declared_inputs=inputs,
         resolved_inputs=resolved_inputs,
         stage_specs={},
         completed_stages={},

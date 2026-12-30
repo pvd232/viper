@@ -243,6 +243,12 @@ or process startup and retains its `DownloadSourceClosureReceipt` in the resolve
 record. The walk reads the immutable provenance receipts; payload checks belong
 to artifact verification.
 
+When calling `verify_download_source_closure()` directly, pass the consuming
+stage ID as the first argument. Use `run_id=run.run_id` and `attempt_id` to
+identify the attempt. Supply `declared_inputs=stage.inputs` from the plan and
+`resolved_inputs` from that attempt. The verifier checks that the input names
+match before tracing each binding to its source.
+
 The [download-and-training program](../../examples/download_training.py) enables
 this policy. [Declared file access](../how-to/stages.md#enforce-declared-file-access)
 is a separate stage setting that observes supported Python open calls.
