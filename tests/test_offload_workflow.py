@@ -181,20 +181,16 @@ def test_failed_batch_does_not_authorize_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Record returned batch failures even though the batch itself returns normally."""
-    _workspace(tmp_path)
-    path, terminal = batch_entry(tmp_path, "01ARZ3NDEKTSV4RRFFQ69G5FAV", "r1")
-    monkeypatch.setattr(
-        batch, "_check_batch_plan", lambda *_: (terminal.record.spec, {})
-    )
-    monkeypatch.setattr(batch, "enroll_plan_inputs", lambda *args, **kwargs: None)
-
-    def fail(*args: Any, **kwargs: Any) -> RunExecutionResult:
-        raise RunError("scientific run failed")
-
-    monkeypatch.setattr(batch, "execute_run", fail)
+    _, draft = _compiled_plan(tmp_path)
+    execute = Mock(side_effect=RunError("scientific run failed"))
+    monkeypatch.setattr(batch, "execute_run", execute)
     with workflow(tmp_path) as owner:
-        result = batch.run_many(tmp_path, (path,), _session=owner)
-        assert result.runs[0].status == "failed"
+        result = batch.run_many(tmp_path, (draft,), _session=owner)
+        execute.assert_called_once()
+        (failed,) = result.runs
+        assert failed.status == "failed"
+        assert failed.failure is not None
+        assert failed.failure.code == "execution_failed"
         assert result.publication_path == owner.operation_path
         assert load_operation(owner.operation_path).status == "running"
     assert load_operation(owner.operation_path).status == "failed"
