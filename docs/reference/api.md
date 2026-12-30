@@ -941,6 +941,15 @@ knowledge records. Journal parsing and encoding belong to publication.
 | `viper.gcs` | Google Cloud Storage provider and publish-restore probing |
 | `viper.huggingface` | Hugging Face repository provider |
 
+### Custom readers for verification
+
+The default reader in `viper.api.verify_run()` supplies verified local paths.
+Custom fetchers can return bytes for metadata. When verification reaches a
+stage artifact or a captured input, the fetcher must also implement
+`path(reference: ResolvedFileRef) -> Path`. Verify the file's digest and size
+against the reference before returning the path. Keep that file available for
+the lifetime of any returned verification evidence.
+
 ## ViperCloud
 
 Select the repository once in `viper.toml`. VIPER constructs `ViperCloud` internally

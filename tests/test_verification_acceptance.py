@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, cast
+from typing import Any, Literal, cast
 from unittest import mock
 
 import pytest
@@ -72,6 +72,7 @@ from viper.evidence import (
     MetricVerificationReceipt,
     VerificationError,
     VerifiedRunResult,
+    attempt_reuse_candidates,
     build_stage_reuse_key,
     verified_input_identity,
 )
@@ -138,7 +139,6 @@ from viper.reuse import (
     ReusedStageCompletion,
     ReusedStageFile,
     ReuseFile,
-    StageReuseKey,
     StageReuseReceipt,
 )
 from viper.roles import DataRole
@@ -197,6 +197,7 @@ from viper.workspace import (
 
 SOURCE_REPOSITORY = HttpUrl("https://github.com/example/viper-project")
 ARTIFACT_REPOSITORY = "example/viper-runs"
+PRODUCER_RUN_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAA"
 PRODUCER_SOURCE_COMMIT = "1" * 40
 PRODUCER_PLAN_COMMIT = "2" * 40
 PRODUCER_RESULT_COMMIT = "3" * 40
@@ -882,7 +883,7 @@ def publish_producer_run(
     allow_cross_origin: bool = False,
 ) -> tuple[RunFile, dict[str, Any]]:
     """Publish a complete upstream run for stored-input verification."""
-    run_root = "experiments/source_data/runs/baseline/01ARZ3NDEKTSV4RRFFQ69G5FAA"
+    run_root = f"experiments/source_data/runs/baseline/{PRODUCER_RUN_ID}"
     training_dataset_raw = b"fixed training dataset bytes"
     evaluation_dataset_raw = b"fixed evaluation dataset bytes"
     split_raw = b'{"test":[0,1]}\n'
@@ -976,7 +977,7 @@ def publish_producer_run(
     ]
     run = make_run(
         experiment_id="source_data",
-        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAA",
+        run_id=PRODUCER_RUN_ID,
         source_commit=PRODUCER_SOURCE_COMMIT,
         plan_commit=PRODUCER_PLAN_COMMIT,
         stage_specs=stage_specs,
@@ -1083,15 +1084,15 @@ def publish_producer_run(
     download_source_closure = None
     if download_rooted:
         train_input_node = (
-            "run:01ARZ3NDEKTSV4RRFFQ69G5FAA/attempt:1/"
+            f"run:{PRODUCER_RUN_ID}/attempt:1/"
             "stage:train/receipt:current/input:training_dataset"
         )
         download_output_node = (
-            "run:01ARZ3NDEKTSV4RRFFQ69G5FAA/attempt:1/stage:download/"
+            f"run:{PRODUCER_RUN_ID}/attempt:1/stage:download/"
             f"receipt:{download_stage.resolved_spec.sha256}/output:dataset"
         )
         root = VerifiedDownloadSource(
-            run_id="01ARZ3NDEKTSV4RRFFQ69G5FAA",
+            run_id=PRODUCER_RUN_ID,
             attempt_id=1,
             stage_id="download",
             stage_receipt=download_stage,
@@ -1231,6 +1232,7 @@ def build_complete_fixture(
     producer_evaluation_role: DataRole | None = None,
     plan_in_gcs: bool = False,
     external_training: bytes | None = None,
+    prior_closure: Literal["current", "legacy", "mixed"] | None = None,
 ) -> tuple[
     RunResult,
     DocumentStore,
@@ -1326,6 +1328,7 @@ def build_complete_fixture(
         },
     )
     train = TrainApplication(
+        input_roots="download" if prior_closure else "any",
         file_access="declared"
         if benchmark_enabled and unrestricted_stage != "train"
         else "unrestricted",
@@ -1597,6 +1600,25 @@ def build_complete_fixture(
         completed_at=datetime(2026, 8, 20, 21, 29, tzinfo=UTC),
         commit=MAIN_FILES_COMMIT,
     )
+    prior = ResolvedProducerInputRef(producer=build_stage, name="prior")
+    closure = None
+    if prior_closure:
+        closure = verification.verify_download_source_closure(
+            "train",
+            run_id=run.run_id,
+            attempt_id=1,
+            declared_inputs=train.inputs,
+            resolved_inputs={"prior": prior},
+            stage_specs={"build": build},
+            completed_stages={"build": build_stage},
+            completed_results={"build": resolved_build},
+            policy=POLICY,
+            fetcher=store.fetch,
+        )
+        if prior_closure != "current":
+            closure = _prior_with_split_input(
+                closure, run.run_id, mixed=prior_closure == "mixed"
+            )
     resolved_train = ComputationResult(
         kind="train",
         application=run.stages[1].resolve(run_reference.stored_at),
@@ -1608,7 +1630,8 @@ def build_complete_fixture(
             invocation=train_invocation,
             command=("python", "-m", "viper._workers.stages"),
         ),
-        inputs={"prior": ResolvedProducerInputRef(producer=build_stage, name="prior")},
+        inputs={"prior": prior},
+        download_source_closure=closure,
         artifacts={
             keys.MODEL: add_single_artifact(
                 store,
@@ -2151,6 +2174,48 @@ def test_terminal_verification_rebuilds_download_source_closure() -> None:
     assert train.download_source_closure is not None
 
 
+def _prior_with_split_input(
+    receipt: DownloadSourceClosureReceipt, run_id: str, *, mixed: bool
+) -> DownloadSourceClosureReceipt:
+    """Recreate the old build input, optionally retaining the new edge as well."""
+    alias = DownloadSourceNode(
+        node_id=f"run:{run_id}/attempt:1/stage:build/receipt:current/input:dataset",
+        kind="stage_input",
+    )
+    (stored,) = (edge for edge in receipt.edges if edge.relation == "stored")
+    edges = list(receipt.edges)
+    if not mixed:
+        edges.remove(stored)
+    edges.append(
+        DownloadSourceEdge(
+            source=alias.node_id, target=stored.target, relation="stored"
+        )
+    )
+    return DownloadSourceClosureReceipt(
+        roots=receipt.roots,
+        nodes=tuple(sorted((*receipt.nodes, alias), key=lambda node: node.node_id)),
+        edges=tuple(
+            sorted(edges, key=lambda edge: (edge.source, edge.target, edge.relation))
+        ),
+    )
+
+
+@pytest.mark.parametrize("encoding", ("current", "legacy"))
+def test_terminal_verification_accepts_complete_download_source_closure(
+    encoding: Literal["current", "legacy"],
+) -> None:
+    """Verify both exact encodings of a multi-stage stored input."""
+    run, store, _ = build_complete_fixture(prior_closure=encoding)
+    verify_run_result(run, policy=POLICY, fetcher=store.fetch)
+
+
+def test_terminal_verification_rejects_mixed_download_source_closure() -> None:
+    """Reject a graph containing both historical and current stored edges."""
+    run, store, _ = build_complete_fixture(prior_closure="mixed")
+    with pytest.raises(VerificationError, match="closure receipt differs"):
+        verify_run_result(run, policy=POLICY, fetcher=store.fetch)
+
+
 def test_terminal_verification_rejects_forged_download_source_closure() -> None:
     """Reject a retained root identity that the resolved graph cannot reproduce."""
     store = DocumentStore()
@@ -2220,6 +2285,34 @@ def test_download_roots_keep_distinct_stage_receipts_with_shared_ids() -> None:
     assert len(receipt.roots["dataset"]) == 2
 
 
+@pytest.mark.parametrize(
+    ("declared", "error"),
+    [
+        ({}, "no inputs"),
+        (
+            {"model": StageArtifactRef(stage_id="train", artifact_name=keys.MODEL)},
+            "inputs differ",
+        ),
+    ],
+)
+def test_download_source_closure_requires_matching_inputs(
+    declared: dict[str, StageArtifactRef], error: str
+) -> None:
+    """Reject empty declarations and missing bindings before tracing any inputs."""
+    with pytest.raises(VerificationError, match=error):
+        verification.verify_download_source_closure(
+            "consumer",
+            run_id=CONSUMER_RUN_ID,
+            attempt_id=1,
+            declared_inputs=declared,
+            resolved_inputs={},
+            stage_specs={},
+            completed_stages={},
+            completed_results={},
+            policy=POLICY,
+        )
+
+
 def test_download_source_closure_rejects_external_input() -> None:
     """Reject a local input even when its bytes were captured immutably."""
     declared = ExternalInputRef(
@@ -2257,7 +2350,7 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
             PRODUCER_RESULT_COMMIT,
             (
                 "experiments/source_data/runs/baseline/"
-                "01ARZ3NDEKTSV4RRFFQ69G5FAA/attempts/2/resolved.yaml"
+                f"{PRODUCER_RUN_ID}/attempts/2/resolved.yaml"
             ),
         ),
     )
@@ -2298,7 +2391,7 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
     receipt = verification.verify_download_source_closure(
         "consumer",
         run_id=CONSUMER_RUN_ID,
-        attempt_id=1,
+        attempt_id=2,
         declared_inputs={"prior": declared},
         resolved_inputs={
             "prior": ResolvedProducerInputRef(
@@ -2316,14 +2409,24 @@ def test_download_source_closure_follows_stored_input_to_producer_download() -> 
         fetcher=observe_fetch,
     )
 
+    consumer = (
+        f"run:{CONSUMER_RUN_ID}/attempt:2/stage:consumer/receipt:current/input:prior"
+    )
     assert any(
-        edge.relation == "stored"
-        and edge.source
-        == f"run:{CONSUMER_RUN_ID}/attempt:1/stage:consumer/receipt:current/input:prior"
+        edge.relation == "stored" and edge.source == consumer for edge in receipt.edges
+    )
+    (root,) = receipt.roots["prior"]
+    assert root.run_id == PRODUCER_RUN_ID
+    assert root.attempt_id == 1
+    assert root.stage_receipt == records["dataset_ref"]
+    (training_input,) = (
+        edge.target for edge in receipt.edges if edge.relation == "produced_from"
+    )
+    assert "/receipt:current/" not in training_input
+    assert any(
+        edge.source == training_input and edge.relation == "future"
         for edge in receipt.edges
     )
-    root = receipt.roots["prior"][0]
-    assert root.stage_receipt == records["dataset_ref"]
     assert root.stage_id == "download"
     assert root.input_name == "dataset"
     assert fetched_paths
@@ -2336,12 +2439,8 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
     """Follow reuse through a completed stage in a failed source run."""
     store = DocumentStore()
     source_run_ref, records = publish_producer_run(store)
-    verified_source = verify_run_result(
-        records["run"],
-        policy=POLICY,
-        fetcher=store.fetch,
-    )
-    source_attempt = verified_source.attempts[0]
+    run_root = source_run_ref.stored_at.path.removesuffix("/resolved.yaml")
+    source_attempt = fetch_attempt(store, records["run"].attempts[0])
     failed_at = source_attempt.completed_at + timedelta(minutes=1)
     failed_attempt = source_attempt.model_copy(
         update={
@@ -2357,7 +2456,7 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
     )
     failed_attempt_reference = publish_attempt(
         store,
-        run_root_path=(source_run_ref.stored_at.path.removesuffix("/resolved.yaml")),
+        run_root_path=run_root,
         attempt=failed_attempt,
         commit="6" * 40,
     )
@@ -2380,27 +2479,25 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         bytes=len(failed_run_raw),
         stored_at=failed_run_location,
     )
-    source_stage = next(
-        stage for stage in source_attempt.resolved_stages if stage.stage_id == "train"
+    verified_source = verify_run_result(failed_run, policy=POLICY, fetcher=store.fetch)
+    (candidate,) = attempt_reuse_candidates(
+        failed_run_reference, verified_source, failed_attempt.attempt_id
     )
-    source_train = verified_source.resolved_stages["train"]
+    assert candidate.key.stage_id == "train"
+    producer_spec = verified_source.plan.stages["train"]
+    assert isinstance(producer_spec, TrainApplication)
+    source_train = verified_source.attempt_stages[failed_attempt.attempt_id]["train"]
+    assert isinstance(source_train, ComputationResult)
+    assert isinstance(source_train.completion, ExecutedStageCompletion)
     source_model = source_train.artifacts[keys.MODEL]
     source_state = source_train.artifacts[keys.RESUME_STATE]
     assert isinstance(source_model, ResolvedSingleFileArtifact)
     assert isinstance(source_state, ResolvedSingleFileArtifact)
     reuse_receipt = StageReuseReceipt(
-        key=StageReuseKey(
-            stage_id="train",
-            stage_sha256="1" * 64,
-            inputs=(),
-            seed=42,
-            env_sha256="4" * 64,
-            reproducibility_sha256="5" * 64,
-            metric_sha256s=(),
-        ),
-        source_run=failed_run_reference,
-        source_attempt=failed_attempt_reference,
-        source_stage=source_stage,
+        key=candidate.key,
+        source_run=candidate.source_run,
+        source_attempt=candidate.source_attempt,
+        source_stage=candidate.source_stage,
         files=(
             ReusedStageFile(
                 artifact_name=keys.MODEL,
@@ -2413,13 +2510,15 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
                 target=source_state.file,
             ),
         ),
-        metrics=(),
+        metrics=verification.executed_reuse_metric_evidence(
+            verified_source, failed_attempt, "train", producer_spec.metric_ids
+        ),
         completed_at=datetime(2026, 8, 20, 20, 40, tzinfo=UTC),
     )
     reuse_raw = yaml_bytes(reuse_receipt)
     reuse_location = hf_file(
-        PRODUCER_RESULT_COMMIT,
-        "experiments/reuse/runs/baseline/reuse/stages/train/reuse.yaml",
+        "c" * 40,
+        f"{run_root}/stages/train/reuse.yaml",
     )
     store.put(reuse_location, reuse_raw)
     reuse_reference = ReuseFile.at(
@@ -2427,28 +2526,75 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
         bytes=len(reuse_raw),
         stored_at=reuse_location,
     )
-    producer_spec = build_application("train", outputs=(keys.MODEL,))
-    assert isinstance(source_train, ComputationResult)
-    assert isinstance(source_train.completion, ExecutedStageCompletion)
+
+    # A retry can download the same bytes again. Its receipt must not replace
+    # the original download in the reused model's provenance.
+    source_download = records["dataset_ref"]
+    retry_commit = "d" * 40
+    copy_snapshot_files(
+        store, snapshot_revision(source_download.snapshot), retry_commit
+    )
+    original = verified_source.attempt_stages[failed_attempt.attempt_id]["download"]
+    assert isinstance(original, DownloadResult)
+    retry_result = DownloadResult(
+        application=original.application,
+        env=original.env,
+        execution_context=original.execution_context,
+        artifacts=original.artifacts,
+        retrievals={
+            name: retrieval.model_copy(
+                update={
+                    "started_at": failed_at + timedelta(minutes=1),
+                    "completed_at": failed_at + timedelta(minutes=2),
+                }
+            )
+            for name, retrieval in original.retrievals.items()
+        },
+        completed_at=failed_at + timedelta(minutes=3),
+    )
+    retry_download = publish_resolved_stage(
+        store,
+        run_root_path=run_root,
+        stage_id="download",
+        snapshot_commit=retry_commit,
+        resolved_spec=retry_result,
+    )
     producer_result = ComputationResult(
         application=source_train.application,
-        completed_at=source_train.completed_at,
-        kind="build",
+        completed_at=reuse_receipt.completed_at,
+        kind=producer_spec.kind,
         completion=ReusedStageCompletion(
             receipt=reuse_reference, lockfile=source_train.completion.env.lockfile
         ),
-        inputs={},
+        inputs={
+            "training_dataset": ResolvedProducerInputRef(
+                producer=retry_download, name="dataset"
+            )
+        },
         artifacts=source_train.artifacts,
     )
-    producer_reference = StageResultRef(
-        stage_id="train",
-        snapshot=source_stage.snapshot,
-        resolved_spec=source_stage.resolved_spec,
+    target_commit = "e" * 40
+    copy_snapshot_files(
+        store, snapshot_revision(candidate.source_stage.snapshot), target_commit
     )
+    producer_reference = publish_resolved_stage(
+        store,
+        run_root_path=run_root,
+        stage_id="train",
+        snapshot_commit=target_commit,
+        resolved_spec=producer_result,
+    )
+    assert (
+        producer_reference.resolved_spec.sha256
+        != candidate.source_stage.resolved_spec.sha256
+    )
+
+    run_id = verified_source.plan.run.run_id
+    retry_id = failed_attempt.attempt_id + 1
     receipt = verification.verify_download_source_closure(
         "consumer",
-        run_id="01ARZ3NDEKTSV4RRFFQ69G5FAC",
-        attempt_id=1,
+        run_id=run_id,
+        attempt_id=retry_id,
         declared_inputs={
             "model": StageArtifactRef(stage_id="train", artifact_name=keys.MODEL)
         },
@@ -2457,15 +2603,35 @@ def test_download_source_closure_follows_failed_run_completed_stage() -> None:
                 producer=producer_reference, name=keys.MODEL
             )
         },
-        stage_specs={"train": producer_spec},
-        completed_stages={"train": producer_reference},
-        completed_results={"train": producer_result},
+        stage_specs=verified_source.plan.stages,
+        completed_stages={"download": retry_download, "train": producer_reference},
+        completed_results={"download": retry_result, "train": producer_result},
         policy=POLICY,
         fetcher=store.fetch,
     )
 
-    assert receipt.roots["model"][0].stage_id == "download"
-    assert any(edge.relation == "reuse" for edge in receipt.edges)
+    (root,) = receipt.roots["model"]
+    assert root.run_id == run_id
+    assert root.attempt_id == failed_attempt.attempt_id
+    assert root.stage_receipt == source_download
+    assert root.input_name == "dataset"
+    target = (
+        f"run:{run_id}/attempt:{retry_id}/stage:train/"
+        f"receipt:{producer_reference.resolved_spec.sha256}/output:{keys.MODEL}"
+    )
+    source = (
+        f"run:{run_id}/attempt:{failed_attempt.attempt_id}/stage:train/"
+        f"receipt:{candidate.source_stage.resolved_spec.sha256}/output:{keys.MODEL}"
+    )
+    reuse = f"reuse:{reuse_reference.sha256}"
+    assert (
+        DownloadSourceEdge(source=target, target=reuse, relation="reuse")
+        in receipt.edges
+    )
+    assert (
+        DownloadSourceEdge(source=reuse, target=source, relation="selects")
+        in receipt.edges
+    )
 
 
 def test_download_source_closure_rejects_future_cycle() -> None:
@@ -2624,6 +2790,34 @@ def test_download_source_closure_visits_shared_ancestry_once(
     assert receipt.roots["source"][0].stage_id == "download"
     assert sum(edge.relation == "produced_from" for edge in receipt.edges) == 2 * depth
     assert sum(edge.relation == "future" for edge in receipt.edges) == 2 * depth + 1
+    intermediate = {
+        edge.target for edge in receipt.edges if edge.relation == "produced_from"
+    }
+    assert intermediate == {
+        edge.source
+        for edge in receipt.edges
+        if edge.relation == "future" and "/receipt:current/" not in edge.source
+    }
+
+
+def test_snapshot_artifact_requires_verified_paths() -> None:
+    """A byte reader can verify a file but cannot supply a retained artifact path."""
+    store = DocumentStore()
+    commit = "7" * 40
+    artifact = add_single_artifact(
+        store, commit, "artifacts/data.bin", "data.bin", b"data"
+    )
+    reader = store.__call__
+    assert (
+        verification_storage.read_snapshot_file(
+            snapshot(commit), artifact.file, fetcher=reader
+        )
+        == b"data"
+    )
+    with pytest.raises(VerificationError, match=r"fetcher with path\(reference\)"):
+        verification_storage.verify_snapshot_artifact(
+            snapshot(commit), artifact, data_role=DataRole.TRAIN, fetcher=reader
+        )
 
 
 class _PathOnlyInputReader:
