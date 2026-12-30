@@ -6,7 +6,7 @@ import json
 import struct
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from typing import Any, TypeVar
+from typing import Any
 
 from ._deferred import _ontology as o
 
@@ -32,7 +32,6 @@ class Bounded:
 
 
 Scientific = Clustering | Bounded | Fraction
-_T = TypeVar("_T", bound=Scientific)
 CLUSTER_ARRAYS = ("assignments", "centers")
 CLUSTER_SCALARS = ("converged", "iterations", "inertia")
 INTERVAL_ENDPOINTS = ("lower", "upper")
@@ -177,7 +176,7 @@ def select(value: Scientific, field: str, ref: o.ArtifactRef) -> Any:
     raise KeyError(field)
 
 
-def attach(result: o.Result, value: _T) -> o.Result[_T]:
+def attach[T: Scientific](result: o.Result, value: T) -> o.Result[T]:
     """Bind a recovered payload to its authenticated occurrence and summary."""
     if result.status != "certified" or words(value) != result.fields:
         raise ValueError("scientific payload differs from the verified result")
@@ -201,7 +200,7 @@ def attach(result: o.Result, value: _T) -> o.Result[_T]:
     )
 
 
-def direct(value: _T) -> o.Result[_T]:
+def direct[T: Scientific](value: T) -> o.Result[T]:
     """Give a direct calculation the same accessors without an issued reference."""
     row = o.Result.model_construct(producer=None, fields=words(value))
     return row.model_copy(update={"_science": (None, value)})

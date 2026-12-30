@@ -175,7 +175,7 @@ computations in order and may include the next computation in progress.
 and references to earlier runs. [Tests](../../tests/test_stage_provenance.py)
 compare Python and Lean on concrete histories.
 
-### Case study — stage reuse from frozen declarations
+### Stage reuse from frozen declarations
 
 Two executions of `cluster` write the same marker file. Reversing the initial
 centers changes the certified assignments from `[0, 0, 1, 1]` to `[1, 1, 0, 0]`.

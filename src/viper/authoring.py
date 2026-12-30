@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Any, Literal, TypeVar, overload
+from typing import Annotated, Any, Literal, overload
 
 from pydantic import (
     BaseModel,
@@ -583,14 +583,11 @@ def experiment_version_id(
     return TypeAdapter(ExperimentId).validate_python(f"{base_experiment_id}_v{version}")
 
 
-_DraftT = TypeVar("_DraftT", StageDraft, VariantDraft, FactorDraft)
-
-
-def _named_drafts(
-    values: tuple[_DraftT, ...] | dict[str, _DraftT], identity: str
-) -> dict[str, _DraftT]:
+def _named_drafts[DraftT: (StageDraft, VariantDraft, FactorDraft)](
+    values: tuple[DraftT, ...] | dict[str, DraftT], identity: str
+) -> dict[str, DraftT]:
     """Index named declarations and reject duplicate names."""
-    result: dict[str, _DraftT] = {}
+    result: dict[str, DraftT] = {}
     entries = (
         values.items()
         if isinstance(values, dict)
@@ -873,7 +870,7 @@ def _freeze_input(
         destination=selected_destination if current_session() is None else None,
     )[pointer_path]
     stored = StoredInputRef(
-        pointer=PointerFile.model_validate(published.model_dump()),
+        pointer=PointerFile.from_file(published),
         path=draft.path,
         data_role=draft.data_role,
     )
@@ -1529,9 +1526,7 @@ def _save_compiled_plan(
     for path, raw in zip(paths, files.values(), strict=True):
         write_synchronized(path, raw)
     published = ArtifactStore(root).write(files)
-    reference = PlanFile.model_validate(
-        published[f"{run_root(run)}/spec.yaml"].model_dump()
-    )
+    reference = PlanFile.from_file(published[f"{run_root(run)}/spec.yaml"])
     StorageRegistry(root).register_frozen_plan(reference)
     return FrozenPlanFiles(
         run=run,

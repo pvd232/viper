@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -16,19 +15,16 @@ class WorkerError(RuntimeError):
     """Report a rejected, timed-out, or failed worker invocation."""
 
 
-_Payload = TypeVar("_Payload")
-
-
-class WorkerOutcome(BaseModel, Generic[_Payload]):
+class WorkerOutcome[Payload](BaseModel):
     """Return exactly one channel-specific success value or an error."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    value: _Payload | None = None
+    value: Payload | None = None
     error: str | None = None
 
     @model_validator(mode="after")
-    def validate_outcome(self) -> WorkerOutcome[_Payload]:
+    def validate_outcome(self) -> WorkerOutcome[Payload]:
         """Reject missing outcomes and contradictory replies before use."""
         if (self.value is None) == (self.error is None):
             raise ValueError("worker result requires one outcome")

@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, Generic, Literal, TypeVar, cast, overload
+from typing import Annotated, Any, Literal, cast, overload
 
 from pydantic import (
     AfterValidator,
@@ -81,7 +81,6 @@ MetricKind = Literal["training", "evaluation", "diagnostic"]
 
 
 MetricMode = Literal["stateful", "stateless"]
-MetricConfigT = TypeVar("MetricConfigT", bound=MetricConfig)
 
 
 class FloatComparator(ProtocolModel):
@@ -262,7 +261,7 @@ class MetricError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
-class _MetricInputs(Generic[MetricConfigT]):
+class _MetricInputs[MetricConfigT: MetricConfig]:
     """Supply read-only values and frozen config to one metric invocation."""
 
     config: MetricConfigT
@@ -288,11 +287,11 @@ class MetricDefinition:
 
 
 MetricCallable = Callable[..., float]
-Decorated = TypeVar("Decorated", bound=Callable[..., Any] | type[Any])
+DecoratedMetric = Callable[..., Any] | type[Any]
 
 
 @overload
-def metric(
+def metric[Decorated: DecoratedMetric](
     implementation: Decorated,
     /,
     *,
@@ -305,7 +304,7 @@ def metric(
 
 
 @overload
-def metric(
+def metric[Decorated: DecoratedMetric](
     *,
     specification: BooleanRates | RationalSpec | _methods.Computation | None = None,
     metric_id: MetricId | None = None,
@@ -315,7 +314,7 @@ def metric(
 ) -> Callable[[Decorated], Decorated]: ...
 
 
-def metric(
+def metric[Decorated: DecoratedMetric](
     implementation: Decorated | None = None,
     /,
     *,
@@ -387,7 +386,7 @@ def metric(
     return decorate if implementation is None else decorate(implementation)
 
 
-def _declare(
+def _declare[Decorated: DecoratedMetric](
     *,
     metric_id: MetricId | None,
     joint: JointRule | None,
@@ -431,7 +430,7 @@ def _declare(
     return decorate
 
 
-class StatefulMetric(ABC, Generic[MetricConfigT]):
+class StatefulMetric[MetricConfigT: MetricConfig](ABC):
     """Accumulate observations with update() and return a scalar from compute()."""
 
     def __init__(self) -> None:
@@ -1126,17 +1125,10 @@ class MeasurementSink:
         return measurement
 
 
-DecoratedMetricT = TypeVar(
-    "DecoratedMetricT",
-    bound=Callable[..., Any] | type[Any],
-)
-
 ObjectiveDirection = Literal["min", "max"]
 
-DecoratedMetric = Callable[..., Any] | type[Any]
 
-
-class MetricDraft(BaseModel, Generic[MetricConfigT]):
+class MetricDraft[MetricConfigT: MetricConfig](BaseModel):
     """Hold one configured metric before protocol freezing."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
@@ -1166,7 +1158,7 @@ class MetricCriterionDraft(BaseModel):
     threshold: float = Field(allow_inf_nan=False)
 
 
-def measure(
+def measure[MetricConfigT: MetricConfig](
     implementation: DecoratedMetric,
     *,
     config: MetricConfigT | None = None,

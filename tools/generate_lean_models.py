@@ -88,12 +88,12 @@ def _observation(fields: list[tuple[str, str]]) -> str:
         "Diagnostic.Roles": (
             "tuple[tuple[Symbol, Natural, Natural], ...] = Field(min_length=1)"
         ),
-        "Diagnostic.OutcomeWord": "_Outcome",
+        "Diagnostic.OutcomeWord": "Outcome",
     }
     body = "".join(f"    {name}: {annotations[kind]}\n" for name, kind in fields)
     return f'''"""{HEADER} Diagnostic.Observation."""
 
-from typing import Annotated, Generic, TypeVar
+from typing import Annotated
 
 from pydantic import Field
 
@@ -101,10 +101,9 @@ from ._schema import ProtocolModel, Symbol
 from .ids import HumanId
 
 Natural = Annotated[int, Field(strict=True, ge=0)]
-_Outcome = TypeVar("_Outcome")
 
 
-class ObservationModel(ProtocolModel, Generic[_Outcome]):
+class ObservationModel[Outcome](ProtocolModel):
     """An original worker observation with an exact outcome encoding."""
 
 {body}'''
@@ -328,7 +327,6 @@ def _ontology(
         "RunId": "RunId",
         "StageId": "StageId",
     }
-    args = {"ArtifactRef": ", Generic[S, T]", "Result": ", Generic[Producer, Fields]"}
     doc = {
         "ArtifactRef": "Select an occurrence within one immutable record.",
         "Definition": "Bind behavior to an ordered signature.",
@@ -359,7 +357,6 @@ from .ids import RunId, StageId
 
 S = TypeVar("S")
 T = TypeVar("T", default=S)
-Fields = TypeVar("Fields")
 Payload = TypeVar("Payload", default=Any)
 Position = Annotated[int, Field(strict=True, ge=0)]
 Name = Annotated[StrictStr, Field(min_length=1)]
@@ -373,8 +370,13 @@ Selector = tuple[Name | Position, ...]
         output += line + "\n"
         types[tag] = tag
     for record, fields in records:
-        public_name = "_Result" if record == "Result" else record
-        output += f"\n\nclass {public_name}(ProtocolModel{args.get(record, '')}):\n"
+        public_name = "_Result[Producer, Fields]" if record == "Result" else record
+        base = (
+            "ProtocolModel, Generic[S, T]"
+            if record == "ArtifactRef"
+            else "ProtocolModel"
+        )
+        output += f"\n\nclass {public_name}({base}):\n"
         output += f'    """{doc[record]}"""\n\n'
         if record == "Data":
             output += (
@@ -392,8 +394,6 @@ Selector = tuple[Name | Position, ...]
         """Extend a path while keeping the first source digest."""
         return ArtifactRef(digest=self.digest, selector=(*self.selector, step))
 
-
-Producer = TypeVar("Producer")
 '''
         if record == "Result":
             output += """

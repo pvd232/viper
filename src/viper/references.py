@@ -227,13 +227,12 @@ StageResultSnapshotRef = Annotated[
 CloudStageResultSnapshotRef = (
     GcsStageResultSnapshotRef | HuggingFaceStageResultSnapshotRef
 )
-_Snapshot = TypeVar("_Snapshot", bound=StageResultSnapshotRef, covariant=True)
 
 
-class StoredFile(ProtocolModel, Generic[_Snapshot]):
+class StoredFile[Snapshot: StageResultSnapshotRef](ProtocolModel):
     """Select a relative path within a pinned storage snapshot."""
 
-    snapshot: _Snapshot
+    snapshot: Snapshot
     path: RelPath
 
 
@@ -341,13 +340,16 @@ class StageResultRef(ProtocolModel):
     resolved_spec: SnapshotFileRef
 
 
-_Role = TypeVar("_Role", bound=DocumentKind)
-
-
-class Document(ResolvedFileRef[StorageRef], Generic[_Role]):
+class Document[Role: DocumentKind](ResolvedFileRef[StorageRef]):
     """Locate a file with a role fixed by its protocol slot or carried on the wire."""
 
-    kind: _Role
+    kind: Role
+
+    @classmethod
+    def from_file(cls, file: ResolvedFileRef) -> Self:
+        """Bind an untagged file to this slot and reject conflicting document roles."""
+        # Preserve an existing kind so validation cannot silently relabel a document.
+        return cls.model_validate(file.model_dump())
 
     @classmethod
     def at(cls, *, sha256: SHA256, bytes: int, stored_at: StorageRef) -> Self:
@@ -433,7 +435,9 @@ def storage_file(location: StorageRef, path: RelPath) -> StorageRef:
 @overload
 def snapshot_for(location: GitFileRef) -> GitSource: ...
 @overload
-def snapshot_for(location: StoredFile[_Snapshot]) -> _Snapshot: ...
+def snapshot_for[Snapshot: StageResultSnapshotRef](
+    location: StoredFile[Snapshot],
+) -> Snapshot: ...
 
 
 def snapshot_for(location: StorageRef) -> StageResultSnapshotRef | GitSource:
@@ -446,7 +450,9 @@ def snapshot_for(location: StorageRef) -> StageResultSnapshotRef | GitSource:
 @overload
 def snapshot_location(snapshot: GitSource, path: RelPath) -> GitFileRef: ...
 @overload
-def snapshot_location(snapshot: _Snapshot, path: RelPath) -> StoredFile[_Snapshot]: ...
+def snapshot_location[Snapshot: StageResultSnapshotRef](
+    snapshot: Snapshot, path: RelPath
+) -> StoredFile[Snapshot]: ...
 
 
 def snapshot_location(

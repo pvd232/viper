@@ -113,7 +113,7 @@ class Witness:
             raise ArithmeticError("Lean rejected CUDA enclosure or endpoint casts")
         lo, hi = np.frombuffer(trace, "<f8", 2 * n).reshape(2, n)
         low, high = np.frombuffer(trace, "<u4", 2 * n, 16 * n).reshape(2, n)
-        return lo, hi, low.view("<f4").copy(), low == high
+        return lo, hi, low.view("<f4").copy(), np.equal(low, high)
 
     def release(
         self, lo: np.ndarray, hi: np.ndarray, result: np.ndarray, screened: np.ndarray

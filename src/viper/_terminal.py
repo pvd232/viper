@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import TypeVar
 
 from pydantic import TypeAdapter, ValidationError
 from yaml import YAMLError
@@ -62,9 +61,6 @@ def terminal_reference_path(path: Path) -> Path:
     return path.with_suffix(".ref.yaml")
 
 
-_TerminalReference = TypeVar("_TerminalReference", RunFile, BenchmarkFile)
-
-
 def read_verified_bytes(fetcher: StorageFetcher, reference: ResolvedFileRef) -> bytes:
     """Retrieve one file and require its recorded byte identity."""
     try:
@@ -83,13 +79,13 @@ def _terminal_path(root: Path, path: Path) -> Path:
     return resolve_path(root, candidate.relative_to(root).as_posix(), operation="write")
 
 
-def _terminal_reference(
+def _terminal_reference[TerminalReference: (RunFile, BenchmarkFile)](
     root: Path,
     terminal: Path,
     raw: bytes,
-    reference_type: type[_TerminalReference],
+    reference_type: type[TerminalReference],
     fetcher: RunFetcher,
-) -> _TerminalReference:
+) -> TerminalReference:
     """Recover an original registered single-file terminal publication."""
     relative = terminal.relative_to(root).as_posix()
     member = snapshot_file(relative, raw)
@@ -149,12 +145,12 @@ def _terminal_reference(
     return reference
 
 
-def _terminal_bytes(
+def _terminal_bytes[TerminalReference: (RunFile, BenchmarkFile)](
     root: Path,
     terminal: Path,
-    model: type[_TerminalReference],
+    model: type[TerminalReference],
     reader: RunFetcher,
-) -> tuple[_TerminalReference, bytes]:
+) -> tuple[TerminalReference, bytes]:
     """Read the local result first, or find it in cloud discovery."""
     if terminal.is_file():
         raw = terminal.read_bytes()

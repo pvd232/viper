@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
-from typing import Generic, Literal, Protocol, TypeVar, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from . import keys
 from ._verification.attempt import (
@@ -127,26 +127,22 @@ __all__ = [
 ]
 
 
-_Key = TypeVar("_Key", bound=Hashable)
-_Proof = TypeVar("_Proof")
-
-
-class _ProofWalk(Generic[_Key, _Proof]):
+class _ProofWalk[Key: Hashable, Proof]:
     """Memoize completed recursive proofs, rejecting active dependency cycles."""
 
     def __init__(self, cycle_error: str) -> None:
         """Give this walk a distinct proof and cycle-detection scope."""
         self.cycle_error = cycle_error
-        self.completed: dict[_Key, _Proof] = {}
+        self.completed: dict[Key, Proof] = {}
         self.active: set[Hashable] = set()
 
     def walk(
         self,
-        key: _Key,
-        prove: Callable[[], _Proof],
+        key: Key,
+        prove: Callable[[], Proof],
         *,
         cycle_key: Hashable | None = None,
-    ) -> _Proof:
+    ) -> Proof:
         """Evaluate each proof once and cache successful complete results."""
         identity = key if cycle_key is None else cycle_key
         if identity in self.active:

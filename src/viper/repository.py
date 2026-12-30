@@ -400,7 +400,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "{package.replace("_", "-")}"
 version = "0.1.0"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = {json.dumps(dependencies)}
 {preview_settings}
 [project.optional-dependencies]

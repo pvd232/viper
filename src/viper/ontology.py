@@ -12,7 +12,7 @@ import json
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any, TypeVar, cast
+from typing import Any, cast
 from uuid import uuid4
 
 from pydantic import BaseModel
@@ -69,7 +69,6 @@ _TAGS: dict[str, type[ProtocolModel]] = {
     "history": History,
 }
 _KINDS = {model: tag for tag, model in _TAGS.items()}
-_A = TypeVar("_A")
 
 
 class PublicationError(RuntimeError):
@@ -178,7 +177,7 @@ def project(value: object) -> Projection:
     )
 
 
-def recover(model: type[_A], projection: Projection) -> _A:
+def recover[A](model: type[A], projection: Projection) -> A:
     """Reconstruct a protocol value through its own validators and declared order."""
     definition, concept, entries = projection
     _check(_shape(model, concept) == definition, "different projection signature")
@@ -188,10 +187,10 @@ def recover(model: type[_A], projection: Projection) -> _A:
     )
     payload = {key: value for _, key, value in entries}
     if issubclass(model, BaseModel):
-        return cast(_A, model.model_validate(payload, by_name=True))
+        return cast(A, model.model_validate(payload, by_name=True))
     if dataclasses.is_dataclass(model) and not isinstance(definition, type):
         # Trusted, in-memory planner rows only. This is never a wire decoder.
-        return cast(_A, model(**payload))
+        return cast(A, model(**payload))
     raise PublicationError("expected a checked product")
 
 
@@ -518,13 +517,13 @@ class Records:
                 raise PublicationError("unexpected selector for this source")
         return value
 
-    def read(
+    def read[A](
         self,
         ref: ArtifactRef,
-        expected: type[_A],
+        expected: type[A],
         *,
         producer: ArtifactRef | None = None,
-    ) -> _A:
+    ) -> A:
         """Read the expected record type and check the producing call when supplied."""
         value = self.resolve(ref)
         if not isinstance(value, expected):

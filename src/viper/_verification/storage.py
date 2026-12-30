@@ -6,7 +6,7 @@ import os
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol, TypeVar, cast, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
 import yaml
 
@@ -63,8 +63,6 @@ from ..serialization import document_digest, parse_yaml_bytes
 from ..storage import LocalStoreError, local_artifact_store
 from .paths import run_root
 
-_Record = TypeVar("_Record")
-
 
 class RecordResolver:
     """Read and cache saved records during a verification session.
@@ -81,12 +79,12 @@ class RecordResolver:
             tuple[ResolvedFileRef | StageResultRef | StorageRef, object], object
         ] = {}
 
-    def resolve(
+    def resolve[Record](
         self,
         reference: ResolvedFileRef | StageResultRef | StorageRef,
-        decode: Callable[[object], _Record],
+        decode: Callable[[object], Record],
         error: str,
-    ) -> _Record:
+    ) -> Record:
         """Decode the selected record; callers verify its dependencies."""
         key = (reference, decode)
         if key not in self._records:
@@ -113,7 +111,7 @@ class RecordResolver:
                 raise
             except (yaml.YAMLError, ValueError) as exc:
                 raise VerificationError(error) from exc
-        return cast(_Record, self._records[key])
+        return cast(Record, self._records[key])
 
 
 _ARTIFACT_VALIDATION_CACHE: dict[

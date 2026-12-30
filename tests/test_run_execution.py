@@ -3165,7 +3165,7 @@ def test_retry_setup_failure_releases_run_lock(tmp_path: Path) -> None:
     stored_at = failed.record.attempts[-1].stored_at
     assert is_local_file(stored_at)
     stored_attempt = ArtifactStore(root).resolve(stored_at)
-    stored_attempt.write_bytes(stored_attempt.read_bytes() + b"\n")
+    corrupt_cached_file(stored_attempt, stored_attempt.read_bytes() + b"\n")
 
     for _ in range(2):
         with pytest.raises(RunAdmissionError, match="attempt.identity") as rejected:

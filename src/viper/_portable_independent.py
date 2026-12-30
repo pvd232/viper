@@ -9,7 +9,6 @@ from __future__ import annotations
 import struct
 from fractions import Fraction
 from functools import cache
-from typing import TypeAlias
 
 from pydantic import StrictBool, StrictInt
 
@@ -17,12 +16,12 @@ from . import _portable_sharing as sharing
 from ._portable_types import ExactFields, FieldBits
 from .evidence import VerificationError
 
-_Range: TypeAlias = tuple[Fraction, Fraction]
-_Row: TypeAlias = tuple[_Range, ...]
-_Ratio: TypeAlias = tuple[StrictInt, StrictInt]
-_Decision: TypeAlias = tuple[_Ratio, _Ratio, StrictBool]
+type _Range = tuple[Fraction, Fraction]
+type _Row = tuple[_Range, ...]
+type _Ratio = tuple[StrictInt, StrictInt]
+type _Decision = tuple[_Ratio, _Ratio, StrictBool]
 # Shift, distinct bounded nodes, distinct refined nodes, per-root intervals.
-Audit: TypeAlias = tuple[StrictInt, StrictInt, StrictInt, tuple[_Decision, ...]]
+type Audit = tuple[StrictInt, StrictInt, StrictInt, tuple[_Decision, ...]]
 
 
 def block(integer: int, shift: int) -> tuple[int, int]:

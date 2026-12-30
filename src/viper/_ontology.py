@@ -16,7 +16,6 @@ from .ids import RunId, StageId
 
 S = TypeVar("S")
 T = TypeVar("T", default=S)
-Fields = TypeVar("Fields")
 Payload = TypeVar("Payload", default=Any)
 Position = Annotated[int, Field(strict=True, ge=0)]
 Name = Annotated[StrictStr, Field(min_length=1)]
@@ -46,9 +45,6 @@ class ArtifactRef(ProtocolModel, Generic[S, T]):
     def select(self, step: str | int) -> ArtifactRef[S, Any]:
         """Extend a path while keeping the first source digest."""
         return ArtifactRef(digest=self.digest, selector=(*self.selector, step))
-
-
-Producer = TypeVar("Producer")
 
 
 class Definition(ProtocolModel):
@@ -112,7 +108,7 @@ class Recording(ProtocolModel):
     )
 
 
-class _Result(ProtocolModel, Generic[Producer, Fields]):
+class _Result[Producer, Fields](ProtocolModel):
     """Index an ordered outcome by its producing call."""
 
     producer: Producer

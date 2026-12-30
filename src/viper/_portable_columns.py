@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
 from pathlib import Path
-from typing import Any, TypeAlias
+from typing import Any
 
 import numpy as np
 from pydantic import TypeAdapter
@@ -28,8 +28,8 @@ from ._portable_tree import Constant, ScalarInput
 from .evidence import VerificationError
 from .references import _FileIdentity
 
-_Array: TypeAlias = np.ndarray
-_Axis: TypeAlias = tuple[str, ...]
+type _Array = np.ndarray
+type _Axis = tuple[str, ...]
 _SCHEMA = TypeAdapter(tree.Node)
 _OPS = {"add": np.add, "sub": np.subtract, "mul": np.multiply, "div": np.divide}
 
@@ -141,7 +141,7 @@ class _Node:
     width: int = 0
 
 
-_Term: TypeAlias = int | _Node
+type _Term = int | _Node
 
 
 def _bound(x: _Term) -> int:
@@ -1065,9 +1065,9 @@ def _direct(t: tree.Node, cols: dict[str, Column], output: str) -> Program | Non
         raise ZeroDivisionError("undefined rational expression")
     zeros = None
     if t.op in ("mul", "div"):
-        mask = a == 0
+        mask = np.equal(a, 0)
         if t.op == "mul":
-            mask |= b == 0
+            mask |= np.equal(b, 0)
         if mask.any():
             zeros = mask
     call = partial(_OPS[t.op], a, b)

@@ -10,7 +10,7 @@ from collections.abc import Generator, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Generic, Literal, TypeVar
+from typing import Literal
 
 from pydantic import (
     AwareDatetime,
@@ -257,11 +257,7 @@ class BenchmarkQuery(_RunQueryContext):
     artifact_sha256: SHA256 | None = None
 
 
-ItemT = TypeVar("ItemT", bound=BaseModel)
-PageT = TypeVar("PageT", bound=BaseModel)
-
-
-class CatalogPage(BaseModel, Generic[ItemT]):
+class CatalogPage[ItemT: BaseModel](BaseModel):
     """Return one deterministic page from an exact catalog query."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -777,7 +773,7 @@ def _write_benchmark_source(
     return True
 
 
-def _payloads(
+def _payloads[ItemT: BaseModel](
     connection: sqlite3.Connection,
     table: Literal["runs", "artifacts", "measurements", "benchmarks"],
     model: type[ItemT],
@@ -840,7 +836,9 @@ def _matching_runs(
     return runs
 
 
-def _page(query: BaseModel, values: Sequence[BaseModel], model: type[PageT]) -> PageT:
+def _page[PageT: BaseModel](
+    query: BaseModel, values: Sequence[BaseModel], model: type[PageT]
+) -> PageT:
     """Build one typed page from already ordered query results."""
     offset = _cursor_offset(query)
     limit = getattr(query, "limit")

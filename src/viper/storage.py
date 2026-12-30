@@ -8,7 +8,7 @@ import tomllib
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal
 
 from pydantic import (
     Field,
@@ -92,8 +92,6 @@ from .repository import PathError, find_root, resolve_path
 from .serialization import document_digest, synchronize_directory, write_synchronized
 
 _CloudSource = ViperCloud | Callable[[], ViperCloud]
-_Record = TypeVar("_Record")
-_Terminal = TypeVar("_Terminal", RunFile, BenchmarkFile)
 
 
 class LocalStoreError(RuntimeError):
@@ -238,13 +236,13 @@ class ArtifactStore:
         """
         return _records.Records.transaction(self.registry, write=write)
 
-    def read_record(
+    def read_record[Record](
         self,
         ref: _records.ArtifactRef,
-        expected: type[_Record],
+        expected: type[Record],
         *,
         producer: _records.ArtifactRef | None = None,
-    ) -> _Record:
+    ) -> Record:
         """Authenticate a record's type and optional producer in one read.
 
         Use metrics.load(ref) to recover a measurement and its numerical evidence.
@@ -303,9 +301,9 @@ class ArtifactStore:
             self._discovery_clients = tuple(clients)
         return self._discovery_clients
 
-    def discover_terminal(
-        self, path: RelPath, model: type[_Terminal]
-    ) -> _Terminal | None:
+    def discover_terminal[Terminal: (RunFile, BenchmarkFile)](
+        self, path: RelPath, model: type[Terminal]
+    ) -> Terminal | None:
         """Find the original reference for a run or benchmark result."""
         if terminal_type(path) is not model:
             raise VerificationError("discovery terminal path is invalid")

@@ -1717,6 +1717,9 @@ def test_document_role_is_part_of_the_slot() -> None:
         bytes=7,
     )
     plan = PlanFile.model_validate(raw)
+    assert PlanFile.from_file(ResolvedFileRef.model_validate(raw)) == plan
+    with pytest.raises(ValidationError):
+        RunFile.from_file(plan)
     assert ReferenceDocument.model_validate(plan.model_dump()).kind == "run_spec"
     with pytest.raises(ValueError):
         RunFile.model_validate(plan.model_dump())

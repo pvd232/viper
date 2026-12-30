@@ -307,6 +307,9 @@ def test_benchmark_reuses_verified_execution(
         return store.fetch(location)
 
     store.registry_store = ArtifactStore(tmp_path)
+    # The benchmark publishes local records, but the two attempts' artifact
+    # files still live in the fixture store.
+    monkeypatch.setattr(fetch, "path", store.path, raising=False)
     monkeypatch.setattr(fetch, "metric_records", store.metric_records, raising=False)
     monkeypatch.setattr(
         fetch, "list_snapshot_files", store.list_snapshot_files, raising=False
