@@ -8,10 +8,7 @@ public verifier against valid chains and deliberately broken relationships.
 from __future__ import annotations
 
 import hashlib
-import sqlite3
 import unittest
-from collections.abc import Generator
-from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -25,6 +22,7 @@ import yaml
 from pydantic import HttpUrl, TypeAdapter
 
 from tests.fixtures import (
+    DocumentStore,
     builtin_http,
     config_type_ref,
     config_type_source,
@@ -39,13 +37,12 @@ from tests.fixtures import (
     startup_receipt,
     verification_policy,
 )
-from viper import _metric_records, config, keys, metrics, ontology, verification
+from viper import _metric_records, config, keys, metrics, verification
 from viper import config as current_config
 from viper._measurement import (
     citations,
     metric_evidence,
     metric_evidence_path,
-    metric_snapshot,
 )
 from viper._verification import storage as verification_storage
 from viper._verification.attempt import (
@@ -73,7 +70,6 @@ from viper.evidence import (
     MetricExecutionReceipt,
     MetricVerificationReceipt,
     VerificationError,
-    VerificationPolicy,
     VerifiedRunResult,
     build_stage_reuse_key,
     verified_input_identity,
@@ -134,7 +130,6 @@ from viper.references import (
     StorageRef,
     StoredFile,
     is_gcs_file,
-    snapshot_for,
 )
 from viper.reuse import (
     ExecutedStageCompletion,
@@ -269,98 +264,6 @@ def resume_state_bytes() -> bytes:
 def sha256(raw: bytes) -> str:
     """Return the SHA-256 identity of stored bytes."""
     return hashlib.sha256(raw).hexdigest()
-
-
-class DocumentStore:
-    """Store immutable test documents by their complete storage identity."""
-
-    def __init__(self) -> None:
-        """Initialize an empty in-memory document store."""
-        self.documents: dict[tuple[str, str, str, str, str], bytes] = {}
-        self.registry_store: ArtifactStore | None = None
-
-    @staticmethod
-    def key(location: StorageRef) -> tuple[str, str, str, str, str]:
-        """Return the immutable storage identity used as the document key."""
-        snapshot = snapshot_for(location)
-        if isinstance(snapshot, LocalStageResultSnapshotRef):
-            return (
-                snapshot.kind,
-                snapshot.store,
-                snapshot.commit,
-                location.path,
-                "",
-            )
-        if isinstance(snapshot, GcsStageResultSnapshotRef):
-            return (
-                snapshot.kind,
-                f"{snapshot.owner}/{snapshot.workspace}",
-                snapshot.revision,
-                location.path,
-                "",
-            )
-        return (
-            snapshot.kind,
-            str(snapshot.repository),
-            snapshot.commit,
-            location.path,
-            getattr(snapshot, "repo_type", ""),
-        )
-
-    def put(self, location: StorageRef, raw: bytes) -> None:
-        """Store exact bytes at one immutable location."""
-        self.documents[self.key(location)] = raw
-
-    @property
-    def fetch(self) -> DocumentStore:
-        """Expose both the file reader and the sealed metric evidence reader."""
-        return self
-
-    @contextmanager
-    def metric_records(
-        self, refs: tuple[ontology.ArtifactRef, ...], location: StoredFile
-    ) -> Generator[ontology.Records]:
-        """Recover the exact ordered evidence beside this measurement stream."""
-        evidence = location.model_copy(
-            update={"path": metric_evidence_path(location.path)}
-        )
-        raw = self.fetch(evidence)
-        with closing(sqlite3.connect(":memory:")) as db:
-            records = metric_snapshot(db, raw)
-            if metric_evidence(records, refs) != raw:
-                raise ontology.PublicationError(
-                    "different metric evidence or publication order"
-                )
-            yield records
-            if self.registry_store is not None:
-                with self.registry_store.transaction(write=True) as destination:
-                    destination.retain(db)
-
-    def __call__(self, location: StorageRef) -> bytes:
-        """Retrieve exact bytes from one immutable location."""
-        return self.documents[self.key(location)]
-
-    def read_executable_source(
-        self, location: GitFileRef, policy: VerificationPolicy
-    ) -> bytes:
-        """Model a trusted Git reader for synthetic fixture source files."""
-        assert policy.permits_source(location.repository)
-        return self.fetch(location)
-
-    def list_snapshot_files(
-        self,
-        snapshot: HuggingFaceStageResultSnapshotRef | LocalStageResultSnapshotRef,
-    ) -> tuple[str, ...]:
-        """List every file stored in one simulated immutable snapshot."""
-        if isinstance(snapshot, LocalStageResultSnapshotRef):
-            prefix = (snapshot.kind, snapshot.store, snapshot.commit)
-        else:
-            prefix = (
-                snapshot.kind,
-                snapshot.repository,
-                snapshot.commit,
-            )
-        return tuple(sorted(key[3] for key in self.documents if key[:3] == prefix))
 
 
 def git_file(commit: str, path: str) -> GitFileRef:
@@ -2750,13 +2653,11 @@ class _PathOnlyInputReader:
         return VerifiedObjectCache.verify_path(reference, self.local_path)
 
 
-@pytest.mark.parametrize("path_backed", [False, True])
+@pytest.mark.parametrize("path_only", [False, True])
 def test_external_input_identity_survives_execution(
-    tmp_path: Path, path_backed: bool
+    tmp_path: Path, path_only: bool
 ) -> None:
     """Accept captured bytes when plan, receipt path, and snapshot agree."""
-    run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
-    attempt_id = 1
     stage_id = "train"
     source = "inputs/raw/original.bin"
     declared = ExternalInputRef(source=source, data_role=DataRole.TRAIN)
@@ -2771,55 +2672,46 @@ def test_external_input_identity_survives_execution(
         sha256=sha256(raw),
         bytes=len(raw),
     )
-    resolved = ComputationResult.model_construct(
-        kind="train",
-        inputs={
-            "dataset": ResolvedExternalInputRef(
-                source=source,
-                file=captured,
-                data_role=DataRole.TRAIN,
-            )
-        },
+    resolved = ResolvedExternalInputRef(
+        source=source,
+        file=captured,
+        data_role=DataRole.TRAIN,
     )
+
     store = DocumentStore()
     snapshot_commit = "7" * 40
     store.put(hf_file(snapshot_commit, captured_path), raw)
     local_path = tmp_path / "dataset.bin"
     local_path.write_bytes(raw)
-    fetcher = _PathOnlyInputReader(local_path) if path_backed else store.fetch
+    fetcher = _PathOnlyInputReader(local_path) if path_only else store.fetch
 
     verified = verify_external_inputs(
-        RunAttempt.model_construct(attempt_id=attempt_id),
-        RunPlan.model_construct(run_id=run_id),
-        stage_id,
-        resolved,
-        TrainApplication.model_construct(inputs={"dataset": declared}),
         StageResultRef.model_construct(
             stage_id=stage_id, snapshot=snapshot(snapshot_commit)
         ),
+        declared_inputs={"dataset": declared},
+        resolved_inputs={"dataset": resolved},
         fetcher=fetcher,
     )
-    assert verified["dataset"].files[0].reference == captured
-    resolved_input = resolved.inputs["dataset"]
-    assert isinstance(resolved_input, ResolvedExternalInputRef)
-    assert resolved_input.source == source
-    file = verified["dataset"].files[0]
-    if path_backed:
+    result = verified["dataset"]
+
+    assert isinstance(result.artifact, ResolvedSingleFileArtifact)
+    assert result.artifact.relative_path == source
+    assert result.data_role == DataRole.TRAIN
+    assert result.references[0].stored_at == hf_file(snapshot_commit, captured_path)
+
+    file = result.files[0]
+    assert file.reference == captured
+    assert file.local_path.read_bytes() == raw
+    if path_only:
         assert file.local_path == local_path
-        assert file.content is None
-    else:
-        assert file.local_path is None
-        assert file.content == raw
-    assert store.fetch(hf_file(snapshot_commit, captured_path)) == raw
 
 
-@pytest.mark.parametrize("path_backed", [False, True])
+@pytest.mark.parametrize("path_only", [False, True])
 def test_external_input_identity_rejects_tampering(
-    tmp_path: Path, path_backed: bool
+    tmp_path: Path, path_only: bool
 ) -> None:
     """Reject snapshot bytes that differ from the captured input identity."""
-    run_id = "01ARZ3NDEKTSV4RRFFQ69G5FAB"
-    attempt_id = 1
     stage_id = "train"
     source = "inputs/raw/dataset.bin"
     declared = ExternalInputRef(source=source, data_role=DataRole.TRAIN)
@@ -2833,33 +2725,25 @@ def test_external_input_identity_rejects_tampering(
         sha256=sha256(b"dataset"),
         bytes=len(b"dataset"),
     )
-    resolved = ComputationResult.model_construct(
-        kind="train",
-        inputs={
-            "dataset": ResolvedExternalInputRef(
-                source=source,
-                file=captured,
-                data_role=DataRole.TRAIN,
-            )
-        },
+    resolved = ResolvedExternalInputRef(
+        source=source,
+        file=captured,
+        data_role=DataRole.TRAIN,
     )
     store = DocumentStore()
     snapshot_commit = "7" * 40
     store.put(hf_file(snapshot_commit, captured_path), b"tampered")
     local_path = tmp_path / "dataset.bin"
     local_path.write_bytes(b"tampered")
-    fetcher = _PathOnlyInputReader(local_path) if path_backed else store.fetch
+    fetcher = _PathOnlyInputReader(local_path) if path_only else store.fetch
 
     with pytest.raises(VerificationError, match="input.local.identity"):
         verify_external_inputs(
-            RunAttempt.model_construct(attempt_id=attempt_id),
-            RunPlan.model_construct(run_id=run_id),
-            stage_id,
-            resolved,
-            TrainApplication.model_construct(inputs={"dataset": declared}),
             StageResultRef.model_construct(
                 stage_id=stage_id, snapshot=snapshot(snapshot_commit)
             ),
+            declared_inputs={"dataset": declared},
+            resolved_inputs={"dataset": resolved},
             fetcher=fetcher,
         )
 

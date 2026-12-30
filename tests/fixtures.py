@@ -1,29 +1,32 @@
 """Shared protocol objects used by independent test modules."""
+from __future__ import annotations
 
-import hashlib
 import random
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from hashlib import sha1, sha256
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
-import httpx
-import huggingface_hub
-import requests
 from huggingface_hub.errors import HfHubHTTPError
 from huggingface_hub.hf_api import RepoFile, RepoFolder
+from huggingface_hub.utils import httpx as hub_http
 
-from viper import config
+from viper import config, ontology
 from viper._cloud import (
     SnapshotCopy,
     ViperCloudDestination,
     ViperCloudProvider,
 )
+from viper._measurement import metric_evidence, metric_evidence_path, metric_snapshot
 from viper._metric_signature import ArraySignature
+from viper._verified_cache import VerifiedObjectCache
 from viper.artifact_values import ResolvedSingleFileArtifact, StageArtifactRef
 from viper.authoring import _spec_path
 from viper.benchmark import BenchmarkSpec
@@ -36,7 +39,6 @@ from viper.http import (
     HttpRequestSpec,
     HttpRetrievalPolicy,
 )
-from viper.huggingface import hub_http_module
 from viper.metrics import FloatComparator, MetricDependency, MetricKind, MetricSpec
 from viper.randomness import (
     LegacyNumPyRNGState,
@@ -44,7 +46,19 @@ from viper.randomness import (
     PCG64GeneratorState,
     PythonRNGState,
 )
-from viper.references import ArtifactRef, CallableRef, GitFileRef, RunFile, StorageRef
+from viper.references import (
+    ArtifactRef,
+    CallableRef,
+    GcsStageResultSnapshotRef,
+    GitFileRef,
+    HuggingFaceStageResultSnapshotRef,
+    LocalStageResultSnapshotRef,
+    ResolvedFileRef,
+    RunFile,
+    StorageRef,
+    StoredFile,
+    snapshot_for,
+)
 from viper.resume import (
     DataLoaderConfiguration,
     DataLoaderResumeState,
@@ -72,6 +86,106 @@ from viper.storage import ArtifactStore
 
 DEFAULT_ARTIFACT_LOADER_SOURCE = b"def load(path):\n    return path.read_bytes()\n"
 
+class DocumentStore:
+    """Store immutable test documents by their complete storage identity."""
+
+    def __init__(self) -> None:
+        """Initialize an empty in-memory document store."""
+        self.documents: dict[tuple[str, str, str, str, str], bytes] = {}
+        self.registry_store: ArtifactStore | None = None
+        self._directory = TemporaryDirectory(prefix="viper-test-")
+
+    @staticmethod
+    def key(location: StorageRef) -> tuple[str, str, str, str, str]:
+        """Return the immutable storage identity used as the document key."""
+        snapshot = snapshot_for(location)
+        if isinstance(snapshot, LocalStageResultSnapshotRef):
+            return (
+                snapshot.kind,
+                snapshot.store,
+                snapshot.commit,
+                location.path,
+                "",
+            )
+        if isinstance(snapshot, GcsStageResultSnapshotRef):
+            return (
+                snapshot.kind,
+                f"{snapshot.owner}/{snapshot.workspace}",
+                snapshot.revision,
+                location.path,
+                "",
+            )
+        return (
+            snapshot.kind,
+            str(snapshot.repository),
+            snapshot.commit,
+            location.path,
+            getattr(snapshot, "repo_type", ""),
+        )
+
+    def put(self, location: StorageRef, raw: bytes) -> None:
+        """Store exact bytes at one immutable location."""
+        self.documents[self.key(location)] = raw
+
+    @property
+    def fetch(self) -> DocumentStore:
+        """Expose both the file reader and the sealed metric evidence reader."""
+        return self
+
+    @contextmanager
+    def metric_records(
+        self, refs: tuple[ontology.ArtifactRef, ...], location: StoredFile
+    ) -> Generator[ontology.Records]:
+        """Recover the exact ordered evidence beside this measurement stream."""
+        evidence = location.model_copy(
+            update={"path": metric_evidence_path(location.path)}
+        )
+        raw = self.fetch(evidence)
+        with closing(sqlite3.connect(":memory:")) as db:
+            records = metric_snapshot(db, raw)
+            if metric_evidence(records, refs) != raw:
+                raise ontology.PublicationError(
+                    "different metric evidence or publication order"
+                )
+            yield records
+            if self.registry_store is not None:
+                with self.registry_store.transaction(write=True) as destination:
+                    destination.retain(db)
+
+    def __call__(self, location: StorageRef) -> bytes:
+        """Retrieve exact bytes from one immutable location."""
+        return self.documents[self.key(location)]
+
+    def path(self, reference: ResolvedFileRef) -> Path:
+        """Materialize fixture bytes and record their identity ."""
+        raw = self(reference.stored_at)
+        path = Path(self._directory.name) / sha256(raw).hexdigest()
+        if not path.exists():
+            path.write_bytes(raw)
+        return VerifiedObjectCache.verify_path(reference, path)
+
+    def read_executable_source(
+        self, location: GitFileRef, policy: VerificationPolicy
+    ) -> bytes:
+        """Model a trusted Git reader for synthetic fixture source files."""
+        assert policy.permits_source(location.repository)
+        return self.fetch(location)
+
+    def list_snapshot_files(
+        self,
+        snapshot: HuggingFaceStageResultSnapshotRef | LocalStageResultSnapshotRef,
+    ) -> tuple[str, ...]:
+        """List every file stored in one simulated immutable snapshot."""
+        if isinstance(snapshot, LocalStageResultSnapshotRef):
+            prefix = (snapshot.kind, snapshot.store, snapshot.commit)
+        else:
+            prefix = (
+                snapshot.kind,
+                snapshot.repository,
+                snapshot.commit,
+            )
+        return tuple(sorted(key[3] for key in self.documents if key[:3] == prefix))
+
 
 class SyntheticSourceReader:
     """Supply test bytes in place of a real authenticated Git reader."""
@@ -96,19 +210,11 @@ def hub_http_error(
     message: str, status: int, headers: dict[str, str] | None = None
 ) -> HfHubHTTPError:
     """Build an HTTP error using the installed Hub SDK's native response."""
-    url = "https://hub.test/commit"
-    response: Any
-    if hasattr(huggingface_hub, "set_client_factory"):
-        transport = hub_http_module()
-        response = transport.Response(
-            status, headers=headers, request=transport.Request("POST", url)
-        )
-    else:
-        response = requests.Response()
-        response.status_code = status
-        response.headers.update(headers or {})
-        response.url = url
-        response.request = requests.Request("POST", url).prepare()
+    response = hub_http.Response(
+        status,
+        headers=headers,
+        request=hub_http.Request("POST", "https://hub.test/commit"),
+    )
     return HfHubHTTPError(message, response=response)
 
 
@@ -148,7 +254,7 @@ def config_type_ref(kind: str) -> ConfigTypeRef:
         owner="workspace",
         path=f"project/config/{kind}.py",
         symbol=class_name,
-        sha256=hashlib.sha256(raw).hexdigest(),
+        sha256=sha256(raw).hexdigest(),
         bytes=len(raw),
     )
 
@@ -183,7 +289,7 @@ def stage_implementation_ref(
     return StageImplementationRef(
         path=path,
         symbol=symbol,
-        sha256=hashlib.sha256(raw).hexdigest(),
+        sha256=sha256(raw).hexdigest(),
         bytes=len(raw),
     )
 
@@ -198,7 +304,7 @@ def artifact_loader_ref(
     return CallableRef(
         path=path,
         symbol=symbol,
-        sha256=hashlib.sha256(raw).hexdigest(),
+        sha256=sha256(raw).hexdigest(),
         bytes=len(raw),
     )
 
@@ -214,7 +320,7 @@ def http_request(
         {
             "url": url,
             "version": version,
-            "expected_body_sha256": hashlib.sha256(body).hexdigest(),
+            "expected_body_sha256": sha256(body).hexdigest(),
             "expected_body_bytes": len(body),
         }
     )
@@ -350,7 +456,7 @@ def metric_spec(
     implementation = CallableRef(
         path=f"project/metrics/{kind}/{metric_id}.py",
         symbol="compute",
-        sha256=hashlib.sha256(source).hexdigest(),
+        sha256=sha256(source).hexdigest(),
         bytes=len(source),
     )
     if kind == "evaluation":
@@ -448,11 +554,11 @@ class MemoryHub:
         for operation in operations:
             with operation.as_file() as source:
                 files[operation.path_in_repo] = source.read()
-        digest = hashlib.sha1()
+        digest = sha1()
         digest.update(self.head.encode())
         for name, raw in sorted(files.items()):
             digest.update(name.encode())
-            digest.update(hashlib.sha256(raw).digest())
+            digest.update(sha256(raw).digest())
         self.head = digest.hexdigest()
         self.commits[self.head] = files
         self.messages[self.head] = kwargs.get("commit_message", "")
@@ -472,9 +578,7 @@ class MemoryHub:
         files = self.commits[revision]
         if path in files:
             raw = files[path]
-            return [
-                RepoFile(path=path, size=len(raw), oid=hashlib.sha1(raw).hexdigest())
-            ]
+            return [RepoFile(path=path, size=len(raw), oid=sha1(raw).hexdigest())]
         if any(name.startswith(f"{path}/") for name in files):
             return [RepoFolder(path=path, oid="0" * 40)]
         return []
@@ -491,7 +595,7 @@ class MemoryHub:
         """Enumerate files at a pinned commit beneath a directory."""
         assert recursive
         return [
-            RepoFile(path=path, size=len(raw), oid=hashlib.sha1(raw).hexdigest())
+            RepoFile(path=path, size=len(raw), oid=sha1(raw).hexdigest())
             for path, raw in sorted(self.commits[revision].items())
             if path.startswith(f"{path_in_repo}/")
         ]
@@ -511,11 +615,11 @@ class MemoryHub:
         path.write_bytes(raw)
         return path
 
-    def response(self, request: httpx.Request) -> httpx.Response:
+    def response(self, request: hub_http.Request) -> hub_http.Response:
         """Serve an exact commit through an in-memory HTTP connection."""
         _, selected = request.url.path.split("/resolve/", 1)
         commit, path = selected.split("/", 1)
-        return httpx.Response(200, content=self.commits[commit][path])
+        return hub_http.Response(200, content=self.commits[commit][path])
 
 
 def hub_handler(api: MemoryHub, requests: list[str]) -> type[BaseHTTPRequestHandler]:
@@ -555,7 +659,7 @@ def hub_handler(api: MemoryHub, requests: list[str]) -> type[BaseHTTPRequestHand
                 return
             self.send_response(200)
             self.send_header("Content-Length", str(len(raw)))
-            self.send_header("ETag", '"' + hashlib.sha256(raw).hexdigest() + '"')
+            self.send_header("ETag", '"' + sha256(raw).hexdigest() + '"')
             self.send_header("X-Repo-Commit", commit)
             self.end_headers()
             if body:

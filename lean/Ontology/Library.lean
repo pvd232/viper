@@ -1566,7 +1566,7 @@ private def m__verified_cache : Module :=
   ⟨"_verified_cache.py", [
     ⟨"VerifiedObjectCache", .implementation, [], [
       ⟨"root", .storage, (.name "Path"), none⟩
-    ], ["read_path", "observe_path", "verify_path", "read", "verified_path", "adopt_verified_path", "temporary_path", "path", "write", "_path"]⟩
+    ], ["read_path", "observe_path", "verify_path", "read", "lookup", "adopt_verified_path", "temporary_path", "path", "write", "_path"]⟩
   ], ["verify_resolved_file_bytes"]⟩
 
 private def m__workers____init__ : Module :=

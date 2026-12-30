@@ -1305,7 +1305,7 @@ def verify_producer_artifact(
             fetcher=fetcher,
         )
     verified_artifact = verify_snapshot_artifact(
-        producer_stage,
+        producer_stage.snapshot,
         artifact,
         data_role=declaration.data_role,
         fetcher=fetcher,
@@ -1429,7 +1429,10 @@ def _verify_producer_inputs(
                 if not verify_payloads:
                     continue
                 verified = verify_snapshot_artifact(
-                    reference, artifact, data_role=output.data_role, fetcher=fetcher
+                    reference.snapshot,
+                    artifact,
+                    data_role=output.data_role,
+                    fetcher=fetcher,
                 )
             else:
                 pointer = _read_stored_pointer(
@@ -1763,12 +1766,9 @@ def _verify_attempt_evidence(
         stage = plan.stages[stage_id]
         assert isinstance(stage, ComputationApplication)
         verified_external = verify_external_inputs(
-            attempt,
-            plan.run,
-            stage_id,
-            resolved_stage,
-            stage,
             stage_references[stage_id],
+            declared_inputs=stage.inputs,
+            resolved_inputs=resolved_stage.inputs,
             fetcher=fetcher,
         )
         if verified_external:

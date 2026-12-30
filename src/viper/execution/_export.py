@@ -18,13 +18,14 @@ import yaml
 from pydantic import TypeAdapter, ValidationError
 
 from .. import ontology as o
+from .._file_identity import identify_path, verification_scope
 from .._measurement import metric_evidence, metric_snapshot
 from .._schema import SHA256, RelPath
 from .._source import RunFetcher, run_source_policy
 from .._terminal import read_run_document, run_key
 from .._verification.attempt import stage_metric_records
 from .._verification.storage import fetch_git_file_bytes
-from .._verified_cache import verify_resolved_file_bytes
+from .._verified_cache import VerifiedObjectCache, verify_resolved_file_bytes
 from ..config import Config, ConfigTypeRef
 from ..evidence import VerificationError, VerificationPolicy, VerifiedRunResult
 from ..http import ExternalExecutableSpec
@@ -36,6 +37,7 @@ from ..references import (
     StageResultSnapshotRef,
     StorageRef,
     StoredFile,
+    resolve_snapshot_file_ref,
     snapshot_location,
 )
 from ..repository import (
@@ -89,6 +91,7 @@ class _RecordingFetcher:
         self.delegate = delegate
         self.repository_root = delegate.repository_root
         self.payloads: dict[str, tuple[dict[str, Any], bytes]] = {}
+        self.files: dict[str, ResolvedFileRef] = {}
         self.snapshots: dict[str, tuple[tuple[RelPath, str], ...]] = {}
 
     def __call__(self, location: StorageRef) -> bytes:
@@ -115,6 +118,13 @@ class _RecordingFetcher:
         return self._retain_local(
             reference.stored_at.model_dump(mode="json"), self.delegate.read(reference)
         )
+
+    def path(self, reference: ResolvedFileRef) -> Path:
+        """Return a verified local file matching the recorded snapshot inventory."""
+        key = _source_key(reference.stored_at.model_dump(mode="json"))
+        if self.files.get(key) != reference:
+            raise VerificationError("file differs from the snapshot inventory")
+        return self.delegate.path(reference)
 
     def _retain_local(self, source: dict[str, Any], raw: bytes) -> bytes:
         """Retain one verified host payload under its stable logical identity."""
@@ -160,19 +170,17 @@ class _RecordingFetcher:
         self,
         snapshot: StageResultSnapshotRef,
     ) -> tuple[RelPath, ...]:
-        """Record the complete ordered membership of one immutable snapshot."""
-        source = snapshot.model_dump(mode="json")
-        snapshot_key = _source_key(source)
-        if snapshot_key in self.snapshots:
-            return tuple(path for path, _ in self.snapshots[snapshot_key])
-        paths = self.delegate.list_snapshot_files(snapshot)
-        members = []
-        for path in paths:
-            location = snapshot_location(snapshot, path)
-            self(location)
-            members.append((path, _source_key(location.model_dump(mode="json"))))
-        self.snapshots[snapshot_key] = tuple(members)
-        return paths
+        """Record snapshot membership without retrieving file contents."""
+        snapshot_key = _source_key(snapshot.model_dump(mode="json"))
+        if snapshot_key not in self.snapshots:
+            members = []
+            for file in self.delegate.snapshot_files(snapshot):
+                reference = resolve_snapshot_file_ref(snapshot, file)
+                key = _source_key(reference.stored_at.model_dump(mode="json"))
+                self.files[key] = reference
+                members.append((file.path, key))
+            self.snapshots[snapshot_key] = tuple(members)
+        return tuple(path for path, _ in self.snapshots[snapshot_key])
 
     def observe_snapshot(
         self,
@@ -236,6 +244,11 @@ class _BundleFetcher:
         """Read and verify one resolved reference from the bundle."""
         return verify_resolved_file_bytes(reference, self(reference.stored_at))
 
+    def path(self, reference: ResolvedFileRef) -> Path:
+        """Verify a bundled file against its resolved reference."""
+        source = reference.stored_at.model_dump(mode="json")
+        return VerifiedObjectCache.verify_path(reference, self._local_path(source))
+
     def read_executable_source(
         self, location: GitFileRef, policy: VerificationPolicy
     ) -> bytes:
@@ -255,13 +268,17 @@ class _BundleFetcher:
             raise VerificationError("bundled executable source differs from Git")
         return raw
 
-    def _read_local(self, source: dict[str, Any]) -> bytes:
-        """Read one bundled host payload by its stable logical identity."""
+    def _local_path(self, source: dict[str, Any]) -> Path:
+        """Locate a bundled file by its original storage identity."""
         try:
             path = self.entries_by_source[_source_key(source)]
         except KeyError as exc:
             raise RunExportError("bundle omits a required payload") from exc
-        return (self.root / path).read_bytes()
+        return self.root / path
+
+    def _read_local(self, source: dict[str, Any]) -> bytes:
+        """Read a bundled payload by its original storage identity."""
+        return self._local_path(source).read_bytes()
 
     def read_viper_source(self, reference: ConfigTypeRef) -> bytes:
         """Read one bundled VIPER config source file."""
@@ -417,42 +434,71 @@ def export(
         repository_root=root,
         store=store,
     )
-    with RunFetcher(
-        root, store, source_repository, local_source=local_source
-    ) as reader:
-        recording = _RecordingFetcher(reader)
-        verify_run_result(resolved_run, policy=policy, fetcher=recording)
-    payloads = recording.payloads
-    entries = [_entry("root/resolved.yaml", {"kind": "root_run"}, terminal_raw)]
-    objects: dict[RelPath, bytes] = {"root/resolved.yaml": terminal_raw}
-    for key, (source, raw) in sorted(payloads.items()):
-        path: RelPath = f"objects/{key[:2]}/{key}"
-        entries.append(_entry(path, source, raw))
-        objects[path] = raw
-    snapshots = tuple(
-        RunBundleSnapshot(
-            source_sha256=key,
-            members=tuple(f"objects/{item[:2]}/{item}" for _, item in members),
-        )
-        for key, members in sorted(recording.snapshots.items())
-    )
-    manifest = RunBundleManifest(
-        root_run="root/resolved.yaml",
-        entries=tuple(sorted(entries, key=lambda item: item.path)),
-        snapshots=snapshots,
-    )
-    manifest_raw = _manifest_bytes(manifest)
+
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(
         tempfile.mkdtemp(prefix=f".{destination.name}.", dir=destination.parent)
     )
     try:
-        for path, raw in sorted(objects.items()):
-            target = temporary / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(raw)
-        (temporary / "manifest.json").write_bytes(manifest_raw)
-        os.replace(temporary, destination)
+        with RunFetcher(
+            root, store, source_repository, local_source=local_source
+        ) as reader:
+            recording = _RecordingFetcher(reader)
+            verify_run_result(resolved_run, policy=policy, fetcher=recording)
+
+            # Entry and manifest construction
+            root_entry = _entry(
+                "root/resolved.yaml",
+                {"kind": "root_run"},
+                terminal_raw,
+            )
+            entries = [root_entry]
+            root_target = temporary / root_entry.path
+            root_target.parent.mkdir(parents=True, exist_ok=True)
+            root_target.write_bytes(terminal_raw)
+
+            for key in sorted(recording.payloads.keys() | recording.files.keys()):
+                path: RelPath = f"objects/{key[:2]}/{key}"
+                target = temporary / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+
+                if key in recording.payloads:
+                    source, raw = recording.payloads[key]
+                    if key in recording.files:
+                        verify_resolved_file_bytes(recording.files[key], raw)
+                    target.write_bytes(raw)
+                    entries.append(_entry(path, source, raw))
+                    continue
+
+                reference = recording.files[key]
+                with reader.open(reference) as stream, target.open("xb") as output_file:
+                    shutil.copyfileobj(stream, output_file)
+
+                entries.append(
+                    RunBundleEntry(
+                        path=path,
+                        source=reference.stored_at.model_dump(mode="json"),
+                        bytes=reference.bytes,
+                        sha256=reference.sha256,
+                    )
+                )
+
+            snapshots = tuple(
+                RunBundleSnapshot(
+                    source_sha256=key,
+                    members=tuple(f"objects/{item[:2]}/{item}" for _, item in members),
+                )
+                for key, members in sorted(recording.snapshots.items())
+            )
+            manifest = RunBundleManifest(
+                root_run="root/resolved.yaml",
+                entries=tuple(sorted(entries, key=lambda item: item.path)),
+                snapshots=snapshots,
+            )
+            manifest_raw = _manifest_bytes(manifest)
+
+            (temporary / "manifest.json").write_bytes(manifest_raw)
+            os.replace(temporary, destination)
     except BaseException:
         shutil.rmtree(temporary, ignore_errors=True)
         raise
@@ -531,48 +577,59 @@ def verify_bundle(
             raise RunExportError("bundle contains a symlink")
         if path.is_file():
             observed.add(PurePosixPath(path.relative_to(bundle).as_posix()))
+
     if observed != expected:
         raise RunExportError("bundle files differ from the manifest")
-    for entry in manifest.entries:
-        raw = (bundle / entry.path).read_bytes()
-        if len(raw) != entry.bytes:
-            raise RunExportError(f"bundle byte count differs: {entry.path}")
-        if hashlib.sha256(raw).hexdigest() != entry.sha256:
-            raise RunExportError(f"bundle SHA-256 differs: {entry.path}")
-    try:
-        resolved_run = RunResult.model_validate(
-            parse_yaml_bytes((bundle / manifest.root_run).read_bytes())
-        )
-        local_only = trusted_source_repositories is None
-        if trusted_source_repositories is None:
-            root = resolve_root(root)
-            trusted_source_repositories = frozenset({str(read_source(root).repository)})
-        elif root is None:
+    with verification_scope({}):
+        for entry in manifest.entries:
             try:
-                root = resolve_root()
-            except RootError:
-                # An explicitly trusted remote may have no local checkout.
-                root = None
-        fetcher = _BundleFetcher(bundle, manifest, root, local_only=local_only)
-        with closing(sqlite3.connect(":memory:")) as db:
-            fetcher.metric_db = db
-            verified = verify_run_result(
-                resolved_run,
-                policy=VerificationPolicy(
-                    trusted_source_repositories=trusted_source_repositories
-                ),
-                fetcher=fetcher,
+                identity, _ = identify_path(bundle / entry.path)
+            except (OSError, ValueError) as exc:
+                raise RunExportError(
+                    f"bundle file could not be verified: {entry.path}"
+                ) from exc
+
+            if identity.bytes != entry.bytes:
+                raise RunExportError(f"bundle byte count differs: {entry.path}")
+            if identity.sha256 != entry.sha256:
+                raise RunExportError(f"bundle SHA-256 differs: {entry.path}")
+        try:
+            resolved_run = RunResult.model_validate(
+                parse_yaml_bytes((bundle / manifest.root_run).read_bytes())
             )
-            if fetcher.unused_metrics:
-                raise RunExportError("unreferenced metric evidence")
-    except (
-        RunExportError,
-        VerificationError,
-        yaml.YAMLError,
-        ValueError,
-        TypeError,
-    ) as exc:
-        raise RunExportError("bundle evidence graph is invalid") from exc
+            local_only = trusted_source_repositories is None
+            if trusted_source_repositories is None:
+                root = resolve_root(root)
+                trusted_source_repositories = frozenset(
+                    {str(read_source(root).repository)}
+                )
+            elif root is None:
+                try:
+                    root = resolve_root()
+                except RootError:
+                    # An explicitly trusted remote may have no local checkout.
+                    root = None
+            fetcher = _BundleFetcher(bundle, manifest, root, local_only=local_only)
+            with closing(sqlite3.connect(":memory:")) as db:
+                fetcher.metric_db = db
+                verified = verify_run_result(
+                    resolved_run,
+                    policy=VerificationPolicy(
+                        trusted_source_repositories=trusted_source_repositories
+                    ),
+                    fetcher=fetcher,
+                )
+                if fetcher.unused_metrics:
+                    raise RunExportError("unreferenced metric evidence")
+        except (
+            RunExportError,
+            VerificationError,
+            yaml.YAMLError,
+            ValueError,
+            TypeError,
+        ) as exc:
+            raise RunExportError("bundle evidence graph is invalid") from exc
+
     summary = RunExportResult(
         bundle_path=bundle,
         manifest_sha256=manifest_sha256,

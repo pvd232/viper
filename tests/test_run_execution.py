@@ -24,8 +24,8 @@ from typing import Any, cast
 from unittest.mock import Mock
 from uuid import UUID
 
-import httpx
 import pytest
+from huggingface_hub.utils import httpx as hub_http
 from pydantic import ValidationError
 
 import viper.api as run_api
@@ -235,9 +235,13 @@ RUN_ROOT = f"experiments/example/runs/baseline/{RUN_ID}"
 
 
 @pytest.mark.parametrize("consumer_name", ("original.npz", "bank.npz", "bank"))
-def test_reuse_identity_ignores_the_consumer_filename(consumer_name: str) -> None:
+def test_reuse_identity_ignores_the_consumer_filename(
+    consumer_name: str, tmp_path: Path
+) -> None:
     """Keep the content identity stable when a stored input is renamed."""
     payload = b"saved control program bank"
+    local_path = tmp_path / "original.npz"
+    local_path.write_bytes(payload)
     reference = SnapshotFileRef(
         path="experiments/producer/artifacts/original.npz",
         sha256=hashlib.sha256(payload).hexdigest(),
@@ -247,7 +251,7 @@ def test_reuse_identity_ignores_the_consumer_filename(consumer_name: str) -> Non
     value = VerifiedArtifact(
         data_role=DataRole.TRAIN,
         artifact=artifact,
-        files=(VerifiedSnapshotFile(reference=reference, content=payload),),
+        files=(VerifiedSnapshotFile(reference=reference, local_path=local_path),),
     )
 
     identity = verified_input_identity("control_program_bank", value)
@@ -1241,9 +1245,11 @@ def test_future_input_materializes_verified_producer_snapshot(
         relative_path="data.bin",
         file=artifact_file,
     )
+    local_path = tmp_path / "producer.bin"
+    local_path.write_bytes(b"rebuilt")
     verified = VerifiedArtifact(
         artifact=artifact,
-        files=(VerifiedSnapshotFile(reference=artifact_file, content=b"rebuilt"),),
+        files=(VerifiedSnapshotFile(reference=artifact_file, local_path=local_path),),
         data_role=DataRole.TRAIN,
     )
     producer = StageResultRef.model_construct(
@@ -3984,7 +3990,7 @@ def test_republication_preserves_files_and_follows_new_references(
     inventory = PromotionInventory(roots=(case.selected,), required_files={})
     before = case.cloud.provider.uploads.copy()
     destination = ViperCloudDestination(owner="machina", workspace="models")
-    with httpx.Client(transport=httpx.MockTransport(responses)) as client:
+    with hub_http.Client(transport=hub_http.MockTransport(responses)) as client:
         monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
         with (
             RunFetcher(tmp_path, ArtifactStore(tmp_path), REPOSITORY) as fetcher,
@@ -4079,7 +4085,7 @@ def test_republication_obeys_resource_limits(
         HuggingFaceRepository(repository="owner/additional", repo_type="dataset"),
         provider=provider,
     )
-    client = httpx.Client(transport=httpx.MockTransport(api.response))
+    client = hub_http.Client(transport=hub_http.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     monkeypatch.setattr(
         "viper.huggingface._configure_transfer_network", lambda connections: None
@@ -4205,7 +4211,7 @@ def test_republication_rejects_changed_manifest_identity(
     )
     monkeypatch.setattr(provider, "_download", api.download)
     cloud = ViperCloud(tmp_path, repository, provider=provider)
-    client = httpx.Client(transport=httpx.MockTransport(api.response))
+    client = hub_http.Client(transport=hub_http.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     monkeypatch.setattr(ViperCloud, "for_reference", lambda *args: cloud)
     store = ArtifactStore(tmp_path)
@@ -4344,7 +4350,7 @@ def test_copy_worker_resumes_and_restores_a_model(
     monkeypatch.setattr(
         "viper.huggingface._configure_transfer_network", lambda connections: None
     )
-    client = httpx.Client(transport=httpx.MockTransport(api.response))
+    client = hub_http.Client(transport=hub_http.MockTransport(api.response))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     original_raw = ArtifactStore(case.root).read(case.selected.stored_at)
     (another,) = ArtifactStore(case.root).resolved_files(

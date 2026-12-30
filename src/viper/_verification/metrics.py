@@ -275,7 +275,7 @@ def verify_recomputed_metrics(
             if verified_artifacts is None:
                 verified_artifacts = {
                     name: storage.verify_snapshot_artifact(
-                        stage_ref,
+                        stage_ref.snapshot,
                         resolved_artifact,
                         data_role=stage.outputs[name].data_role,
                         fetcher=fetcher,

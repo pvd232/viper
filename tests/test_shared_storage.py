@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import Mock
 
-import httpx
 import pytest
 from huggingface_hub import HfApi
+from huggingface_hub.utils import httpx as hub_http
 
 from viper._cloud import (
     HuggingFaceRepository,
@@ -447,7 +447,7 @@ def test_fetcher_propagates_invalid_active_registry_before_legacy_fallback(
 def _huggingface_cloud(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> tuple[ViperCloud, ResolvedFileRef, httpx.Client, list[str]]:
+) -> tuple[ViperCloud, ResolvedFileRef, hub_http.Client, list[str]]:
     """Use the actual HF streaming provider with mocked metadata and HTTP bytes."""
     payload = b"weights"
     member = snapshot_file("weights.bin", payload)
@@ -479,12 +479,12 @@ def _huggingface_cloud(
 
     requests: list[str] = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: hub_http.Request) -> hub_http.Response:
         """Serve the single immutable payload through the streaming HTTP path."""
         requests.append(request.url.path)
-        return httpx.Response(200, content=payload, request=request)
+        return hub_http.Response(200, content=payload, request=request)
 
-    client = httpx.Client(transport=httpx.MockTransport(respond))
+    client = hub_http.Client(transport=hub_http.MockTransport(respond))
     monkeypatch.setattr(provider, "_download", download_metadata)
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     cloud = ViperCloud(

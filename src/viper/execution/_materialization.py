@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 from collections.abc import Generator, Mapping
@@ -17,7 +16,10 @@ from typing import BinaryIO
 
 import httpx
 
+from viper.references import StageResultSnapshotRef
+
 from .._artifact_selection import artifact_producer
+from .._file_identity import identify_path
 from .._offload import current_session
 from .._schema import ArtifactName, RelPath
 from .._source import RunFetcher
@@ -99,89 +101,78 @@ def _write_materialized_file(
     relative_path: str,
     verified_file: VerifiedSnapshotFile,
 ) -> None:
-    """Write a verified input using a streamed path-backed copy."""
+    """Materialize a verified file at its required workspace path."""
     target = (root / relative_path).resolve()
     if not target.is_relative_to(root):
         raise RunError("materialized input escapes the repository root")
     if target.exists():
         if not target.is_file():
             raise RunError("materialized input path contains different bytes")
-        with target.open("rb") as stream:
-            target_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
-        if (
-            target.stat().st_size != verified_file.reference.bytes
-            or target_sha256 != verified_file.reference.sha256
-        ):
-            raise RunError("materialized input path contains different bytes")
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if verified_file.content is not None:
-        target.write_bytes(verified_file.content)
-    else:
-        assert verified_file.local_path is not None
         try:
-            os.link(verified_file.local_path, target)
-        except OSError:
-            shutil.copyfile(verified_file.local_path, target)
-        mode = verified_file.local_path.stat().st_mode
-        os.chmod(target, mode & ~0o222)
+            identify_path(target, expected=verified_file.reference)
+        except (OSError, ValueError) as exc:
+            raise RunError("materialized input path contains different bytes") from exc
+        return
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source = verified_file.local_path
+
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copyfile(source, target)
 
 
 def materialize_verified_artifact(
     root: Path,
     target_path: str,
-    artifact: VerifiedArtifact,
+    verified: VerifiedArtifact,
 ) -> Path:
     """Use an existing local artifact or assemble its required bundle layout."""
     store = ArtifactStore(root)
     session = current_session()
-    if artifact.references:
-        local_files = []
-        for file, reference in zip(artifact.files, artifact.references, strict=True):
-            if file.local_path is None:
-                local_files.append(file)
-            else:
-                local = store.adopt_verified_reference(reference, file.local_path)
-                local_files.append(replace(file, local_path=local))
-        artifact = replace(artifact, files=tuple(local_files))
+    artifact = verified.artifact
+    files = verified.files
+    references = verified.references
+    if references:
+        files = tuple(
+            replace(
+                file,
+                local_path=store.adopt_verified_reference(ref, file.local_path),
+            )
+            for file, ref in zip(files, references, strict=True)
+        )
 
     direct: Path | None = None
-    if artifact.artifact.kind == "file":
-        direct = artifact.files[0].local_path
-    elif artifact.files and all(file.local_path is not None for file in artifact.files):
-        first = artifact.files[0].local_path
-        assert first is not None
-        relative = Path(artifact.artifact.members[0].relative_path)
+    if artifact.kind == "file":
+        direct = files[0].local_path
+    elif files:
+        first = files[0].local_path
+        relative = Path(artifact.members[0].relative_path)
         candidate = first.parents[len(relative.parts) - 1]
         if all(
             file.local_path == candidate / member.relative_path
-            for member, file in zip(
-                artifact.artifact.members, artifact.files, strict=True
-            )
+            for member, file in zip(artifact.members, files, strict=True)
         ):
             direct = candidate
     if direct is not None and direct.is_relative_to(root):
         if session is not None:
-            for file, reference in zip(
-                artifact.files, artifact.references, strict=True
-            ):
-                assert file.local_path is not None
+            for file, reference in zip(files, references, strict=True):
                 session.hold(reference, store=store.store)
                 session.record_path(reference, file.local_path, store=store.store)
         return direct
 
-    if artifact.artifact.kind == "file":
-        _write_materialized_file(root, target_path, artifact.files[0])
+    if artifact.kind == "file":
+        _write_materialized_file(root, target_path, files[0])
         paths = (root / target_path,)
     else:
         paths = tuple(
-            root / target_path / member.relative_path
-            for member in artifact.artifact.members
+            root / target_path / member.relative_path for member in artifact.members
         )
-        for path, file in zip(paths, artifact.files, strict=True):
+        for path, file in zip(paths, files, strict=True):
             _write_materialized_file(root, path.relative_to(root).as_posix(), file)
     if session is not None:
-        for path, reference in zip(paths, artifact.references, strict=True):
+        for path, reference in zip(paths, references, strict=True):
             if isinstance(reference.stored_at, GitFileRef):
                 raise VerificationError("artifact does not have a stage snapshot")
             store.registry.record_materialization(
@@ -195,14 +186,14 @@ def materialize_verified_artifact(
 
 
 def _bound_members(
-    stage: StageResultRef, artifact: ResolvedArtifact, fetcher: RunFetcher
+    snapshot: StageResultSnapshotRef, artifact: ResolvedArtifact, fetcher: RunFetcher
 ) -> dict[RelPath | None, ResolvedFileRef]:
     """Bind exact members from the sealed inventory metadata."""
-    files = snapshot_artifact_files(stage, artifact, fetcher=fetcher)
-    if not set(files).issubset(fetcher.snapshot_files(stage.snapshot)):
+    files = snapshot_artifact_files(snapshot, artifact, fetcher=fetcher)
+    if not set(files).issubset(fetcher.snapshot_files(snapshot)):
         raise VerificationError("artifact files differ from the snapshot inventory")
     return {
-        name: resolve_snapshot_file_ref(stage.snapshot, file)
+        name: resolve_snapshot_file_ref(snapshot, file)
         for name, file in artifact_members(artifact).items()
     }
 
@@ -255,7 +246,7 @@ def resolve_inputs(
             data_role = output_spec.data_role
             verified = (
                 verify_snapshot_artifact(
-                    producer, artifact, data_role=data_role, fetcher=fetcher
+                    producer.snapshot, artifact, data_role=data_role, fetcher=fetcher
                 )
                 if eager
                 else None
@@ -313,7 +304,9 @@ def resolve_inputs(
             data_role = input_ref.data_role
             artifact = verified.artifact
         if verified is None:
-            produced[name] = tuple(_bound_members(producer, artifact, fetcher).values())
+            produced[name] = tuple(
+                _bound_members(producer.snapshot, artifact, fetcher).values()
+            )
         else:
             produced[name] = verified.references
             if eager:
@@ -522,7 +515,7 @@ def bind_members(
             return (
                 root,
                 fetcher.source_repository,
-                _bound_members(stage, artifact, fetcher),
+                _bound_members(stage.snapshot, artifact, fetcher),
                 _SavedInput(
                     run=pointer.run,
                     artifact=pointer.artifact,

@@ -43,6 +43,7 @@ from tests.fixtures import (
     verification_policy,
 )
 from tests.git_repository import run_git
+from tests.test_verification_acceptance import DocumentStore
 from viper import (
     _methods,
     _metric_records,
@@ -163,7 +164,7 @@ from viper.stages import (
     TrainApplication,
     _BuildOrDiagnosticApplication,
 )
-from viper.storage import ArtifactStore
+from viper.storage import ArtifactStore, snapshot_file
 from viper.verification import (
     VerificationSession,
     _ProofWalk,
@@ -564,6 +565,22 @@ def invocation_evidence(
 class FileVerificationTests(unittest.TestCase):
     """Verify byte identity, artifact loading, and resume records."""
 
+    def _verified_artifact(
+        self, declaration: OutputSpec, content: bytes
+    ) -> VerifiedArtifact:
+        """Build a single-file artifact backed by a test-owned local file ."""
+        dir = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(dir) / "artifact.bin"
+        path.write_bytes(content)
+        ref = snapshot_file(declaration.path, content)
+        return VerifiedArtifact(
+            artifact=ResolvedSingleFileArtifact(
+                relative_path=declaration.relative_path, file=ref
+            ),
+            data_role=declaration.data_role,
+            files=(VerifiedSnapshotFile(reference=ref, local_path=path),),
+        )
+
     def test_artifact_loader_receives_read_only_file(self) -> None:
         """Verify that artifact loaders receive immutable file values."""
         directory = tempfile.TemporaryDirectory()
@@ -667,7 +684,7 @@ class FileVerificationTests(unittest.TestCase):
             )
 
     def test_plain_file_checks_content_without_a_worker(self) -> None:
-        """Check both in-memory and local files, including same-length changes."""
+        """Verify a local file and reject same-length changes without a worker ."""
         spec = train_spec()
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.MODEL].model_copy(update={"loader": None})
@@ -696,13 +713,14 @@ class FileVerificationTests(unittest.TestCase):
         ):
             path = Path(directory) / "renamed.bin"
             path.write_bytes(content)
-            check(VerifiedSnapshotFile(reference=saved, content=content))
-            check(VerifiedSnapshotFile(reference=saved, local_path=path))
+            file = VerifiedSnapshotFile(reference=saved, local_path=path)
+
+            check(file)
+
             path.write_bytes(b"abce")
             with self.assertRaises(VerificationError):
-                check(VerifiedSnapshotFile(reference=saved, local_path=path))
-            with self.assertRaises(VerificationError):
-                check(VerifiedSnapshotFile(reference=saved, content=b"abce"))
+                check(file)
+
             worker.assert_not_called()
 
     def test_artifact_loader_requires_explicit_source_trust(self) -> None:
@@ -711,24 +729,7 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=declaration.path,
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(
-                VerifiedSnapshotFile(
-                    reference=resolved.file,
-                    content=content,
-                ),
-            ),
-        )
+        verified = self._verified_artifact(declaration, content)
 
         with self.assertRaisesRegex(VerificationError, "explicitly trusted"):
             load_verified_artifact(
@@ -746,19 +747,8 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=declaration.path,
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(VerifiedSnapshotFile(reference=resolved.file, content=content),),
-        )
+        verified = self._verified_artifact(declaration, content)
+
         tampered = bytearray(DEFAULT_ARTIFACT_LOADER_SOURCE)
         tampered[-2] = ord(" ")
 
@@ -784,19 +774,7 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.MODEL]
         content = b"model parameters"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=declaration.path,
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(VerifiedSnapshotFile(reference=resolved.file, content=content),),
-        )
+        verified = self._verified_artifact(declaration, content)
 
         with self.assertRaisesRegex(VerificationError, "artifact.loadability"):
             load_verified_artifact(
@@ -820,19 +798,7 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=declaration.path,
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(VerifiedSnapshotFile(reference=resolved.file, content=content),),
-        )
+        verified = self._verified_artifact(declaration, content)
 
         with self.assertRaisesRegex(
             VerificationError,
@@ -870,19 +836,8 @@ class FileVerificationTests(unittest.TestCase):
         buffer = BytesIO()
         torch.save(saved.model_dump(mode="python"), buffer)
         content = buffer.getvalue()
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=declaration.path,
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(VerifiedSnapshotFile(reference=resolved.file, content=content),),
-        )
+        verified = self._verified_artifact(declaration, content)
+
         validation = load_verified_artifact(
             run,
             declaration,
@@ -899,25 +854,7 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
-
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=declaration.path,
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(
-                VerifiedSnapshotFile(
-                    reference=resolved.file,
-                    content=content,
-                ),
-            ),
-        )
+        verified = self._verified_artifact(declaration, content)
 
         resume_value = resume_state(
             workers=2,
@@ -947,24 +884,8 @@ class FileVerificationTests(unittest.TestCase):
         run, _ = run_spec([("train", spec)])
         declaration = spec.outputs[keys.RESUME_STATE]
         content = b"resume state"
-        resolved = ResolvedSingleFileArtifact(
-            relative_path=declaration.relative_path,
-            file=SnapshotFileRef(
-                path=declaration.path,
-                sha256=sha256(content),
-                bytes=len(content),
-            ),
-        )
-        verified = VerifiedArtifact(
-            artifact=resolved,
-            data_role=declaration.data_role,
-            files=(
-                VerifiedSnapshotFile(
-                    reference=resolved.file,
-                    content=content,
-                ),
-            ),
-        )
+        verified = self._verified_artifact(declaration, content)
+
         baseline = resume_state()
         rng = baseline.main_process_rng
         mismatches = (
@@ -3256,21 +3177,24 @@ class FutureInputVerificationTests(unittest.TestCase):
                 ),
             }
         )
+        store = DocumentStore()
+        store.put(
+            StoredFile(
+                snapshot=producer_stage.snapshot, path=build.outputs["prior"].path
+            ),
+            prior_raw,
+        )
         failed_verified = _verify_producer_inputs(
             {"build": resolved_build, "train": resolved_train},
             {"build": build, "train": train},
             attempt=failed_attempt,
             session=VerificationSession(
                 POLICY,
-                RecordResolver(
-                    lambda location: {build.outputs["prior"].path: prior_raw}[
-                        location.path
-                    ]
-                ),
+                RecordResolver(store.fetch),
             ),
         )
         self.assertEqual(
-            failed_verified["train"]["prior"].files[0].content,
+            failed_verified["train"]["prior"].files[0].local_path.read_bytes(),
             prior_raw,
         )
 

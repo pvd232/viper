@@ -66,7 +66,7 @@ class VerifiedObjectCache:
         except (FileNotFoundError, VerificationError):
             return None
 
-    def verified_path(self, reference: ResolvedFileRef) -> Path | None:
+    def lookup(self, reference: ResolvedFileRef) -> Path | None:
         """Return the cached path if its file matches the reference."""
         try:
             return self.verify_path(reference, self._path(reference.sha256))
@@ -84,7 +84,7 @@ class VerifiedObjectCache:
         try:
             os.link(source, path)
         except FileExistsError:
-            if self.verified_path(reference) is None:
+            if self.lookup(reference) is None:
                 os.replace(source, path)
         return path
 

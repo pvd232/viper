@@ -11,13 +11,11 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
 
-import httpx
 import huggingface_hub
 import pytest
-import requests
 from huggingface_hub import CommitOperationAdd
 from huggingface_hub.errors import HfHubHTTPError
-from requests.adapters import HTTPAdapter
+from huggingface_hub.utils import httpx as hub_http
 
 import viper._subprocess as subprocess
 from tests.fixtures import MemoryHub, hub_http_error
@@ -44,11 +42,7 @@ from viper.execution._promotion_transfer import (
     directory_bytes,
 )
 from viper.execution.errors import RunPromotionError
-from viper.huggingface import (
-    HuggingFaceProvider,
-    configure_hub_network,
-    hub_http_module,
-)
+from viper.huggingface import HuggingFaceProvider, configure_hub_network
 from viper.references import (
     GcsStageResultSnapshotRef,
     HuggingFaceStageResultSnapshotRef,
@@ -608,38 +602,16 @@ def test_native_hub_transport(
 ) -> None:
     """Exercise the installed Hub transport, its response type and file checks."""
     factories = []
-    modern = hasattr(huggingface_hub, "set_client_factory")
-    monkeypatch.setattr(
-        huggingface_hub,
-        "set_client_factory" if modern else "configure_http_backend",
-        factories.append,
-    )
+    monkeypatch.setattr(huggingface_hub, "set_client_factory", factories.append)
     configure_hub_network(2)
     assert len(factories) == 1
+    monkeypatch.setattr(
+        hub_http.HTTPTransport,
+        "handle_request",
+        Mock(return_value=hub_http.Response(status, content=b"weights")),
+    )
     with factories[0]() as configured:
-        if modern:
-            transport = hub_http_module()
-            assert isinstance(configured, transport.Client)
-
-            def respond(request: Any) -> Any:
-                """Return one native HTTPX response."""
-                return transport.Response(status, content=b"weights")
-
-            configured._transport = transport.MockTransport(respond)
-            configured._mounts = {}
-        else:
-            assert isinstance(configured, requests.Session)
-            response = requests.Response()
-            response.status_code = status
-            response.url = (
-                "https://huggingface.co/datasets/owner/copies/resolve/main/file"
-            )
-            response.request = requests.Request("GET", response.url).prepare()
-            response.raw = BytesIO(b"weights")
-            monkeypatch.setattr(configured, "get", Mock(return_value=response))
-            adapter = configured.get_adapter(response.url)
-            assert isinstance(adapter, HTTPAdapter)
-            assert getattr(adapter, "_pool_maxsize") == 2
+        assert isinstance(configured, hub_http.Client)
         monkeypatch.setattr("viper.huggingface.get_session", lambda: configured)
         provider = HuggingFaceProvider(
             tmp_path,
@@ -687,12 +659,12 @@ def test_streamed_hub_file_checks_size_and_hash(
     """Check streamed files and discard temporary bytes after a failed check."""
     requests = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: hub_http.Request) -> hub_http.Response:
         """Serve the chosen body through the normal HTTP streaming interface."""
         requests.append(request.url.path)
-        return httpx.Response(200, content=body)
+        return hub_http.Response(200, content=body)
 
-    client = httpx.Client(transport=httpx.MockTransport(respond))
+    client = hub_http.Client(transport=hub_http.MockTransport(respond))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     provider = HuggingFaceProvider(tmp_path, "owner/copies", "dataset")
     provider.stream_files = True
@@ -1018,12 +990,12 @@ def test_republication_retains_bounded_destination_cache(
     monkeypatch.setattr(ViperCloud, "for_reference", lambda *_: cloud)
     calls = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: hub_http.Request) -> hub_http.Response:
         """Count payload transfers separately from manifest reads."""
         calls.append(request.url.path)
         return api.response(request)
 
-    client = httpx.Client(transport=httpx.MockTransport(respond))
+    client = hub_http.Client(transport=hub_http.MockTransport(respond))
     monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
     destination = ViperCloudDestination(owner="owner", workspace="models")
     source_reader = RunFetcher(tmp_path, store, "", cache_root=space.cache / "source")
@@ -1161,14 +1133,14 @@ def test_hub_connection_failure_uses_sealed_alternate(
     provider.stream_files = True
     requests = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: hub_http.Request) -> hub_http.Response:
         """Fail only the original payload transfer."""
         requests.append(request.url.path)
         if f"/resolve/{original.commit}/files/weights.bin" in request.url.path:
-            raise httpx.ConnectError("primary unavailable", request=request)
+            raise hub_http.ConnectError("primary unavailable", request=request)
         return api.response(request)
 
-    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+    with hub_http.Client(transport=hub_http.MockTransport(respond)) as client:
         monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
         store = ArtifactStore(tmp_path, targets=(target,))
         assert store.read(resolve_snapshot_file_ref(original, members[0])) == b"weights"

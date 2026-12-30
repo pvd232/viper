@@ -548,7 +548,7 @@ class ArtifactStore:
             self.hold(reference)
             source = sources[member.path]
             if isinstance(source, bytes):
-                path = self._objects.verified_path(reference)
+                path = self._objects.lookup(reference)
                 if path is None:
                     self._objects.write(reference, source)
                     path = self._objects.path(reference)
@@ -654,7 +654,7 @@ class ArtifactStore:
             ):
                 self.record_path(reference, original_path)
                 return original_path
-        installed = self._objects.verified_path(reference)
+        installed = self._objects.lookup(reference)
         if installed is None:
             temporary = self._objects.temporary_path(reference)
             try:
@@ -992,7 +992,7 @@ class ArtifactStore:
             and not self.task_owned_cache
             else self.downloads
         )
-        cached = cache.read(reference) if as_bytes else cache.verified_path(reference)
+        cached = cache.read(reference) if as_bytes else cache.lookup(reference)
         if cached is not None:
             if not self.task_owned_cache and record is not None:
                 self.registry.record_materialization(
@@ -1265,7 +1265,7 @@ def _publish_git_sources(root: Path, session: PublicationSession) -> None:
             continue
         if git_proof_backing(store.registry, proof) is not None:
             continue
-        path = store._objects.verified_path(reference)
+        path = store._objects.lookup(reference)
         if path is None:
             raise VerificationError(
                 "verified Git source disappeared before publication"
@@ -1376,7 +1376,7 @@ def import_publication_copies(
                 # Separate from retention's shared reader locks, so readers of
                 # independent payloads can progress while this one is materialized.
                 with file_lock(lock):
-                    installed = store._objects.verified_path(original)
+                    installed = store._objects.lookup(original)
                     if installed is not None and not reuse:
                         if (
                             cloud.provider.verify_reusable_file(

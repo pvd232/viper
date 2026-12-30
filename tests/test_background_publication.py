@@ -12,8 +12,8 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import Any, cast
 
-import httpx
 import pytest
+from huggingface_hub.utils import httpx as hub_http
 
 from tests.fixtures import MemoryHub, hub_http_error
 from tests.test_storage import InMemoryViperCloudProvider, _git_origin
@@ -664,7 +664,7 @@ def hub(
     monkeypatch.setattr(
         ViperCloud, "for_target", classmethod(lambda cls, root, target: cloud)
     )
-    with httpx.Client(transport=httpx.MockTransport(api.response)) as client:
+    with hub_http.Client(transport=hub_http.MockTransport(api.response)) as client:
         monkeypatch.setattr("viper.huggingface.get_session", lambda: client)
         yield provider, api, target
 

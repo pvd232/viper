@@ -143,18 +143,10 @@ class MetricVerificationReceipt(ProtocolModel):
 
 @dataclass(frozen=True)
 class VerifiedSnapshotFile:
-    """One snapshot file whose bytes or local cache path match its identity."""
+    """A snapshot member verified at its local filesystem path ."""
 
     reference: SnapshotFileRef
-    content: bytes | None = None
-    local_path: Path | None = None
-
-    def __post_init__(self) -> None:
-        """Require one in-memory or path-backed representation."""
-        if (self.content is None) == (self.local_path is None):
-            raise ValueError(
-                "verified snapshot file requires exactly one local representation"
-            )
+    local_path: Path
 
 
 @dataclass(frozen=True)
