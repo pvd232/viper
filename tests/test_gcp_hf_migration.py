@@ -461,3 +461,35 @@ def test_scoped_credential(monkeypatch):
     response.status_code = 403
     with pytest.raises(ViperCloudError, match="Cannot access"):
         auth.repository_token(resource)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "credentials.json",
+        "a/application_default_credentials.json",
+        "vp/recovery/run.tar.gz",
+        "vp/source/v1/code.bundle",
+        "logs/train.txt",
+        "train.LOG.1",
+        "config/.env.local",
+        ".netrc",
+        "model.key",
+        "tmp/job",
+        "temp/data",
+        "journal/private",
+        "a/.ssh/config",
+        ".viper/publications/x/job.json",
+        "service-account.json",
+        "secrets/token",
+    ],
+)
+def test_private_paths_share_publication_policy(case, name):
+    """Migration and managed live publication agree on every protected path."""
+    case.bucket.live[name] = 1
+    plan = migration.plan(case.client, case.scope)
+    assert plan.excluded[f"gs://source/{name}#2"] == "private"
+    item = plan.graphs[0].snapshots[0].source_files[0].model_copy(update={"path": name})
+    with pytest.raises(ViperCloudError, match="Private path"):
+        auth.check_inventory((item,))
+    assert case.hub.head == "0" * 40

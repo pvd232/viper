@@ -76,6 +76,7 @@ class _Blob:
         self.name = name
         self.metadata: dict[str, str] | None = None
         self.generation: int | None = None
+        self.metageneration: int | None = None
 
     def upload_from_string(
         self,
@@ -102,13 +103,17 @@ class _Blob:
             self.generation,
         )
 
-    def delete(self, *, if_generation_match: int, timeout: float) -> None:
+    def delete(
+        self, *, if_generation_match: int, if_metageneration_match: int, timeout: float
+    ) -> None:
         """Remove only the live generation named by the uploader."""
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
         if self.name not in self.bucket.objects:
             raise NotFound("missing")
         if self.bucket.objects[self.name][2] != if_generation_match:
             raise PreconditionFailed("replaced")
+        if self.bucket.metagenerations.get(self.name, 1) != if_metageneration_match:
+            raise PreconditionFailed("metadata changed")
         del self.bucket.objects[self.name]
 
     def upload_from_filename(
@@ -196,6 +201,7 @@ class _Blob:
         assert raw is not None
         self.metadata = dict(metadata)
         self.generation = generation
+        self.metageneration = self.bucket.metagenerations.get(self.name, 1)
 
 
 class _Bucket:
@@ -205,6 +211,7 @@ class _Bucket:
         """Start with no cloud objects."""
         self.objects: dict[str, tuple[bytes, dict[str, str], int]] = {}
         self.next_generation = 0
+        self.metagenerations: dict[str, int] = {}
         self.upload_attempts: list[str] = []
         self.reload_calls: list[str] = []
         self.download_calls: list[str] = []
@@ -1271,8 +1278,9 @@ def test_staging_does_not_claim_preexisting_payloads(
     )
 
 
+@pytest.mark.parametrize("change", ["generation", "ownership"])
 def test_staging_replacement_between_check_and_delete(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     """Use the server precondition even after confirming ownership and generation."""
     monkeypatch.setenv("VIPER_STAGING_BUCKET", "mantra-fixture")
@@ -1284,12 +1292,18 @@ def test_staging_replacement_between_check_and_delete(
     generation = provider.verify_file(location, member)
     original = _Blob.delete
 
-    def replace(blob: _Blob, *, if_generation_match: int, timeout: float) -> None:
+    def replace(blob: _Blob, **kwargs: Any) -> None:
         raw, metadata, current = fake.value.objects[blob.name]
-        fake.value.objects[blob.name] = raw, metadata, current + 1
-        original(blob, if_generation_match=if_generation_match, timeout=timeout)
+        if change == "ownership":
+            metadata.pop("viper-staging")
+            fake.value.metagenerations[blob.name] = 2
+        else:
+            fake.value.objects[blob.name] = raw, metadata, current + 1
+        original(blob, **kwargs)
 
     monkeypatch.setattr(_Blob, "delete", replace)
     with pytest.raises(ViperCloudError, match="generation changed"):
         provider.delete(location, generation)
-    assert provider.file_version(location) == str(int(generation) + 1)
+    assert provider.file_version(location) == str(
+        int(generation) + (change == "generation")
+    )

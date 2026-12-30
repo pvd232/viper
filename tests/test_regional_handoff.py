@@ -466,3 +466,71 @@ def test_staging_cleanup_replays_after_lost_ack(
     drain_once(tmp_path, regional=operation.id)
     assert _offload.load_operation(path).cleaned
     assert fake.value.objects == before
+
+
+@pytest.mark.parametrize(
+    "name", ["credentials.json", "logs/train.log", "vp/recovery/example", ".env.local"]
+)
+def test_private_handoff_stops_before_admission(
+    tmp_path: Path, regional: _RegionalBucket, name: str
+) -> None:
+    """One ineligible file must stop all uploads and leave registration open."""
+    store = ArtifactStore(tmp_path)
+    store.write({name: b"fixture"}, destination="local")
+    with pytest.raises(api.ViperError):
+        api.save(root=tmp_path, handoff=True, timeout_seconds=5)
+    assert not regional.upload_calls
+    store.write({"later": b"later"}, destination="local")
+
+
+@pytest.mark.parametrize("payload", [b"second", b"first"])
+def test_reopened_epoch_keeps_cleaned_backing(
+    tmp_path: Path, staging: tuple[Path, _Client, str], payload: bytes
+) -> None:
+    """Reuse the old HF proof and clean only the newly staged generation."""
+    path, fake, key = staging
+    assert regional_pass(tmp_path, path.parent.name) == 0
+    assert key not in fake.value.objects
+    previous = _offload.load_operation(path)
+    (old,) = _offload._jobs(path, previous)
+    assert previous.cleaned and old.status == "complete"
+    assert api.save(root=tmp_path, handoff=True).handoff_operation == path
+    store = ArtifactStore(tmp_path)
+    store.registry.open_save_epoch()
+    store.write({"next.bin": payload}, destination="local")
+    result = api.save(root=tmp_path, handoff=True, timeout_seconds=5)
+    second = result.handoff_operation
+    assert second is not None and second != path and result.queued == 1
+    jobs = _offload._jobs(second, _offload.load_operation(second))
+    assert old in jobs and len(jobs) == 2
+    assert (key in fake.value.objects) == (payload == b"first")
+    retention.validate_staging(_offload.load_operation(second))
+    assert regional_pass(tmp_path, second.parent.name) == 0
+    assert old in _offload._jobs(second, _offload.load_operation(second))
+    assert {k for k in fake.value.objects if "/blobs/" in k} == {key + "-sibling"}
+
+
+@pytest.mark.parametrize("fault", ["wrong-target", "lost-copy", "unfinished"])
+def test_reopened_epoch_requires_exact_historical_proof(
+    tmp_path: Path,
+    staging: tuple[Path, _Client, str],
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    """A cleaned flag alone cannot replace a supplied generation."""
+    path, _, _ = staging
+    assert regional_pass(tmp_path, path.parent.name) == 0
+    previous = _offload.load_operation(path)
+    StorageRegistry(tmp_path).open_save_epoch()
+    if fault == "wrong-target":
+        monkeypatch.setenv("VIPER_HF_REPOSITORY", "owner/other")
+    elif fault == "lost-copy":
+        (job,) = _offload._jobs(path, previous)
+        _offload.save_job(
+            path.parent / "jobs" / f"{previous.jobs[0]}.json",
+            job.model_copy(update={"copies": ()}),
+        )
+    else:
+        _offload.save_operation(path, previous.model_copy(update={"cleaned": False}))
+    with pytest.raises(api.ViperError):
+        api.save(root=tmp_path, handoff=True, timeout_seconds=5)

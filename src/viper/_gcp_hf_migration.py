@@ -28,7 +28,7 @@ from ._deferred import gcs
 from ._discovery import terminal_type
 from ._git_proof import GIT_PROOF_PREFIX, proof_member_path
 from ._graph import PromotionInventory, RunGraphReader
-from ._hf_publication import check_inventory, check_target
+from ._hf_publication import check_inventory, check_target, private_path
 from ._offload import terminals
 from ._schema import SHA256, NonEmptyStr, ProtocolModel
 from ._source import RunFetcher
@@ -202,13 +202,6 @@ def inventory(
 
 
 _SECRET = re.compile(r"(?:signature|credential|token)=|https?://", re.I)
-_PRIVATE = re.compile(
-    r"(^|/)(?:vp/recovery|\.git|\.ssh|\.aws|\.config|\.env(?:\.[^/]*)?|"
-    r"logs?|tmp|temp|journals?|credentials?(?:\.json)?|secrets?|redacted-[0-9a-f]{64}|"
-    r"\.viper/(?:publications|promotion|cache|store))"
-    r"(/|$)|\.(?:log|pem|key|tmp)$|(?:signature|credential|token)=|https?://",
-    re.I,
-)
 
 
 class _LocalReader(RunFetcher):
@@ -223,8 +216,6 @@ class _LocalReader(RunFetcher):
             raise ValueError("unregistered graph snapshot")
         files = record.inventory.source_files
         check_inventory(files)
-        if any(_PRIVATE.search(file.path) for file in files):
-            raise ValueError("private member in selected graph")
         return files
 
     def read(self, reference: ResolvedFileRef) -> bytes:
@@ -256,7 +247,7 @@ def _graph(root: Path, request: CopyRequest) -> tuple[SnapshotInventory, ...]:
             if not isinstance(location, GitFileRef):
                 continue
             proof = store.registry.git_file_proof(location)
-            if proof is None or _PRIVATE.search(location.path):
+            if proof is None or private_path(location.path):
                 raise ValueError("missing or private Git source")
             member = proof_member_path(proof.reference)
             required.add(member)
@@ -275,8 +266,7 @@ def _graph(root: Path, request: CopyRequest) -> tuple[SnapshotInventory, ...]:
         for item in snapshots:
             check_inventory(item.source_files)
             if any(
-                _PRIVATE.search(m.path)
-                or (m.path.startswith(GIT_PROOF_PREFIX) and m.path not in required)
+                m.path.startswith(GIT_PROOF_PREFIX) and m.path not in required
                 for m in item.source_files
             ):
                 raise ValueError("unrelated private graph member")
@@ -376,7 +366,7 @@ def plan(client: Any, scope: Scope) -> Plan:
     now = datetime.now(UTC)
     for row in rows:
         key = (row.bucket, row.name)
-        if row.state != "live" or _PRIVATE.search(row.name):
+        if row.state != "live" or private_path(row.name):
             excluded[row.address] = row.state if row.state != "live" else "private"
         elif key not in required:
             if not excluded.get(row.address, "").strip():

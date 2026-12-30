@@ -378,7 +378,7 @@ private def m__graph : Module :=
 private def m__hf_publication : Module :=
   ⟨"_hf_publication.py", [
 
-  ], ["check_target", "check_layout", "check_inventory", "repository_token"]⟩
+  ], ["private_path", "check_target", "check_layout", "check_inventory", "repository_token"]⟩
 
 private def m__jax_runtime : Module :=
   ⟨"_jax_runtime.py", [
@@ -685,7 +685,7 @@ private def m__offload : Module :=
     ], []⟩,
     ⟨"PublicationSession", .execution, [], [], ["__init__", "hold", "_remember", "has_verified_copies", "admit", "record_path", "record_terminal", "note_result", "refs", "close", "_has_backed_selections"]⟩,
     ⟨"_PublicationWait", .implementation, [], [], ["__init__", "pause"]⟩
-  ], ["current_session", "bind_session", "_operation_root", "publication_member_path", "_check_operation", "operation_lock", "load_operation", "operations", "terminals", "save_operation", "_job_path", "_check_job", "load_job", "save_job", "source_pin", "admit_handoff", "start_publication_worker", "session_scope", "_jobs", "_status", "_wake_if_idle", "_publication_detail", "read_publication_status", "read_publication_copies", "copy_matches_target", "_verify_copy_targets", "completed_copies", "retry_publication"]⟩
+  ], ["current_session", "bind_session", "_operation_root", "publication_member_path", "_check_operation", "operation_lock", "load_operation", "operations", "terminals", "save_operation", "_job_path", "_check_job", "load_job", "save_job", "source_pin", "cleaned_handoff_jobs", "admit_handoff", "start_publication_worker", "session_scope", "_jobs", "_status", "_wake_if_idle", "_publication_detail", "read_publication_status", "read_publication_copies", "copy_matches_target", "_verify_copy_targets", "completed_copies", "retry_publication"]⟩
 
 private def m__ontology : Module :=
   ⟨"_ontology.py", [

@@ -22,6 +22,7 @@ from ._cloud import (
     ViperCloudError,
     copy_version_digest,
 )
+from ._deferred import _hf_publication
 from ._offload import (
     Operation,
     PublicationError,
@@ -275,7 +276,9 @@ def _handoff(
     refs: dict[str, ResolvedFileRef] = {}
     terminals: dict[str, TerminalFile] = {}
     target_key = document_digest(target)
-    for path, operation in operations(root).items():
+    journals = operations(root)
+    cleaned = _offload.cleaned_handoff_jobs(journals, hf)
+    for path, operation in journals.items():
         if target not in operation.targets:
             continue
         if not operation.published or operation.status != "succeeded":
@@ -304,15 +307,9 @@ def _handoff(
                     continue
                 digest = document_digest(copy)
                 versions = journal.progress.versions.get(digest)
-                if (
-                    not versions
-                    or any(
-                        not re.fullmatch("[1-9][0-9]*", version)
-                        for version in versions.values()
-                    )
-                    or not cloud.matches_copy_version(
-                        copy, copy_version_digest(copy, versions)
-                    )
+                if not versions or any(
+                    not re.fullmatch("[1-9][0-9]*", version)
+                    for version in versions.values()
                 ):
                     raise PublicationError("GCS generation proof is missing or changed")
                 if (
@@ -320,7 +317,25 @@ def _handoff(
                     or expected[key].source_files != copy.source_files
                 ):
                     raise PublicationError("GCS inventory changed")
-                job = PublicationJob(inventory=expected[key], source_copy_digest=digest)
+                proof = copy_version_digest(copy, versions)
+                prior = cleaned.get(key)
+                if prior is not None:
+                    if (
+                        prior.inventory != expected[key]
+                        or prior.source_copy_digest != digest
+                    ):
+                        raise PublicationError(
+                            "historical handoff differs from GCS proof"
+                        )
+                    job = prior
+                else:
+                    if not cloud.matches_copy_version(copy, proof):
+                        raise PublicationError(
+                            "GCS generation proof is missing or changed"
+                        )
+                    job = PublicationJob(
+                        inventory=expected[key], source_copy_digest=digest
+                    )
                 if jobs.setdefault(key, job) != job:
                     raise PublicationError("ambiguous supplying GCS copy")
     if jobs.keys() != expected.keys():
@@ -415,13 +430,23 @@ def save_workspace(
                     _ontology_cloud.capture(store, records, bindings)
             # An empty workspace cannot supply a regional publication job.
             # Reject it before fencing so the first write and retry remain possible.
-            if not store.registry.inventories():
+            candidates = store.registry.inventories()
+            if not candidates:
                 raise PublicationError("handoff requires a registered inventory")
+            try:
+                for item in candidates:
+                    _hf_publication.check_inventory(item.source_files)
+            except ViperCloudError as error:
+                raise PublicationError(
+                    "inventory is ineligible for public handoff"
+                ) from error
             targets = mapping_digest(
                 {"gcs": document_digest(target), "hf": document_digest(hf)}
             )
             epoch = store.registry.close_save_epoch(targets)
             inventories = store.registry.inventories()
+            if candidates != inventories:
+                raise PublicationError("handoff inventory changed during preflight")
         selected = _plan(root, target)
         paths = list(selected.pending)
         if selected.snapshots or (hf is None and (records or bindings)):

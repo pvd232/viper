@@ -751,16 +751,23 @@ class GcsProvider(ViperCloudProvider):
                 raise ViperCloudError("GCS staging generation changed")
             if (live.metadata or {}).get("viper-staging") != self.bucket_name:
                 raise ViperCloudError("GCS payload is not owned staging")
+            metageneration = live.metageneration
+            if type(metageneration) is not int or metageneration < 1:
+                raise ViperCloudError("missing staging metadata version")
             # A reloaded handle names a specific version. Use a fresh handle
             # to condition removal on this generation still being current.
             self.bucket.blob(key).delete(
-                if_generation_match=int(generation), timeout=self.operation_timeout
+                if_generation_match=int(generation),
+                if_metageneration_match=metageneration,
+                timeout=self.operation_timeout,
             )
         except NotFound:
             # An earlier attempt may have lost the response after removal.
             return
         except PreconditionFailed as error:
-            raise ViperCloudError("GCS staging generation changed") from error
+            raise ViperCloudError(
+                "GCS staging generation changed or ownership changed"
+            ) from error
         except GoogleAPIError as error:
             raise ViperCloudError("GCS staging deletion failed") from error
 

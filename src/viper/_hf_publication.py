@@ -21,6 +21,27 @@ _MAX_FOLDER = 10_000
 _MAX_FILES = 100_000
 
 
+# Apply the same exclusions to graph members, Git source paths and GCS keys.
+# Allow VIPER's proof members, which are needed for cold Git source recovery.
+_PRIVATE = re.compile(
+    r"(^|/)(?:vp/(?:recovery|source)|\.git|\.ssh|\.aws|\.config|\.gnupg|"
+    r"\.env(?:\.[^/]*)?|\.netrc|\.git-credentials|\.npmrc|\.pypirc|"
+    r"id_(?:rsa|dsa|ed25519|ecdsa)(?:\.[^/]*)?|"
+    r"logs?|tmp|temp|journals?|redacted-[0-9a-f]{64}|"
+    r"\.viper/(?:publications|promotion|cache|store))(/|$)|"
+    r"(?:^|[/_.-])(?:credentials?|secrets?|passwords?|api[_-]?keys?|"
+    r"access[_-]?tokens?|service[_-]?account)(?:[/_.-]|$)|"
+    r"\.(?:log|tmp)(?:\.[^/]*)?$|\.(?:pem|key|p12|pfx)$|"
+    r"(?:signature|credential|token)=|https?://",
+    re.IGNORECASE,
+)
+
+
+def private_path(path: str) -> bool:
+    """Identify private, temporary and recovery files before any public write."""
+    return _PRIVATE.search(path.replace("\\", "/")) is not None
+
+
 def check_target(repository: str, repo_type: str, approved: str | None) -> None:
     """Match the independent owner/repository approval exactly."""
     if repo_type != "dataset" or repository != approved or repository.count("/") != 1:
@@ -53,9 +74,7 @@ def check_inventory(files: tuple[SnapshotFileRef, ...]) -> None:
     for item in files:
         if item.bytes > _MAX_FILE_BYTES:
             raise ViperCloudError("Hugging Face file size limit exceeded")
-        if any(
-            part in {".git", ".env", ".ssh", ".aws"} for part in item.path.split("/")
-        ):
+        if private_path(item.path):
             raise ViperCloudError("Private path in public Hugging Face inventory")
     check_layout(item.path for item in files)
 

@@ -22,6 +22,7 @@ from ._discovery import copy_version_path
 from ._offload import (
     Operation,
     PublicationError,
+    cleaned_handoff_jobs,
     completed_copies,
     copy_matches_target,
     load_job,
@@ -200,6 +201,7 @@ def _staged_members(
     required: dict[str, str],
     *,
     live: bool,
+    retired: set[str],
 ) -> dict[str, tuple[SnapshotFileRef, CloudFileRef, str]]:
     """Resolve all supplying copies and reject ambiguous proofs before deleting."""
     members: dict[str, tuple[SnapshotFileRef, CloudFileRef, str]] = {}
@@ -244,6 +246,11 @@ def _staged_members(
                     )
                     if pointer.read_bytes() != f"{version_digest}\n".encode():
                         raise RunFileEvictionError("changed staging generation proof")
+                if key in retired:
+                    # A new snapshot can reuse a digest under a fresh generation.
+                    # The earlier receipt gives no authority over that new blob.
+                    found.add(key)
+                    continue
                 if live and not cloud.matches_copy_version(copy, version_digest):
                     raise RunFileEvictionError("missing or replaced staging generation")
                 for member in copy.expected.files:
@@ -318,11 +325,17 @@ def _staging_proof(
         or {p.stem for p in directory.glob("*.json")} != inventories.keys()
     ):
         raise RunFileEvictionError("changed handoff job set")
+    cleaned = cleaned_handoff_jobs(operations(root), operation.targets[0])
+    retired = set()
     required = {}
     for key in operation.jobs:
         job = load_job(publication_member_path(path, f"jobs/{key}.json"))
         if job.inventory != inventories[key] or job.source_copy_digest is None:
             raise RunFileEvictionError("missing or changed handoff source")
+        if key in cleaned:
+            if job != cleaned[key]:
+                raise RunFileEvictionError("changed historical handoff job")
+            retired.add(key)
         if not operation.published:
             _hf_publication.check_inventory(job.inventory.source_files)
         if job.status != "complete":
@@ -340,7 +353,12 @@ def _staging_proof(
     if not isinstance(cloud.provider, gcs.GcsProvider):
         raise RunFileEvictionError("expected a GCS staging provider")
     members = _staged_members(
-        operation, cloud, target, required, live=not operation.published
+        operation,
+        cloud,
+        target,
+        required,
+        live=not operation.published,
+        retired=retired,
     )
     return cloud.provider, members
 

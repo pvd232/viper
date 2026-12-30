@@ -260,6 +260,30 @@ def source_pin(operation: Operation, key: str) -> str:
     return f"{operation.id}/{key}"
 
 
+def cleaned_handoff_jobs(
+    journals: dict[Path, Operation], target: PublicationTarget
+) -> dict[str, PublicationJob]:
+    """Recover exact registered HF proofs whose staged payloads were retired."""
+    cleaned: dict[str, PublicationJob] = {}
+    for path, previous in journals.items():
+        if (
+            previous.targets != (target,)
+            or previous.store != ".viper/store"
+            or previous.status != "succeeded"
+            or not previous.published
+            or not previous.cleaned
+        ):
+            continue
+        jobs = _jobs(path, previous)
+        if not any(job.source_copy_digest for job in jobs):
+            continue
+        completed_copies(path, previous)
+        for key, job in zip(previous.jobs, jobs, strict=True):
+            if not job.source_copy_digest or cleaned.setdefault(key, job) != job:
+                raise PublicationError("inconsistent historical handoff proof")
+    return cleaned
+
+
 def admit_handoff(operation: Operation, jobs: dict[str, PublicationJob]) -> Path:
     """Publish the operation last so a drainer never sees partial HF admission."""
     path = resolve_path(
@@ -297,7 +321,8 @@ def admit_handoff(operation: Operation, jobs: dict[str, PublicationJob]) -> Path
             member = _job_path(directory / f"{key}.json", write=True)
             _check_job(member, job)
             write_synchronized(member, canonical_json_bytes(job))
-            registry.pin_source(job.inventory.source, source_pin(operation, key))
+            if job.status != "complete":
+                registry.pin_source(job.inventory.source, source_pin(operation, key))
         write_synchronized(path, canonical_json_bytes(operation))
     return path
 
