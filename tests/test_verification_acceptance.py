@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import unittest
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -86,6 +87,7 @@ from viper.http import (
     ResolvedHttpImplementation,
     ResolvedHttpRetrieval,
 )
+from viper.ids import StageId
 from viper.inputs import (
     DownloadSourceClosureReceipt,
     DownloadSourceEdge,
@@ -182,7 +184,7 @@ from viper.stages import (
     _BuildOrDiagnosticApplication,
 )
 from viper.stages import EvalApplication as EvaluateSpec
-from viper.storage import ArtifactStore, snapshot_file
+from viper.storage import ArtifactStore
 from viper.verification import (
     verify_benchmark_result,
     verify_promoted_artifact,
@@ -2820,6 +2822,14 @@ def test_snapshot_artifact_requires_verified_paths() -> None:
         )
 
 
+@dataclass(frozen=True)
+class _CapturedStage:
+    """Pair a stage with the snapshot containing its inputs."""
+
+    stage_id: StageId
+    snapshot: StageResultSnapshotRef
+
+
 class _PathOnlyInputReader:
     """Resolve checked files without allowing an in-memory payload read."""
 
@@ -2866,13 +2876,7 @@ def test_external_input_identity_survives_execution(
     fetcher = _PathOnlyInputReader(local_path) if path_only else store.fetch
 
     verified = verify_external_inputs(
-        StageResultRef(
-            resolved_spec=snapshot_file(
-                f"stages/{stage_id}/resolved.yaml", b"stage metadata"
-            ),
-            stage_id=stage_id,
-            snapshot=snapshot(snapshot_commit),
-        ),
+        _CapturedStage(stage_id=stage_id, snapshot=snapshot(snapshot_commit)),
         declared_inputs={"dataset": declared},
         resolved_inputs={"dataset": resolved},
         fetcher=fetcher,
@@ -2892,22 +2896,34 @@ def test_external_input_identity_survives_execution(
 
 
 @pytest.mark.parametrize("path_only", [False, True])
+@pytest.mark.parametrize(
+    ("stage_id", "payload", "recorded_size", "reason"),
+    [
+        ("other", b"dataset", 7, "path differs"),
+        ("train", b"Dataset", 7, "captured input 'dataset' differs"),
+        ("train", b"dataset", 8, "captured input 'dataset' differs"),
+    ],
+)
 def test_external_input_identity_rejects_tampering(
-    tmp_path: Path, path_only: bool
+    tmp_path: Path,
+    path_only: bool,
+    stage_id: StageId,
+    payload: bytes,
+    recorded_size: int,
+    reason: str,
 ) -> None:
-    """Reject snapshot bytes that differ from the captured input identity."""
-    stage_id = "train"
+    """Reject a different stage, a changed digest, or a changed size."""
     source = "inputs/raw/dataset.bin"
     declared = ExternalInputRef(source=source, data_role=DataRole.TRAIN)
     captured_path = captured_input_snapshot_path(
-        stage_id=stage_id,
+        stage_id="train",
         input_name="dataset",
         source_path=source,
     )
     captured = SnapshotFileRef(
         path=captured_path,
         sha256=sha256(b"dataset"),
-        bytes=len(b"dataset"),
+        bytes=recorded_size,
     )
     resolved = ResolvedExternalInputRef(
         source=source,
@@ -2916,20 +2932,14 @@ def test_external_input_identity_rejects_tampering(
     )
     store = DocumentStore()
     snapshot_commit = "7" * 40
-    store.put(hf_file(snapshot_commit, captured_path), b"tampered")
+    store.put(hf_file(snapshot_commit, captured_path), payload)
     local_path = tmp_path / "dataset.bin"
-    local_path.write_bytes(b"tampered")
+    local_path.write_bytes(payload)
     fetcher = _PathOnlyInputReader(local_path) if path_only else store.fetch
 
-    with pytest.raises(VerificationError, match="input.local.identity"):
+    with pytest.raises(VerificationError, match=rf"input\.local\.identity: {reason}"):
         verify_external_inputs(
-            StageResultRef(
-                resolved_spec=snapshot_file(
-                    f"stages/{stage_id}/resolved.yaml", b"stage metadata"
-                ),
-                stage_id=stage_id,
-                snapshot=snapshot(snapshot_commit),
-            ),
+            _CapturedStage(stage_id=stage_id, snapshot=snapshot(snapshot_commit)),
             declared_inputs={"dataset": declared},
             resolved_inputs={"dataset": resolved},
             fetcher=fetcher,

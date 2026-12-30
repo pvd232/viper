@@ -959,16 +959,17 @@ def review(
         "fd0d422b839b68cbb8729e6b34b8347593de255a6e3a0d8236a73f5eb4d28631"
     ):
         raise ValueError("changed compiler decision coverage")
-    # The saved input retains its original inventory position. Its read view
-    # and the completed-run output lookup each require a separate witness.
+    # Keep the original saved input in place. Its read view, completed-run
+    # output lookup and captured input snapshot each have separate witnesses.
     artifact_keys = {
+        ("_verification/attempt.py", "_StageSnapshot"),
         ("benchmark.py", "_SavedInput"),
         ("artifact_values.py", "Artifact"),
         ("execution/results.py", "_RunOutputs"),
     }
     historical = ("benchmark.py", "RunArtifactDraft")
     if not artifact_keys <= extra or historical in extra:
-        raise ValueError("changed saved output decision coverage")
+        raise ValueError("changed artifact decision coverage")
     original = (
         extra
         - compiler

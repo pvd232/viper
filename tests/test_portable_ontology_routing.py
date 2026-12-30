@@ -440,6 +440,7 @@ def test_complete_library_has_consumer_evidence() -> None:
     # Original, compiler, saved views, specs, registered computations, storage.
     existing = 242 + 56 + 2 + 10 + 8 + 7
     selections = {
+        "_verification.attempt._StageSnapshot",
         "authoring._Resolved",
         "authoring.Draft",
         "authoring.Factor",
