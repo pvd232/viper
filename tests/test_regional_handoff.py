@@ -9,7 +9,7 @@ from tests.test_cloud_service import _managed_hub, _PublicDataset
 from tests.test_gcs_storage import _Client, _client
 from tests.test_storage import InMemoryViperCloudProvider, install_in_memory_cloud
 from viper import _offload, _workspace_save, api
-from viper._cloud import GcsRepository
+from viper._cloud import CloudRateLimitError, GcsRepository
 from viper._source import run_git
 from viper._storage_locks import PayloadLocks
 from viper._storage_registry import StorageRegistry, StorageRegistryError
@@ -347,3 +347,24 @@ def test_cleanup_rejects(
     drain_once(tmp_path, regional=path.parent.name)
     assert fake.value.objects == before
     assert not _offload.load_operation(path).cleaned
+
+
+def test_regional_quota_checkpoint(
+    tmp_path: Path, staging: tuple[Path, _Client, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A throttled regional worker exits without spending a failed-upload attempt."""
+    path, _, _ = staging
+    calls = []
+
+    def throttle(*args, **kwargs):
+        calls.append(1)
+        raise CloudRateLimitError("quota", 3600)
+
+    monkeypatch.setattr("viper.execution._offload_worker._publish_snapshot", throttle)
+    ident = path.parent.name
+    deadline = drain_once(tmp_path, regional=ident)
+    assert deadline and drain_once(tmp_path, regional=ident) == deadline
+    operation = _offload.load_operation(path)
+    (job,) = _offload._jobs(path, operation)
+    assert job.ready_at == deadline == operation.ready_at
+    assert job.status == "pending" and job.attempts == 0 and calls == [1]

@@ -49,7 +49,7 @@ from ..references import (
     resolve_snapshot_file_ref,
 )
 from ..repository import resolve_path
-from ..retention import cleanup_operation
+from ..retention import cleanup_operation, validate_staging
 from ..serialization import document_digest
 from ..storage import ArtifactStore
 from ._promotion_journal import PublicationJournal
@@ -244,14 +244,20 @@ def _publish_snapshot(
     return copy
 
 
-def _retry_delay(error: BaseException, attempts: int) -> float:
-    """Honor a provider's explicit quota delay or apply bounded backoff."""
+def _throttle(error: BaseException) -> float | None:
+    """Unwrap provider quota delays separately from failed transfers."""
     cause: BaseException | None = error
     while cause is not None:
         if isinstance(cause, CloudRateLimitError):
             return cause.retry_after
         cause = cause.__cause__
-    return float(min(2**attempts, 8))
+    return None
+
+
+def _retry_delay(error: BaseException, attempts: int) -> float:
+    """Honor a provider's explicit quota delay or apply bounded backoff."""
+    delay = _throttle(error)
+    return delay if delay is not None else float(min(2**attempts, 8))
 
 
 def _publish_job(
@@ -289,14 +295,21 @@ def _publish_job(
         copies = tuple(verified)
     except Exception as error:
         traceback.print_exc()
+        limited = job.source_copy_digest is not None and _throttle(error) is not None
+        deadline = time.time() + _retry_delay(error, job.attempts)
+        attempts = job.attempts - int(limited)
         with operation_lock(path):
+            if limited:
+                current = load_operation(path)
+                save_operation(path, current.model_copy(update={"ready_at": deadline}))
             save_job(
                 job_path,
                 job.model_copy(
                     update={
-                        "status": "failed" if job.attempts >= _ATTEMPTS else "pending",
+                        "attempts": attempts,
+                        "status": "failed" if attempts >= _ATTEMPTS else "pending",
                         "error": f"{type(error).__name__}: {error}",
-                        "ready_at": time.time() + _retry_delay(error, job.attempts),
+                        "ready_at": deadline,
                     }
                 ),
             )
@@ -385,7 +398,7 @@ def _finalize(
         ):
             return None
         traceback.print_exc()
-        failures = operation.attempts + 1
+        failures = operation.attempts + int(_throttle(error) is None)
         updates = {
             "error": f"{type(error).__name__}: {error}",
             "attempts": failures,
@@ -486,6 +499,10 @@ def drain_once(
                     continue
                 if regional is not None:
                     _check_regional(operation, staged)
+                    if not operation.published:
+                        if operation.ready_at > time.time():
+                            return operation.ready_at
+                        validate_staging(operation)
             elif regional is not None:
                 raise ValueError("Expected a regional publication")
             if operation.published:
@@ -510,6 +527,10 @@ def drain_once(
                         completed[memo_key] = job
                     elif job.status == "pending" and job.ready_at <= time.time():
                         _publish_job(path, operation, key, clients=clients)
+                        if regional is not None:
+                            deadline = load_operation(path).ready_at
+                            if deadline > time.time():
+                                return deadline
                         job = load_job(job_path)
                         if job.status == "complete":
                             completed[memo_key] = job
