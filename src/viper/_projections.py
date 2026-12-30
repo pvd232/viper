@@ -33,7 +33,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._cloud.LocalSource': ('locator', (('storage', 'path'), ('storage', 'observed_stat'), ('storage', 'custody'), ('storage', 'retired'))),  # noqa: E501
     'viper._cloud.SnapshotSources': ('locator', (('source', 'inventory'), ('storage', 'locations'))),  # noqa: E501
     'viper._cloud.SnapshotCopy': ('locator', (('source', 'source'), ('storage', 'source_files'), ('constraints', 'expected'), ('storage', 'dependencies_sha256'), ('storage', 'previous_head'), ('storage', 'published'))),  # noqa: E501
-    'viper._cloud.ViperCloudProvider': ('implementation', ()),  # noqa: E501
+    'viper._cloud.ViperCloudProvider': ('implementation', (('behavior', 'portable_discovery'),)),  # noqa: E501
     'viper._config.validation.ConfigValidationError': ('failure', ()),  # noqa: E501
     'viper._diagnostic.Runtime': ('execution', (('context', 'viper'), ('context', 'python'), ('context', 'numpy'), ('context', 'platform'), ('context', 'numpy_config'), ('context', 'controls'))),  # noqa: E501
     'viper._diagnostic.Invocation': ('application', (('arguments', 'field'), ('arguments', 'request'))),  # noqa: E501
@@ -56,6 +56,14 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._entity_resolution._Table': ('implementation', (('behavior', 'genes'), ('behavior', 'keys'), ('behavior', 'rows'))),  # noqa: E501
     'viper._entity_resolution._Index': ('implementation', (('producer', 'owner'), ('source', 'source'), ('storage', 'file'), ('behavior', 'reference'), ('behavior', 'positions'), ('behavior', 'genes'), ('behavior', 'rows'), ('behavior', 'value_type'))),  # noqa: E501
     'viper._entity_resolution.EntityWorker': ('implementation', ()),  # noqa: E501
+    'viper._gcp_hf_migration.Rate': ('policy', (('evidence', 'as_of'), ('source', 'citation'), ('source', 'sku'), ('context', 'assumptions'), ('constraints', 'low_per_gib'), ('constraints', 'high_per_gib'), ('constraints', 'high_per_object'))),  # noqa: E501
+    'viper._gcp_hf_migration.Generation': ('observation', (('storage', 'project'), ('storage', 'bucket'), ('storage', 'location'), ('storage', 'name'), ('source', 'generation'), ('fields', 'size'), ('fields', 'state'))),  # noqa: E501
+    'viper._gcp_hf_migration.Scope': ('policy', (('storage', 'projects'), ('storage', 'workspaces'), ('selector', 'public_runs'), ('constraints', 'exclusions'), ('storage', 'repository'), ('storage', 'destination'), ('context', 'rates'), ('constraints', 'parity_runs'), ('constraints', 'limits'))),  # noqa: E501
+    'viper._gcp_hf_migration.Graph': ('representation', (('arguments', 'request'), ('source', 'snapshots'))),  # noqa: E501
+    'viper._gcp_hf_migration.Plan': ('result', (('context', 'created'), ('constraints', 'scope'), ('source', 'graphs'), ('evidence', 'generations'), ('fields', 'excluded'), ('fields', 'objects'), ('fields', 'bytes'), ('fields', 'usd_low'), ('fields', 'usd_high'))),  # noqa: E501
+    'viper._gcp_hf_migration.ParityRun': ('evidence', (('source', 'run_id'), ('source', 'rollout'), ('evidence', 'observed'), ('evidence', 'complete'), ('evidence', 'mismatches'), ('evidence', 'gcs_reads'))),  # noqa: E501
+    'viper._gcp_hf_migration.Rollout': ('result', (('source', 'plan_digest'), ('evidence', 'completed'), ('storage', 'mappings'))),  # noqa: E501
+    'viper._gcp_hf_migration._LocalReader': ('implementation', ()),  # noqa: E501
     'viper._gcs_progress.GcsProgressEvent': ('observation', (('fields', 'phase'), ('storage', 'bucket'), ('selector', 'key'), ('producer', 'owner'), ('storage', 'workspace'), ('fields', 'revision'), ('storage', 'path'), ('fields', 'bytes'), ('fields', 'file_count'))),  # noqa: E501
     'viper._generation_cache.GenerationProof': ('implementation', ()),  # noqa: E501
     'viper._git_proof.GitFileProof': ('evidence', (('evidence', 'reference'), ('evidence', 'commit_object'), ('evidence', 'tree_objects'))),  # noqa: E501
@@ -93,9 +101,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._occurrence.ObservationModel': ('observation', (('selector', 'ordinal'), ('selector', 'field'), ('fields', 'binding'), ('fields', 'outcome'))),  # noqa: E501
     'viper._offload.PublicationError': ('failure', ()),  # noqa: E501
     'viper._offload.PublicationRetryError': ('failure', ()),  # noqa: E501
-    'viper._offload.PublicationStatus': ('view', (('fields', 'operation_path'), ('fields', 'status'), ('fields', 'completed'), ('fields', 'total'), ('fields', 'error'))),  # noqa: E501
+    'viper._offload.PublicationStatus': ('view', (('fields', 'operation_path'), ('fields', 'status'), ('fields', 'completed'), ('fields', 'total'), ('fields', 'cleaned'), ('fields', 'error'))),  # noqa: E501
     'viper._offload.Operation': ('value', (('value', 'id'), ('storage', 'root'), ('value', 'store'), ('value', 'targets'), ('value', 'status'), ('value', 'refs'), ('value', 'locations'), ('value', 'jobs'), ('value', 'terminals'), ('value', 'published'), ('value', 'cleaned'), ('evidence', 'attempts'), ('value', 'ready_at'), ('value', 'error'))),  # noqa: E501
-    'viper._offload.PublicationJob': ('execution', (('source', 'inventory'), ('context', 'status'), ('evidence', 'attempts'), ('context', 'ready_at'), ('storage', 'copies'), ('context', 'error'))),  # noqa: E501
+    'viper._offload.PublicationJob': ('execution', (('source', 'inventory'), ('source', 'source_copy_digest'), ('context', 'status'), ('evidence', 'attempts'), ('context', 'ready_at'), ('storage', 'copies'), ('context', 'error'))),  # noqa: E501
     'viper._offload.PublicationSession': ('execution', ()),  # noqa: E501
     'viper._offload._PublicationWait': ('implementation', ()),  # noqa: E501
     'viper._ontology.ArtifactRef': ('reference', (('source', 'digest'), ('selector', 'selector'))),  # noqa: E501
@@ -238,7 +246,7 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper._workers.file_access.StageFileAccessError': ('failure', ()),  # noqa: E501
     'viper._workers.file_access.StageFileAccessObserver': ('implementation', ()),  # noqa: E501
     'viper._workers.objects.LiveOutputObjects': ('implementation', ()),  # noqa: E501
-    'viper._workspace_save.SaveResult': ('result', (('value', 'status'), ('fields', 'resident'), ('fields', 'unsaved'), ('fields', 'queued'), ('fields', 'pending_operations'), ('storage', 'incomplete_operations'), ('fields', 'ontology_records'), ('fields', 'ontology_bindings'))),  # noqa: E501
+    'viper._workspace_save.SaveResult': ('result', (('value', 'status'), ('fields', 'resident'), ('fields', 'unsaved'), ('fields', 'queued'), ('fields', 'pending_operations'), ('storage', 'incomplete_operations'), ('storage', 'handoff_operation'), ('fields', 'ontology_records'), ('fields', 'ontology_bindings'))),  # noqa: E501
     'viper._workspace_save.WorkspaceStatus': ('observation', (('storage', 'root'), ('storage', 'destination'), ('fields', 'snapshots'), ('fields', 'resident'), ('fields', 'unsaved'), ('fields', 'active_operations'), ('fields', 'pending_operations'), ('fields', 'failed_operations'), ('fields', 'ontology_records'), ('fields', 'ontology_bindings'), ('fields', 'ontology_unsaved_records'), ('fields', 'ontology_unsaved_bindings'))),  # noqa: E501
     'viper._workspace_save._SavePlan': ('execution', (('fields', 'resident'), ('fields', 'unsaved'), ('fields', 'snapshots'), ('fields', 'pending'), ('fields', 'local_terminals'))),  # noqa: E501
     'viper.api.APIModel': ('representation', ()),  # noqa: E501
@@ -287,6 +295,9 @@ PROJECTIONS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
     'viper.authoring.VariantDraft': ('definition', (('definition', 'levels'), ('definition', 'stages'), ('definition', 'estimator'), ('definition', 'variant_id'))),  # noqa: E501
     'viper.authoring.ExperimentDraft': ('definition', (('definition', 'experiment_id'), ('definition', 'factors'), ('definition', 'variants'), ('definition', 'replicates'))),  # noqa: E501
     'viper.authoring.RunPlanDraft': ('definition', (('context', 'schema_version'), ('producer', 'run_id'), ('definition', 'experiment'), ('definition', 'variant'), ('definition', 'replicate'), ('definition', 'benchmark'), ('source', 'source'), ('definition', 'env'), ('definition', 'reproducibility'), ('definition', 'execution_policy'))),  # noqa: E501
+    'viper.authoring._Resolved': ('representation', ()),  # noqa: E501
+    'viper.authoring.Draft': ('representation', ()),  # noqa: E501
+    'viper.authoring.Factor': ('definition', (('arguments', 'values'),)),  # noqa: E501
     'viper.authoring.FrozenPlanFiles': ('value', (('producer', 'run'), ('value', 'reference'), ('storage', 'files'), ('value', 'publication_path'))),  # noqa: E501
     'viper.authoring.StageSelectionError': ('failure', ()),  # noqa: E501
     'viper.benchmark.MetricCriterion': ('definition', (('definition', 'metric_id'), ('definition', 'comparison'), ('definition', 'threshold'))),  # noqa: E501

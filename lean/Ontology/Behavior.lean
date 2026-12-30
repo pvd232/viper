@@ -1048,6 +1048,22 @@ theorem compiler_inventory : compiler.map Runtime.key = Reduction.compiler := by
 
 /-- Distinguishing inputs for cache reuse, publication recovery and workspace save. -/
 def storageDecisions : List Boundary := [
+  ⟨"_gcp_hf_migration.py", "Rate", "high_per_gib", "Keep the transfer estimate within the reviewed upper rate",
+    test 2 4 (fun rate => decide (rate * 3 ≤ 9))⟩,
+  ⟨"_gcp_hf_migration.py", "Generation", "generation", "Reject replacement bytes at the same object name",
+    test 7 8 (· == 7)⟩,
+  ⟨"_gcp_hf_migration.py", "Scope", "public_runs", "Restrict publication to the explicitly selected runs",
+    test ["a","b"] ["a"] (·.contains "b")⟩,
+  ⟨"_gcp_hf_migration.py", "Graph", "snapshots", "Require the registered inventory of every dependency",
+    test ["run","input"] ["run"] (·.contains "input")⟩,
+  ⟨"_gcp_hf_migration.py", "Plan", "graphs", "Preserve the approved canary before copying the remaining graphs",
+    test ["a","b"] ["b","a"] (fun xs => xs.head? == some "a")⟩,
+  ⟨"_gcp_hf_migration.py", "ParityRun", "gcs_reads", "Reject cutover if a parity run required GCS",
+    test 0 1 (· == 0)⟩,
+  ⟨"_gcp_hf_migration.py", "Rollout", "plan_digest", "Bind the verified rollout to its reviewed plan",
+    test "approved" "other" (exactKey "approved")⟩,
+  ⟨"_gcp_hf_migration.py", "_LocalReader", "read", "Verify the restored graph without a remote fallback",
+    test ["local"] ["remote"] (·.contains "local")⟩,
   ⟨"_cloud.py", "MissingGcsPayload", "@exception", "Restage missing payloads only on a recoverable miss",
     test "missing" "corrupt" (· == "missing")⟩,
   ⟨"_generation_cache.py", "GenerationProof", "matches", "Reuse a proof only for the observed generation",
@@ -1078,12 +1094,25 @@ def storageDecisions : List Boundary := [
     test "expected" "changed" (exactKey "expected")⟩
 ]
 
-def boundaries : List Boundary := group1 ++ group2 ++ group3 ++ group4 ++ compiler ++ storageDecisions
+/-- Phase markers constrain the type parameter of an authored configuration. -/
+def authoringDecisions : List Boundary := [
+  ⟨"authoring.py", "_Resolved", "@phase", "Default a configuration to the executable phase",
+    test "_Resolved" "Draft" (exactKey "_Resolved")⟩,
+  ⟨"authoring.py", "Draft", "@phase", "Distinguish symbolic factors from resolved values",
+    test "Draft" "_Resolved" (exactKey "Draft")⟩,
+  ⟨"authoring.py", "Factor", "values", "Bind each level to its corresponding typed value",
+    test [1,2] [2,1] (fun xs => xs.head? == some 1)⟩
+]
+
+def boundaries : List Boundary :=
+  group1 ++ group2 ++ group3 ++ group4 ++ compiler ++ storageDecisions ++ authoringDecisions
 
 def linked (b : Boundary) (path : String) (d : Declaration) : Bool :=
   Runtime.key b == (path,d.name) &&
     ((fields d).contains b.slot || d.methods.contains b.slot ||
       (b.slot == "@exception" && d.concept == .failure && !d.bases.isEmpty) ||
+      (b.slot == "@phase" && path == "authoring.py" && d.concept == .representation &&
+        d.bases.isEmpty && d.fields.isEmpty && d.methods.isEmpty) ||
       (b.slot == "@base" && !d.bases.isEmpty))
 
 def accepts (lib : List Mapping.Module) : Bool :=

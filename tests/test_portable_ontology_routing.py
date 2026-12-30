@@ -440,6 +440,17 @@ def test_complete_library_has_consumer_evidence() -> None:
     # Original, compiler, saved views, specs, registered computations, storage.
     existing = 242 + 56 + 2 + 10 + 8 + 7
     selections = {
+        "authoring._Resolved",
+        "authoring.Draft",
+        "authoring.Factor",
+        "_gcp_hf_migration.Rate",
+        "_gcp_hf_migration.Generation",
+        "_gcp_hf_migration.Scope",
+        "_gcp_hf_migration.Graph",
+        "_gcp_hf_migration.Plan",
+        "_gcp_hf_migration.ParityRun",
+        "_gcp_hf_migration.Rollout",
+        "_gcp_hf_migration._LocalReader",
         "_benchmark_store.PromotionDurabilityError",
         "_benchmark_store.Settings",
         "_benchmark_store.Store",

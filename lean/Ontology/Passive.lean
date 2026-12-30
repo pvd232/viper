@@ -105,6 +105,10 @@ def direct (source : Layout) : List String :=
     ["host", "cpu", "backend", "numerical_runtime"]
   | ("_portable_results.py", "Finding") | ("_portable_results.py", "Cell") =>
     ["digest", "selector"]
+  | ("_offload.py", "PublicationStatus") =>
+    ["operation_path", "status", "completed", "total", "cleaned", "error"]
+  | ("_offload.py", "PublicationJob") =>
+    ["inventory", "source_copy_digest", "status", "attempts", "ready_at", "copies", "error"]
   | ("_portable_gram.py", "Decision") => ["options", "costs", "winner"]
   | ("api.py", _) =>
     match (owner source.1).2 with

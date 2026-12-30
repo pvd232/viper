@@ -565,6 +565,14 @@ behavior,_result.Selected,ref,Retain the producing result when two selections ag
 behavior,_metric_numpy._RegisteredCall,name,Select the intended registered method for the same input packet,"""mse"" / ""silhouette""",True,False
 behavior,_metric_numpy._RegisteredReply,job,Reject a registered service reply from another invocation,"""expected"" / ""other""",True,False
 behavior,_registered.RegisteredPlan,identity,Bind a registered evaluator to the selected implementation,"""expected"" / ""changed""",True,False
+behavior,_gcp_hf_migration.Rate,high_per_gib,Keep the transfer estimate within the reviewed upper rate,2 / 4,True,False
+behavior,_gcp_hf_migration.Generation,generation,Reject replacement bytes at the same object name,7 / 8,True,False
+behavior,_gcp_hf_migration.Scope,public_runs,Restrict publication to the explicitly selected runs,"[""a"",""b""] / [""a""]",True,False
+behavior,_gcp_hf_migration.Graph,snapshots,Require the registered inventory of every dependency,"[""run"",""input""] / [""run""]",True,False
+behavior,_gcp_hf_migration.Plan,graphs,Preserve the approved canary before copying the remaining graphs,"[""a"",""b""] / [""b"",""a""]",True,False
+behavior,_gcp_hf_migration.ParityRun,gcs_reads,Reject cutover if a parity run required GCS,0 / 1,True,False
+behavior,_gcp_hf_migration.Rollout,plan_digest,Bind the verified rollout to its reviewed plan,"""approved"" / ""other""",True,False
+behavior,_gcp_hf_migration._LocalReader,read,Verify the restored graph without a remote fallback,"[""local""] / [""remote""]",True,False
 behavior,_cloud.MissingGcsPayload,@exception,Restage missing payloads only on a recoverable miss,"""missing"" / ""corrupt""",True,False
 behavior,_generation_cache.GenerationProof,matches,Reuse a proof only for the observed generation,7 / 8,True,False
 behavior,_ontology_cloud.Coverage,bindings,Reject a conflicting digest for an existing binding,"""previous"" / ""changed""",True,False
@@ -579,3 +587,6 @@ behavior,benchmarks.Member,run_id,Reject a duplicate run even when distinct rece
 behavior,benchmarks.Result,members,Retain distinct contributing runs even when their means agree,"[""run1"",""run2""] / [""run1"",""run3""]",True,False
 behavior,benchmarks.Promotion,previous,Recover the preceding selection after a repeated pin,"""event1"" / ""event2""",True,False
 behavior,benchmarks._Audit,published,Reject a specification that differs from the verified receipt,"""expected"" / ""changed""",True,False
+behavior,authoring._Resolved,@phase,Default a configuration to the executable phase,"""_Resolved"" / ""Draft""",True,False
+behavior,authoring.Draft,@phase,Distinguish symbolic factors from resolved values,"""Draft"" / ""_Resolved""",True,False
+behavior,authoring.Factor,values,Bind each level to its corresponding typed value,"[1,2] / [2,1]",True,False

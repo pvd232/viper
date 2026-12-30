@@ -206,6 +206,7 @@ private def workspace_statusInputs : List Operand := [
 private def saveInputs : List Operand := [
   ⟨"root", "Path | None", (some "None")⟩,
   ⟨"plan", "Annotated[bool, Field(description='Preview without uploading.')]", (some "False")⟩,
+  ⟨"handoff", "Annotated[bool, Field(description='Close registration and queue verified GCS data for HF.')]", (some "False")⟩,
   ⟨"timeout_seconds", "Annotated[float | None, Field(gt=0, description='Maximum publication wait in seconds.')]", (some "None")⟩,
   ⟨"expected_target", "Annotated[PublicationTarget | None, Field(description='Require the configured save target to match this target.')]", (some "None")⟩
 ]
