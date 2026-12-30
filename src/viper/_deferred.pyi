@@ -9,6 +9,7 @@ from . import _batch_publication as _batch_publication
 from . import _diagnostic_history as _diagnostic_history
 from . import _diagnostic_session as _diagnostic_session
 from . import _graph as _graph
+from . import _hf_publication as _hf_publication
 from . import _metric_bank as _metric_bank
 from . import _metric_batch as _metric_batch
 from . import _metric_numpy as _metric_numpy
@@ -67,6 +68,7 @@ __all__ = [
     "_metric_batch",
     "_metric_numpy",
     "_metric_records",
+    "_hf_publication",
     "_offload",
     "_ontology",
     "_portable_checker",

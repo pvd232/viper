@@ -27,7 +27,7 @@ from .._cloud import (
 from .._file_identity import verification_scope
 from .._schema import SHA256, NonEmptyStr, ProtocolModel, RelPath
 from .._storage_locks import file_lock
-from ..cloud import ViperCloud
+from ..cloud import ViperCloud, _hub_type
 from ..references import (
     CloudStageResultSnapshotRef,
 )
@@ -166,7 +166,36 @@ class PublicationJournal:
                 "cloud copy inventory differs from the original snapshot"
             )
 
-        if saved is not None:
+        provider = self.cloud.provider
+        managed = getattr(provider, "_approved", None)
+        if isinstance(managed, str):
+            if not isinstance(provider, _hub_type()):
+                raise RunPromotionError("Expected managed Hugging Face publication")
+            provider.preflight(files)
+            # Freeze the upper end of the scan before recovery. A concurrent
+            # write after that point will fail the Hub's conditional commit.
+            head = provider.publication_head()
+            if saved is not None:
+                published = provider.recover_publication(
+                    expected, saved.previous_head, head=head
+                )
+            if published is None:
+                saved = candidate.model_copy(update={"previous_head": head})
+                self.progress.copies[key] = saved
+                self._save()
+                try:
+                    published = provider.publish_revision(
+                        destination=self.destination,
+                        revision=expected.revision,
+                        sources=sources,
+                        files=files,
+                        parent_commit=head,
+                    )
+                except Exception as error:
+                    raise RunPromotionError(
+                        "remote publication outcome is unresolved"
+                    ) from error
+        elif saved is not None:
             published = saved.published
             if published is None:
                 published = self.cloud.provider.recover_publication(
@@ -191,6 +220,8 @@ class PublicationJournal:
                     "remote publication outcome is unresolved"
                 ) from error
 
+        if saved is None:
+            raise RunPromotionError("Missing publication journal entry")
         completed, versions = self.cloud.verify_copy_with_versions(
             saved.model_copy(update={"published": published})
         )

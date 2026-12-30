@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import re
 import stat
 import time
 import traceback
@@ -12,6 +14,7 @@ from pathlib import Path
 from .._cloud import (
     CloudRateLimitError,
     GcsRepository,
+    HuggingFaceRepository,
     LocalSource,
     MissingGcsPayload,
     PublicationSource,
@@ -30,6 +33,7 @@ from .._offload import (
     load_operation,
     operation_lock,
     publication_member_path,
+    read_publication_status,
     save_job,
     save_operation,
     source_pin,
@@ -437,6 +441,7 @@ def _cleanup_published(
 def drain_once(
     root: Path,
     *,
+    regional: str | None = None,
     completed: dict[tuple[str, str], PublicationJob] | None = None,
     cleanup_seen: set[tuple[str, int, int]] | None = None,
 ) -> float | None:
@@ -453,6 +458,8 @@ def drain_once(
     if not directory.exists():
         return None
     for child in sorted(directory.iterdir()):
+        if regional is not None and child.name != regional:
+            continue
         if child.is_symlink() or not child.is_dir():
             continue
         path = child / "operation.json"
@@ -463,6 +470,24 @@ def drain_once(
             if operation.root != root:
                 # Historical local receipts may seed a new save, not cleanup.
                 continue
+            if any(
+                isinstance(t.repository, HuggingFaceRepository)
+                for t in operation.targets
+            ):
+                staged = [
+                    load_job(
+                        publication_member_path(path, f"jobs/{key}.json")
+                    ).source_copy_digest
+                    for key in operation.jobs
+                ]
+                # A surviving GPU watcher must never spend ambient credentials
+                # or consume retry attempts for an admitted CPU handoff.
+                if any(staged) and regional is None:
+                    continue
+                if regional is not None:
+                    _check_regional(operation, staged)
+            elif regional is not None:
+                raise ValueError("Expected a regional publication")
             if operation.published:
                 cleanup_candidates.append((path, operation, True))
                 continue
@@ -530,6 +555,51 @@ def drain_once(
     return next_wake
 
 
+def _check_regional(operation: Operation, staged: list[str | None]) -> None:
+    if (
+        len(operation.targets) != 1
+        or not staged
+        or not all(staged)
+        or operation.status != "succeeded"
+        or not os.environ.get("VIPER_HF_TOKEN_SECRET")
+    ):
+        raise ValueError("Expected a closed GCS handoff and a secret reference")
+    repository = operation.targets[0].repository
+    if (
+        not isinstance(repository, HuggingFaceRepository)
+        or repository.repo_type != "dataset"
+        or repository.repository != os.environ.get("VIPER_HF_REPOSITORY")
+    ):
+        raise ValueError("Unexpected regional publication target")
+
+
+def regional_pass(root: Path, ident: str) -> int:
+    """Run ready jobs only. Leave delayed retries on the surviving disk."""
+    if not re.fullmatch("[a-f0-9]{32}", ident):
+        raise ValueError("Invalid handoff ID")
+    path = resolve_path(
+        root, f".viper/publications/{ident}/operation.json", operation="read"
+    )
+    lock = resolve_path(root, ".viper/publications/.worker.lock", operation="write")
+    with file_lock(lock):
+        operation = load_operation(path)
+        jobs = [
+            load_job(publication_member_path(path, f"jobs/{key}.json"))
+            for key in operation.jobs
+        ]
+        _check_regional(operation, [job.source_copy_digest for job in jobs])
+        retry_at = drain_once(root, regional=ident)
+        status = read_publication_status(path)
+        print(status.model_dump_json(exclude={"error"}), flush=True)
+        if status.status == "failed":
+            return 1
+        if status.status == "complete" and status.cleaned:
+            return 0
+        if retry_at is not None:
+            print(f"Retry after {retry_at}", flush=True)
+        return 75
+
+
 def drain(root: Path) -> None:
     """Give one supervised drainer ownership; queued contenders close exit races."""
     directory = resolve_path(root, ".viper/publications", operation="write")
@@ -550,7 +620,12 @@ def main() -> None:
     """Run a detached worker for one workspace's existing queue."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
+    parser.add_argument("--regional", metavar="OPERATION_ID")
     arguments = parser.parse_args()
+    if arguments.regional is not None:
+        raise SystemExit(
+            regional_pass(arguments.root.resolve(strict=True), arguments.regional)
+        )
     drain(arguments.root.resolve(strict=True))
 
 

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 
 from huggingface_hub.utils import validate_repo_id
 
 from ._cloud import ViperCloudError, validate_snapshot_inventory
+from ._deferred import gcs
 from .references import SnapshotFileRef
 
 # Conservative single-commit policy, including the seal. Never split a snapshot.
@@ -55,3 +58,26 @@ def check_inventory(files: tuple[SnapshotFileRef, ...]) -> None:
         ):
             raise ViperCloudError("Private path in public Hugging Face inventory")
     check_layout(item.path for item in files)
+
+
+def repository_token(resource: str) -> str:
+    """Read the approved secret version with the CPU's attached identity."""
+    if not re.fullmatch(
+        r"projects/[a-z0-9-]+/secrets/[A-Za-z0-9_-]+/versions/(latest|[1-9][0-9]*)",
+        resource,
+    ):
+        raise ViperCloudError("Expected a Secret Manager version resource")
+    url = f"https://secretmanager.googleapis.com/v1/{resource}:access"
+    with gcs.AuthorizedSession(gcs.Credentials()) as session:
+        response = session.get(url, timeout=20, allow_redirects=False)
+        if response.status_code != 200:
+            raise ViperCloudError("Cannot access the approved dataset credential")
+        try:
+            token = base64.b64decode(
+                response.json()["payload"]["data"], validate=True
+            ).decode("ascii")
+        except (ValueError, TypeError, KeyError):
+            raise ViperCloudError("Invalid dataset credential") from None
+    if not token or not token.isprintable() or any(c.isspace() for c in token):
+        raise ViperCloudError("Invalid dataset credential")
+    return token
