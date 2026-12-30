@@ -9,17 +9,24 @@ from pathlib import Path
 
 from .._source import RunFetcher
 from ..cloud import ViperCloud
-from ..serialization import document_digest, replace_synchronized
+from ..serialization import document_digest, mapping_digest, replace_synchronized
 from ..storage import ArtifactStore
 from ._promotion import CopyRequest, publish_exact_graph
 from ._promotion_journal import PublicationJournal
 from ._promotion_transfer import TransferSpace
 
 
+def publication_id(request: CopyRequest) -> str:
+    """Keep runtime placement and resource budgets out of the journal identity."""
+    payload = request.model_dump(mode="json", exclude={"repository_root", "limits"})
+    payload["trusted_source_repositories"] = sorted(request.trusted_source_repositories)
+    return mapping_digest(payload)
+
+
 def copy_graphs(request: CopyRequest, *, verify_only: bool = False) -> dict:
     """Publish exact graphs per host using isolated, bounded transfer caches."""
     root = request.repository_root.resolve(strict=True)
-    operation = document_digest(request)
+    operation = publication_id(request)
     directory = root / ".viper/promotion" / operation
     directory.mkdir(parents=True, exist_ok=True)
     results = []

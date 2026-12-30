@@ -29,6 +29,7 @@ from ._cloud import (
 )
 from ._deferred import (
     _graph,
+    _hf_publication,
     _promotion,
     _terminal,
     execution_errors,
@@ -146,6 +147,20 @@ class ViperCloud:
                 progress=self.progress,
             )
         if isinstance(repository, HuggingFaceRepository):
+            approved = os.environ.get("VIPER_HF_REPOSITORY")
+            if approved and repository.repository == approved:
+                _hf_publication.check_target(
+                    repository.repository, repository.repo_type, approved
+                )
+                return _hub_type()(
+                    self.root,
+                    repository.repository,
+                    repository.repo_type,
+                    token=_hf_publication.repository_token(
+                        os.environ.get("VIPER_HF_TOKEN_SECRET", "")
+                    ),
+                    approved_repository=approved,
+                )
             return _hub_type()(
                 self.root,
                 repository.repository,

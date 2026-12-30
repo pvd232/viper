@@ -327,6 +327,8 @@ def source_file(
 class ViperCloudProvider(ABC):
     """Implement shared immutable publication for one cloud repository kind."""
 
+    portable_discovery: bool = False
+
     def __init__(self, root: Path) -> None:
         """Bind publication and materialization to one workspace root."""
         self.root = root.resolve(strict=True)

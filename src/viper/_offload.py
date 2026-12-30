@@ -73,6 +73,7 @@ class PublicationStatus(ProtocolModel):
     status: Literal["pending", "complete", "failed"]
     completed: int = Field(ge=0)
     total: int = Field(ge=0)
+    cleaned: bool = False
     error: str | None = None
 
 
@@ -99,6 +100,7 @@ class PublicationJob(ProtocolModel):
     """Persist one original snapshot and its verified destination copies."""
 
     inventory: SnapshotInventory
+    source_copy_digest: SHA256 | None = None
     status: Literal["pending", "complete", "failed"] = "pending"
     attempts: int = 0
     ready_at: float = 0.0
@@ -256,6 +258,73 @@ def save_job(path: Path, job: PublicationJob) -> None:
 def source_pin(operation: Operation, key: str) -> str:
     """Name this operation's durable obligation to keep the upload source."""
     return f"{operation.id}/{key}"
+
+
+def cleaned_handoff_jobs(
+    journals: dict[Path, Operation], target: PublicationTarget
+) -> dict[str, PublicationJob]:
+    """Recover exact registered HF proofs whose staged payloads were retired."""
+    cleaned: dict[str, PublicationJob] = {}
+    for path, previous in journals.items():
+        if (
+            previous.targets != (target,)
+            or previous.store != ".viper/store"
+            or previous.status != "succeeded"
+            or not previous.published
+            or not previous.cleaned
+        ):
+            continue
+        jobs = _jobs(path, previous)
+        if not any(job.source_copy_digest for job in jobs):
+            continue
+        completed_copies(path, previous)
+        for key, job in zip(previous.jobs, jobs, strict=True):
+            if not job.source_copy_digest or cleaned.setdefault(key, job) != job:
+                raise PublicationError("inconsistent historical handoff proof")
+    return cleaned
+
+
+def admit_handoff(operation: Operation, jobs: dict[str, PublicationJob]) -> Path:
+    """Publish the operation last so a drainer never sees partial HF admission."""
+    path = resolve_path(
+        operation.root,
+        f".viper/publications/{operation.id}/operation.json",
+        operation="write",
+    )
+    _check_operation(path, operation)
+    ensure_directory_synchronized(path.parent)
+    registry = StorageRegistry(operation.root, operation.store)
+    lock = publication_member_path(path, "operation.lock", write=True)
+    with file_lock(lock):
+        directory = publication_member_path(path, "jobs", write=True)
+        if any(item.stem not in jobs for item in directory.glob("*.json")):
+            raise PublicationError("handoff inventory changed")
+        if path.exists():
+            saved = load_operation(path)
+            if (
+                saved.targets != operation.targets
+                or saved.store != operation.store
+                or saved.status != "succeeded"
+                or saved.jobs != operation.jobs
+                or saved.terminals != operation.terminals
+            ):
+                raise PublicationError("handoff operation changed")
+            for key, job in zip(saved.jobs, _jobs(path, saved), strict=True):
+                expected = jobs[key]
+                if (
+                    job.inventory != expected.inventory
+                    or job.source_copy_digest != expected.source_copy_digest
+                ):
+                    raise PublicationError("handoff source changed")
+            return path
+        for key, job in jobs.items():
+            member = _job_path(directory / f"{key}.json", write=True)
+            _check_job(member, job)
+            write_synchronized(member, canonical_json_bytes(job))
+            if job.status != "complete":
+                registry.pin_source(job.inventory.source, source_pin(operation, key))
+        write_synchronized(path, canonical_json_bytes(operation))
+    return path
 
 
 def start_publication_worker(root: Path) -> None:
@@ -615,6 +684,7 @@ def _status(
         status="complete" if operation.published else "failed" if errors else "pending",
         completed=sum(job.status == "complete" for job in jobs),
         total=len(jobs),
+        cleaned=operation.cleaned,
         error=None
         if operation.published
         else next((error for error in errors if error), None),

@@ -9,7 +9,7 @@ _cloud.py,SnapshotInventory,source source_files,_cloud.py,SnapshotInventory,repr
 _cloud.py,LocalSource,path observed_stat custody retired,_cloud.py,LocalSource,locator,path=storage observed_stat=storage custody=storage retired=storage,identity,
 _cloud.py,SnapshotSources,inventory locations,_cloud.py,SnapshotSources,locator,inventory=source locations=storage,identity,
 _cloud.py,SnapshotCopy,source source_files expected dependencies_sha256 previous_head published,_cloud.py,SnapshotCopy,locator,source=source source_files=storage expected=constraints dependencies_sha256=storage previous_head=storage published=storage,identity,
-_cloud.py,ViperCloudProvider,,_cloud.py,ViperCloudProvider,implementation,,identity,
+_cloud.py,ViperCloudProvider,,_cloud.py,ViperCloudProvider,implementation,portable_discovery=behavior,role_required,Use portable discovery for managed public datasets
 _config/validation.py,ConfigValidationError,,_config/validation.py,ConfigValidationError,failure,,identity,
 _diagnostic.py,Runtime,viper python numpy platform numpy_config controls,_diagnostic.py,Runtime,execution,viper=context python=context numpy=context platform=context numpy_config=context controls=context,identity,
 _diagnostic.py,Invocation,field request,_diagnostic.py,Invocation,application,field=arguments request=arguments,identity,
@@ -44,10 +44,10 @@ _metric_signature.py,MetricSignature,names positional_only value_type result joi
 _occurrence.py,ObservationModel,ordinal field binding outcome,_occurrence.py,ObservationModel,observation,ordinal=selector field=selector binding=fields outcome=fields,identity,
 _offload.py,PublicationError,,_offload.py,PublicationError,failure,,identity,
 _offload.py,PublicationRetryError,,_offload.py,PublicationRetryError,failure,,identity,
-_offload.py,PublicationStatus,operation_path status completed total error,_offload.py,PublicationStatus,view,operation_path=fields status=fields completed=fields total=fields error=fields,identity,
+_offload.py,PublicationStatus,operation_path status completed total error,_offload.py,PublicationStatus,view,operation_path=fields status=fields completed=fields total=fields cleaned=fields error=fields,role_required,Report cleanup independently of verified publication
 _offload.py,_Location,reference location,_offload.py,Operation,value,id=value root=storage store=value targets=value status=value refs=value locations=value jobs=value terminals=value published=value cleaned=value attempts=evidence ready_at=value error=value,derived,Keep observed copies paired with the exact reference until cleanup
 _offload.py,Operation,id root store targets status refs locations jobs terminals published cleaned attempts ready_at error,_offload.py,Operation,value,id=value root=storage store=value targets=value status=value refs=value locations=value jobs=value terminals=value published=value cleaned=value attempts=evidence ready_at=value error=value,identity,
-_offload.py,PublicationJob,inventory status attempts ready_at copies error,_offload.py,PublicationJob,execution,inventory=source status=context attempts=evidence ready_at=context copies=storage error=context,identity,
+_offload.py,PublicationJob,inventory status attempts ready_at copies error,_offload.py,PublicationJob,execution,inventory=source source_copy_digest=source status=context attempts=evidence ready_at=context copies=storage error=context,role_required,Bind regional publication to the supplying GCS copy digest
 _offload.py,PublicationSession,,_offload.py,PublicationSession,execution,,identity,
 _offload.py,_PublicationWait,,_offload.py,_PublicationWait,implementation,,identity,
 _ontology.py,ArtifactRef,digest selector,_ontology.py,ArtifactRef,reference,digest=source selector=selector,identity,

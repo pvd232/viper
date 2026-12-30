@@ -24,6 +24,7 @@ from . import _ontology_cloud
 from . import ontology as _records
 from ._cloud import (
     GcsRepository,
+    HuggingFaceRepository,
     LocalSource,
     PublicationSource,
     SnapshotCopy,
@@ -326,6 +327,22 @@ class ArtifactStore:
             return None
         directory = f"snapshots/{document_digest(source)}"
         copies = tuple(read_records(clients, f"{directory}/copies", SnapshotCopy))
+        if isinstance(source, LocalStageResultSnapshotRef):
+            # Managed datasets index local snapshots by content. Reconstruct
+            # the original identity only after validating the pinned inventory.
+            for target, cloud in clients:
+                if not isinstance(target.repository, HuggingFaceRepository):
+                    continue
+                for portable in read_records(
+                    ((target, cloud),),
+                    f"snapshots/{source.commit}/portable",
+                    SnapshotCopy,
+                ):
+                    if portable.source != portable.published or not copy_matches_target(
+                        portable, target
+                    ):
+                        raise VerificationError("invalid portable discovery copy")
+                    copies += (portable.model_copy(update={"source": source}),)
         inventories = set(
             read_records(clients, f"{directory}/inventories", SnapshotInventory)
         )

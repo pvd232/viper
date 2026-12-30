@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
@@ -14,7 +16,7 @@ from unittest.mock import Mock
 import huggingface_hub
 import pytest
 from huggingface_hub import CommitOperationAdd
-from huggingface_hub.errors import HfHubHTTPError
+from huggingface_hub.errors import HfHubHTTPError, RepositoryNotFoundError
 from huggingface_hub.utils import httpx as hub_http
 
 import viper._subprocess as subprocess
@@ -22,6 +24,7 @@ from tests.fixtures import MemoryHub, corrupt_cached_file, hub_http_error
 from tests.test_storage import InMemoryViperCloudProvider
 from viper import cloud as cloud_api
 from viper._cloud import (
+    CloudRateLimitError,
     GcsRepository,
     HuggingFaceRepository,
     RevisionManifest,
@@ -1214,3 +1217,305 @@ def test_hub_manifest_does_not_collide_with_payload(
     assert set(api.commits[snapshot.commit]) == {"manifest.json", "files/manifest.json"}
     assert provider.list_files(snapshot) == files
     assert provider.fetch(snapshot_location(snapshot, "manifest.json")) == b"payload"
+
+
+class _PublicDataset(MemoryHub):
+    """Expose the managed dataset metadata and record conditional commits."""
+
+    def __init__(self, cache: Path) -> None:
+        super().__init__(cache)
+        self.parents: list[str] = []
+        self.metadata = dict(id="owner/data", author="owner", private=False)
+        self.creation = Mock()
+
+    def create_repo(self, **kwargs: Any) -> None:
+        """Observe explicit creation without contacting the Hub."""
+        self.creation(**kwargs)
+
+    def repo_info(self, *args: Any, **kwargs: Any) -> SimpleNamespace:
+        """List inherited paths at the current head."""
+        return SimpleNamespace(
+            **self.metadata,
+            sha=self.head,
+            siblings=[SimpleNamespace(rfilename=p) for p in self.commits[self.head]],
+        )
+
+    def create_commit(self, **kwargs: Any) -> SimpleNamespace:
+        """Require the same parent condition for payload and discovery."""
+        self.parents.append(kwargs["parent_commit"])
+        return super().create_commit(**kwargs)
+
+
+def _managed_hub(root: Path, api: _PublicDataset) -> HuggingFaceProvider:
+    return HuggingFaceProvider(
+        root,
+        "owner/data",
+        "dataset",
+        token="scoped",
+        approved_repository="owner/data",
+        api=cast(Any, api),
+    )
+
+
+def _write_payload(
+    provider: HuggingFaceProvider, parent: str | None, raw: bytes = b"x"
+):
+    files = (snapshot_file("a", b"x"),)
+    return provider.publish_revision(
+        destination=ViperCloudDestination(owner="owner", workspace="models"),
+        revision=manifest_revision(files),
+        sources={"a": raw},
+        files=files,
+        parent_commit=parent,
+    )
+
+
+def test_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Require an explicit token and use it for pinned downloads too."""
+    monkeypatch.setenv("HF_TOKEN", "ambient")
+    for token in (None, "", " "):
+        with pytest.raises(ViperCloudError, match="token"):
+            HuggingFaceProvider(
+                tmp_path,
+                "owner/data",
+                "dataset",
+                approved_repository="owner/data",
+                token=token,
+            )
+    provider = HuggingFaceProvider(
+        tmp_path,
+        "owner/data",
+        "dataset",
+        approved_repository="owner/data",
+        token="scoped",
+    )
+    assert provider.api.token == "scoped"
+    download = Mock(return_value=str(tmp_path / "cached"))
+    monkeypatch.setattr("viper.huggingface.hf_hub_download", download)
+    api = _PublicDataset(tmp_path / "cache")
+    snapshot = _write_payload(_managed_hub(tmp_path, api), api.head)
+    provider._download(StoredFile(snapshot=snapshot, path="manifest.json"))
+    assert download.call_args.kwargs["token"] == "scoped"
+    assert b"scoped" not in canonical_json_bytes(snapshot)
+    assert b"scoped" not in api.commits[api.head]["manifest.json"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "type",
+        "owner",
+        "unapproved",
+        "redirect",
+        "private",
+        "gated",
+        "oversized",
+        "operations",
+        "inherited",
+        "collision",
+        "private_path",
+        "bytes",
+        "parent",
+    ],
+)
+def test_target_rejects(tmp_path: Path, fault: str) -> None:
+    """A rejected managed publication cannot create a repository or upload."""
+    api = _PublicDataset(tmp_path / "cache")
+    if fault == "private":
+        api.metadata["private"] = True
+    elif fault == "gated":
+        api.metadata["gated"] = "manual"
+    elif fault == "owner":
+        api.metadata["author"] = "other"
+    elif fault == "redirect":
+        api.metadata["id"] = "other/data"
+    elif fault == "inherited":
+        api.commits[api.head] = {f"files/b{i}": b"" for i in range(10_000)}
+    with pytest.raises(ViperCloudError):
+        provider = HuggingFaceProvider(
+            tmp_path,
+            "owner/data",
+            "model" if fault == "type" else "dataset",
+            token="scoped",
+            api=cast(Any, api),
+            approved_repository=None if fault == "unapproved" else "owner/data",
+        )
+        if fault == "oversized":
+            provider.preflight(
+                (snapshot_file("a", b"").model_copy(update={"bytes": 200_000_000_001}),)
+            )
+        elif fault == "operations":
+            provider.preflight(tuple(snapshot_file(f"{i:03}", b"") for i in range(100)))
+        elif fault == "collision":
+            provider.preflight((snapshot_file("a", b""), snapshot_file("a/b", b"")))
+        elif fault == "private_path":
+            provider.preflight((snapshot_file(".git/config", b""),))
+        _write_payload(
+            provider,
+            None if fault == "parent" else api.head,
+            b"y" if fault == "bytes" else b"x",
+        )
+    assert not api.parents
+    api.creation.assert_not_called()
+
+
+def test_new_hub_dataset_is_explicitly_public(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an actual 404 permits creation, followed by a fresh metadata check."""
+    api = _PublicDataset(tmp_path / "cache")
+    info = api.repo_info()
+    missing = RepositoryNotFoundError(
+        "missing", response=hub_http_error("404", 404).response
+    )
+    monkeypatch.setattr(api, "repo_info", Mock(side_effect=[missing, info]))
+    provider = _managed_hub(tmp_path, api)
+    assert provider.publication_head() == api.head
+    api.creation.assert_called_once_with(
+        repo_id="owner/data", repo_type="dataset", private=False, exist_ok=False
+    )
+
+
+@pytest.mark.parametrize("case", ["lost", "stale", "multiple", "unreachable"])
+def test_publish_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Scan only the pinned interval and never guess an ambiguous outcome."""
+    api = _PublicDataset(tmp_path / "cache")
+    provider = _managed_hub(tmp_path, api)
+    monkeypatch.setattr(provider, "_download", api.download)
+    files = (snapshot_file("a", b"x"),)
+    expected = RevisionManifest(
+        owner="owner",
+        workspace="models",
+        revision=manifest_revision(files),
+        files=files,
+    )
+    previous = provider.publication_head()
+    if case == "stale":
+        provider.write_discovery(
+            ViperCloudDestination(owner="owner", workspace="models"), "x", b"value"
+        )
+        with pytest.raises(HfHubHTTPError):
+            _write_payload(provider, previous)
+        head = provider.publication_head()
+        assert provider.recover_publication(expected, previous, head=head) is None
+        _write_payload(provider, head)
+        assert api.parents == [previous, previous, head]
+        return
+    api.fail_after_commit = True
+    with pytest.raises(ConnectionError):
+        _write_payload(provider, previous)
+    if case == "multiple":
+        _write_payload(provider, api.head)
+    if case == "unreachable":
+        previous = "f" * 40
+    if case == "lost":
+        recovered = provider.recover_publication(expected, previous, head=api.head)
+        assert recovered is not None and recovered.commit == api.head
+        assert api.parents == [previous]
+    else:
+        with pytest.raises(ViperCloudError, match="unresolved"):
+            provider.recover_publication(expected, previous, head=api.head)
+
+
+def test_hub_serializes_discovery_with_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two provider instances must share the same repository lock."""
+    api = _PublicDataset(tmp_path / "cache")
+    a, b = _managed_hub(tmp_path, api), _managed_hub(tmp_path, api)
+    entered, release, started = Event(), Event(), Event()
+    commit = api.create_commit
+
+    def pause(**kwargs: Any):
+        entered.set()
+        assert release.wait(5)
+        return commit(**kwargs)
+
+    def discover():
+        started.set()
+        b.write_discovery(
+            ViperCloudDestination(owner="owner", workspace="models"),
+            "snapshot",
+            b"value",
+        )
+
+    monkeypatch.setattr(api, "create_commit", pause)
+    info = Mock(wraps=api.repo_info)
+    monkeypatch.setattr(api, "repo_info", info)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(_write_payload, a, api.head)
+        try:
+            assert entered.wait(5)
+            second = pool.submit(discover)
+            assert started.wait(5)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.1)
+            assert info.call_count == 1
+        finally:
+            release.set()
+        snapshot = first.result()
+        second.result()
+    assert api.parents == ["0" * 40, snapshot.commit]
+
+
+def test_rate_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise the actual SDK against a 429 with no network or retry sleep."""
+    provider = HuggingFaceProvider(
+        tmp_path,
+        "owner/data",
+        "dataset",
+        approved_repository="owner/data",
+        token="scoped",
+    )
+
+    def reject(request: hub_http.Request) -> hub_http.Response:
+        assert request.headers["authorization"] == "Bearer scoped"
+        return hub_http.Response(429, headers={"Retry-After": "25"})
+
+    with hub_http.Client(transport=hub_http.MockTransport(reject)) as client:
+        monkeypatch.setattr("huggingface_hub.utils._http._GLOBAL_CLIENT", client)
+        monkeypatch.setattr(
+            "viper.huggingface.time.sleep", Mock(side_effect=AssertionError)
+        )
+        with pytest.raises(CloudRateLimitError) as caught:
+            provider.publication_head()
+        assert caught.value.retry_after == 26
+        assert client.event_hooks["response"] == []
+
+
+def test_hub_regional_worker_rejects_ambient_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Omitting both managed arguments must never authorize regional writes."""
+    api = _PublicDataset(tmp_path / "cache")
+    monkeypatch.setenv("VIPER_HF_REPOSITORY", "owner/data")
+    monkeypatch.setenv("HF_TOKEN", "ambient")
+    provider = HuggingFaceProvider(
+        tmp_path, "owner/data", "dataset", api=cast(Any, api)
+    )
+    with pytest.raises(ViperCloudError, match="approval"):
+        provider.publication_head()
+    api.creation.assert_not_called()
+
+
+def test_hub_migration_defers_commit_quota(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The copy process must not wait for a quota reset."""
+    api = _PublicDataset(tmp_path / "cache")
+    provider = HuggingFaceProvider(
+        tmp_path, "owner/data", "dataset", api=cast(Any, api)
+    )
+    monkeypatch.setattr("viper.huggingface._configure_transfer_network", Mock())
+    provider.configure_transfer(tmp_path / "transfer", 1)
+    limited = Mock(side_effect=hub_http_error("quota", 429))
+    monkeypatch.setattr(api, "create_commit", limited)
+    monkeypatch.setattr(
+        "viper.huggingface.time.sleep", Mock(side_effect=AssertionError)
+    )
+    with pytest.raises(CloudRateLimitError) as caught:
+        _write_payload(provider, api.head)
+    assert caught.value.retry_after == 3601
+    limited.assert_called_once()

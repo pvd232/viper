@@ -39,6 +39,14 @@ _entity_resolution.py,MetricInput,value,MetricInput,independent observation,Chec
 _entity_resolution.py,_Table,implementation,,independent observation,Check original row bytes in column order via packed
 _entity_resolution.py,_Index,implementation,,independent observation,Require the observed key at the witness row independently of the requested key via read_metric_input
 _entity_resolution.py,EntityWorker,implementation,,independent observation,Resolve the requested key only in the current authenticated index via resolve
+_gcp_hf_migration.py,Rate,policy,,independent observation,Keep the transfer estimate within the reviewed upper rate via high_per_gib
+_gcp_hf_migration.py,Generation,observation,,independent observation,Reject replacement bytes at the same object name via generation
+_gcp_hf_migration.py,Scope,policy,,independent observation,Restrict publication to the explicitly selected runs via public_runs
+_gcp_hf_migration.py,Graph,representation,,independent observation,Require the registered inventory of every dependency via snapshots
+_gcp_hf_migration.py,Plan,result,,independent observation,Preserve the approved canary before copying the remaining graphs via graphs
+_gcp_hf_migration.py,ParityRun,evidence,,independent observation,Require each cold parity replay to match its pinned rollout mapping via mapping
+_gcp_hf_migration.py,Rollout,result,,independent observation,Bind the verified rollout to its reviewed plan via plan_digest
+_gcp_hf_migration.py,_LocalReader,implementation,,independent observation,Verify the restored graph without a remote fallback via read
 _gcs_progress.py,GcsProgressEvent,observation,GcsProgressEvent,independent observation,Count a transfer once when its upload finishes via phase
 _generation_cache.py,GenerationProof,implementation,,independent observation,Reuse a proof only for the observed generation via matches
 _git_proof.py,GitFileProof,evidence,,independent observation,Require the next Git directory object on a two-component path via tree_objects

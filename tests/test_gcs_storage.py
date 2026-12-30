@@ -76,6 +76,7 @@ class _Blob:
         self.name = name
         self.metadata: dict[str, str] | None = None
         self.generation: int | None = None
+        self.metageneration: int | None = None
 
     def upload_from_string(
         self,
@@ -102,13 +103,24 @@ class _Blob:
             self.generation,
         )
 
-    def delete(self, *, if_generation_match: int, timeout: float) -> None:
+    def delete(
+        self,
+        *,
+        if_generation_match: int,
+        if_metageneration_match: int | None = None,
+        timeout: float,
+    ) -> None:
         """Remove only the live generation named by the uploader."""
         assert timeout == GCS_OPERATION_TIMEOUT_SECONDS
         if self.name not in self.bucket.objects:
             raise NotFound("missing")
         if self.bucket.objects[self.name][2] != if_generation_match:
             raise PreconditionFailed("replaced")
+        if (
+            if_metageneration_match is not None
+            and self.bucket.metagenerations.get(self.name, 1) != if_metageneration_match
+        ):
+            raise PreconditionFailed("metadata changed")
         del self.bucket.objects[self.name]
 
     def upload_from_filename(
@@ -196,6 +208,7 @@ class _Blob:
         assert raw is not None
         self.metadata = dict(metadata)
         self.generation = generation
+        self.metageneration = self.bucket.metagenerations.get(self.name, 1)
 
 
 class _Bucket:
@@ -205,6 +218,7 @@ class _Bucket:
         """Start with no cloud objects."""
         self.objects: dict[str, tuple[bytes, dict[str, str], int]] = {}
         self.next_generation = 0
+        self.metagenerations: dict[str, int] = {}
         self.upload_attempts: list[str] = []
         self.reload_calls: list[str] = []
         self.download_calls: list[str] = []
@@ -1216,3 +1230,87 @@ def test_verification_preserves_versions_and_limits_concurrency(
     del fake.value.objects[f"viper/machina/mantra/blobs/{members[-1].sha256}"]
     with pytest.raises(ViperCloudError, match="missing"):
         cloud.verify_copy_with_versions(copy)
+
+
+def test_delete_requires_the_sealed_member_and_exact_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject foreign coordinates and stale generations. Replay a lost response."""
+    monkeypatch.setenv("VIPER_STAGING_BUCKET", "mantra-fixture")
+    provider, fake = _client(tmp_path)
+    destination = ViperCloudDestination(owner="owner", workspace="models")
+    snapshot, (member,) = provider.publish(destination, {"payload": b"first"})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    location = snapshot_location(snapshot, member.path)
+    generation = provider.verify_file(location, member)
+    before = dict(fake.value.objects)
+    for invalid in ("", "0", "01", "-1", "1.0", "1\n"):
+        with pytest.raises(ValueError, match="generation"):
+            provider.delete(location, invalid)
+    for update in ({"bucket": "other"}, {"prefix": "elsewhere"}):
+        foreign = snapshot.model_copy(update=update)
+        with pytest.raises(ViperCloudError, match="another repository"):
+            provider.delete(snapshot_location(foreign, member.path), generation)
+    with pytest.raises(ViperCloudError, match="no requested file"):
+        provider.delete(snapshot_location(snapshot, "sibling"), generation)
+    with pytest.raises(ViperCloudError, match="generation changed"):
+        provider.delete(location, str(int(generation) + 1))
+    assert fake.value.objects == before
+    provider.delete(location, generation)
+    provider.delete(location, generation)
+    del before[f"viper/owner/models/blobs/{member.sha256}"]
+    assert fake.value.objects == before
+
+
+def test_staging_does_not_claim_preexisting_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reusing verified bytes cannot turn an external blob into owned staging."""
+    monkeypatch.delenv("VIPER_STAGING_BUCKET", raising=False)
+    provider, fake = _client(tmp_path)
+    destination = ViperCloudDestination(owner="owner", workspace="models")
+    snapshot, (member,) = provider.publish(destination, {"payload": b"first"})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    location = snapshot_location(snapshot, member.path)
+    generation = provider.verify_file(location, member)
+    with pytest.raises(ViperCloudError, match="not authorized"):
+        provider.delete(location, generation)
+    monkeypatch.setenv("VIPER_STAGING_BUCKET", "mantra-fixture")
+    provider.publish(destination, {"payload": b"first"})
+    with pytest.raises(ViperCloudError, match="not owned"):
+        provider.delete(location, generation)
+    assert provider.file_version(location) == generation
+    assert all(
+        "viper-staging" not in meta for _, meta, _ in fake.value.objects.values()
+    )
+
+
+@pytest.mark.parametrize("change", ["generation", "ownership"])
+def test_staging_replacement_between_check_and_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Use the server precondition even after confirming ownership and generation."""
+    monkeypatch.setenv("VIPER_STAGING_BUCKET", "mantra-fixture")
+    provider, fake = _client(tmp_path)
+    destination = ViperCloudDestination(owner="owner", workspace="models")
+    snapshot, (member,) = provider.publish(destination, {"payload": b"first"})
+    assert isinstance(snapshot, GcsStageResultSnapshotRef)
+    location = snapshot_location(snapshot, member.path)
+    generation = provider.verify_file(location, member)
+    original = _Blob.delete
+
+    def replace(blob: _Blob, **kwargs: Any) -> None:
+        raw, metadata, current = fake.value.objects[blob.name]
+        if change == "ownership":
+            metadata.pop("viper-staging")
+            fake.value.metagenerations[blob.name] = 2
+        else:
+            fake.value.objects[blob.name] = raw, metadata, current + 1
+        original(blob, **kwargs)
+
+    monkeypatch.setattr(_Blob, "delete", replace)
+    with pytest.raises(ViperCloudError, match="generation changed"):
+        provider.delete(location, generation)
+    assert provider.file_version(location) == str(
+        int(generation) + (change == "generation")
+    )

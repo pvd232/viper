@@ -119,6 +119,18 @@ def crosswalk(modules: list[Module], changes: list[Reduction]) -> str:
         roles = " ".join(f"{n}={part}" for n, part, _, _ in fields)
         if source == target and prior != [n for n, _, _, _ in fields]:
             law, use = {
+                ("_cloud.py", "ViperCloudProvider"): (
+                    "role_required",
+                    "Use portable discovery for managed public datasets",
+                ),
+                ("_offload.py", "PublicationStatus"): (
+                    "role_required",
+                    "Report cleanup independently of verified publication",
+                ),
+                ("_offload.py", "PublicationJob"): (
+                    "role_required",
+                    "Bind regional publication to the supplying GCS copy digest",
+                ),
                 ("verification.py", "_StageContext"): (
                     "derived",
                     "Identify the selected run by ID and resolve stages on demand",
@@ -911,6 +923,14 @@ def review(
         ("_registered.py", "RegisteredPlan"),
     }
     storage_keys = {
+        ("_gcp_hf_migration.py", "Rate"),
+        ("_gcp_hf_migration.py", "Generation"),
+        ("_gcp_hf_migration.py", "Scope"),
+        ("_gcp_hf_migration.py", "Graph"),
+        ("_gcp_hf_migration.py", "Plan"),
+        ("_gcp_hf_migration.py", "ParityRun"),
+        ("_gcp_hf_migration.py", "Rollout"),
+        ("_gcp_hf_migration.py", "_LocalReader"),
         ("_benchmark_store.py", "PromotionDurabilityError"),
         ("_benchmark_store.py", "Settings"),
         ("_benchmark_store.py", "Store"),

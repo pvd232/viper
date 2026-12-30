@@ -557,3 +557,33 @@ Keep the returned cloud run references.
 
 The three-argument call retains its single-reference result and workspace-selected
 destination. The additional-host path is opt-in.
+
+## Hand off a regional run to a public dataset
+
+Use this path only when **every registered file and its metadata are approved
+for public distribution**. Check filenames, contents and licensing before the
+run. Keep private projects on their existing destination.
+
+1. Launch with VP's regional handoff settings. Use an empty private GCS bucket
+   in the GPU region and a retained workspace disk. The launcher binds
+   `VIPER_STAGING_BUCKET` and the approved `VIPER_HF_REPOSITORY` (owner/dataset).
+   The workspace needs a cloud destination and GCS as its provider.
+2. Finish all writers. On normal release VP calls `viper.api.save(handoff=True)`.
+   This closes registration, verifies the GCS copies and records the public
+   operation on disk. A retry returns the same `handoff_operation` for that
+   inventory and target. This result alone does not confirm public publication.
+3. The CPU mounts that disk at the same path. Its trusted VIPER installation
+   needs both GCS and Hugging Face support. Only the CPU identity should be
+   able to access the dataset-scoped write token. Set `VIPER_HF_TOKEN_SECRET`
+   to its Secret Manager version resource. Never place the token itself in
+   the launch configuration, repository or disk.
+4. On the CPU, VP runs
+   `python -Im viper.execution._offload_worker ROOT --regional OPERATION_ID`.
+   The ID is the parent directory name of `handoff_operation`. Exit 75
+   requests a retry from the same disk. Keep the disk and bucket on failure.
+   Inspect VIPER's publication status for completion and the separate
+   `cleaned` flag for retirement of the staged payload generations.
+   The bucket, discovery records and unrelated objects remain.
+
+Existing GCS archives require a separate frozen migration plan. The live
+handoff does not enroll prior runs or authorize deleting an archive.

@@ -114,7 +114,9 @@ private def m__cloud : Module :=
       ⟨"previous_head", .storage, (.either (.name "str") (.name "None")), (some "Field(description='Destination commit observed before copying.')")⟩,
       ⟨"published", .storage, (.either (.name "CloudStageResultSnapshotRef") (.name "None")), (some "Field(default=None, description='Verified destination snapshot, once available.')")⟩
     ], []⟩,
-    ⟨"ViperCloudProvider", .implementation, ["ABC"], [], ["__init__", "publish", "configure_fetch", "configure_offload", "configure_transfer", "publication_head", "recover_publication", "write_discovery", "read_discovery", "iter_discovery", "publish_revision", "fetch", "fetch_to_path", "read_manifest", "list_files", "file_version", "verify_reusable_file", "verify_file"]⟩
+    ⟨"ViperCloudProvider", .implementation, ["ABC"], [
+      ⟨"portable_discovery", .behavior, (.name "bool"), (some "False")⟩
+    ], ["__init__", "publish", "configure_fetch", "configure_offload", "configure_transfer", "publication_head", "recover_publication", "write_discovery", "read_discovery", "iter_discovery", "publish_revision", "fetch", "fetch_to_path", "read_manifest", "list_files", "file_version", "verify_reusable_file", "verify_file"]⟩
   ], ["gcs_file_key", "restore_path", "discovery_root", "manifest_revision", "validate_snapshot_inventory", "validate_snapshot_copy", "canonical_json_bytes", "copy_version_digest", "resolve_publication_source", "source_file"]⟩
 
 private def m__config____init__ : Module :=
@@ -271,6 +273,67 @@ private def m__framework : Module :=
 
   ], ["jax_module", "torch_module", "torch_runtime"]⟩
 
+private def m__gcp_hf_migration : Module :=
+  ⟨"_gcp_hf_migration.py", [
+    ⟨"Rate", .policy, ["ProtocolModel"], [
+      ⟨"as_of", .evidence, (.name "AwareDatetime"), none⟩,
+      ⟨"citation", .source, (.name "str"), (some "Field(pattern='^https://cloud\\\\.google\\\\.com/[^\\\\s]+$')")⟩,
+      ⟨"sku", .source, (.name "NonEmptyStr"), none⟩,
+      ⟨"assumptions", .context, (.name "NonEmptyStr"), none⟩,
+      ⟨"low_per_gib", .constraints, (.name "Decimal"), (some "Field(ge=0)")⟩,
+      ⟨"high_per_gib", .constraints, (.name "Decimal"), (some "Field(gt=0)")⟩,
+      ⟨"high_per_object", .constraints, (.name "Decimal"), (some "Field(ge=0)")⟩
+    ], []⟩,
+    ⟨"Generation", .observation, ["ProtocolModel"], [
+      ⟨"project", .storage, (.name "NonEmptyStr"), none⟩,
+      ⟨"bucket", .storage, (.name "NonEmptyStr"), none⟩,
+      ⟨"location", .storage, (.name "NonEmptyStr"), none⟩,
+      ⟨"name", .storage, (.name "NonEmptyStr"), none⟩,
+      ⟨"generation", .source, (.name "int"), (some "Field(gt=0, strict=True)")⟩,
+      ⟨"size", .fields, (.name "int"), (some "Field(ge=0, strict=True)")⟩,
+      ⟨"state", .fields, (.specialize "Literal" [(.name "'live'"), (.name "'noncurrent'"), (.name "'soft-deleted'")]), none⟩
+    ], ["address"]⟩,
+    ⟨"Scope", .policy, ["ProtocolModel"], [
+      ⟨"projects", .storage, (.specialize "dict" [(.name "str"), (.specialize "tuple" [(.name "str"), (.name "...")])]), (some "Field(min_length=1)")⟩,
+      ⟨"workspaces", .storage, (.specialize "tuple" [(.name "Path"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"public_runs", .selector, (.specialize "tuple" [(.name "RunFile"), (.name "...")]), (some "Field(min_length=1)")⟩,
+      ⟨"exclusions", .constraints, (.specialize "dict" [(.name "str"), (.name "NonEmptyStr")]), none⟩,
+      ⟨"repository", .storage, (.name "HuggingFaceRepository"), none⟩,
+      ⟨"destination", .storage, (.name "ViperCloudDestination"), none⟩,
+      ⟨"rates", .context, (.specialize "dict" [(.name "str"), (.name "Rate")]), none⟩,
+      ⟨"parity_runs", .constraints, (.name "int"), (some "Field(gt=0, strict=True)")⟩,
+      ⟨"limits", .constraints, (.name "TransferLimits"), none⟩
+    ], []⟩,
+    ⟨"Graph", .representation, ["ProtocolModel"], [
+      ⟨"request", .arguments, (.name "CopyRequest"), none⟩,
+      ⟨"snapshots", .source, (.specialize "tuple" [(.name "SnapshotInventory"), (.name "...")]), none⟩
+    ], []⟩,
+    ⟨"Plan", .result, ["ProtocolModel"], [
+      ⟨"created", .context, (.name "AwareDatetime"), none⟩,
+      ⟨"scope", .constraints, (.name "Scope"), none⟩,
+      ⟨"graphs", .source, (.specialize "tuple" [(.name "Graph"), (.name "...")]), none⟩,
+      ⟨"generations", .evidence, (.specialize "tuple" [(.name "Generation"), (.name "...")]), none⟩,
+      ⟨"excluded", .fields, (.specialize "dict" [(.name "str"), (.name "str")]), none⟩,
+      ⟨"objects", .fields, (.name "int"), none⟩,
+      ⟨"bytes", .fields, (.name "int"), none⟩,
+      ⟨"usd_low", .fields, (.name "Decimal"), none⟩,
+      ⟨"usd_high", .fields, (.name "Decimal"), none⟩
+    ], []⟩,
+    ⟨"ParityRun", .evidence, ["ProtocolModel"], [
+      ⟨"run_id", .source, (.name "NonEmptyStr"), none⟩,
+      ⟨"rollout", .source, (.name "SHA256"), none⟩,
+      ⟨"observed", .evidence, (.name "AwareDatetime"), none⟩,
+      ⟨"zone", .evidence, (.name "NonEmptyStr"), none⟩,
+      ⟨"mapping", .evidence, (.name "SHA256"), none⟩
+    ], []⟩,
+    ⟨"Rollout", .result, ["ProtocolModel"], [
+      ⟨"plan_digest", .source, (.name "SHA256"), none⟩,
+      ⟨"completed", .evidence, (.name "AwareDatetime"), none⟩,
+      ⟨"mappings", .storage, (.specialize "tuple" [(.name "SHA256"), (.name "...")]), none⟩
+    ], []⟩,
+    ⟨"_LocalReader", .implementation, ["RunFetcher"], [], ["snapshot_files", "read", "__call__"]⟩
+  ], ["_approve", "inventory", "_graph", "_graphs", "_objects", "plan", "_public_cloud", "_published", "_asia_zone", "_recovery_host", "_restore", "_recheck", "migrate", "check_cutover"]⟩
+
 private def m__gcs_progress : Module :=
   ⟨"_gcs_progress.py", [
     ⟨"GcsProgressEvent", .observation, ["ProtocolModel"], [
@@ -311,6 +374,11 @@ private def m__graph : Module :=
     ], []⟩,
     ⟨"RunGraphReader", .implementation, [], [], ["__init__", "_record_file", "discover_snapshot", "discover_inventory", "read_document", "document_decoder", "discover_reference", "discover_snapshot_document", "discover_plan_document", "discover_plan_members", "discover_stage_reference", "discover_typed"]⟩
   ], ["register_stage_artifacts", "enroll_run", "enroll_plan_inputs"]⟩
+
+private def m__hf_publication : Module :=
+  ⟨"_hf_publication.py", [
+
+  ], ["private_path", "check_target", "check_layout", "check_inventory", "repository_token"]⟩
 
 private def m__jax_runtime : Module :=
   ⟨"_jax_runtime.py", [
@@ -587,6 +655,7 @@ private def m__offload : Module :=
       ⟨"status", .fields, (.specialize "Literal" [(.name "'pending'"), (.name "'complete'"), (.name "'failed'")]), none⟩,
       ⟨"completed", .fields, (.name "int"), (some "Field(ge=0)")⟩,
       ⟨"total", .fields, (.name "int"), (some "Field(ge=0)")⟩,
+      ⟨"cleaned", .fields, (.name "bool"), (some "False")⟩,
       ⟨"error", .fields, (.either (.name "str") (.name "None")), (some "None")⟩
     ], []⟩,
     ⟨"Operation", .value, ["ProtocolModel"], [
@@ -607,6 +676,7 @@ private def m__offload : Module :=
     ], []⟩,
     ⟨"PublicationJob", .execution, ["ProtocolModel"], [
       ⟨"inventory", .source, (.name "SnapshotInventory"), none⟩,
+      ⟨"source_copy_digest", .source, (.either (.name "SHA256") (.name "None")), (some "None")⟩,
       ⟨"status", .context, (.specialize "Literal" [(.name "'pending'"), (.name "'complete'"), (.name "'failed'")]), (some "'pending'")⟩,
       ⟨"attempts", .evidence, (.name "int"), (some "0")⟩,
       ⟨"ready_at", .context, (.name "float"), (some "0.0")⟩,
@@ -615,7 +685,7 @@ private def m__offload : Module :=
     ], []⟩,
     ⟨"PublicationSession", .execution, [], [], ["__init__", "hold", "_remember", "has_verified_copies", "admit", "record_path", "record_terminal", "note_result", "refs", "close", "_has_backed_selections"]⟩,
     ⟨"_PublicationWait", .implementation, [], [], ["__init__", "pause"]⟩
-  ], ["current_session", "bind_session", "_operation_root", "publication_member_path", "_check_operation", "operation_lock", "load_operation", "operations", "terminals", "save_operation", "_job_path", "_check_job", "load_job", "save_job", "source_pin", "start_publication_worker", "session_scope", "_jobs", "_status", "_wake_if_idle", "_publication_detail", "read_publication_status", "read_publication_copies", "copy_matches_target", "_verify_copy_targets", "completed_copies", "retry_publication"]⟩
+  ], ["current_session", "bind_session", "_operation_root", "publication_member_path", "_check_operation", "operation_lock", "load_operation", "operations", "terminals", "save_operation", "_job_path", "_check_job", "load_job", "save_job", "source_pin", "cleaned_handoff_jobs", "admit_handoff", "start_publication_worker", "session_scope", "_jobs", "_status", "_wake_if_idle", "_publication_detail", "read_publication_status", "read_publication_copies", "copy_matches_target", "_verify_copy_targets", "completed_copies", "retry_publication"]⟩
 
 private def m__ontology : Module :=
   ⟨"_ontology.py", [
@@ -1501,7 +1571,7 @@ private def m__storage_locks : Module :=
 private def m__storage_registry : Module :=
   ⟨"_storage_registry.py", [
     ⟨"StorageRegistryError", .failure, ["RuntimeError"], [], []⟩,
-    ⟨"StorageRegistry", .implementation, [], [], ["__init__", "_transaction", "_location", "_inventory", "inventories", "snapshot", "references_at", "register_frozen_plan", "frozen_plan", "_prepare", "_bind", "register_snapshot", "record_materialization", "register_artifact", "retire_materialization", "_retention", "retention", "artifact_policy", "set_retention", "artifact_files", "_artifact_files", "offload_permitted", "persist_backing", "register_backing", "_proof_bytes", "backings", "pin_source", "unpin_source", "source_is_pending", "binding", "register_verified_file", "register_git_file", "_register_file_proof", "git_file_proof", "git_file_proof_by_key", "file_backings", "locations"]⟩
+    ⟨"StorageRegistry", .implementation, [], [], ["__init__", "_transaction", "_require_open", "close_save_epoch", "open_save_epoch", "_location", "_inventory", "inventories", "snapshot", "references_at", "register_frozen_plan", "frozen_plan", "_prepare", "_bind", "register_snapshot", "record_materialization", "register_artifact", "retire_materialization", "_retention", "retention", "artifact_policy", "set_retention", "artifact_files", "_artifact_files", "offload_permitted", "persist_backing", "register_backing", "_proof_bytes", "backings", "pin_source", "unpin_source", "source_is_pending", "binding", "register_verified_file", "register_git_file", "_register_file_proof", "git_file_proof", "git_file_proof_by_key", "file_backings", "locations"]⟩
   ], ["_artifact_key"]⟩
 
 private def m__subprocess : Module :=
@@ -1628,6 +1698,7 @@ private def m__workspace_save : Module :=
       ⟨"queued", .fields, (.name "int"), none⟩,
       ⟨"pending_operations", .fields, (.name "int"), none⟩,
       ⟨"incomplete_operations", .storage, (.specialize "tuple" [(.name "Path"), (.name "...")]), none⟩,
+      ⟨"handoff_operation", .storage, (.either (.name "Path") (.name "None")), (some "None")⟩,
       ⟨"ontology_records", .fields, (.name "int"), (some "0")⟩,
       ⟨"ontology_bindings", .fields, (.name "int"), (some "0")⟩
     ], []⟩,
@@ -1652,7 +1723,7 @@ private def m__workspace_save : Module :=
       ⟨"pending", .fields, (.specialize "tuple" [(.name "Path"), (.name "...")]), none⟩,
       ⟨"local_terminals", .fields, (.specialize "tuple" [(.name "Operation"), (.name "...")]), none⟩
     ], []⟩
-  ], ["workspace_status", "_plan", "_wait", "save_workspace"]⟩
+  ], ["workspace_status", "_plan", "_wait", "_hf_target", "_handoff", "save_workspace"]⟩
 
 private def m_api : Module :=
   ⟨"api.py", [
@@ -2360,7 +2431,7 @@ private def m_execution___metric : Module :=
 private def m_execution___offload_worker : Module :=
   ⟨"execution/_offload_worker.py", [
 
-  ], ["_owner_alive", "_recover", "_sources", "_publish_snapshot", "_retry_delay", "_publish_job", "_pending_backing", "_finalize", "_cleanup_published", "drain_once", "drain", "main"]⟩
+  ], ["_owner_alive", "_recover", "_sources", "_publish_snapshot", "_throttle", "_retry_delay", "_publish_job", "_pending_backing", "_finalize", "_cleanup_published", "drain_once", "_check_regional", "regional_pass", "drain", "main"]⟩
 
 private def m_execution___promotion : Module :=
   ⟨"execution/_promotion.py", [
@@ -2394,7 +2465,7 @@ private def m_execution___promotion_transfer : Module :=
 private def m_execution___promotion_worker : Module :=
   ⟨"execution/_promotion_worker.py", [
 
-  ], ["copy_graphs", "main"]⟩
+  ], ["publication_id", "copy_graphs", "main"]⟩
 
 private def m_execution___publication : Module :=
   ⟨"execution/_publication.py", [
@@ -2584,8 +2655,8 @@ private def m_experiments : Module :=
 private def m_gcs : Module :=
   ⟨"gcs.py", [
     ⟨"_DigestWriter", .implementation, [], [], ["__init__", "write"]⟩,
-    ⟨"GcsProvider", .implementation, ["ViperCloudProvider"], [], ["__init__", "for_identity", "configure_transfer", "_emit_progress", "_run_parallel", "_revision_prefix", "_file_key", "_manifest_key", "write_discovery", "read_discovery", "iter_discovery", "_check_source", "_upload_exact", "_matches", "_verified_generation", "_generation_proof", "_load_manifest", "publish_revision", "_member", "_event", "fetch", "fetch_to_path", "_download", "_download_python_to_path", "_download_sliced_to_path", "read_manifest", "file_version", "verify_reusable_file", "verify_file"]⟩
-  ], []⟩
+    ⟨"GcsProvider", .implementation, ["ViperCloudProvider"], [], ["__init__", "for_identity", "configure_transfer", "_emit_progress", "_run_parallel", "_revision_prefix", "_file_key", "_manifest_key", "write_discovery", "read_discovery", "iter_discovery", "_check_source", "_upload_exact", "_matches", "_verified_generation", "_generation_proof", "_load_manifest", "publish_revision", "_member", "_event", "fetch", "fetch_to_path", "_download", "_download_python_to_path", "_download_sliced_to_path", "read_manifest", "delete", "file_version", "verify_reusable_file", "verify_file"]⟩
+  ], ["attached_session"]⟩
 
 private def m_http : Module :=
   ⟨"http.py", [
@@ -2690,8 +2761,8 @@ private def m_http : Module :=
 
 private def m_huggingface : Module :=
   ⟨"huggingface.py", [
-    ⟨"HuggingFaceProvider", .implementation, ["ViperCloudProvider"], [], ["__init__", "configure_fetch", "configure_offload", "configure_transfer", "_api_repo_type", "publish_revision", "publication_head", "_head", "_read_discovery_at", "write_discovery", "read_discovery", "iter_discovery", "recover_publication", "_download", "_member", "fetch", "file_version", "verify_file", "_chunks", "_transfer", "fetch_to_path", "read_manifest"]⟩
-  ], ["configure_hub_network", "_configure_transfer_network", "_retry_after", "_hub_failure", "_translate_rate_limits", "_stream_hub_file"]⟩
+    ⟨"HuggingFaceProvider", .implementation, ["ViperCloudProvider"], [], ["__init__", "configure_fetch", "configure_offload", "configure_transfer", "_api_repo_type", "preflight", "publish_revision", "publication_head", "_head", "_read_discovery_at", "write_discovery", "read_discovery", "iter_discovery", "recover_publication", "_download", "_member", "fetch", "file_version", "verify_file", "_chunks", "_transfer", "fetch_to_path", "read_manifest"]⟩
+  ], ["configure_hub_network", "_configure_transfer_network", "_retry_after", "_hub_failure", "_translate_rate_limits", "_hub_call", "_stream_hub_file", "_serialized"]⟩
 
 private def m_ids : Module :=
   ⟨"ids.py", [
@@ -3286,7 +3357,7 @@ private def m_resume : Module :=
 private def m_retention : Module :=
   ⟨"retention.py", [
     ⟨"RunFileEvictionError", .failure, ["RuntimeError"], [], []⟩
-  ], ["_completed", "_backed", "_permitted", "_remove_copy", "cleanup_operation", "set_artifact_retention", "set_artifact_policy"]⟩
+  ], ["_completed", "_backed", "_permitted", "_remove_copy", "_staged_members", "_staging_proof", "validate_staging", "_cleanup_staging", "cleanup_operation", "set_artifact_retention", "set_artifact_policy"]⟩
 
 private def m_reuse : Module :=
   ⟨"reuse.py", [
@@ -3863,10 +3934,12 @@ def library : List Module := [
   m__entity_resolution,
   m__file_identity,
   m__framework,
+  m__gcp_hf_migration,
   m__gcs_progress,
   m__generation_cache,
   m__git_proof,
   m__graph,
+  m__hf_publication,
   m__jax_runtime,
   m__journal_encoder,
   m__lean_replay,
