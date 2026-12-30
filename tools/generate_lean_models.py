@@ -393,7 +393,6 @@ Selector = tuple[Name | Position, ...]
     def select(self, step: str | int) -> ArtifactRef[S, Any]:
         """Extend a path while keeping the first source digest."""
         return ArtifactRef(digest=self.digest, selector=(*self.selector, step))
-
 '''
         if record == "Result":
             output += """

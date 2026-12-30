@@ -1431,7 +1431,13 @@ def _emit(b: _Builder, q: _Ratio, size: int, output: str, arg: Any) -> Program:
             n = np.full(size, n, dtype=dtype)
         d = q.d if isinstance(q.d, int) else terms[1]
         if direct:
-            z = n if isinstance(d, int) and d == 1 else np.divide(n, d)
+            # NumPy 1.x can promote float32 arrays when a Python integer is
+            # large. The lattice bound guarantees exact operands at this width.
+            z = (
+                n.astype(dtype, copy=False)
+                if isinstance(d, int) and d == 1
+                else np.divide(n, d, dtype=dtype)
+            )
             # Every nonzero magnitude is at least 2^-53 in this route.
             # Rational zero has a unique representation even after multiplication.
             if not isinstance(d, int) or any(

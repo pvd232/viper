@@ -1992,12 +1992,18 @@ def _public_classes(entry: Any) -> set[type]:
         ),
         "viper._metric_access": dict(ArtifactRef=ontology.ArtifactRef),
     }
+    # A method's deferred annotations can refer to parameters scoped to its
+    # enclosing class. Include inherited parameters for inherited methods.
+    parameters = {
+        parameter.__name__: parameter
+        for owner in (reversed(entry.__mro__) if inspect.isclass(entry) else ())
+        for parameter in owner.__type_params__
+    }
     classes: set[type] = set()
     for member in members:
         for fn in (member, *get_overloads(member)):
-            hints = get_type_hints(
-                inspect.unwrap(fn), localns=imports.get(fn.__module__)
-            )
+            namespace = {**imports.get(fn.__module__, {}), **parameters}
+            hints = get_type_hints(inspect.unwrap(fn), localns=namespace)
             for name, hint in hints.items():
                 if not name.startswith("_"):
                     classes.update(_annotation_classes(hint))
