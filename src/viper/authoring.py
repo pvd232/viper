@@ -7,13 +7,22 @@ import inspect
 import re
 import secrets
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Any, Generic, Literal, get_args, overload
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Generic,
+    Literal,
+    Self,
+    get_args,
+    overload,
+)
 
 from pydantic import (
     AfterValidator,
@@ -21,6 +30,7 @@ from pydantic import (
     ConfigDict,
     Field,
     GetCoreSchemaHandler,
+    JsonValue,
     PlainSerializer,
     SerializeAsAny,
     TypeAdapter,
@@ -485,16 +495,18 @@ def _new_run_id() -> RunId:
     return TypeAdapter(RunId).validate_python(encoded)
 
 
-class _Resolved:
-    """A configuration whose values are ready for execution."""
-
-
 class Draft:
-    """Mark an unresolved factor or the phase of a symbolic configuration."""
+    """A configuration phase that permits concrete values and factor bindings."""
 
 
-# Configurations are executable unless a factor makes them symbolic.
-Phase = TypeVar("Phase", _Resolved, Draft, default=_Resolved)
+class _Resolved(Draft):
+    """The narrower phase in which every value is concrete."""
+
+
+# A concrete child can join a draft parent. The reverse would leak an
+# unresolved factor into a stage that expects a concrete configuration.
+Phase = TypeVar("Phase", _Resolved, Draft, default=_Resolved, covariant=True)
+
 
 # Factor values must remain invariant. A Boolean factor cannot
 # substitute for an integer or floating-point factor.
@@ -518,6 +530,15 @@ class Factor(BaseModel, Draft, Generic[_Value]):  # noqa: UP046
         AfterValidator(MappingProxyType),
         PlainSerializer(lambda levels: dict(levels)),
     ]
+
+    if TYPE_CHECKING:
+        # Pydantic stores instance values directly. For static field reads,
+        # only a concrete owner can rule out the Factor arm of Param[T].
+        @overload
+        def __get__(self, instance: FactorConfig[_Resolved], owner: type) -> _Value: ...
+
+        @overload
+        def __get__(self, instance: object, owner: type) -> Self: ...
 
     def declaration(self) -> FactorDraft:
         """Expose the ordered level names to the experiment."""
@@ -601,6 +622,93 @@ else:
         def __class_getitem__(cls, value_type: object) -> object:
             """Bind the field to the phase shared by the enclosing configuration."""
             return _ParamSchema[value_type, Phase]
+
+
+class FactorConfig(BaseModel, Generic[Phase]):  # noqa: UP046
+    """Discover typed factors in named fields and resolve a matrix cell."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        strict=True,
+        validate_default=True,
+        revalidate_instances="always",
+    )
+
+    def __new__(
+        cls,
+        **fields: Phase
+        | JsonValue
+        | Mapping[str, object]
+        | Sequence[object]
+        | FactorConfig[_Resolved]
+        | FactorConfig[Phase],
+    ) -> Self:
+        """Choose the draft schema before Pydantic validates the fields."""
+        # Pyrefly infers Phase from Factor (a Draft) or a symbolic child.
+        # Accept a concrete child separately so it cannot fix Phase too soon.
+        if cls.__pydantic_generic_metadata__["parameters"] and any(
+            isinstance(value, Factor)
+            or (isinstance(value, FactorConfig) and value.is_symbolic)
+            for value in fields.values()
+        ):
+            draft = cls.__class_getitem__(Draft)
+            if not isinstance(draft, type) or not issubclass(draft, cls):
+                raise TypeError("expected a draft configuration specialization")
+            return object.__new__(draft)
+        return object.__new__(cls)
+
+    @property
+    def is_symbolic(self) -> bool:
+        """Return whether this instance uses the draft schema."""
+        return self.__pydantic_generic_metadata__["args"] == (Draft,)
+
+    def _bindings(self) -> Iterator[Factor[Any]]:
+        """Visit bindings in declaration order, including nested configs."""
+        for _, value in self:
+            if isinstance(value, Factor):
+                yield value
+            elif isinstance(value, FactorConfig):
+                yield from value._bindings()
+
+    def factors(self) -> tuple[FactorDraft, ...]:
+        """Declare one matrix axis per ID, checking all repeated bindings."""
+        found: dict[FactorId, Factor[Any]] = {}
+        for binding in self._bindings():
+            name = binding.factor_id
+            prior = found.setdefault(name, binding)
+            if prior is binding:
+                continue
+            # Dict equality ignores order and considers True equal to 1.
+            if tuple(prior.levels) != tuple(binding.levels) or any(
+                type(value) is not type(prior.levels[key]) or value != prior.levels[key]
+                for key, value in binding.levels.items()
+            ):
+                raise ValueError(f"conflicting definitions of factor {name!r}")
+        return tuple(binding.declaration() for binding in found.values())
+
+    def _selected(self, levels: Mapping[FactorId, LevelId]) -> dict[str, object]:
+        """Reconstruct fields by name so nested models validate as concrete."""
+        fields: dict[str, object] = {}
+        for name, value in self:
+            if isinstance(value, Factor):
+                fields[name] = value.select(levels)
+            elif isinstance(value, FactorConfig) and value.is_symbolic:
+                fields[name] = value._selected(levels)
+            else:
+                fields[name] = value
+        return fields
+
+    @classmethod
+    def resolve(
+        cls, draft: FactorConfig[Draft], levels: Mapping[FactorId, LevelId]
+    ) -> Self:
+        """Validate one concrete config using a complete matrix assignment."""
+        if type(draft).__pydantic_generic_metadata__["origin"] is not cls:
+            raise TypeError("draft belongs to a different configuration")
+        # Direct callers may supply an assignment without calling factors().
+        draft.factors()
+        return cls.model_validate(draft._selected(levels), strict=True, by_name=True)
 
 
 MatrixFactory = Callable[[Mapping[FactorId, LevelId]], VariantDraft]

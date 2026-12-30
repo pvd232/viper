@@ -212,6 +212,7 @@ def compiler : List Qualified := [
   ("authoring.py", "Factor"),
   ("authoring.py", "_ParamSchema"),
   ("authoring.py", "Param"),
+  ("authoring.py", "FactorConfig"),
   ("_cli_render.py", "CliFormatter"),
   ("publication.py", "MetricCitation"),
   ("publication.py", "ResultCitation"),

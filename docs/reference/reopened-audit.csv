@@ -271,11 +271,12 @@ authoring.py,FactorDraft,definition,,independent observation,Reject a level abse
 authoring.py,VariantDraft,definition,,independent observation,Assign a factor to its original variant cell via levels
 authoring.py,ExperimentDraft,definition,,independent observation,Require a declared size axis on every variant via validate_variants
 authoring.py,RunPlanDraft,definition,,independent observation,Select the replicate whose seed will enter the run via replicate
-authoring.py,_Resolved,value,,independent observation,Require concrete values in the default configuration phase via @marker
 authoring.py,Draft,value,,independent observation,Permit a factor binding only in a draft configuration via @marker
+authoring.py,_Resolved,value,,independent observation,Require concrete values in the default configuration phase via @base
 authoring.py,Factor,definition,,independent observation,Select the value bound to a named level independently of level order via select
 authoring.py,_ParamSchema,implementation,,independent observation,Reject an invalid level before any cell is selected via __get_pydantic_core_schema__
 authoring.py,Param,definition,,independent observation,Carry the declared value type into validation of a factor binding via __class_getitem__
+authoring.py,FactorConfig,definition,,independent observation,Count a shared factor once and distinct factors independently via factors
 authoring.py,FrozenPlanFiles,value,,independent observation,Expose a single application path only for one stage via stage_path
 authoring.py,StageSelectionError,failure,,independent observation,Reject an incomplete stage selection at the API boundary via @exception
 benchmark.py,MetricCriterion,definition,MetricCriterion,independent observation,Apply a threshold of 3 to a measured score of 4 via comparison

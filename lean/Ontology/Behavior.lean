@@ -883,7 +883,7 @@ four cohorts keep their own decision coverage and their original digest. -/
 def compiler : List Boundary := [
   ⟨"_verification/attempt.py", "_StageSnapshot", "stage_id", "Reject a captured input from a different stage in the same snapshot",
     test "train" "other" (fun stage => "inputs/" ++ stage ++ "/dataset.bin" == "inputs/train/dataset.bin")⟩,
-  ⟨"authoring.py", "_Resolved", "@marker", "Require concrete values in the default configuration phase",
+  ⟨"authoring.py", "_Resolved", "@base", "Require concrete values in the default configuration phase",
     test "resolved" "draft" (· == "resolved")⟩,
   ⟨"authoring.py", "Draft", "@marker", "Permit a factor binding only in a draft configuration",
     test "draft" "resolved" (· == "draft")⟩,
@@ -894,6 +894,8 @@ def compiler : List Boundary := [
     test [64,128] [64,0] (fun widths => widths.all (· > 0))⟩,
   ⟨"authoring.py", "Param", "__class_getitem__", "Carry the declared value type into validation of a factor binding",
     test "bool" "int" (· == "bool")⟩,
+  ⟨"authoring.py", "FactorConfig", "factors", "Count a shared factor once and distinct factors independently",
+    test ["width","width"] ["width","depth"] (fun ids => ids.eraseDups.length == 1)⟩,
   ⟨"_cli_render.py", "CliFormatter", "page", "Offer a continuation only when another page is available",
     test "cursor" "" (fun cursor => !cursor.isEmpty)⟩,
   ⟨"publication.py", "MetricCitation", "definition", "Require a metric definition rather than an unrelated producer",

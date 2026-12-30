@@ -949,6 +949,7 @@ def review(
         ("authoring.py", "Factor"),
         ("authoring.py", "_ParamSchema"),
         ("authoring.py", "Param"),
+        ("authoring.py", "FactorConfig"),
     }
     before_publication = previous[:-56][: -len(publication_keys)]
     if {(p, n) for p, n, *_ in before_publication[-len(factor_keys) :]} != factor_keys:
