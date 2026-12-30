@@ -673,15 +673,28 @@ class FactorConfig(BaseModel, Generic[Phase]):  # noqa: UP046
 
     def factors(self) -> tuple[FactorDraft, ...]:
         """Declare one matrix axis per ID, checking all repeated bindings."""
+
+        def typed_value(value: object) -> object:
+            """Keep True, 1 and 1.0 distinct even inside a collection."""
+            if isinstance(value, Mapping):
+                return type(value), {
+                    typed_value(k): typed_value(v) for k, v in value.items()
+                }
+            if isinstance(value, (list, tuple)):
+                return type(value), tuple(typed_value(item) for item in value)
+            if isinstance(value, (set, frozenset)):
+                return type(value), frozenset(typed_value(item) for item in value)
+            return type(value), value
+
         found: dict[FactorId, Factor[Any]] = {}
         for binding in self._bindings():
             name = binding.factor_id
             prior = found.setdefault(name, binding)
             if prior is binding:
                 continue
-            # Dict equality ignores order and considers True equal to 1.
+            # Level order determines the order of the matrix cells.
             if tuple(prior.levels) != tuple(binding.levels) or any(
-                type(value) is not type(prior.levels[key]) or value != prior.levels[key]
+                typed_value(value) != typed_value(prior.levels[key])
                 for key, value in binding.levels.items()
             ):
                 raise ValueError(f"conflicting definitions of factor {name!r}")

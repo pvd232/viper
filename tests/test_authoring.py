@@ -2101,6 +2101,33 @@ def test_concrete_collections_do_not_affect_phase_inference() -> None:
     assert ready.enabled is True
 
 
+def test_shared_factor_compares_types_inside_collections() -> None:
+    """Equal Python containers can encode different experimental choices."""
+
+    class Pair(authoring.FactorConfig[authoring.Phase]):
+        first: authoring.Param[dict[str, list[int | bool]]]
+        second: authoring.Param[dict[str, list[int | bool]]]
+
+    numbers: dict[str, dict[str, list[int | bool]]] = {
+        "on": {"values": [1]},
+        "off": {"values": [0]},
+    }
+    first = factor("shared", levels=numbers)
+    same = Pair(first=first, second=factor("shared", levels=numbers))
+    assert same.factors() == (first.declaration(),)
+    value = Pair.resolve(same, {"shared": "on"}).second["values"][0]
+    assert type(value) is int and value == 1
+
+    # Selecting "off" must still catch an inconsistent "on" level.
+    mixed = numbers.copy()
+    mixed["on"] = {"values": [True]}
+    conflict = Pair(first=first, second=factor("shared", levels=mixed))
+    with pytest.raises(ValueError, match="conflicting definitions"):
+        conflict.factors()
+    with pytest.raises(ValueError, match="conflicting definitions"):
+        Pair.resolve(conflict, {"shared": "off"})
+
+
 def test_config_requires_complete_and_consistent_bindings() -> None:
     """Reject wrong templates, incomplete selections and ambiguous factor IDs."""
     width = factor("width", levels={"wide": 256, "narrow": 64})
