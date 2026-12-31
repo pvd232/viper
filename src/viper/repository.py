@@ -334,7 +334,13 @@ from the separate test file. VIPER independently repeats the candidate.
             "experiments/**/artifacts/\n"
             "__pycache__/\n"
             ".venv\n"
+            "/lean/.lake\n"
+            "/.viper-fetch.*/\n"
             ".pytest_cache/\n"
+            ".ruff_cache/\n"
+            "*.py[cod]\n"
+            "/build/\n"
+            "/dist/\n"
             "*.egg-info/\n"
         ),
         "README.md": f"""# {package}
