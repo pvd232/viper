@@ -5,7 +5,7 @@ execution_mode = "relaxed"
 This contract freezes the Python authoring API in VIPER and its first
 consumer, RICO's teacher study. [The checklist](../checklists/typed-experimental-design.md)
 owns implementation order, commit identity, review and evidence. No implementation
-is certified by this document. Each TED ID names one requirement and its owning
+is certified by this document. Each CFG or TED ID names one requirement and its owning
 PairBlock.
 
 ## Scope and compatibility
@@ -22,11 +22,122 @@ their original IDs. No historical run is renamed. This work excludes experiment
 discovery, `PLAN.md`, CLI changes, training, scoring, publication and claims
 about which model wins.
 
+The [previous revision](https://github.com/pvd232/viper/blob/86ee34e3e4a359ee305730aa7a8eb0cedcd815b6/contracts/typed-experimental-design.md)
+defines the four authoring forms below. This amendment adds three VIPER
+prerequisites without changing those forms. CFG-01 specifies the distinctions
+that matter. CFG-02 checks individual values. CFG-03 connects those checks
+to Python. The first two blocks own mathematical claims. CFG-03 owns the
+correspondence to Python and must pass before TED-01 can use it.
+
+<a id="cfg-01"></a>
+
+## CFG-01 — Define observable configuration values
+
+**Owner** · VIPER `lean/Ontology/Configuration.lean`. **Depends on** · none.
+
+Work within one fixed receiving schema. Observe each validated value as
+null, Boolean, integer, finite binary64 word, text, ordered list or tuple,
+string-keyed mapping, or model with its schema-relative identity and fields.
+Apply the same distinctions recursively. Preserve sequence order, multiplicity
+and the sign of zero. Compare ordinary mappings and model fields by unique
+key in canonical key order. Experimental level order is a separate observation
+and must survive. Exclude object addresses and transient binding tokens.
+These observations describe the initial domain. Existing wire formats stay fixed.
+
+**Acceptance.** For every source domain, observation function and encoder
+under the fixed schema, prove that the encoding is sufficient exactly when
+each reachable payload determines one observation. Distinct source objects
+may agree on an observation. Use all sources that produce the payload,
+including alternatives a deterministic decoder might discard. Reuse
+[Minimal.Sufficient](../lean/Ontology/Minimal.lean) and
+[forget_injective_iff](../lean/Ontology.lean).
+
+**Checks.** Prove that a fixed list or tuple kind is redundant once the
+elements are known. Show that dropping the kind fails when both kinds are
+allowed, even for an empty array. Distinguish Boolean, integer and real
+constructors, both signed zeros and model identities. Register the claims in
+[CheckCore](../lean/CheckCore.lean) and [VerifyAxioms](../lean/VerifyAxioms.lean).
+The projection from Python values into these observations is a CFG-03 obligation.
+
+<a id="cfg-02"></a>
+
+## CFG-02 — Admit values that survive reconstruction
+
+**Owner** · VIPER `lean/Ontology/Configuration.lean`. **Depends on** · CFG-01.
+
+For each fixed schema, model encoding and parsing on the CFG-01 observations.
+Use type-sensitive decidable equality on the observation domain. Reject
+unsupported input and encoding failure at the boundary.
+Given an encodable observation, admit it exactly when parsing its encoding
+returns that same observation. Do not assume a universal round trip.
+An ambiguous encoding may preserve one input and lose another. Test each
+input against its own observation.
+
+**Acceptance.** Prove admission in both directions, reconstruction for every
+admitted observation, and rejection of malformed or noncanonical bytes.
+Construct [Representation](../lean/Ontology.lean) on the admitted domain
+using [Wire.canonical](../lean/Ontology/Wire.lean). Prove that reading bytes
+as an admitted observation succeeds exactly when those bytes equal its
+encoding. State how observations determine the encoding. Keep the
+encoder and parser explicit. Prove uniqueness on the admitted domain using CFG-01. Arbitrary
+Pydantic serializers remain outside the proof.
+
+**Checks.** Exercise an accepted value, parser failure, loss of a container
+kind, a changed numeric type and an alternate spelling that parses to the
+same value. Check both the original and the colliding value. Register the
+theorems in both axiom checks and demonstrate a nonempty admitted domain.
+
+<a id="cfg-03"></a>
+
+## CFG-03 — Check Python configuration correspondence
+
+**Owner** · VIPER [configuration validation](../src/viper/_config/validation.py)
+and [authoring](../src/viper/authoring.py). **Depends on** · CFG-02.
+
+Use the receiving schema to validate values before comparison. Project the
+effective value and its strict reconstruction independently into CFG-01
+observations. Reject unsupported values, nonfinite floats, changed observations
+and noncanonical encodings. Check duplicate keys before building maps when the
+original pairs are available. Preserve observable model identity across
+reconstruction and reject ambiguous model identifiers. Preserve the existing stage format,
+recorded configuration digests and source checks for compatible examples.
+Compare canonical payload bytes at the declared encoding boundary. YAML
+formatting remains independent. Report incompatible historical cases before
+changing policy.
+
+**Acceptance.** Prove that the modeled decision on supported projections
+agrees with CFG-02. Test each rejection path in the host. Document how the Python
+encoder, decoder, projection and decision supply those inputs and outputs.
+Test that connection independently. Reject cycles and unsupported objects
+explicitly. Byte equality alone cannot detect a tuple reconstructed as a list. Python equality alone can conflate `True`,
+`1` and `1.0`. Exercise signed zero, nested collections, model identity and
+implicit defaults. Preserve valid normalization by comparing after the
+receiving field has validated the input.
+
+**Ownership.** Capture supported values as immutable, type-preserving
+structures at declaration, before the receiving schema is known. Rebuild fresh
+mutable containers on access without relying on `deepcopy()` or user copy hooks.
+Isolate later edits to the original, direct level reads, selections and
+resolved configurations. Preserve container
+kinds, level order and shared binding identity. Validate every level on
+binding, including unselected alternatives. Demonstrate this independently
+of the mathematical value proof. Keep snapshots private to authoring.
+Do not introduce a second persisted factor format or registry. TED-01 owns
+the public factory migration and discovery. Broader consumer migration, validation
+receipt caching and changes to run-plan copying are outside this amendment.
+
+**Checks.** Use the [configuration tests](../tests/test_config_validation.py),
+[authoring tests](../tests/test_authoring.py) and
+[typed example](../examples/typed_factors.py). Compare every example cell
+against its pre-change payload and digest. Require fresh reconstruction,
+positive and negative correspondence cases and an explicit account of any
+trusted Python behavior. Keep unsupported claims open.
+
 <a id="ted-01"></a>
 
 ## TED-01 — Bind choices once and discover named axes
 
-**Owner** · VIPER [authoring](../src/viper/authoring.py). **Depends on** · none.
+**Owner** · VIPER [authoring](../src/viper/authoring.py). **Depends on** · CFG-03.
 
 The following four keyword-only forms are the complete public factory surface.
 Each returns `Factor[T]`. The receiving `Param[T]` validates **every** value.
@@ -273,8 +384,10 @@ can establish graph structure only. Record live verification separately.
 
 ## Proof and evidence boundary
 
-For each ID, the checklist names a proposed Lean theorem and an executable
-correspondence check. No proof or runtime result is claimed here. Model the
+For CFG-01 and CFG-02, verification covers Lean theorems and their witnesses.
+CFG-03 must establish the connection to Python before TED-01 starts.
+For CFG-03 and each TED block, the checklist names a proposed Lean theorem
+and an executable correspondence check. No result is claimed here. Model the
 accepted input domain and rejection cases explicitly. Record the theorem,
 its source revision, replay command, transitive axioms, independently justified
 premises and production correspondence. Do not assume the conclusion or use

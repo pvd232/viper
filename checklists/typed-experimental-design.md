@@ -3,7 +3,7 @@
 [Contract](../contracts/typed-experimental-design.md) · VIPER and RICO · relaxed
 
 The work closes when the reviewed VIPER interface and its locked RICO consumer
-are integrated, all seven rows have current evidence, and the teacher design
+are integrated, all ten rows have current evidence, and the teacher design
 reproduces six existing configurations and adds two learning-rate comparisons
 across three matched seeds. No runs or scores are required.
 
@@ -24,13 +24,16 @@ across three matched seeds. No runs or scores are required.
 
 ## Implementation ledger
 
-Start with TED-01. Proceed in order once the preceding row is verified. Each
+Start with CFG-01. Proceed in order once the preceding row is verified. Each
 row owns the linked acceptance criteria and all related edits in one repository.
 Theorem names are proposed. All certification and implementation evidence is open.
 
 | PairBlock and requirement | Owner | Requires | State | Proposed theorem and production check | Full commit SHA | Evidence and review |
 |---|---|---|---|---|---|---|
-| [TED-01 — Bind choices once and discover named axes](../contracts/typed-experimental-design.md#ted-01) | VIPER | — | pending | `bindingPartition` · Compare discovery and selection with the independent path partition, including shared and equal independent bindings. See the focused checks below. | — | — |
+| [CFG-01 — Define observable configuration values](../contracts/typed-experimental-design.md#cfg-01) | VIPER | — | pending | `sufficient_iff` · Check payload uniqueness, fixed and ambiguous kinds, numeric distinctions, signed zero and model identity. | — | — |
+| [CFG-02 — Admit values that survive reconstruction](../contracts/typed-experimental-design.md#cfg-02) | VIPER | CFG-01 | pending | `admit_iff`, `checked_roundtrip`, `read_iff` · Exercise a nonempty domain, both sources of one payload, parse failure and noncanonical input. | — | — |
+| [CFG-03 — Check Python configuration correspondence](../contracts/typed-experimental-design.md#cfg-03) | VIPER | CFG-02 | pending | `admission_agrees` · Compare projected decisions with CFG-02. Check Python ownership, strict restoration and compatibility against the baseline. | — | — |
+| [TED-01 — Bind choices once and discover named axes](../contracts/typed-experimental-design.md#ted-01) | VIPER | CFG-03 | pending | `bindingPartition` · Compare discovery and selection with the independent path partition, including shared and equal independent bindings. See the focused checks below. | — | — |
 | [TED-02 — Generate one-factor ablations from inline references](../contracts/typed-experimental-design.md#ted-02) | VIPER | TED-01 | pending | `ablationExactlyOne` · Compare actual assignments, order and IDs with the independent enumeration. Reject reference-free axes, a separate reference argument and colliding names. | — | — |
 | [TED-03 — Preserve draft types through nested resolution](../contracts/typed-experimental-design.md#ted-03) | VIPER | TED-02 | pending | `resolveConcrete` · Trace nested construction through resolution and serialization. Run the example and positive and negative Pyrefly fixtures. Check invalid unselected levels. | — | — |
 | [TED-04 — Adopt the typed configuration boundary in RICO](../contracts/typed-experimental-design.md#ted-04) | RICO | TED-03 | pending | `concreteSettingsPreserved` · Verify the installed VIPER revision against the lock. Compare concrete settings before and after migration. Exercise P7 where active and check unresolved input rejection. | — | — |
@@ -38,12 +41,50 @@ Theorem names are proposed. All certification and implementation evidence is ope
 | [TED-06 — Declare the matched teacher study](../contracts/typed-experimental-design.md#ted-06) | RICO | TED-05 | pending | `matchedTeacherGraph` · Use the frozen inline declaration. Inspect stages, estimator, benchmark, roles, seeds and filtered selection. Inject swapped or leaked inputs and require rejection. | — | — |
 | [TED-07 — Verify teacher parity and expansion](../contracts/typed-experimental-design.md#ted-07) | RICO | TED-06 | pending | `teacherExpansionExact` · Compare independent serialized configurations and the full set of variant–seed pairs. Verify filtered execution and detect a modified invariant or missing pair. | — | — |
 
+## Configuration prerequisites
+
+The [pre-amendment revision](https://github.com/pvd232/viper/tree/86ee34e3e4a359ee305730aa7a8eb0cedcd815b6)
+is the comparison point for the typed example. Keep the four authoring forms,
+historical identities and TED checks. Planning and exploratory proofs earn
+no implementation credit.
+
+- [ ] **CFG-01** · Add `lean/Ontology/Configuration.lean`. Review the
+  observation domain and the projection premises. Reuse `Minimal.Sufficient`,
+  `forget_injective_iff`, `derived` and `role_required`. Register
+  `sufficient_iff`, `fixed_kind`, `kind_required`, `scalar_kinds`,
+  `signed_zero` and `model_name` in [CheckCore](../lean/CheckCore.lean)
+  and [VerifyAxioms](../lean/VerifyAxioms.lean). Check that the mixed case
+  includes both sources of the same payload.
+- [ ] **CFG-02** · Extend that module with admission and the canonical
+  decoder. Register and replay all claims. Show a successful read and
+  reject a failed parse, a changed kind or numeric type, and a second byte
+  spelling of an accepted value. Document how equality is decided.
+- [ ] **CFG-03** · Compare independent Python observations before and after
+  strict reconstruction with the modeled decision. Exercise all rejection
+  paths, including invalid unselected values. Mutate the original before
+  binding, then mutate a direct read, a selection and one resolved config.
+  Verify that later reads and sibling resolutions stay unchanged. Compare
+  all four existing example payloads and stage digests with the baseline
+  under the same environment. Check the source and schema verification
+  paths. Record the exact Python boundary and any unproved assumptions.
+  Keep the public factory edits in TED-01.
+
+For the first two blocks, run the focused replay below and then the full
+gates. For CFG-03, add the Python checks below and include any additional
+changed Lean modules in the focused replay.
+
+```sh
+make check-lean MODULES="Ontology.Configuration CheckCore"
+python -m pytest -q tests/test_config_validation.py tests/test_authoring.py tests/test_factor_configs.py
+python -m examples.typed_factors
+```
+
 ## TED-01 change set
 
 The [first planning revision](https://github.com/pvd232/viper/commit/3e497e291492c0bc0c0ca5e9ed9e01944f90fff3)
 required an explicit factory name. The current contract supersedes that rule.
 This amendment carries no implementation credit. Keep all the following work
-together in the first implementation commit.
+together in the TED-01 implementation commit.
 
 - [ ] In [authoring](../src/viper/authoring.py), keep declarations named with
   [FactorSpec](../src/viper/experiments.py) validation. Remove the positional
@@ -93,7 +134,9 @@ python tools/generate_lean_models.py
   revision. Inspect the entire change for omissions and unrelated edits.
 - Use `pending`, `active`, `blocked`, `verified` or `integrated`. A blocker needs
   an owner and next action. Verification requires all prerequisites, proof,
-  correspondence, checks and review at the identified revision. Integration
+  checks and review at the identified revision. Check correspondence within
+  each row's scope. CFG-01 and CFG-02 use Lean witnesses. The connection
+  to Python must be verified in CFG-03. Integration
   additionally requires authorized landing and the target revision. Preserve
   prior evidence and reopen affected claims when inputs change.
 
@@ -111,9 +154,9 @@ Git operations belong to the repository workflow outside the test gates.
 
    ```sh
    git diff --cached --check
-   git commit -m "TED-01 Bind choices once and discover named axes" -m "PairBlock: TED-01"
-   git tag -a pairblock/TED-01 -m "TED-01 Bind choices once and discover named axes" HEAD
-   git push --atomic origin HEAD:refs/heads/feature/ablation refs/tags/pairblock/TED-01
+   git commit -m "CFG-01 Define observable configuration values" -m "PairBlock: CFG-01"
+   git tag -a pairblock/CFG-01 -m "CFG-01 Define observable configuration values" HEAD
+   git push --atomic origin HEAD:refs/heads/feature/ablation refs/tags/pairblock/CFG-01
    ```
 
 3. Verify the published branch tip and peeled tag equal the tested commit,
