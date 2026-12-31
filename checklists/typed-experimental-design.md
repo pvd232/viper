@@ -3,7 +3,7 @@
 [Contract](../contracts/typed-experimental-design.md) · VIPER and RICO · relaxed
 
 The work closes when the reviewed VIPER interface and its locked RICO consumer
-are integrated, all ten rows have current evidence, and the teacher design
+are integrated, all eleven rows have current evidence, and the teacher design
 reproduces six existing configurations and adds two learning-rate comparisons
 across three matched seeds. No runs or scores are required.
 
@@ -24,14 +24,15 @@ across three matched seeds. No runs or scores are required.
 
 ## Implementation ledger
 
-Start with CFG-01. Proceed in order once the preceding row is verified. Each
+Start with ONT-01. Proceed in order once the preceding row is verified. Each
 row owns the linked acceptance criteria and all related edits in one repository.
 Theorem names are proposed. All certification and implementation evidence is open.
 
 | PairBlock and requirement | Owner | Requires | State | Proposed theorem and production check | Full commit SHA | Evidence and review |
 |---|---|---|---|---|---|---|
-| [CFG-01 — Define observable configuration values](../contracts/typed-experimental-design.md#cfg-01) | VIPER | — | pending | `sufficient_iff` · Check recursive key validity, injective model names, payload uniqueness, container kinds, numeric types and signed zero. | — | — |
-| [CFG-02 — Admit values that survive reconstruction](../contracts/typed-experimental-design.md#cfg-02) | VIPER | CFG-01 | pending | `admit_iff`, `checked_roundtrip`, `read_iff` · Exercise a nonempty domain, both sources of one payload, parse failure and noncanonical input. | — | — |
+| [ONT-01 — Consolidate representation and sufficiency laws](../contracts/typed-experimental-design.md#ont-01) | VIPER | — | pending | `Representation.encode_injective`, `Minimal.sufficient_iff` · Replay citation, omission and registration proofs with both two-bit cases. | — | — |
+| [CFG-01 — Define observable configuration values](../contracts/typed-experimental-design.md#cfg-01) | VIPER | ONT-01 | pending | `keys_unique`, `nested_rejected` · Check recursive structure, model identity, scalar types, container kinds and signed zero. | — | — |
+| [CFG-02 — Admit values that survive reconstruction](../contracts/typed-experimental-design.md#cfg-02) | VIPER | CFG-01 | pending | `Wire.Checked.admit_iff`, `Wire.Checked.restore` · Exercise both sources of one payload, parser failure, noncanonical bytes and the configuration specialization. | — | — |
 | [CFG-03 — Check Python configuration correspondence](../contracts/typed-experimental-design.md#cfg-03) | VIPER | CFG-02 | pending | `admission_agrees` · Compare projected decisions with CFG-02. Check Python ownership, strict restoration and compatibility against the baseline. | — | — |
 | [TED-01 — Bind choices once and discover named axes](../contracts/typed-experimental-design.md#ted-01) | VIPER | CFG-03 | pending | `bindingPartition` · Compare discovery and selection with the independent path partition, including shared and equal independent bindings. See the focused checks below. | — | — |
 | [TED-02 — Generate one-factor ablations from inline references](../contracts/typed-experimental-design.md#ted-02) | VIPER | TED-01 | pending | `ablationExactlyOne` · Compare actual assignments, order and IDs with the independent enumeration. Reject reference-free axes, a separate reference argument and colliding names. | — | — |
@@ -48,22 +49,38 @@ is the comparison point for the typed example. Keep the four authoring forms,
 historical identities and TED checks. Planning and exploratory proofs earn
 no implementation credit.
 
-- [ ] **CFG-01** · Add `lean/Ontology/Configuration.lean`. Review the
-  raw `Observation M` and validated `Value M` boundary. Require strict
-  `canonicalKeys`, recursive `WellFormed` and injective `ModelIdentity` names.
-  Reuse `Minimal.Sufficient`, `forget_injective_iff`, `derived` and
-  `role_required`. Register `keys_unique`, `nested_rejected`, `sufficient_iff`,
-  `fixed_kind`, `kind_required`, `scalar_kinds`, `signed_zero`, `model_name`
-  and `collision_rejected` in [CheckCore](../lean/CheckCore.lean) and
+- [ ] **ONT-01** · Move the two shared predicates into
+  [Ontology](../lean/Ontology.lean) under their existing qualified names.
+  Replace every use of the retired citation predicates, preserving argument
+  orientation. Reuse `Admitted` in `AuthorizedAt` and the new encoder theorem
+  in `address_eq_iff`. Preserve both registration hypotheses.
+  Add the generic recovery equivalence in [Minimal](../lean/Ontology/Minimal.lean)
+  and reduce [the slot omission proof](../lean/Ontology/Derived.lean) to a
+  corollary. Check for stale callers and import cycles.
+  Add four witnesses in [CheckCore](../lean/CheckCore.lean) for the two
+  bit projections and the constant and independent slots. Check these nine
+  claims once each in both inventories, including
   [VerifyAxioms](../lean/VerifyAxioms.lean).
-  Exercise ordered, reversed and duplicate keys, malformed descendants,
-  repeated sequence elements and colliding names. Include both sources of
-  the ambiguous container payload.
-- [ ] **CFG-02** · Admit only structurally valid `Value M` inputs and parsed
-  results in the canonical decoder. Register and replay all claims.
-  Show a successful read and
-  reject a failed parse, a changed kind or numeric type, and a second byte
-  spelling of an accepted value. Document how equality is decided.
+
+  - `Representation.encode_injective`, `address_eq_iff`, `forget_injective_iff`
+  - `Minimal.sufficient_iff`, `Derived.omit_iff`
+  - `Citation.selection_criterion`, `Citation.extra_identifier`,
+    `Citation.target_recovers_slot`, `Citation.two_uses`
+
+- [ ] **CFG-01** · Add `lean/Ontology/Configuration.lean` with `Value M`,
+  `canonicalKeys`, recursive `WellFormed` and `Valid M`. Reuse
+  `Admitted Diagnostic.finite` and ONT-01. Register `keys_unique` and
+  `nested_rejected` in both inventories. Retain examples for ordered,
+  reversed and duplicate keys, invalid descendants, repeated elements,
+  fixed and ambiguous sequence kinds, numeric distinctions, both zeros,
+  model identity and collisions. Check which fields the declaration covers.
+- [ ] **CFG-02** · In [Wire](../lean/Ontology/Wire.lean), restrict admission
+  through `Admitted`. Register both checked codec theorems above and replay
+  `Wire.canonical_iff` and encoder injectivity. Instantiate on `Valid M`,
+  supply executable equality, check structural validity and demonstrate
+  at least one admitted value. Test both colliding inputs, a numeric change,
+  a failed parse, malformed structure and noncanonical spelling. Preserve
+  the existing result admission path.
 - [ ] **CFG-03** · Compare independent Python observations before and after
   strict reconstruction with the modeled decision. Exercise all rejection
   paths, including invalid unselected values. Test non-ASCII key order,
@@ -76,12 +93,21 @@ no implementation credit.
   paths. Record the exact Python boundary and any unproved assumptions.
   Keep the public factory edits in TED-01.
 
-For the first two blocks, run the focused replay below and then the full
-gates. For CFG-03, add the Python checks below and include any additional
-changed Lean modules in the focused replay.
+Run the focused replay for the current block, then the full gates below.
+Include any other changed Lean modules. The complete Lean gate also checks
+the full axiom inventory.
 
 ```sh
+# ONT-01
+make check-lean MODULES="Ontology Ontology.Minimal Ontology.Derived CheckCore"
+
+# CFG-01
 make check-lean MODULES="Ontology.Configuration CheckCore"
+
+# CFG-02
+make check-lean MODULES="Ontology.Wire Ontology.Configuration CheckCore"
+
+# CFG-03
 python -m pytest -q tests/test_config_validation.py tests/test_authoring.py tests/test_factor_configs.py
 python -m examples.typed_factors
 ```
@@ -142,8 +168,8 @@ python tools/generate_lean_models.py
 - Use `pending`, `active`, `blocked`, `verified` or `integrated`. A blocker needs
   an owner and next action. Verification requires all prerequisites, proof,
   checks and review at the identified revision. Check correspondence within
-  each row's scope. CFG-01 and CFG-02 use Lean witnesses. The connection
-  to Python must be verified in CFG-03. Integration
+  each row's scope. ONT-01, CFG-01 and CFG-02 use Lean witnesses.
+  The connection to Python must be verified in CFG-03. Integration
   additionally requires authorized landing and the target revision. Preserve
   prior evidence and reopen affected claims when inputs change.
 
@@ -161,9 +187,9 @@ Git operations belong to the repository workflow outside the test gates.
 
    ```sh
    git diff --cached --check
-   git commit -m "CFG-01 Define observable configuration values" -m "PairBlock: CFG-01"
-   git tag -a pairblock/CFG-01 -m "CFG-01 Define observable configuration values" HEAD
-   git push --atomic origin HEAD:refs/heads/feature/ablation refs/tags/pairblock/CFG-01
+   git commit -m "ONT-01 Consolidate representation and sufficiency laws" -m "PairBlock: ONT-01"
+   git tag -a pairblock/ONT-01 -m "ONT-01 Consolidate representation and sufficiency laws" HEAD
+   git push --atomic origin HEAD:refs/heads/feature/ablation refs/tags/pairblock/ONT-01
    ```
 
 3. Verify the published branch tip and peeled tag equal the tested commit,

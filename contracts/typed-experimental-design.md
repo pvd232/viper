@@ -5,7 +5,7 @@ execution_mode = "relaxed"
 This contract freezes the Python authoring API in VIPER and its first
 consumer, RICO's teacher study. [The checklist](../checklists/typed-experimental-design.md)
 owns implementation order, commit identity, review and evidence. No implementation
-is certified by this document. Each CFG or TED ID names one requirement and its owning
+is certified by this document. Each ONT, CFG or TED ID names one requirement and its owning
 PairBlock.
 
 ## Scope and compatibility
@@ -22,88 +22,109 @@ their original IDs. No historical run is renamed. This work excludes experiment
 discovery, `PLAN.md`, CLI changes, training, scoring, publication and claims
 about which model wins.
 
-The [previous revision](https://github.com/pvd232/viper/blob/86ee34e3e4a359ee305730aa7a8eb0cedcd815b6/contracts/typed-experimental-design.md)
-defines the four authoring forms below. This amendment adds three VIPER
-prerequisites without changing those forms. CFG-01 specifies the distinctions
-that matter. CFG-02 checks individual values. CFG-03 connects those checks
-to Python. The first two blocks own mathematical claims. CFG-03 owns the
-correspondence to Python and must pass before TED-01 can use it.
+The [preceding revision](https://github.com/pvd232/viper/blob/bb6ffded05de51589025eaf8cef13573f0ccf259/contracts/typed-experimental-design.md)
+records the earlier configuration design. This revision preserves all four
+authoring forms and their acceptance cases. ONT-01 consolidates the shared
+laws. CFG-01 defines values, CFG-02 checks reconstruction and CFG-03 connects
+the model to Python before TED-01 starts.
+
+<a id="ont-01"></a>
+
+## ONT-01 — Consolidate representation and sufficiency laws
+
+**Owner** · VIPER [Ontology](../lean/Ontology.lean),
+[Minimal](../lean/Ontology/Minimal.lean) and
+[Derived](../lean/Ontology/Derived.lean). **Depends on** · none.
+
+Keep one definition each of `Minimal.Sufficient observe code` and
+`Minimal.Minimal observe code` in the base module. Equal codes must imply
+equal observations. Minimality also requires the converse. Preserve these
+qualified names and the existing import direction. Retire `Citation.Determines`
+and `Citation.Exact`. Reverse their arguments at every use. Preserve all four
+citation theorems. Derive `Derived.omit_iff` from `Citation.extra_identifier`
+by exchanging the two directions of minimality. Express `AuthorizedAt` through
+`Admitted` while retaining the occurrence index.
+
+**Acceptance.** Prove `Representation.encode_injective` from round-trip
+alone. Reuse it in `address_eq_iff` with both original registration premises.
+In `Minimal.sufficient_iff`, use `forget_injective_iff` to prove both
+directions of the equivalence between sufficiency and unique recovery of
+the observation from a reachable code. Quantify over every source that can
+emit that code, including sources a deterministic decoder would discard.
+Allow several sources to have the same observation. Require no specific
+schema, wire format, decoder or equality procedure for this equivalence.
+
+**Checks.** Test the same first-bit encoding against first-bit and second-bit
+questions. Prove a constant slot can be omitted and an independent slot
+cannot. Replay the affected claims in [CheckCore](../lean/CheckCore.lean)
+and [VerifyAxioms](../lean/VerifyAxioms.lean). Preserve the axiom allowlist.
+This block changes no Python code, data formats, identifiers or stored records.
 
 <a id="cfg-01"></a>
 
 ## CFG-01 — Define observable configuration values
 
-**Owner** · VIPER `lean/Ontology/Configuration.lean`. **Depends on** · none.
+**Owner** · VIPER `lean/Ontology/Configuration.lean`. **Depends on** · ONT-01.
 
-Work within one fixed receiving schema. Observe each validated value as
-null, Boolean, integer, finite binary64 word, text, ordered list or tuple,
-string-keyed mapping, or model with its schema-relative identity and fields.
-Use `Observation M` for raw observations, where `M` is the fixed schema's
-domain of model identities. Preserve scalar distinctions, signed zero,
-sequence kind, order and multiplicity. Treat ordinary mapping insertion
-order and model field enumeration order as unobservable. Preserve experimental
-level order separately. Exclude object addresses and transient binding tokens.
-Existing wire formats stay fixed.
+A configuration supplies a value to an existing computation. Use
+`Configuration.Value M` for the recursive value under a fixed schema with
+model identities `M`. Keep null, Boolean, integer, finite binary64, text,
+ordered lists and tuples, string-keyed mappings and model fields distinct.
+Use `Admitted Diagnostic.finite` from [Diagnostic](../lean/Diagnostic.lean)
+for finite words, preserving signed zero. Exclude object addresses and
+temporary binding tokens. Preserve sequence kind, order and multiplicity.
+Ordinary mapping insertion order and model field enumeration order are
+unobservable. Experimental level order remains observable separately.
 
-**Structural validity.** Define `canonicalKeys` by strict pairwise Lean string
-order. Prove this excludes duplicate keys independently of their values.
-Require `WellFormed` recursively for sequence elements, mapping values and
-model fields. Both mappings and models require canonical keys. Restrict
-the output of the observation function to `Value M`, the subtype carrying
-this proof. A malformed child invalidates its parent. This check rejects
-malformed observations and does not sort or discard entries.
+**Structural validity.** Require `canonicalKeys` in strict pairwise Lean
+string order for mappings and model fields. Require `WellFormed` recursively
+for every child. Define `Valid M` through `Admitted` with this predicate.
+A malformed child invalidates its parent. Validation neither sorts nor
+discards entries. Prove `keys_unique` and `nested_rejected`.
 
-**Model identity.** A schema that uses names to recover model identity must
-supply `ModelIdentity M` with an injective naming function. Prove that, for
-identical fields, equality of those names is equivalent to equality of the
-model observations. A schema with one possible model need not persist a name.
-The proof applies to the modeled domain. CFG-03 must connect actual Python
-classes to that domain.
+**Model identity.** When identifiers carry model identity, require the
+identifier function to be injective on the permitted domain. Reuse
+`Citation.target_recovers_slot` or direct injectivity. A fixed model needs
+no extra discriminator. Reuse [declared projections](../lean/Ontology/Mapping.lean)
+where they cover effective fields. CFG-03 must account for workspace classes,
+nested identities and extra fields beyond the library inventory.
 
-**Acceptance.** For every source domain, observation function and encoder
-under the fixed schema, prove that the encoding is sufficient exactly when
-each reachable payload determines one observation. Distinct source objects
-may agree on an observation. Use all sources that produce the payload,
-including alternatives a deterministic decoder might discard. Reuse
-[Minimal.Sufficient](../lean/Ontology/Minimal.lean) and
-[forget_injective_iff](../lean/Ontology.lean).
-
-**Checks.** Prove that a fixed list or tuple kind is redundant once the
-elements are known. Show that dropping the kind fails when both kinds are
-allowed, even for an empty array. Distinguish Boolean, integer and real
-constructors, both signed zeros and model identities. Register the claims in
-[CheckCore](../lean/CheckCore.lean) and [VerifyAxioms](../lean/VerifyAxioms.lean).
-Exercise ordered, reversed and duplicate keys, a malformed nested value,
-a repeated sequence element and rejection of colliding model names.
+**Acceptance.** Use ONT-01's sufficiency criterion, `Minimal.derived` and
+`Minimal.role_required`. Preserve the proofs that a fixed container kind
+is redundant and an ambiguous one is necessary, even for empty sequences.
+Retain Lean examples for scalar distinctions, signed zero, identical fields
+with distinct model identities and rejection of colliding names. Exercise
+ordered, reversed and duplicate keys, malformed descendants and repeated
+sequence elements. Reuse the existing application and observation machinery.
 
 <a id="cfg-02"></a>
 
 ## CFG-02 — Admit values that survive reconstruction
 
-**Owner** · VIPER `lean/Ontology/Configuration.lean`. **Depends on** · CFG-01.
+**Owner** · VIPER [Wire](../lean/Ontology/Wire.lean) and
+`lean/Ontology/Configuration.lean`. **Depends on** · CFG-01.
 
-For each fixed schema, model encoding and parsing on CFG-01's `Value M`.
-Require structural validity before admission and after parsing. Supply
-type-sensitive decidable equality on this domain. Reject
-unsupported input and encoding failure at the boundary.
-Given an encodable observation, admit it exactly when parsing its encoding
-returns that same observation. Do not assume a universal round trip.
-An ambiguous encoding may preserve one input and lose another. Test each
-input against its own observation.
+Define a generic checked codec in `Ontology.Wire.Checked` over an encodable
+domain with decidable equality, an encoder into bytes and a partial parser.
+Use `Admitted` to retain exactly values whose encoding parses as the original
+value. This check requires no producer reference. Preserve the separate
+producer-indexed `Wire.admit` for results. Instantiate the codec on
+`Configuration.Valid M`. Supply executable type-sensitive equality and
+check structural validity before admission and on parsed output. Reject
+unsupported inputs and encoding failures at the boundary. State how the
+fixed schema and validated value determine canonical bytes.
 
-**Acceptance.** Prove admission in both directions, reconstruction for every
-admitted observation, and rejection of malformed or noncanonical bytes.
-Construct [Representation](../lean/Ontology.lean) on the admitted domain
-using [Wire.canonical](../lean/Ontology/Wire.lean). Prove that reading bytes
-as an admitted observation succeeds exactly when those bytes equal its
-encoding. State how observations determine the encoding. Keep the
-encoder and parser explicit. Prove uniqueness on the admitted domain using CFG-01. Arbitrary
-Pydantic serializers remain outside the proof.
+**Acceptance.** Prove `admit_iff` in both directions and `restore` on the
+admitted domain. Build the existing `Representation` with `Wire.canonical`.
+Use `Wire.canonical_iff` to show a read succeeds exactly at the admitted
+value's encoding. Use ONT-01 to establish uniqueness on that restricted
+domain. Require no universal round-trip premise for arbitrary serializers.
 
-**Checks.** Exercise an accepted value, parser failure, loss of a container
-kind, a changed numeric type and an alternate spelling that parses to the
-same value. Check both the original and the colliding value. Register the
-theorems in both axiom checks and demonstrate a nonempty admitted domain.
+**Checks.** Demonstrate a nonempty domain. Test both sources of one
+ambiguous payload, a changed numeric type, a valid read, parser failure,
+malformed structure and an alternate byte spelling that parses to the
+same value. Register new named claims in both axiom checks. Preserve the
+existing wire format and leave actual Python correspondence to CFG-03.
 
 <a id="cfg-03"></a>
 
@@ -406,7 +427,8 @@ can establish graph structure only. Record live verification separately.
 
 ## Proof and evidence boundary
 
-For CFG-01 and CFG-02, verification covers Lean theorems and their witnesses.
+For ONT-01, CFG-01 and CFG-02, verification covers Lean theorems and
+their witnesses.
 CFG-03 must establish the connection to Python before TED-01 starts.
 For CFG-03 and each TED block, the checklist names a proposed Lean theorem
 and an executable correspondence check. No result is claimed here. Model the
