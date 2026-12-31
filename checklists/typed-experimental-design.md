@@ -30,7 +30,7 @@ Theorem names are proposed. All certification and implementation evidence is ope
 
 | PairBlock and requirement | Owner | Requires | State | Proposed theorem and production check | Full commit SHA | Evidence and review |
 |---|---|---|---|---|---|---|
-| [CFG-01 — Define observable configuration values](../contracts/typed-experimental-design.md#cfg-01) | VIPER | — | pending | `sufficient_iff` · Check payload uniqueness, fixed and ambiguous kinds, numeric distinctions, signed zero and model identity. | — | — |
+| [CFG-01 — Define observable configuration values](../contracts/typed-experimental-design.md#cfg-01) | VIPER | — | pending | `sufficient_iff` · Check recursive key validity, injective model names, payload uniqueness, container kinds, numeric types and signed zero. | — | — |
 | [CFG-02 — Admit values that survive reconstruction](../contracts/typed-experimental-design.md#cfg-02) | VIPER | CFG-01 | pending | `admit_iff`, `checked_roundtrip`, `read_iff` · Exercise a nonempty domain, both sources of one payload, parse failure and noncanonical input. | — | — |
 | [CFG-03 — Check Python configuration correspondence](../contracts/typed-experimental-design.md#cfg-03) | VIPER | CFG-02 | pending | `admission_agrees` · Compare projected decisions with CFG-02. Check Python ownership, strict restoration and compatibility against the baseline. | — | — |
 | [TED-01 — Bind choices once and discover named axes](../contracts/typed-experimental-design.md#ted-01) | VIPER | CFG-03 | pending | `bindingPartition` · Compare discovery and selection with the independent path partition, including shared and equal independent bindings. See the focused checks below. | — | — |
@@ -49,20 +49,27 @@ historical identities and TED checks. Planning and exploratory proofs earn
 no implementation credit.
 
 - [ ] **CFG-01** · Add `lean/Ontology/Configuration.lean`. Review the
-  observation domain and the projection premises. Reuse `Minimal.Sufficient`,
-  `forget_injective_iff`, `derived` and `role_required`. Register
-  `sufficient_iff`, `fixed_kind`, `kind_required`, `scalar_kinds`,
-  `signed_zero` and `model_name` in [CheckCore](../lean/CheckCore.lean)
-  and [VerifyAxioms](../lean/VerifyAxioms.lean). Check that the mixed case
-  includes both sources of the same payload.
-- [ ] **CFG-02** · Extend that module with admission and the canonical
-  decoder. Register and replay all claims. Show a successful read and
+  raw `Observation M` and validated `Value M` boundary. Require strict
+  `canonicalKeys`, recursive `WellFormed` and injective `ModelIdentity` names.
+  Reuse `Minimal.Sufficient`, `forget_injective_iff`, `derived` and
+  `role_required`. Register `keys_unique`, `nested_rejected`, `sufficient_iff`,
+  `fixed_kind`, `kind_required`, `scalar_kinds`, `signed_zero`, `model_name`
+  and `collision_rejected` in [CheckCore](../lean/CheckCore.lean) and
+  [VerifyAxioms](../lean/VerifyAxioms.lean).
+  Exercise ordered, reversed and duplicate keys, malformed descendants,
+  repeated sequence elements and colliding names. Include both sources of
+  the ambiguous container payload.
+- [ ] **CFG-02** · Admit only structurally valid `Value M` inputs and parsed
+  results in the canonical decoder. Register and replay all claims.
+  Show a successful read and
   reject a failed parse, a changed kind or numeric type, and a second byte
   spelling of an accepted value. Document how equality is decided.
 - [ ] **CFG-03** · Compare independent Python observations before and after
   strict reconstruction with the modeled decision. Exercise all rejection
-  paths, including invalid unselected values. Mutate the original before
-  binding, then mutate a direct read, a selection and one resolved config.
+  paths, including invalid unselected values. Test non-ASCII key order,
+  duplicate source pairs, level order and colliding Python class names.
+  Mutate the original before binding, then mutate a direct read, a selection
+  and one resolved config.
   Verify that later reads and sibling resolutions stay unchanged. Compare
   all four existing example payloads and stage digests with the baseline
   under the same environment. Check the source and schema verification

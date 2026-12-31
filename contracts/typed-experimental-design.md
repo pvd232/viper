@@ -38,11 +38,27 @@ correspondence to Python and must pass before TED-01 can use it.
 Work within one fixed receiving schema. Observe each validated value as
 null, Boolean, integer, finite binary64 word, text, ordered list or tuple,
 string-keyed mapping, or model with its schema-relative identity and fields.
-Apply the same distinctions recursively. Preserve sequence order, multiplicity
-and the sign of zero. Compare ordinary mappings and model fields by unique
-key in canonical key order. Experimental level order is a separate observation
-and must survive. Exclude object addresses and transient binding tokens.
-These observations describe the initial domain. Existing wire formats stay fixed.
+Use `Observation M` for raw observations, where `M` is the fixed schema's
+domain of model identities. Preserve scalar distinctions, signed zero,
+sequence kind, order and multiplicity. Treat ordinary mapping insertion
+order and model field enumeration order as unobservable. Preserve experimental
+level order separately. Exclude object addresses and transient binding tokens.
+Existing wire formats stay fixed.
+
+**Structural validity.** Define `canonicalKeys` by strict pairwise Lean string
+order. Prove this excludes duplicate keys independently of their values.
+Require `WellFormed` recursively for sequence elements, mapping values and
+model fields. Both mappings and models require canonical keys. Restrict
+the output of the observation function to `Value M`, the subtype carrying
+this proof. A malformed child invalidates its parent. This check rejects
+malformed observations and does not sort or discard entries.
+
+**Model identity.** A schema that uses names to recover model identity must
+supply `ModelIdentity M` with an injective naming function. Prove that, for
+identical fields, equality of those names is equivalent to equality of the
+model observations. A schema with one possible model need not persist a name.
+The proof applies to the modeled domain. CFG-03 must connect actual Python
+classes to that domain.
 
 **Acceptance.** For every source domain, observation function and encoder
 under the fixed schema, prove that the encoding is sufficient exactly when
@@ -57,7 +73,8 @@ elements are known. Show that dropping the kind fails when both kinds are
 allowed, even for an empty array. Distinguish Boolean, integer and real
 constructors, both signed zeros and model identities. Register the claims in
 [CheckCore](../lean/CheckCore.lean) and [VerifyAxioms](../lean/VerifyAxioms.lean).
-The projection from Python values into these observations is a CFG-03 obligation.
+Exercise ordered, reversed and duplicate keys, a malformed nested value,
+a repeated sequence element and rejection of colliding model names.
 
 <a id="cfg-02"></a>
 
@@ -65,8 +82,9 @@ The projection from Python values into these observations is a CFG-03 obligation
 
 **Owner** · VIPER `lean/Ontology/Configuration.lean`. **Depends on** · CFG-01.
 
-For each fixed schema, model encoding and parsing on the CFG-01 observations.
-Use type-sensitive decidable equality on the observation domain. Reject
+For each fixed schema, model encoding and parsing on CFG-01's `Value M`.
+Require structural validity before admission and after parsing. Supply
+type-sensitive decidable equality on this domain. Reject
 unsupported input and encoding failure at the boundary.
 Given an encodable observation, admit it exactly when parsing its encoding
 returns that same observation. Do not assume a universal round trip.
@@ -97,10 +115,14 @@ and [authoring](../src/viper/authoring.py). **Depends on** · CFG-02.
 Use the receiving schema to validate values before comparison. Project the
 effective value and its strict reconstruction independently into CFG-01
 observations. Reject unsupported values, nonfinite floats, changed observations
-and noncanonical encodings. Check duplicate keys before building maps when the
-original pairs are available. Preserve observable model identity across
-reconstruction and reject ambiguous model identifiers. Preserve the existing stage format,
-recorded configuration digests and source checks for compatible examples.
+and noncanonical encodings. Check duplicate keys before building maps wherever
+source pairs are available. Sort ordinary mapping keys and model fields using
+the Lean order. Check ordering on non-ASCII keys, preserve level order and
+treat order-sensitive user data as sequences. Reject colliding identifiers
+across the permitted model classes when names encode identity. Check that
+the projection distinguishes the actual classes before and after reconstruction.
+Preserve the existing stage format, recorded configuration digests and source
+checks for compatible examples.
 Compare canonical payload bytes at the declared encoding boundary. YAML
 formatting remains independent. Report incompatible historical cases before
 changing policy.
