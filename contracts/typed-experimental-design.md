@@ -2,7 +2,7 @@
 
 execution_mode = "relaxed"
 
-This contract governs the proposed Python authoring API in VIPER and its first
+This contract freezes the Python authoring API in VIPER and its first
 consumer, RICO's teacher study. [The checklist](../checklists/typed-experimental-design.md)
 owns implementation order, commit identity, review and evidence. No implementation
 is certified by this document. Each TED ID names one requirement and its owning
@@ -10,8 +10,8 @@ PairBlock.
 
 ## Scope and compatibility
 
-The researcher declares one typed configuration and chooses a reference for
-each ablation. VIPER enumerates assignments. RICO determines the computational
+This revision supersedes the [original naming and reference rules](https://github.com/pvd232/viper/blob/3e497e291492c0bc0c0ca5e9ed9e01944f90fff3/contracts/typed-experimental-design.md).
+The researcher declares each choice and its reference together. VIPER enumerates assignments. RICO determines the computational
 graph and the consequences of choosing a particular model. Bindings must resolve
 before a stage receives its configuration.
 
@@ -24,65 +24,101 @@ about which model wins.
 
 <a id="ted-01"></a>
 
-## TED-01 — Require named factors and support categorical tuples
+## TED-01 — Bind choices once and discover named axes
 
 **Owner** · VIPER [authoring](../src/viper/authoring.py). **Depends on** · none.
 
-At the planning revision, `_named_drafts()` indexes an unnamed factor by
-its enclosing dictionary key. The draft itself still has no ID. Tuple declarations and `FactorDraft.level()` need the name
-earlier. Require it at construction. Keep `FactorDraft` as the named declaration
-used by `matrix()` and `experiment()`. Keep the existing naming rules for stages
-and variants.
+The following four keyword-only forms are the complete public factory surface.
+Each returns `Factor[T]`. The receiving `Param[T]` validates **every** value.
+A field supplies its own path. Supplying a positional name is an error.
 
-| Author input | Result |
+| Author input | Ordered IDs and values | Reference ID |
+|---|---|---|
+| `factor(levels=("full", "off"))` | `full → full`, `off → off` | none |
+| `factor(levels={"small": 64, "large": 128})` | `small → 64`, `large → 128` | none |
+| `factor(reference="full", alternatives=("off",))` | `full → full`, `off → off` | `full` |
+| `factor(reference=("standard", 0.001), alternatives={"low": 0.0005, "high": 0.002})` | `standard → 0.001`, `low → 0.0005`, `high → 0.002` | `standard` |
+
+**Binding.** Tuples contain string IDs that are also the values. Mappings
+allow explicit labels, including aliases and numeric values. The named pair
+in the last row is one label and its typed value. Insert an explicit reference
+first, preserving alternative order. A matrix includes all levels even when a
+reference is present. Preserve order and isolate the mapping from caller edits.
+Reject mixed forms, missing arguments, invalid IDs, fewer than two levels,
+non-string categorical entries, duplicate tuple entries and a repeated reference
+ID before dictionary conversion can discard evidence. Reject unknown selections.
+A mapping supplied by a caller can only be checked for keys still present.
+
+**Identity.** One factory call creates one independent choice. Reusing the same
+binding across fields couples all its occurrences. Equal values from separate
+calls remain independent. Preserve that relationship across nested Pydantic
+specialization even if it creates fresh wrappers. Reject incompatible shared
+definitions, including differences in order, reference or typed values.
+Traverse nested configuration fields in declaration order. The first occurrence
+determines axis order. Discovery of a concrete configuration yields no axes.
+
+**Names.** Keep a field path as a tuple of components until rendering. For an
+axis whose occurrences have a common leaf, take the shortest common suffix
+that distinguishes it from every other axis's paths. Join its components with
+underscores. When no such suffix exists, join the sorted full paths for that
+axis with `__`, using `_` within a path. Validate the final IDs and reject any
+rendered collision. Never use memory addresses, object hashes, traversal
+counters or implicit numeric suffixes as recorded IDs.
+
+| Occurrences | Result |
 |---|---|
-| `factor("objective", levels=("full", "no_direct"))` | Ordered identity binding. Selecting `no_direct` yields `"no_direct"`. |
-| `factor("learning_rate", levels={"low": 0.0005, "standard": 0.001})` | Ordered typed binding. Selecting `low` yields a float. |
-| `binding.declaration()` | Named `FactorDraft` containing ordered level IDs. |
-| `factor(levels=("a", "b"))` or a draft missing its ID | Rejected. A dictionary key cannot supply a missing factor name. |
+| `teacher.objective` alone | `objective` |
+| `teacher.batch_size` and `predictor.batch_size` sharing a binding | `batch_size` |
+| Those two paths with separate bindings | `teacher_batch_size` and `predictor_batch_size` |
+| `encoder.width` and `head.size` sharing a binding | `encoder_width__head_size` |
 
-**Acceptance.** Both named forms produce `Factor[T]`. String tuples are shorthand
-only when IDs and values coincide. Explicit mappings may also express aliases.
-Preserve order and type, isolate the binding from edits to the source collection
-and require valid IDs and at least two distinct levels. Reject duplicate tuple
-entries before converting to a mapping, including `("a", "a", "b")`. Reject
-duplicate IDs, unknown selections and mismatched dictionary keys. An experiment
-with zero factors remains valid. A missing required argument fails at the
-factory call. A missing draft ID fails model validation.
+**Declarations and resolution.** Keep `FactorDraft` and `FactorSpec` named.
+Manual matrix authors may call `binding.declaration("width")` and
+`binding.select("wide")`. Inline experiment authors need neither.
+`template.factors()` produces ordered declarations. `Owner.resolve(template,
+levels)` selects by the discovered IDs and applies one assignment to every
+occurrence of a shared choice. Reject missing, extra and invalid assignments,
+duplicate declarations and conflicting mapping keys, including direct
+`ExperimentDraft` construction. Preserve stage and variant naming, experiments
+with zero factors, and the complete ordered 2 × 3 matrix with its rejection cases.
 
-**Checks.** Compare tuple and identity-map selection and declaration. Exercise
-a numeric mapping, direct draft construction, unnamed calls, the two rank
-fixtures and a complete 2 × 3 matrix. Pass the same named declaration into
-`matrix()` and `experiment()`. Update examples, guides and the Lean inventory
-in this commit.
+**Persistence.** Identity is transient. A draft is a live Python authoring
+object. Resolve or expand before persistence. A plain draft JSON round trip
+does not establish sharing. Freeze the discovered axes and complete assignments
+in the existing experiment and variants, with concrete stage configurations.
+Keep identity tokens out of serialized results, IDs, hashes and provenance.
+
+**Checks.** Exercise the four forms, direct declarations, alias selection,
+invalid unselected levels, equal independent and shared nested bindings,
+conflicts, name collisions, stable reconstruction and concrete round trips.
+Migrate the two rank fixtures, examples, API reference and Lean inventory in
+the same commit. Check the declared model against production and replay
+`bindingPartition` with the rejection and correspondence evidence below.
 
 <a id="ted-02"></a>
 
-## TED-02 — Generate one-factor ablations from an explicit reference
+## TED-02 — Generate one-factor ablations from inline references
 
 **Owner** · VIPER `viper.authoring.ablation`. **Depends on** · TED-01.
 
-`ablation(draft, *, reference=...)` discovers factors recursively. The reference
-maps every distinct factor ID to one declared **level ID**, including for numeric
-values. Neither declaration order nor an implicit default chooses the baseline.
-Preserve the original typed template. Snapshot the reference and prevent mutations
-of any assignment from changing another. Repeated bindings with identical ordered
-typed definitions count once. Reject conflicting bindings.
+`ablation(draft)` discovers all axes and reads each explicit reference from
+its binding. Accept no parallel reference dictionary. Reject zero axes and
+any reference-free axis before emitting a design. Never infer a baseline
+from a field default or dictionary order. Preserve the original template.
+Expose each ID with its complete assignment. Isolate assignments from one another.
 
-**Acceptance.** Expose each variant ID with its full assignment so that
-the draft can resolve into the existing variant builder. Emit `reference` first. In discovery order and then level order,
-substitute each non-reference level of each factor exactly once. Name each result
-`<factor_id>_<level_id>`. Its assignment differs from the reference at exactly
-that factor. For nonempty axes with sizes *kᵢ*, the count is **1 + Σᵢ(kᵢ − 1)**.
-Return the complete design or fail before scheduling. Reject zero axes, missing
-or extra keys, invalid levels and any generated ID collision. For example,
-`a_b` with level `c` and `a` with level `b_c` both produce `a_b_c`. Never silently
-overwrite or auto-suffix a variant.
+**Acceptance.** Emit `reference` first. In axis order and then alternative
+order, substitute each non-reference level on one independent axis, including
+all coupled occurrences. Name each result `<factor_id>_<level_id>`. For axes
+of sizes *kᵢ*, require exactly **1 + Σᵢ(kᵢ − 1)** variants. Reject collisions
+before scheduling, including `a_b` with level `c` and `a` with level `b_c`.
+Reject invalid designs atomically. Preserve Cartesian behavior for `matrix()`.
 
-**Checks.** Move the baseline to a middle level, reorder input keys, repeat
-`low` on different axes and exercise the collision above. Compare against an
-independent enumeration filtered to Hamming distance at most one. Retain
-Cartesian behavior for `matrix()`.
+**Checks.** Compare with an independent Cartesian enumeration filtered to
+Hamming distance at most one over axes. Reorder alternatives and repeat
+`low` on different axes. Two coupled three-level batch fields produce three
+arms. Independent copies produce five. Changing one independent axis must
+leave every other assignment at its explicit reference.
 
 <a id="ted-03"></a>
 
@@ -101,7 +137,7 @@ to `Factor[str]`. No casts, generated stubs or weaker diagnostics in author code
 **Checks.** Assert inferred types, exercise a runnable mixed categorical and
 numeric example and reject an invalid unselected level. Require runtime rejection
 of Boolean and nonpositive learning rates even if a checker accepts a Python
-numeric conversion. Dynamic reference keys and membership are runtime checks.
+numeric conversion. Dynamic identifiers and membership require runtime checks.
 Check both successful stage construction and rejection of unresolved inputs.
 
 <a id="ted-04"></a>
@@ -116,7 +152,8 @@ Use `FactorConfig[Phase]` on the relevant classes, `Param[KeySource]` on
 `key_source`, `Param` over the objective literal union and `Param[PositiveFloat]` on
 the teacher settings, and `TeacherUpdates[Phase]` on the parent field. Preserve
 existing concrete defaults, serialized settings and validation. Any active P7
-caller needing a declaration must migrate in the same commit as the pin.
+caller must replace positional factor names and use an explicit named
+declaration for manual level selection in the same commit as the pin.
 
 **Checks.** Exercise the locked dependency without a sibling VIPER checkout
 shadowing it. Type-check inline factors, nested and resolved values. Round-trip
@@ -153,29 +190,39 @@ Proposed study location
 experiments/teacher_retrieval/design.py
 ```
 
-These bindings specify the experimental choices. The adapter binds
-reviewed inputs, the common estimator selection rule and the matched seeds.
-The study uses the grouped six-field learned-G model with historical sigmoid
-routing, a 25-epoch initial teacher where applicable, a 32-pass budget, a minimum of eight passes
-and patience five. TUNE Pearson-Δ selects the checkpoint.
+The proposed public declaration keeps the grouped six-field learned-G model,
+historical sigmoid routing, 25 initial teacher epochs where applicable and TUNE
+Pearson-Δ checkpoint selection. The grouped fallback seed and actual replicate
+seed have distinct roles.
 
 ```python
-key_source: Factor[KeySource] = factor(
-    "key_source", levels=("alternating", "frozen", "anchors", "direct")
+DESIGN = ablation(
+    MILTrainConfig(
+        seed=123465,
+        identity_encoder="learned_g",
+        program_fields=6,
+        program_routing="historical_sigmoid",
+        process_representation="grouped",
+        predictor_passes=32,
+        minimum_passes=8,
+        plateau_patience=5,
+        replicate_seeds=(123464, 123465, 123466),
+        key_source=factor(
+            reference="alternating",
+            alternatives=("frozen", "anchors", "direct"),
+        ),
+        teacher=TeacherUpdates(
+            objective=factor(
+                reference="full",
+                alternatives=("no_direct", "no_retrieval"),
+            ),
+            learning_rate=factor(
+                reference=("standard", 0.001),
+                alternatives={"low": 0.0005, "high": 0.002},
+            ),
+        ),
+    )
 )
-objective: Factor[Literal["full", "no_direct", "no_retrieval"]] = factor(
-    "objective", levels=("full", "no_direct", "no_retrieval")
-)
-learning_rate = factor(
-    "learning_rate", levels={"low": 0.0005, "standard": 0.001, "high": 0.002}
-)
-```
-
-Inline bindings can use the field type for context. Pass this reference to
-`ablation(CONFIG, reference=...)`.
-
-```python
-{"key_source": "alternating", "objective": "full", "learning_rate": "standard"}
 ```
 
 **Acceptance.** Require the reviewed FIT/TUNE bank and priors, disjoint HOLD

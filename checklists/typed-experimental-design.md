@@ -19,7 +19,8 @@ across three matched seeds. No runs or scores are required.
   record its base and confirm the required model and plans are present. Resolve
   any missing prerequisite explicitly before changing the dependency.
   [P7](https://github.com/pvd232/rico-rebuild/blob/dc77f3829e31fa304baf4e8f066dfba5bec32221/src/rico/experiments/p7_process_ablation/design.py)
-  already names its factor. Use a declaration wherever it calls `.level()`.
+  must use `factor(levels=ARMS).declaration("process")` for manual selection
+  when that caller is active.
 
 ## Implementation ledger
 
@@ -29,30 +30,52 @@ Theorem names are proposed. All certification and implementation evidence is ope
 
 | PairBlock and requirement | Owner | Requires | State | Proposed theorem and production check | Full commit SHA | Evidence and review |
 |---|---|---|---|---|---|---|
-| [TED-01 — Require named factors and support categorical tuples](../contracts/typed-experimental-design.md#ted-01) | VIPER | — | pending | `namedBinding` · Compare the public factory with ordered identity and explicit mappings. Check omission, duplicate levels, `.select()`, `.declaration()` and matrix rejection. | — | — |
-| [TED-02 — Generate one-factor ablations from an explicit reference](../contracts/typed-experimental-design.md#ted-02) | VIPER | TED-01 | pending | `ablationExactlyOne` · Compare actual assignments, order and IDs with the independent enumeration. Reject incomplete references, conflicting definitions and colliding names. | — | — |
+| [TED-01 — Bind choices once and discover named axes](../contracts/typed-experimental-design.md#ted-01) | VIPER | — | pending | `bindingPartition` · Compare discovery and selection with the independent path partition, including shared and equal independent bindings. See the focused checks below. | — | — |
+| [TED-02 — Generate one-factor ablations from inline references](../contracts/typed-experimental-design.md#ted-02) | VIPER | TED-01 | pending | `ablationExactlyOne` · Compare actual assignments, order and IDs with the independent enumeration. Reject reference-free axes, a separate reference argument and colliding names. | — | — |
 | [TED-03 — Preserve draft types through nested resolution](../contracts/typed-experimental-design.md#ted-03) | VIPER | TED-02 | pending | `resolveConcrete` · Trace nested construction through resolution and serialization. Run the example and positive and negative Pyrefly fixtures. Check invalid unselected levels. | — | — |
 | [TED-04 — Adopt the typed configuration boundary in RICO](../contracts/typed-experimental-design.md#ted-04) | RICO | TED-03 | pending | `concreteSettingsPreserved` · Verify the installed VIPER revision against the lock. Compare concrete settings before and after migration. Exercise P7 where active and check unresolved input rejection. | — | — |
 | [TED-05 — Derive valid defaults for direct prediction](../contracts/typed-experimental-design.md#ted-05) | RICO | TED-04 | pending | `directDefaultsValid` · Compare direct construction and resolution across loss choices and resolution orders. Check rejection of incompatible explicit values. | — | — |
-| [TED-06 — Declare the matched teacher study](../contracts/typed-experimental-design.md#ted-06) | RICO | TED-05 | pending | `matchedTeacherGraph` · Inspect the built stages, estimator, benchmark, roles, seeds and filtered selection. Inject swapped or leaked inputs and require rejection. | — | — |
+| [TED-06 — Declare the matched teacher study](../contracts/typed-experimental-design.md#ted-06) | RICO | TED-05 | pending | `matchedTeacherGraph` · Use the frozen inline declaration. Inspect stages, estimator, benchmark, roles, seeds and filtered selection. Inject swapped or leaked inputs and require rejection. | — | — |
 | [TED-07 — Verify teacher parity and expansion](../contracts/typed-experimental-design.md#ted-07) | RICO | TED-06 | pending | `teacherExpansionExact` · Compare independent serialized configurations and the full set of variant–seed pairs. Verify filtered execution and detect a modified invariant or missing pair. | — | — |
 
-## First change set
+## TED-01 change set
 
-- [Authoring](../src/viper/authoring.py) must require `factor_id` on both
-  construction paths and on `FactorDraft`. Check duplicates before building
-  the identity mapping. Keep `_named_drafts()` for dictionary consistency and
-  for stage and variant naming.
-- In [authoring tests](../tests/test_authoring.py), migrate both unnamed rank
-  declarations to `factors=(factor("rank", levels=("full", "low")).declaration(),)`.
-  Check omission at construction for both forms and a direct draft. Migrate
-  named consumers using `.level()`, `matrix()` and `experiment()` to declarations.
-- In the [variants example](../examples/variants.py) and
-  [guide](../docs/how-to/variants-and-replicates.md), bind `levels=row_counts`,
-  select the numeric value and pass the declaration to the design. Update the
-  [API reference](../docs/reference/api.md), [typed example](../examples/typed_factors.py)
-  where affected, [type checks](../tests/test_factor_configs.py) and
-  [Lean inventory](../lean/Ontology/Library.lean). Recheck every caller.
+The [first planning revision](https://github.com/pvd232/viper/commit/3e497e291492c0bc0c0ca5e9ed9e01944f90fff3)
+required an explicit factory name. The current contract supersedes that rule.
+This amendment carries no implementation credit. Keep all the following work
+together in the first implementation commit.
+
+- [ ] In [authoring](../src/viper/authoring.py), keep declarations named with
+  [FactorSpec](../src/viper/experiments.py) validation. Remove the positional
+  ID from `factor()`. Test all four forms, reference membership, invalid
+  combinations, aliases, tuple duplicates and a duplicate reference ID.
+- [ ] Group occurrences by construction identity after nested validation.
+  Exercise a shared binding, equal separate bindings, different leaf names,
+  shortest distinguishing suffixes, ambiguous rendering, stable order and
+  conflicting validated choices. Check exact assignments and token-free output.
+- [ ] Migrate [authoring tests](../tests/test_authoring.py), both rank fixtures,
+  the direct mapping-key check and matrix callers. Preserve all omissions,
+  mismatches, duplicate IDs, invalid values and the 2 × 3 ordering check.
+- [ ] Migrate [variants](../examples/variants.py) and its
+  [executable guide](../docs/how-to/variants-and-replicates.md) together.
+  Update [typed factors](../examples/typed_factors.py), the
+  [API reference](../docs/reference/api.md) and the
+  [Pyrefly cases](../tests/test_factor_configs.py). Check categorical literals,
+  numeric values and phase separation. Keep `ablation()` implementation in TED-02.
+- [ ] Update the [Lean inventory](../lean/Ontology/Library.lean) and
+  [observations](../lean/Ontology/Behavior.lean). Replay the proof, audit its
+  assumptions, verify the production correspondence and inspect generated diffs.
+  Keep any required regenerated files in the same commit.
+- [ ] Run the focused checks below, then the full gates and review. Stop if
+  any test, proof, generated artifact, dependency or correspondence is missing.
+  Record the issue and the exact candidate before continuing.
+
+```sh
+python -m pytest -q tests/test_authoring.py tests/test_factor_configs.py tests/test_documentation.py
+python -m examples.typed_factors
+python tools/generate_library.py
+python tools/generate_lean_models.py
+```
 
 ## Checks before committing
 
@@ -88,8 +111,8 @@ Git operations belong to the repository workflow outside the test gates.
 
    ```sh
    git diff --cached --check
-   git commit -m "TED-01 Require named factors and support categorical tuples" -m "PairBlock: TED-01"
-   git tag -a pairblock/TED-01 -m "TED-01 Require named factors and support categorical tuples" HEAD
+   git commit -m "TED-01 Bind choices once and discover named axes" -m "PairBlock: TED-01"
+   git tag -a pairblock/TED-01 -m "TED-01 Bind choices once and discover named axes" HEAD
    git push --atomic origin HEAD:refs/heads/feature/ablation refs/tags/pairblock/TED-01
    ```
 
