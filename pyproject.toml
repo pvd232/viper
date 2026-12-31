@@ -150,3 +150,6 @@ project-excludes = ["archive"]
 search-path = ["src", "."]
 python-version = "3.12"
 preset = "default"
+
+[tool.vp]
+lean-targets = ["probe"]
