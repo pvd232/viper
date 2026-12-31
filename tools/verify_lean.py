@@ -96,6 +96,7 @@ def main() -> None:
             "VerifyColumns32.lean",
             "VerifyPortableOutput.lean",
             "VerifyAxioms.lean",
+            "VerifyRedundancy.lean",
             "VerifyModules.lean",
             "GenerateSchema.lean",
             "GenerateLibrary.lean",
@@ -110,6 +111,9 @@ def main() -> None:
         verbose=True,
     )
     subprocess.run(["lake", "-q", "lean", "VerifyAxioms.lean"], cwd=LEAN, check=True)
+    subprocess.run(
+        ["lake", "env", "lean", "VerifyRedundancy.lean"], cwd=LEAN, check=True
+    )
     subprocess.run(
         [sys.executable, ROOT / "tools/generate_library.py"], cwd=ROOT, check=True
     )

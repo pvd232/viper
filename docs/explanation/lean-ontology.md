@@ -221,6 +221,65 @@ executions receive fresh owners. Parity checks their links first, then compares
 the ordered report after replacing owner references by matched positions.
 The two numerical streams must agree byte for byte.
 
+## Review a schema or proof change
+
+Before authoring a Python schema, record the following in the existing
+contract or change review. Keep one entry per concept.
+
+1. Identify the observation the consumer needs to distinguish. Link the
+   closest Lean declaration and theorem, with their hypotheses. Try reuse,
+   specialization and a derived lemma in that order. For a new primitive,
+   exhibit two cases the closest model conflates, or identify a missing
+   operation or premise that prevents reuse.
+2. Link each Python type and field to its formal owner. Use the generated
+   inventory for structure. Cite the rule governing its meaning separately.
+   For host-only behavior, name the responsible function, give the reason
+   and include acceptance and rejection tests.
+3. Run the checks below on the actual diff. Resolve every structural error.
+   For each relevant review finding, record the reused symbol, the removal
+   or the concrete distinction that warrants keeping both definitions.
+   Pair programming uses the same evidence before proposing an edit and
+   again before the corresponding commit.
+
+For example, changing a width from an integer to a positive integer affects
+which inputs are admitted. A matching annotation alone cannot establish
+that zero is rejected. Identify the admission rule and exercise zero and
+one through the receiving Python schema.
+
+### Automated checks
+
+- `make check-lean` runs the [redundancy audit](../../lean/VerifyRedundancy.lean)
+  and the existing generation checks. After building the ontology, run
+  `cd lean && lake env lean VerifyRedundancy.lean` for a focused scan.
+  A failed self-test fails the gate. Candidate pairs are advisory.
+- `python tools/generate_library.py` checks the complete current inventory.
+  A missing or extra class, base mismatch, or difference in direct field
+  names, order, types or defaults fails the check. Reconcile the formal
+  source before regenerating. Use the ordinary check on the final tree.
+- `python tools/generate_library.py --review-base origin/main` compares
+  tracked working-tree changes against an explicit local revision. Use the
+  actual base of the change. Pull-request CI compares the merge checkout
+  with its first parent. This command runs separately from generation.
+  It flags class headers and fields, common validator and serializer hooks,
+  settings, conditional fields and selected schema factories. It highlights
+  changes accompanied by zero Lean edits or only a Library.lean edit.
+  A previous theorem may already cover the change. Cite it in the review.
+
+The Lean audit compares elaborated theorem statements and parameterized
+definition bodies in the public Ontology namespace. It numbers parameters
+by first use and retains their types and unused assumptions. It exposes
+selected predicate heads and compares both orders of a conjunction,
+including on the left of an equivalence. For example, it can pair
+`Citation.Determines key fact` with `Minimal.Sufficient fact key`.
+Records with at least two fields are compared by field names and constructor
+domains. The checker skips projections, auxiliary recursors and matchers.
+Matches are candidates for reuse. They establish neither interchangeable
+meaning nor arbitrary logical equivalence.
+
+The Python comparison is syntactic. Indirect calls, computed decorators,
+imports and dynamically mutated classes can escape review. A field inventory
+cannot demonstrate implementation semantics or an author's review history.
+
 ## Build and proof boundary
 
 With the [repository environment](../../CONTRIBUTING.md) active, run

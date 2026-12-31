@@ -92,6 +92,9 @@ jobs:
                 'tests/golden/portable_expression_v*.json'; then
             exit 0
           fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python tools/generate_library.py --review-base HEAD^1
+          fi
           make check-lean
       - name: Run integration tests
         run: |

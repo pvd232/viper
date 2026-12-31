@@ -15,6 +15,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -583,6 +584,187 @@ def _model_config(node: ast.stmt) -> bool:
         and isinstance(node.targets[0], ast.Name)
         and node.targets[0].id == "model_config"
     )
+
+
+def schema_drift(module: Module, tree: ast.Module) -> list[str]:
+    """Compare direct class declarations with the evaluated Lean inventory.
+
+    Reuse the linker's field constructor. Compare before linking, while the
+    original source locations and unexpected Python fields still exist.
+    """
+    path, _, declarations = module
+    issues: list[str] = []
+    classes = sorted(
+        (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)),
+        key=lambda node: node.lineno,
+    )
+    # Preserve repeated names in different scopes. link() also enforces order.
+    remaining = collections.defaultdict[str, collections.deque[Declaration]](
+        collections.deque
+    )
+    for decl in declarations:
+        remaining[decl[0]].append(decl)
+    for node in classes:
+        location = f"{path}:{node.lineno} {node.name}"
+        if not remaining[node.name]:
+            issues.append(f"{location} has no Lean declaration")
+            continue
+        _, _, bases, _, fields = remaining[node.name].popleft()
+        expected = [ast.unparse(ast.parse(b, mode="eval")) for b in bases]
+        actual = [ast.unparse(b) for b in node.bases]
+        if actual != expected:
+            issues.append(f"{location} bases: Lean {expected}, Python {actual}")
+        declared = {k: _field(k, t, v) for k, _, t, v in fields}
+        seen: list[str] = []
+        for item in node.body:
+            if not isinstance(item, ast.AnnAssign):
+                continue
+            key = ast.unparse(item.target)
+            where = f"{path}:{item.lineno} {node.name}.{key}"
+            if key in seen:
+                issues.append(f"{where} repeated Python field")
+            seen.append(key)
+            if key not in declared:
+                issues.append(f"{where} has no Lean field")
+            elif ast.dump(item) != ast.dump(declared[key]):
+                issues.append(
+                    f"{where} differs: Lean {ast.unparse(declared[key])}, "
+                    f"Python {ast.unparse(item)}"
+                )
+        for missing in sorted(declared.keys() - set(seen)):
+            issues.append(
+                f"{path}:{node.lineno} {node.name}.{missing} missing in Python"
+            )
+        if seen != list(declared) and sorted(seen) == sorted(declared):
+            issues.append(
+                f"{location} field order: Lean {list(declared)}, Python {seen}"
+            )
+    for queue in remaining.values():
+        for decl in queue:
+            issues.append(f"{path} {decl[0]} missing in Python")
+    return issues
+
+
+def schema_behavior(tree: ast.Module) -> dict[str, tuple[int, str]]:
+    """Identify host behavior outside the generated list of direct fields."""
+    aliases = {
+        alias.asname or alias.name: alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+
+    def symbol(expr: ast.expr) -> str:
+        if isinstance(expr, ast.Call):
+            expr = expr.func
+        if isinstance(expr, ast.Name):
+            return aliases.get(expr.id, expr.id)
+        return expr.attr if isinstance(expr, ast.Attribute) else ""
+
+    result: dict[str, tuple[int, str]] = {}
+
+    def record(label: str, stmt: ast.stmt) -> None:
+        key = label
+        index = 1
+        while key in result:
+            index += 1
+            key = f"{label} ({index})"
+        result[key] = (stmt.lineno, ast.dump(stmt))
+
+    factories = {"create_model", "make_dataclass", "TypedDict", "NamedTuple"}
+    hooks = {
+        "model_validator",
+        "field_validator",
+        "computed_field",
+        "model_serializer",
+        "field_serializer",
+        "validator",
+        "root_validator",
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            if isinstance(node.value, ast.Call) and symbol(node.value) in factories:
+                target = (
+                    node.targets[0] if isinstance(node, ast.Assign) else node.target
+                )
+                record(f"dynamic schema {ast.unparse(target)}", node)
+        if not isinstance(node, ast.ClassDef):
+            continue
+        # Mirroring fields into Library.lean can satisfy the linker while the
+        # meaning of a changed field still needs a reviewer. Ignore method bodies.
+        header = ast.ClassDef(
+            name=node.name,
+            bases=node.bases,
+            keywords=node.keywords,
+            decorator_list=node.decorator_list,
+            type_params=node.type_params,
+            body=[stmt for stmt in node.body if isinstance(stmt, ast.AnnAssign)],
+        )
+        record(f"{node.name} declaration", ast.copy_location(header, node))
+        for stmt in node.body:
+            if _model_config(stmt):
+                record(f"{node.name}.model_config", stmt)
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if any(
+                    symbol(d) in hooks for d in stmt.decorator_list
+                ) or stmt.name in {
+                    "__get_pydantic_core_schema__",
+                    "model_post_init",
+                    "__post_init__",
+                }:
+                    record(f"{node.name}.{stmt.name}", stmt)
+            elif isinstance(stmt, (ast.If, ast.Try, ast.For, ast.With)):
+                if any(isinstance(n, ast.AnnAssign) for n in ast.walk(stmt)):
+                    record(f"{node.name} conditional fields", stmt)
+    return result
+
+
+def review_behavior(base: str) -> None:
+    """Report changed host behavior against an explicit local Git revision."""
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=ROOT, text=True)
+
+    revision = git(
+        "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}"
+    ).strip()
+    paths = git(
+        "diff", "--no-renames", "--name-only", "-z", revision, "--", "src/viper", "lean"
+    ).split("\0")
+    lean = {p for p in paths if p.startswith("lean/") and p.endswith(".lean")}
+    context = ""
+    if not lean:
+        context = " No Lean source changed."
+    elif lean == {"lean/Ontology/Library.lean"}:
+        context = " Only the Lean inventory changed."
+    prefix = "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else ""
+    tracked = set(
+        git("ls-tree", "-r", "--name-only", "-z", revision, "--", "src/viper").split(
+            "\0"
+        )
+    )
+    for path in sorted(paths):
+        if not path.endswith(".py"):
+            continue
+        before = git("show", f"{revision}:{path}") if path in tracked else ""
+        after = (ROOT / path).read_text() if (ROOT / path).is_file() else ""
+        old = schema_behavior(ast.parse(before))
+        new = schema_behavior(ast.parse(after))
+        for key in sorted(old.keys() | new.keys()):
+            if old.get(key, (0, ""))[1] == new.get(key, (0, ""))[1]:
+                continue
+            line = new.get(key, (1, ""))[0]
+            change = (
+                "removed"
+                if key not in new
+                else "added"
+                if key not in old
+                else "changed"
+            )
+            print(
+                f"{prefix}{path}:{line} [schema review] {key} {change}.{context} "
+                "Link Lean rule or host-only test."
+            )
 
 
 def link(module: Module, source: str, bindings: Bindings) -> str:
@@ -1247,7 +1429,21 @@ def generate(
     }
     paths = {m[0] for m in modules}
     if actual != paths or len(modules) != len(paths):
-        raise ValueError(f"module inventory: {actual ^ paths}")
+        raise ValueError(
+            f"module inventory: Python only {sorted(actual - paths)}, "
+            f"Lean only {sorted(paths - actual)}, "
+            f"duplicate Lean paths {len(modules) - len(paths)}"
+        )
+    if not write and output is None:
+        problems = [
+            problem
+            for module in modules
+            for problem in schema_drift(
+                module, ast.parse((PACKAGE / module[0]).read_text(), filename=module[0])
+            )
+        ]
+        if problems:
+            raise ValueError("Lean/Python schema drift:\n" + "\n".join(problems))
     if {p for p, _ in bindings} - paths:
         raise ValueError("unlinked specialization")
     table = crosswalk(modules, changes)
@@ -1344,7 +1540,16 @@ def main() -> None:
     distribution.add_argument(
         "--wheel", type=Path, help="Build and verify a wheel in this directory."
     )
+    parser.add_argument(
+        "--review-base",
+        help="Only review changes to host schema behavior since this Git revision.",
+    )
     args = parser.parse_args()
+    if args.review_base:
+        if args.write or args.emit or args.dist or args.wheel:
+            parser.error("--review-base runs separately from generation")
+        review_behavior(args.review_base)
+        return
     generate(*library(), args.emit, args.write, args.wheel, args.dist)
 
 
