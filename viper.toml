@@ -2,4 +2,8 @@
 schema_version = 2
 
 [storage]
-destination = "local"
+destination = "viper://canary/rc06"
+
+[viper_cloud]
+provider = "gcs"
+bucket = "vp-7abedf2190d7f262fa7880e6b27ab921"
