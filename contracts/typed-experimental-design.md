@@ -25,8 +25,10 @@ about which model wins.
 The [preceding revision](https://github.com/pvd232/viper/blob/bb6ffded05de51589025eaf8cef13573f0ccf259/contracts/typed-experimental-design.md)
 records the earlier configuration design. This revision preserves all four
 authoring forms and their acceptance cases. ONT-01 consolidates the shared
-laws. CFG-01 defines values, CFG-02 checks reconstruction and CFG-03 connects
-the model to Python before TED-01 starts.
+laws. ONT-02 audits proof coverage, ONT-03 checks reuse across modules and
+ONT-04 checks what the Python projection preserves. CFG-01 defines values,
+CFG-02 checks reconstruction and CFG-03 connects the model to Python
+before TED-01 starts.
 
 <a id="ont-01"></a>
 
@@ -34,16 +36,17 @@ the model to Python before TED-01 starts.
 
 **Owner** · VIPER [Ontology](../lean/Ontology.lean),
 [Minimal](../lean/Ontology/Minimal.lean) and
-[Derived](../lean/Ontology/Derived.lean). **Depends on** · none.
+[Derived](../lean/Ontology/Derived.lean), with the focused and release checks below.
+**Depends on** · none.
 
 Keep one definition each of `Minimal.Sufficient observe code` and
 `Minimal.Minimal observe code` in the base module. Equal codes must imply
 equal observations. Minimality also requires the converse. Preserve these
 qualified names and the existing import direction. Retire `Citation.Determines`
-and `Citation.Exact`. Reverse their arguments at every use. Preserve all four
-citation theorems. Derive `Derived.omit_iff` from `Citation.extra_identifier`
-by exchanging the two directions of minimality. Express `AuthorizedAt` through
-`Admitted` while retaining the occurrence index.
+and `Citation.Exact`. Reverse their arguments at every use. Replace
+`Citation.extra_identifier` and `Derived.omit_iff` with `Minimal.omit_iff`.
+Recover both statements and specialize the result in `Minimal.derived`.
+Express `AuthorizedAt` through `Admitted` while retaining the occurrence index.
 
 **Acceptance.** Prove `Representation.encode_injective` from round-trip
 alone. Reuse it in `address_eq_iff` with both original registration premises.
@@ -56,15 +59,153 @@ schema, wire format, decoder or equality procedure for this equivalence.
 
 **Checks.** Test the same first-bit encoding against first-bit and second-bit
 questions. Prove a constant slot can be omitted and an independent slot
-cannot. Replay the affected claims in [CheckCore](../lean/CheckCore.lean)
-and [VerifyAxioms](../lean/VerifyAxioms.lean). Preserve the axiom allowlist.
-This block changes no Python code, data formats, identifiers or stored records.
+cannot. Register the eight claims once in [CheckCore](../lean/CheckCore.lean).
+Reuse its list and audit in [VerifyAxioms](../lean/VerifyAxioms.lean).
+Reject duplicate names and preserve the allowlist and release requirements.
+Keep all 176 prior focused names. Relative to the [review base](https://github.com/pvd232/viper/tree/70cd6bec386569bb700632e7bbba9f559dff2037),
+the release set loses only the two former omission names and gains
+`Representation.encode_injective`, `Minimal.sufficient_iff` and
+`Minimal.omit_iff`. Compare names and multiplicities.
+Retain the isolated derivations of both former statements and negative
+probe results for a duplicate, a definition and an indirect forbidden axiom
+with the review evidence. Keep Python code, wire formats and persisted identifiers stable.
+
+<a id="ont-02"></a>
+
+## ONT-02 — Audit theorem dependencies and required statements
+
+**Owner** · VIPER [replay runner](../lean/VerifyModules.lean),
+[driver](../tools/verify_lean.py), [coverage check](../src/viper/_lean_replay.py)
+and [release audit](../lean/VerifyAxioms.lean). **Depends on** · ONT-01.
+
+Two failures require different checks. An unlisted theorem can depend on a
+forbidden axiom. A required theorem can disappear or change type while all
+surviving proofs still pass. Keep the shared audit policy from ONT-01 and
+the independent release requirements. Never infer the required statements
+from the implementation under test.
+
+**Coverage.** Use the exact replay inventory and compiled module ownership.
+For every selected module check all its theorem declarations, including
+private and generated proofs, and their transitive axiom dependencies.
+Reject unapproved project axioms even when unused. Keep the existing allowlist
+of `propext`, `Classical.choice` and `Quot.sound`. Report missing, duplicate,
+redirected or failed modules and the offending declaration and dependency.
+Keep independent executables with a common `main` isolated. Preserve parallel
+kernel replay and the separate checks for standalone tools. Identify the
+scope of focused runs. The release run must cover the full inventory.
+
+Use the same resolved module artifacts and parts as kernel replay. Check
+each declaration exists and belongs to its module before collecting axioms.
+Report the expected and observed modules and declarations independently.
+A successful replay alone yields no declaration inventory. Keep the new
+repository checks in the driver. Preserve the [shipped runner](../setup.py)
+and [external project verification](../src/viper/specifications.py) without
+requiring VIPER-only imports in user projects.
+
+**Obligations.** Extend the independent statement checks in
+[VerifyAxioms](../lean/VerifyAxioms.lean) to the eight ONT-01 claims.
+Require exactly one registration and theorem kind for every required name.
+Keep the existing independent name requirements and statement checks.
+For the eight claims and existing statement checks compare the full expected
+type, including binder modes, universe relationships, premises and conclusion.
+Allow renaming of bound variables and universe parameters. Generalize the
+monomorphic check to handle `forget_injective_iff`. Require a reviewed change
+to retire an obligation. Pin later ONT and CFG contractual statements when
+introduced.
+
+**Checks.** Reconcile the named theorem set against the replayed modules.
+The ONT-01 preview found 819 named roots, 87 additional dependencies and 51
+other public theorems. These are historical diagnostics. Include
+`StageProvenance.producer_unique`, `Ontology.Behavior.SavedOutput.rejected`,
+`PackedFit.Codec.encode_injective` and `Methods.Metrics.mse_length` in the
+coverage test, including modules absent from release imports. Exercise a
+fresh module and a module with zero theorems. In isolated fixtures reject
+a forbidden indirect dependency outside the registered list, an omitted
+registration, deletion, a changed binder, universe constraint or premise,
+and replacement with `True`. Check the intended error for each mutation
+with a passing control.
+
+<a id="ont-03"></a>
+
+## ONT-03 — Detect reuse across modules and retire redundant wrappers
+
+**Owner** · VIPER [reuse audit](../lean/VerifyRedundancy.lean),
+[Computation](../lean/Ontology/Computation.lean), the ONT-02 inventory and
+[drift tests](../tests/test_schema_drift.py). **Depends on** · ONT-02.
+
+The namespace filter misses equivalent statements in other project modules.
+Select declarations and unfold eligible project predicates by module owner.
+Compare normalized signatures and record layouts across the entire replay
+inventory, including separately loaded readers. Cover both candidate
+selection and predicate unfolding outside `Ontology`. Keep module-qualified
+identities, typed parameters, unused premises and full expression comparison.
+Report generated equation pairs separately from authored candidates. A match
+requests review. Missing scan coverage fails the gate.
+
+**Acceptance.** Detect these delegations before removing the wrappers.
+Check consumers, documentation and proof obligations. Move each underlying
+theorem's registration into the focused list and remove its release literal.
+Remove obsolete focused wrapper names. Keep the two existing independent
+`Planning` requirements and add one for `Prepared.restore_scale`. Reconcile
+any statement checks before retirement. If an external contract requires
+a wrapper, record the consumer and resolve the contract before retirement.
+
+| Retire from `Ontology.Computation` | Reuse from `Portable.Certification` |
+|---|---|
+| `prices_preserve` | `Planning.selection_preserves` |
+| `guarded_dot` | `Planning.scaled_correct` |
+| `prepared_exact` | `Prepared.restore_scale` |
+
+**Checks.** Replace the hand-written import assertion with an ownership and
+coverage test. Detect equivalent declarations in different namespaces and
+isolated modules, reordered conjunctions and matching layouts. Distinguish
+changed premises, changed field types and unrelated records. Verify each
+replacement has a single registration and replay its consumers. Report
+remaining matches with a disposition. A zero count alone proves no coverage.
+
+<a id="ont-04"></a>
+
+## ONT-04 — Verify ordered operands and schema validity
+
+**Owner** · VIPER [Operations](../lean/Ontology/Operations.lean),
+[Mapping](../lean/Ontology/Mapping.lean), [Inventory](../lean/Ontology/Inventory.lean),
+[generator](../lean/GenerateLibrary.lean) and [Python linker](../tools/generate_library.py).
+**Depends on** · ONT-03.
+
+The old `operand_order` permits a reversed list because it checks only length.
+For every endpoint and natural index prove that optional lookup in the
+Python projection equals optional lookup in the wire inputs mapped by
+`pythonOperand`. Preserve the empty and out-of-range cases. Keep the
+per-operand conversion independently testable, including renames, annotations,
+defaults and local fetchers. Pin the stronger theorem in the release audit.
+
+**Schema.** Give module, class and field name uniqueness one definition.
+Reuse it in `Mapping.check` and the concrete inventory proof. Prove that
+validity implies uniqueness. Preserve `Mapping.check_iff`, the name proofs and
+the generator's stricter rejection of empty declaration names, field names
+and rendered annotations. Keep the existing executable renderer separate
+from kernel proofs where needed. Pin the implication and audit its premises.
+
+**Checks.** In isolation reverse a two-operand projection without changing
+length. Require the position proof to fail. Test a wrong rename, type,
+default, missing or extra operand and a changed host signature against
+independent expected signatures. Exercise the actual generator and Python
+consumer. Send distinct left and right paths and roots through
+`HANDLER_REGISTRY` in [api.py](../src/viper/api.py) for `compare_runs`.
+Observe each verification call. Require `left` to pair with `left_path`
+and the left root, and likewise for `right`. Swap the aliases independently
+in the host and require the test to catch the reversal even when the wire
+request still validates. Reject both local fetchers on the wire.
+
+Reject duplicates at each name scope. A unique blank declaration
+must pass uniqueness and fail validity. Require both predicates to accept
+the live inventory and regeneration to preserve the intended public API.
 
 <a id="cfg-01"></a>
 
 ## CFG-01 — Define observable configuration values
 
-**Owner** · VIPER `lean/Ontology/Configuration.lean`. **Depends on** · ONT-01.
+**Owner** · VIPER `lean/Ontology/Configuration.lean`. **Depends on** · ONT-04.
 
 A configuration supplies a value to an existing computation. Use
 `Configuration.Value M` for the recursive value under a fixed schema with
@@ -123,7 +264,7 @@ domain. Require no universal round-trip premise for arbitrary serializers.
 **Checks.** Demonstrate a nonempty domain. Test both sources of one
 ambiguous payload, a changed numeric type, a valid read, parser failure,
 malformed structure and an alternate byte spelling that parses to the
-same value. Register new named claims in both axiom checks. Preserve the
+same value. Register shared claims once in `CheckCore.claims`. Preserve the
 existing wire format and leave actual Python correspondence to CFG-03.
 
 <a id="cfg-03"></a>
@@ -427,8 +568,9 @@ can establish graph structure only. Record live verification separately.
 
 ## Proof and evidence boundary
 
-For ONT-01, CFG-01 and CFG-02, verification covers Lean theorems and
-their witnesses.
+ONT-01 covers the shared Lean laws and checks. ONT-02 and ONT-03 require
+actual replay, discovery and rejection evidence. ONT-04 additionally requires
+generation and host tests. CFG-01 and CFG-02 cover theorems and witnesses.
 CFG-03 must establish the connection to Python before TED-01 starts.
 For CFG-03 and each TED block, the checklist names a proposed Lean theorem
 and an executable correspondence check. No result is claimed here. Model the

@@ -3,7 +3,7 @@
 [Contract](../contracts/typed-experimental-design.md) · VIPER and RICO · relaxed
 
 The work closes when the reviewed VIPER interface and its locked RICO consumer
-are integrated, all eleven rows have current evidence, and the teacher design
+are integrated, all fourteen rows have current evidence, and the teacher design
 reproduces six existing configurations and adds two learning-rate comparisons
 across three matched seeds. No runs or scores are required.
 
@@ -31,7 +31,10 @@ Theorem names are proposed. All certification and implementation evidence is ope
 | PairBlock and requirement | Owner | Requires | State | Proposed theorem and production check | Full commit SHA | Evidence and review |
 |---|---|---|---|---|---|---|
 | [ONT-01 — Consolidate representation and sufficiency laws](../contracts/typed-experimental-design.md#ont-01) | VIPER | — | pending | `Representation.encode_injective`, `Minimal.sufficient_iff` · Replay citation, omission and registration proofs with both two-bit cases. | — | — |
-| [CFG-01 — Define observable configuration values](../contracts/typed-experimental-design.md#cfg-01) | VIPER | ONT-01 | pending | `keys_unique`, `nested_rejected` · Check recursive structure, model identity, scalar types, container kinds and signed zero. | — | — |
+| [ONT-02 — Audit theorem dependencies and required statements](../contracts/typed-experimental-design.md#ont-02) | VIPER | ONT-01 | pending | Compare replay and audit coverage. Reject missing claims, weakened types and forbidden dependencies. | — | — |
+| [ONT-03 — Detect reuse across modules and retire redundant wrappers](../contracts/typed-experimental-design.md#ont-03) | VIPER | ONT-02 | pending | Detect all three delegations, migrate registrations and replay callers. | — | — |
+| [ONT-04 — Verify ordered operands and schema validity](../contracts/typed-experimental-design.md#ont-04) | VIPER | ONT-03 | pending | `operand_order` and validity implies uniqueness · Reject reordered inputs and invalid schemas through Lean and Python. | — | — |
+| [CFG-01 — Define observable configuration values](../contracts/typed-experimental-design.md#cfg-01) | VIPER | ONT-04 | pending | `keys_unique`, `nested_rejected` · Check recursive structure, model identity, scalar types, container kinds and signed zero. | — | — |
 | [CFG-02 — Admit values that survive reconstruction](../contracts/typed-experimental-design.md#cfg-02) | VIPER | CFG-01 | pending | `Wire.Checked.admit_iff`, `Wire.Checked.restore` · Exercise both sources of one payload, parser failure, noncanonical bytes and the configuration specialization. | — | — |
 | [CFG-03 — Check Python configuration correspondence](../contracts/typed-experimental-design.md#cfg-03) | VIPER | CFG-02 | pending | `admission_agrees` · Compare projected decisions with CFG-02. Check Python ownership, strict restoration and compatibility against the baseline. | — | — |
 | [TED-01 — Bind choices once and discover named axes](../contracts/typed-experimental-design.md#ted-01) | VIPER | CFG-03 | pending | `bindingPartition` · Compare discovery and selection with the independent path partition, including shared and equal independent bindings. See the focused checks below. | — | — |
@@ -42,7 +45,7 @@ Theorem names are proposed. All certification and implementation evidence is ope
 | [TED-06 — Declare the matched teacher study](../contracts/typed-experimental-design.md#ted-06) | RICO | TED-05 | pending | `matchedTeacherGraph` · Use the frozen inline declaration. Inspect stages, estimator, benchmark, roles, seeds and filtered selection. Inject swapped or leaked inputs and require rejection. | — | — |
 | [TED-07 — Verify teacher parity and expansion](../contracts/typed-experimental-design.md#ted-07) | RICO | TED-06 | pending | `teacherExpansionExact` · Compare independent serialized configurations and the full set of variant–seed pairs. Verify filtered execution and detect a modified invariant or missing pair. | — | — |
 
-## Configuration prerequisites
+## Ontology and configuration prerequisites
 
 The [pre-amendment revision](https://github.com/pvd232/viper/tree/86ee34e3e4a359ee305730aa7a8eb0cedcd815b6)
 is the comparison point for the typed example. Keep the four authoring forms,
@@ -51,26 +54,47 @@ no implementation credit.
 
 - [ ] **ONT-01** · Move the two shared predicates into
   [Ontology](../lean/Ontology.lean) under their existing qualified names.
-  Replace every use of the retired citation predicates, preserving argument
-  orientation. Reuse `Admitted` in `AuthorizedAt` and the new encoder theorem
+  Replace each retired citation predicate with the observation first and
+  the code second. Reuse `Admitted` in `AuthorizedAt` and the new encoder theorem
   in `address_eq_iff`. Preserve both registration hypotheses.
-  Add the generic recovery equivalence in [Minimal](../lean/Ontology/Minimal.lean)
-  and reduce [the slot omission proof](../lean/Ontology/Derived.lean) to a
-  corollary. Check for stale callers and import cycles.
-  Add four witnesses in [CheckCore](../lean/CheckCore.lean) for the two
-  bit projections and the constant and independent slots. Check these nine
-  claims once each in both inventories, including
-  [VerifyAxioms](../lean/VerifyAxioms.lean).
+  Prove recovery and omission in [Minimal](../lean/Ontology/Minimal.lean).
+  Recover both former statements and specialize omission in `Minimal.derived`.
+  Check for stale callers and import cycles. Add four two-bit and omission
+  witnesses in [CheckCore](../lean/CheckCore.lean). Register these eight
+  claims once there and reuse the audit in [VerifyAxioms](../lean/VerifyAxioms.lean).
+  Compare the exact registration delta with the contract. Check all eight
+  claims for zero axioms and retain the release requirements. Reject a
+  duplicate, a non-theorem and an indirect forbidden dependency. Record the
+  shared-list omission as the negative control for ONT-02.
 
   - `Representation.encode_injective`, `address_eq_iff`, `forget_injective_iff`
-  - `Minimal.sufficient_iff`, `Derived.omit_iff`
-  - `Citation.selection_criterion`, `Citation.extra_identifier`,
-    `Citation.target_recovers_slot`, `Citation.two_uses`
+  - `Minimal.sufficient_iff`, `Minimal.omit_iff`
+  - `Citation.selection_criterion`, `Citation.target_recovers_slot`, `Citation.two_uses`
+
+- [ ] **ONT-02** · Compare the selected modules with completed audit results.
+  Include isolated readers, new modules and the previously uncovered claims.
+  Keep required statements independent of discovery. Run the positive and
+  negative fixtures in [replay tests](../tests/test_lean_replay.py). Show that
+  removing `Minimal.sufficient_iff` from the shared list now fails. Record
+  module and declaration coverage, required statements and rejected mutations.
+  Test universe and binder changes against harmless renaming. Verify the
+  installed runner in a clean external project and check distribution
+  contents if replay or packaging changes. Preserve this boundary in ONT-03.
+- [ ] **ONT-03** · Run the scanner before and after the three retirements.
+  Check references and independent requirements before editing the lists.
+  Exercise cross-module matches and near misses in [drift tests](../tests/test_schema_drift.py).
+  Review the replay inventory and disposition of every surviving candidate.
+- [ ] **ONT-04** · Strengthen the positional proof and share the uniqueness
+  rule. Check the release pins. Run the reversed-input and invalid-inventory
+  fixtures plus independent host signature tests. Trace both `compare_runs`
+  verification calls and reject a host-only alias swap and wire fetchers.
+  Rebuild the library, compare generated signatures and confirm existing
+  public names and defaults.
 
 - [ ] **CFG-01** · Add `lean/Ontology/Configuration.lean` with `Value M`,
   `canonicalKeys`, recursive `WellFormed` and `Valid M`. Reuse
   `Admitted Diagnostic.finite` and ONT-01. Register `keys_unique` and
-  `nested_rejected` in both inventories. Retain examples for ordered,
+  `nested_rejected` in `CheckCore.claims`. Retain examples for ordered,
   reversed and duplicate keys, invalid descendants, repeated elements,
   fixed and ambiguous sequence kinds, numeric distinctions, both zeros,
   model identity and collisions. Check which fields the declaration covers.
@@ -100,6 +124,20 @@ the full axiom inventory.
 ```sh
 # ONT-01
 make check-lean MODULES="Ontology Ontology.Minimal Ontology.Derived CheckCore"
+
+# ONT-02
+python -m pytest -q tests/test_lean_replay.py
+make check-lean
+
+# ONT-03
+python -m pytest -q tests/test_schema_drift.py
+make check-lean MODULES="Ontology.Computation CheckCore"
+make check-lean
+
+# ONT-04
+make check-lean MODULES="Ontology.Operations Ontology.Mapping Ontology.Inventory CheckCore"
+python tools/generate_library.py
+python -m pytest -q tests/test_schema_drift.py tests/test_api.py
 
 # CFG-01
 make check-lean MODULES="Ontology.Configuration CheckCore"
@@ -168,7 +206,8 @@ python tools/generate_lean_models.py
 - Use `pending`, `active`, `blocked`, `verified` or `integrated`. A blocker needs
   an owner and next action. Verification requires all prerequisites, proof,
   checks and review at the identified revision. Check correspondence within
-  each row's scope. ONT-01, CFG-01 and CFG-02 use Lean witnesses.
+  each row's scope. Preserve the ONT-02 and ONT-03 audit results and the
+  ONT-04 host comparison alongside the Lean witnesses.
   The connection to Python must be verified in CFG-03. Integration
   additionally requires authorized landing and the target revision. Preserve
   prior evidence and reopen affected claims when inputs change.
