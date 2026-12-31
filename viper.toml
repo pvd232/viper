@@ -2,7 +2,7 @@
 schema_version = 2
 
 [storage]
-destination = "viper://canary/rc06"
+destination = "viper://canary/ignore01"
 
 [viper_cloud]
 provider = "gcs"

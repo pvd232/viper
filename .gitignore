@@ -10,3 +10,7 @@ __pycache__/
 .venv
 .env
 node_modules/
+.pytest_cache/
+.ruff_cache/
+/lean/.lake
+/.viper-fetch.*/
