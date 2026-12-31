@@ -87,6 +87,7 @@ viper = "viper.cli:main"
 [dependency-groups]
 # Exercise the NumPy 1.x floor on the last Python version with wheels.
 dev = [
+    "viper-provenance[gcs,hf]",
     "numpy==1.26.4; python_version == '3.12'",
     "numpy==2.4.6; python_version >= '3.13'",
 ]

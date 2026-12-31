@@ -2808,6 +2808,7 @@ torch = [
 dev = [
     { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "viper-provenance", extra = ["gcs", "hf"] },
 ]
 
 [package.metadata]
@@ -2846,4 +2847,5 @@ provides-extras = ["torch", "resume", "gcs", "hf", "journal", "jax", "test", "re
 dev = [
     { name = "numpy", marker = "python_full_version == '3.12.*'", specifier = "==1.26.4" },
     { name = "numpy", marker = "python_full_version >= '3.13'", specifier = "==2.4.6" },
+    { name = "viper-provenance", extras = ["gcs", "hf"] },
 ]
