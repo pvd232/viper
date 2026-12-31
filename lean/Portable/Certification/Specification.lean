@@ -1,5 +1,5 @@
 import Portable.Certification.Translation
-import Portable.RationalDecoder
+import Portable.Certification.PythonScalar
 
 /-! Compile a restricted array program independently of the Python frontend.
     Compare each named mean on its entire Boolean domain, before any measurement. -/
@@ -102,29 +102,7 @@ end Portable.Certification.Specification
 
 namespace Portable.Certification.Specification
 open Lean (Json fromJson? toJson)
-open Portable.Rational (Scalar quotient)
-
-/-- Exact partial operators for the proof emitted by the scalar compiler. -/
-def plus (x y : Option Rat) : Option Rat := do return (← x) + (← y)
-def minus (x y : Option Rat) : Option Rat := do return (← x) - (← y)
-def times (x y : Option Rat) : Option Rat := do return (← x) * (← y)
-def over (x y : Option Rat) : Option Rat := do quotient (← x) (← y)
-
-/-- Interpret the existing rational IR using strict optional inputs. -/
-def interpret (get : String → Option Rat) : Scalar → Option Rat
-  | .literal q => some q
-  | .scalarInput name => if name = "" then none else get name
-  | .add a b => plus (interpret get a) (interpret get b)
-  | .sub a b => minus (interpret get a) (interpret get b)
-  | .mul a b => times (interpret get a) (interpret get b)
-  | .div a b => over (interpret get a) (interpret get b)
-
-/-- The semantics used for specifications agree with VIPER on binary32 inputs. -/
-theorem interpret_agrees (env : Portable.Rational.Inputs) (term : Scalar) :
-    interpret (fun name => (env name).bind Portable.Exact.decodeWord) term =
-      Portable.Rational.evaluate env term := by
-  induction term <;> simp only [interpret, Portable.Rational.evaluate, plus, minus,
-    times, over, *]
+open Portable.Rational (Scalar)
 
 -- The generated term contains only fixed constructors, integers and escaped variable names.
 -- Its caller must submit the equality to Lean's kernel before admitting a plan.
@@ -142,6 +120,15 @@ def compileRational (packet : Json) : Except String Json := do
   let names : List String ← fromJson? (← packet.getObjVal? "inputs")
   unless names.Nodup && names.length ≤ 32 && !names.isEmpty &&
       names.all (fun s => !s.isEmpty) do throw "invalid rational signature"
+  -- Only compilation accepts source syntax. Evaluation reuses the sealed v2 IR.
+  if let .ok syntaxTree := packet.getObjVal? "python" then
+    unless (← packet.getObj?).size == 2 do throw "ambiguous rational request"
+    let ⟨source, _⟩ ← PythonScalar.read 64 syntaxTree
+    unless PythonScalar.valid names source do
+      throw "unknown input or literal division introduces Python binary64 arithmetic"
+    let wire := Portable.Rational.encodeScalar (PythonScalar.lower source)
+    let _ ← Portable.Rational.readScalar wire
+    return Json.mkObj [("source", toJson (reprStr source)), ("scalar", wire)]
   let term ← Portable.Rational.readScalar (← packet.getObjVal? "scalar")
   let expression ← emit names term
   let some values := packet.getObjValAs? (List (String × String)) "values" |>.toOption
